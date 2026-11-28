@@ -47,3 +47,7 @@ The full suite.
   current.
 
 ## Carried over
+
+From T16: `docs/todo.md` already holds the fan-out item ("Timeline fan-out sends one event per follower"), and the "Timeline posts, not built" item no longer lists follows, the feed, or the `following` policy. `README.md` already lists `fan-out-hub-posts` and `trim-hub-timelines`; only the seeded-follows note remains (T21). The migration was edited in place, so a running stack needs `make clean` before `make test-environment`.
+
+From T20: `make test` ends with the two known `ui/hub-plans.spec.ts` failures (:335 and :425, IST date). Those stop the target before `coverage-summary` and `api-coverage-report`; run `make coverage-summary api-coverage-report` after it. `make test` of M3 ran 1341 Playwright tests passed, 2 known failures, 1 skipped.

@@ -150,7 +150,9 @@ test("a Silver user posts from the sidebar Timeline and opens the post", async (
   await openTimeline(page);
   await expect(page).toHaveTitle("Timeline | Vetchium");
   await expectSelected(page, "Timeline");
-  await expect(page.getByText("No posts yet.")).toBeVisible();
+  await expect(
+    page.getByText("Follow people to see their posts here"),
+  ).toBeVisible();
 
   const words = `Timeline post ${randomUUID()}`;
   await page.getByLabel("Write a post").fill(words);

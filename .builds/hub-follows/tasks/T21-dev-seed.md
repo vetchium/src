@@ -40,3 +40,7 @@ present, `agent-guides/go.md`, `agent-guides/posts.md`
 ## Carried over
 
 From T10: follow through `/api/hub/follows/follow` with an `Idempotency-Key`; a follow to a region that answers returns `204`. A block ends follows both ways. `relationships/state` replaces `blocks/state`.
+
+From T16: dev config runs `fan-out-hub-posts` every 1m (`config/<region>.json` `fanOutHubPostsTimer`), so a post written after a seeded follow reaches the follower's Timeline within about a minute; a follow's backfill (the latest 20 posts) and the author's own posts appear at once. Seed all posts before the follows to see them without waiting. In the CI stack only `sgp` (and `ind1`, `deu` by config) offers Silver and `usa1` offers the free tier only, so seeded posts come from `sgp` users; a seeded reader in `usa1` follows and quotes but does not post.
+
+From T19: `README.md` seeded-account notes still say Silver users get "an open post, a post that takes no replies, and a locked post"; rewrite that sentence for Allow replies and tags, and add the seeded follows and the Timeline feed.
