@@ -1,7 +1,7 @@
 # Hub follows build progress
 
 branch: hub-follows
-current: T21
+current: T22
 phase: implement
 
 ## Tasks
@@ -37,7 +37,7 @@ T20 done Playwright: Test the Timeline screens
 
 ### M4 Fixtures and finish
 
-T21 todo Dev seed: Add follows, tags, and Allow replies to the fixtures
+T21 done Dev seed: Add follows, tags, and Allow replies to the fixtures
 T22 todo Build: Finish the Hub follows build
 
 ## Notes

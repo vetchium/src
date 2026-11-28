@@ -32,3 +32,12 @@ func TestSeedPostBodiesAreValid(t *testing.T) {
 		}
 	}
 }
+
+func TestSeedPostTagsAreValid(t *testing.T) {
+	for number, tags := range seedPostTags {
+		request := posts.CreatePostRequest{Body: seedPostBodies[number], Tags: tags}
+		if problems := request.Validate(); len(problems) != 0 {
+			t.Errorf("post %d: %v", number, problems)
+		}
+	}
+}
