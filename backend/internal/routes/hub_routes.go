@@ -6,6 +6,7 @@ import (
 	hubapplications "backend/handlers/hub/applications"
 	hubauth "backend/handlers/hub/auth"
 	hubblocks "backend/handlers/hub/blocks"
+	hubfollows "backend/handlers/hub/follows"
 	hubmessages "backend/handlers/hub/messages"
 	hubopenings "backend/handlers/hub/openings"
 	huboperations "backend/handlers/hub/operations"
@@ -85,7 +86,10 @@ func RegisterHubRoutes(mux *http.ServeMux, s *hubruntime.Server) {
 		"POST /api/hub/blocks/block":              hubblocks.Block(s),
 		"POST /api/hub/blocks/unblock":            hubblocks.Unblock(s),
 		"POST /api/hub/blocks/list":               hubblocks.ListBlocks(s),
-		"POST /api/hub/blocks/state":              hubblocks.State(s),
+		"POST /api/hub/relationships/state":       hubblocks.State(s),
+		"POST /api/hub/follows/follow":            hubfollows.Follow(s),
+		"POST /api/hub/follows/unfollow":          hubfollows.Unfollow(s),
+		"POST /api/hub/follows/list":              hubfollows.List(s),
 		"POST /api/hub/mutes/mute":                hubblocks.Mute(s),
 		"POST /api/hub/mutes/unmute":              hubblocks.Unmute(s),
 		"POST /api/hub/mutes/list":                hubblocks.ListMutes(s),

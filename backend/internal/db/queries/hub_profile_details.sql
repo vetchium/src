@@ -5,6 +5,7 @@ SELECT
     u.profile_alias,
     u.resident_country,
     u.biography,
+    u.follower_count,
     u.profile_version,
     picture.object_id AS profile_picture_object_id,
     COALESCE(picture.format::text, '')::text AS profile_picture_format,

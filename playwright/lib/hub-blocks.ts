@@ -10,7 +10,7 @@ export type BlockOperation =
   | "/blocks/block"
   | "/blocks/unblock"
   | "/blocks/list"
-  | "/blocks/state"
+  | "/relationships/state"
   | "/mutes/mute"
   | "/mutes/unmute"
   | "/mutes/list";
@@ -36,7 +36,7 @@ export class HubBlocksAPI {
   }
 
   state(body: BlockUserRequest, token: string): Promise<APIResponse> {
-    return this.hub.post("/blocks/state", body, { token });
+    return this.hub.post("/relationships/state", body, { token });
   }
 
   mute(body: BlockUserRequest, token: string): Promise<APIResponse> {

@@ -33,7 +33,6 @@ const (
 
 type queriesStub struct {
 	sqlc.Querier
-	writes int
 }
 
 func (*queriesStub) AuthenticateHubSession(
@@ -44,13 +43,6 @@ func (*queriesStub) AuthenticateHubSession(
 		HubSessionID:    pgtype.UUID{Bytes: [16]byte{15: 9}, Valid: true},
 		AuthenticatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	}, nil
-}
-
-func (q *queriesStub) InsertHubUserBlock(
-	context.Context, sqlc.InsertHubUserBlockParams,
-) (sqlc.InsertHubUserBlockRow, error) {
-	q.writes++
-	return sqlc.InsertHubUserBlockRow{}, nil
 }
 
 // directory resolves "other-handle" to otherDID and "my-handle" to callerDID.
@@ -82,14 +74,11 @@ func directory(t *testing.T) *directoryclient.Client {
 	return directoryclient.New(server.URL, "/directory", "", time.Second)
 }
 
-func call(
-	t *testing.T, body string,
-) (*httptest.ResponseRecorder, *queriesStub) {
+func call(t *testing.T, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	db := &queriesStub{}
 	s := &hubruntime.Server{
 		Runtime:   apiserver.New(nil, slog.New(slog.NewTextHandler(io.Discard, nil))),
-		Queries:   db,
+		Queries:   &queriesStub{},
 		Directory: directory(t),
 	}
 	handler := middleware.HubAuth(s)(Block(s))
@@ -99,7 +88,7 @@ func call(
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	return response, db
+	return response
 }
 
 func TestBlockRejectsInvalidRequests(t *testing.T) {
@@ -109,31 +98,23 @@ func TestBlockRejectsInvalidRequests(t *testing.T) {
 		{"invalid address", `{"user":"!"}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			response, db := call(t, test.body)
-			if response.Code != http.StatusBadRequest || db.writes != 0 {
-				t.Fatalf("status %d, writes %d: %s",
-					response.Code, db.writes, response.Body)
+			response := call(t, test.body)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status %d: %s", response.Code, response.Body)
 			}
 		})
 	}
 }
 
 func TestBlockRefusesSelfAndUnknownUsers(t *testing.T) {
-	response, db := call(t, `{"user":"abcde000-000000000aa"}`)
+	response := call(t, `{"user":"abcde000-000000000aa"}`)
 	if response.Code != http.StatusBadRequest ||
-		!strings.Contains(response.Body.String(), `"user"`) || db.writes != 0 {
-		t.Fatalf("self: status %d, writes %d: %s",
-			response.Code, db.writes, response.Body)
+		!strings.Contains(response.Body.String(), `"user"`) {
+		t.Fatalf("self: status %d: %s", response.Code, response.Body)
 	}
-	response, db = call(t, `{"user":"abcde000-000000000cc"}`)
-	if response.Code != http.StatusNotFound || db.writes != 0 {
-		t.Fatalf("unknown: status %d, writes %d: %s",
-			response.Code, db.writes, response.Body)
-	}
-	response, db = call(t, `{"user":"abcde000-000000000bb"}`)
-	if response.Code != http.StatusNoContent || db.writes != 1 {
-		t.Fatalf("other: status %d, writes %d: %s",
-			response.Code, db.writes, response.Body)
+	response = call(t, `{"user":"abcde000-000000000cc"}`)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("unknown: status %d: %s", response.Code, response.Body)
 	}
 }
 

@@ -246,8 +246,10 @@ test("with replies off the owner still sees the composer and replies (PST-UI-009
   await page.locator("#reply-body-post").fill(words);
   await composer(page, "post").getByRole("button", { name: "Reply" }).click();
   await expect(page.getByText(words, { exact: true })).toBeVisible();
-  const [mine] = await threadOf(owner, owner, post);
-  expect(mine?.body).toBe(words);
+  // The owner's tenant registers the reply after the page shows it.
+  await expect
+    .poll(async () => (await threadOf(owner, owner, post))[0]?.body)
+    .toBe(words);
 });
 
 test("a replier the owner blocked sees the refusal", async ({

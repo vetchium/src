@@ -177,6 +177,23 @@ WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
   AND c.blocked_by_remote
   AND c.remote_hub_user_did = ANY(sqlc.arg(candidate_dids)::uuid[]);
 
+-- The same by permanent handle, for a page of posts that names owners by
+-- handle (PST-REL-008).
+-- name: HubBlockedByHandles :many
+SELECT c.remote_handle
+FROM vetchium.hub_relationship_copies AS c
+WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
+  AND c.blocked_by_remote
+  AND c.remote_handle = ANY(sqlc.arg(handles)::text[]);
+
+-- Finds a followed user by the permanent handle the copy stored, so an
+-- unfollow needs no directory (PST-REL-010).
+-- name: GetHubRelationshipCopyByHandle :one
+SELECT c.remote_hub_user_did
+FROM vetchium.hub_relationship_copies AS c
+WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
+  AND c.remote_handle = sqlc.arg(remote_handle);
+
 -- name: CountHubFollowing :one
 SELECT count(*)::integer AS following_count
 FROM vetchium.hub_relationship_copies AS c

@@ -475,7 +475,7 @@ export const hubAPI = {
   listBlockedUsers: (body: ListBlockedUsersRequest) =>
     apiRequest<ListBlockedUsersResponse>(`${base}/blocks/list`, { body }),
   blockState: (body: BlockUserRequest) =>
-    apiRequest<RelationshipState>(`${base}/blocks/state`, { body }),
+    apiRequest<RelationshipState>(`${base}/relationships/state`, { body }),
   muteUser: (body: BlockUserRequest) =>
     apiRequest<void>(`${base}/mutes/mute`, { body }),
   unmuteUser: (body: BlockUserRequest) =>

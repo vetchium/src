@@ -70,7 +70,7 @@ async function signedIn(page: Page) {
     );
   }, ownHandle);
   // Another user's profile reads the caller's block state for its menu.
-  await page.route("**/api/hub/blocks/state", (route) =>
+  await page.route("**/api/hub/relationships/state", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",

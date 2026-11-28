@@ -1,6 +1,7 @@
 package posts
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -121,12 +122,12 @@ func TestDropMutedKeepsOrderAndStripsDID(t *testing.T) {
 		meshReply("a", "alice"), meshReply("b", "bob"), meshReply("a", "alice"),
 		meshReply("c", "carol"),
 	}
-	kept := dropMuted(replies, map[hubspec.HubUserDID]bool{"b": true})
+	kept := dropMuted(replies, map[hubspec.HubUserDID]bool{"b": true}, nil)
 	if len(kept) != 3 || kept[0].AuthorHandle != "alice" ||
 		kept[1].AuthorHandle != "alice" || kept[2].AuthorHandle != "carol" {
 		t.Fatalf("kept = %+v", kept)
 	}
-	if len(dropMuted(nil, nil)) != 0 {
+	if len(dropMuted(nil, nil, nil)) != 0 {
 		t.Fatal("empty page must stay empty")
 	}
 }
@@ -217,5 +218,64 @@ func TestReplyKeysBindThreadAndTab(t *testing.T) {
 	}
 	if _, ok := verifyListKey(s, owner, signed); ok {
 		t.Fatal("a thread key paged the posts list")
+	}
+}
+
+func TestDropMutedMarksTheAuthorsWhoBlockedTheViewer(t *testing.T) {
+	t.Parallel()
+	replies := []postsspec.MeshReply{
+		meshReply("a", "alice"), meshReply("b", "bob"), meshReply("c", "carol"),
+	}
+	kept := dropMuted(replies, map[hubspec.HubUserDID]bool{"b": true},
+		map[hubspec.HubUserDID]bool{"a": true, "b": true})
+	if len(kept) != 2 || !kept[0].BlockedByAuthor || kept[1].BlockedByAuthor {
+		t.Fatalf("kept = %+v", kept)
+	}
+}
+
+type blockedByStub struct {
+	asked   []pgtype.UUID
+	blocked map[pgtype.UUID]bool
+}
+
+func (b *blockedByStub) HubBlockedByAny(
+	_ context.Context, arg sqlc.HubBlockedByAnyParams,
+) ([]pgtype.UUID, error) {
+	b.asked = arg.CandidateDids
+	found := []pgtype.UUID{}
+	for _, did := range arg.CandidateDids {
+		if b.blocked[did] {
+			found = append(found, did)
+		}
+	}
+	return found, nil
+}
+
+func TestEditRefusedWhenThePostOwnerOrTheParentAuthorBlockedTheEditor(t *testing.T) {
+	t.Parallel()
+	editor := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	owner := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+	parent := pgtype.UUID{Bytes: [16]byte{3}, Valid: true}
+	top := sqlc.GetHubReplyTextRow{PostOwnerHubUserDid: owner}
+	sub := sqlc.GetHubReplyTextRow{
+		PostOwnerHubUserDid: owner, ParentAuthorHubUserDid: parent,
+	}
+	for name, tc := range map[string]struct {
+		row     sqlc.GetHubReplyTextRow
+		blocked map[pgtype.UUID]bool
+		asked   int
+		want    bool
+	}{
+		"nobody blocked":           {top, nil, 1, false},
+		"the owner blocked":        {top, map[pgtype.UUID]bool{owner: true}, 1, true},
+		"the parent author":        {sub, map[pgtype.UUID]bool{parent: true}, 2, true},
+		"the owner of a sub-reply": {sub, map[pgtype.UUID]bool{owner: true}, 2, true},
+		"a stranger blocked":       {sub, map[pgtype.UUID]bool{editor: true}, 2, false},
+	} {
+		stub := &blockedByStub{blocked: tc.blocked}
+		got, err := editRefused(context.Background(), stub, editor, tc.row)
+		if err != nil || got != tc.want || len(stub.asked) != tc.asked {
+			t.Errorf("%s: refused=%v asked=%d err=%v", name, got, len(stub.asked), err)
+		}
 	}
 }

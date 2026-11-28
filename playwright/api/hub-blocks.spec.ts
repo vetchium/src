@@ -138,7 +138,7 @@ const allOperations: BlockOperation[] = [
   "/blocks/block",
   "/blocks/unblock",
   "/blocks/list",
-  "/blocks/state",
+  "/relationships/state",
   "/mutes/mute",
   "/mutes/unmute",
   "/mutes/list",

@@ -194,6 +194,27 @@ func localProfile(
 	return publicProfileFromRow(ctx, row, s.Pictures)
 }
 
+// FollowerRange names the range of a follower count, never the number
+// (PST-FOL-011).
+func FollowerRange(count int32) profilespec.FollowerRange {
+	switch {
+	case count < 1:
+		return profilespec.FollowerRangeNone
+	case count < 10:
+		return profilespec.FollowerRange1
+	case count < 100:
+		return profilespec.FollowerRange10
+	case count < 1000:
+		return profilespec.FollowerRange100
+	case count < 10000:
+		return profilespec.FollowerRange1000
+	case count < 100000:
+		return profilespec.FollowerRange10000
+	default:
+		return profilespec.FollowerRange100000
+	}
+}
+
 func publicProfileFromRow(
 	ctx context.Context, row sqlc.GetHubPublicProfileRow,
 	signer meshapi.PictureSigner,
@@ -202,8 +223,7 @@ func publicProfileFromRow(
 		DisplayName:     common.DisplayName(row.DisplayName),
 		Handle:          hubspec.HubHandle(row.Handle),
 		ResidentCountry: common.CountryCode(row.ResidentCountry),
-		// T10 reads the real follower count.
-		FollowerRange: profilespec.FollowerRangeNone,
+		FollowerRange:   FollowerRange(row.FollowerCount),
 	}
 	if row.ProfileAlias.Valid {
 		alias := directoryspec.HubAlias(row.ProfileAlias.String)
