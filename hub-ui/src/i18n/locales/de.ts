@@ -587,13 +587,23 @@ export const de = {
     documentTitle: "Beitrag von {{name}} | Vetchium",
     pictureAlt: "Profilbild von {{name}}",
     edited: "bearbeitet",
-    locked: "gesperrt",
     replyCount_one: "{{count}} Antwort",
     replyCount_other: "{{count}} Antworten",
     quoteCount_one: "{{count}} Zitat",
     quoteCount_other: "{{count}} Zitate",
-    replyPolicy: "Wer antworten darf",
-    quotePolicy: "Wer zitieren darf",
+    tags: {
+      label: "Schlagwörter",
+      optional: "Optional. Bis zu {{max}} Schlagwörter.",
+      placeholder: "Schlagwörter hinzufügen",
+      unavailable: "Die Schlagwörter konnten nicht geladen werden",
+      aria: "Schlagwörter dieses Beitrags",
+    },
+    allowReplies: {
+      label: "Antworten erlauben",
+      on: "Antworten sind eingeschaltet",
+      off: "Antworten sind ausgeschaltet",
+    },
+    repliesClosed: "Der Autor hat Antworten ausgeschaltet",
     loading: "Beiträge werden geladen",
     empty: "Noch keine Beiträge.",
     more: "Mehr laden",
@@ -608,17 +618,6 @@ export const de = {
       description:
         "Wechseln Sie zu Silver, um Beiträge auf Ihrem Profil zu schreiben.",
       link: "Tarife ansehen",
-    },
-    policy: {
-      everyone: "Alle",
-      nobody: "Niemand",
-      title: "Antworten, Zitate und Sperre",
-      help: "Eine Änderung gilt nur für neue Antworten und Zitate.",
-      lock: "Beitrag sperren",
-      save: "Speichern",
-      saved: "Ihre Änderungen wurden gespeichert.",
-      unsaved: "Nicht gespeicherte Änderungen",
-      discard: "Änderungen verwerfen",
     },
     edit: {
       button: "Bearbeiten",
@@ -656,11 +655,6 @@ export const de = {
       empty: "Noch keine Zitate.",
       partial:
         "Einige Elemente sind jetzt nicht verfügbar. Versuche es später erneut.",
-      detach: "Lösen",
-      detachTitle: "Dieses Zitat lösen?",
-      detachContent:
-        "Das Zitat verlässt diese Liste und zählt nicht mehr. Der Zitat-Beitrag bleibt im Profil des Autors.",
-      detached: "Das Zitat wurde gelöst.",
     },
     thread: {
       loading: "Antworten werden geladen",
@@ -670,7 +664,6 @@ export const de = {
       composerLabel: "Antwort schreiben",
       submit: "Antworten",
       reply: "Antworten",
-      closed: "Antworten auf diesen Beitrag sind geschlossen.",
       editLabel: "Antwort bearbeiten",
       removeTitle: "Diese Antwort entfernen?",
       removeContent:

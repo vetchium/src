@@ -220,9 +220,7 @@ test("a post with replies closed hides the composer", async ({
     200,
   );
   await page.reload();
-  await expect(
-    page.getByText("Replies to this post are closed."),
-  ).toBeVisible();
+  await expect(page.getByText("The author turned off replies")).toBeVisible();
   await expect(page.locator("#reply-body-post")).toHaveCount(0);
 });
 

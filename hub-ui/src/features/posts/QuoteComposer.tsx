@@ -5,7 +5,8 @@ import { useNavigate } from "react-router";
 import { isBody, MaxBodyLength } from "typespec/hub/posts/posts";
 import type { QuoteTarget } from "typespec/hub/posts/quotes";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
-import { PolicySelect, type ReplyChoice } from "./PostComposer";
+import { AllowRepliesSwitch } from "./PostComposer";
+import { PostTagsField } from "./PostTagsField";
 import { useCreateQuoteMutation } from "./queries";
 
 function QuoteForm({
@@ -22,14 +23,16 @@ function QuoteForm({
   const navigate = useNavigate();
   const create = useCreateQuoteMutation();
   const [body, setBody] = useState("");
-  const [replyPolicy, setReplyPolicy] = useState<ReplyChoice>("everyone");
+  const [tags, setTags] = useState<string[]>([]);
+  const [allowReplies, setAllowReplies] = useState(true);
   const size = [...body].length;
   const submit = () =>
     create.mutate(
       {
         target,
         body,
-        allow_replies: replyPolicy === "everyone",
+        allow_replies: allowReplies,
+        tags,
       },
       {
         onSuccess: (post) => {
@@ -62,12 +65,17 @@ function QuoteForm({
         >
           {t("posts.composer.counter", { count: size, max: MaxBodyLength })}
         </Typography.Text>
+        <PostTagsField
+          id="quote-tags"
+          value={tags}
+          onChange={setTags}
+          disabled={create.isPending}
+        />
         <Flex gap="middle" wrap align="end">
-          <PolicySelect
-            id="quote-reply-policy"
-            label={t("posts.replyPolicy")}
-            value={replyPolicy}
-            onChange={(value) => setReplyPolicy(value)}
+          <AllowRepliesSwitch
+            id="quote-allow-replies"
+            checked={allowReplies}
+            onChange={setAllowReplies}
             disabled={create.isPending}
           />
         </Flex>

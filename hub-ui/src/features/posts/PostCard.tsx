@@ -4,7 +4,9 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Post } from "typespec/hub/posts/posts";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
+import { useMyInfoQuery } from "../profile/queries";
 import { PostEmbed } from "./PostEmbed";
+import { PostTags } from "./PostTags";
 import { QuoteButton } from "./QuoteComposer";
 import { relativeTime } from "./time";
 
@@ -28,6 +30,12 @@ export function PostCard({
 }) {
   const { t, i18n } = useTranslation();
   const when = relativeTime(i18n.language, post.created_at);
+  const { data: me } = useMyInfoQuery();
+  // Quote another user's post unless its owner blocked the viewer (PST-UI-010).
+  const canQuote =
+    me !== undefined &&
+    me.handle !== post.owner.handle &&
+    !post.blocked_by_owner;
   return (
     <Card size="small">
       <Flex gap="middle" align="start">
@@ -65,6 +73,7 @@ export function PostCard({
           >
             {post.body}
           </Typography.Paragraph>
+          <PostTags tags={post.tags} />
           {showEmbed && post.kind === "quote" ? (
             <PostEmbed embed={post.embed} />
           ) : null}
@@ -78,18 +87,26 @@ export function PostCard({
                 {t("posts.replyCount", { count: post.reply_count })}
               </Typography.Text>
             )}
-            <Link to={`${postPath(post)}/quotes`}>
-              {t("posts.quoteCount", { count: post.quote_count })}
-            </Link>
-            <QuoteButton
-              title={t("posts.quote.title")}
-              target={{
-                type: "timeline_post",
-                owner: post.owner.handle,
-                post_id: post.post_id,
-              }}
-              preview={<PostEmbed embed={{ state: "post", post }} />}
-            />
+            {post.quote_count > 0 ? (
+              <Link to={`${postPath(post)}/quotes`}>
+                {t("posts.quoteCount", { count: post.quote_count })}
+              </Link>
+            ) : (
+              <Typography.Text type="secondary">
+                {t("posts.quoteCount", { count: post.quote_count })}
+              </Typography.Text>
+            )}
+            {canQuote ? (
+              <QuoteButton
+                title={t("posts.quote.title")}
+                target={{
+                  type: "timeline_post",
+                  owner: post.owner.handle,
+                  post_id: post.post_id,
+                }}
+                preview={<PostEmbed embed={{ state: "post", post }} />}
+              />
+            ) : null}
           </Space>
           {children}
         </Flex>

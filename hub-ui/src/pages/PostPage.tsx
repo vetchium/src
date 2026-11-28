@@ -9,8 +9,7 @@ import {
   Form,
   Input,
   Skeleton,
-  Space,
-  Tag,
+  Switch,
   Typography,
 } from "antd";
 import { useState } from "react";
@@ -29,7 +28,7 @@ import { isProblem } from "../api/client";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { NoIndex } from "../components/common/NoIndex";
 import { PostCard } from "../features/posts/PostCard";
-import { PolicySelect, type ReplyChoice } from "../features/posts/PostComposer";
+import { PostTagsField } from "../features/posts/PostTagsField";
 import {
   useEditPostMutation,
   usePostQuery,
@@ -45,14 +44,20 @@ function EditForm({ post, onDone }: { post: Post; onDone: () => void }) {
   const { t } = useTranslation();
   const edit = useEditPostMutation();
   const [body, setBody] = useState(post.body);
+  const [tags, setTags] = useState<string[]>(post.tags ?? []);
   const size = [...body].length;
-  useUnsavedChangesGuard(body !== post.body);
+  const savedTags = post.tags ?? [];
+  useUnsavedChangesGuard(
+    body !== post.body ||
+      tags.length !== savedTags.length ||
+      tags.some((tag, index) => tag !== savedTags[index]),
+  );
   return (
     <Form
       layout="vertical"
       onFinish={() =>
         edit.mutate(
-          { post_id: post.post_id, body, revision: post.revision },
+          { post_id: post.post_id, body, revision: post.revision, tags },
           { onSuccess: onDone },
         )
       }
@@ -73,6 +78,12 @@ function EditForm({ post, onDone }: { post: Post; onDone: () => void }) {
         <Typography.Text type={size > MaxBodyLength ? "danger" : "secondary"}>
           {t("posts.composer.counter", { count: size, max: MaxBodyLength })}
         </Typography.Text>
+        <PostTagsField
+          id="post-edit-tags"
+          value={tags}
+          onChange={setTags}
+          disabled={edit.isPending}
+        />
         <Flex gap="small">
           <Button
             type="primary"
@@ -90,63 +101,40 @@ function EditForm({ post, onDone }: { post: Post; onDone: () => void }) {
   );
 }
 
-function PolicyForm({ post }: { post: Post }) {
+/** Saves at once and says what happened (PST-UI-009). */
+function AllowRepliesControl({ post }: { post: Post }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const save = useSetPostRepliesMutation();
-  const current: ReplyChoice = post.allow_replies ? "everyone" : "nobody";
-  const [replyPolicy, setReplyPolicy] = useState<ReplyChoice>(current);
-  const dirty = replyPolicy !== current;
-  useUnsavedChangesGuard(dirty);
   return (
-    <Card size="small" title={t("posts.policy.title")}>
-      <Form
-        layout="vertical"
-        // The form remounts when the saved policy reaches the post, so a
-        // mutate-level callback would be dropped; the promise still resolves.
-        onFinish={() =>
-          void save
-            .mutateAsync({
-              post_id: post.post_id,
-              allow_replies: replyPolicy === "everyone",
-            })
-            .then(() => void message.success(t("posts.policy.saved")))
-            .catch(() => undefined)
-        }
-      >
-        <Flex vertical gap="small">
-          <Typography.Text type="secondary">
-            {t("posts.policy.help")}
-          </Typography.Text>
-          <Flex gap="middle" wrap align="end">
-            <PolicySelect
-              id="policy-reply"
-              label={t("posts.replyPolicy")}
-              value={replyPolicy}
-              onChange={(value) => setReplyPolicy(value)}
-            />
-          </Flex>
-          {dirty ? (
-            <Space wrap>
-              <Tag color="warning">{t("posts.policy.unsaved")}</Tag>
-              <Button type="primary" htmlType="submit" loading={save.isPending}>
-                {t("posts.policy.save")}
-              </Button>
-              <Button
-                disabled={save.isPending}
-                onClick={() => {
-                  setReplyPolicy(current);
-                  save.reset();
-                }}
-              >
-                {t("posts.policy.discard")}
-              </Button>
-            </Space>
-          ) : null}
-          <APIErrorAlert error={save.error} />
-        </Flex>
-      </Form>
-    </Card>
+    <Flex vertical gap="small">
+      <Flex align="center" gap="small">
+        <label htmlFor="post-allow-replies">
+          {t("posts.allowReplies.label")}
+        </label>
+        <Switch
+          id="post-allow-replies"
+          checked={post.allow_replies}
+          loading={save.isPending}
+          onChange={(allow) =>
+            save.mutate(
+              { post_id: post.post_id, allow_replies: allow },
+              {
+                onSuccess: () =>
+                  void message.success(
+                    t(
+                      allow
+                        ? "posts.allowReplies.on"
+                        : "posts.allowReplies.off",
+                    ),
+                  ),
+              },
+            )
+          }
+        />
+      </Flex>
+      <APIErrorAlert error={save.error} />
+    </Flex>
   );
 }
 
@@ -200,7 +188,7 @@ function OwnerControls({ post }: { post: Post }) {
         </Flex>
       )}
       <APIErrorAlert error={remove.error} />
-      <PolicyForm key={String(post.allow_replies)} post={post} />
+      <AllowRepliesControl post={post} />
     </Flex>
   );
 }

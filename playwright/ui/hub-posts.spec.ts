@@ -298,39 +298,41 @@ test("remove asks for a confirmation, cancel keeps the post, confirm removes it"
   await expect(page.getByText("Post not found")).toBeVisible();
 });
 
-test("the owner saves who can reply", async ({ page, request, hubUser }) => {
+test("the owner turns replies off and on with a switch that saves at once", async ({
+  page,
+  request,
+  hubUser,
+}) => {
   const me = await hubUser("sgp");
   const s = await session(request, me);
   await upgrade(me, s);
-  const post = await createPost(s, `Policy ${randomUUID()}`);
+  const post = await createPost(s, `Switch ${randomUUID()}`);
   await signIn(page, me);
   await page.goto(postURL(me.handle, post));
 
-  // The select keeps a hidden copy of each option, so the keyboard picks it.
-  await page.getByLabel("Who can reply").focus();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
-  await expect(page.getByLabel("Who can reply")).toHaveAttribute(
-    "aria-expanded",
-    "false",
-  );
-  await expect(page.getByText("Unsaved changes")).toBeVisible();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Your changes were saved.")).toBeVisible();
-  // A saved form has nothing to save again.
-  await expect(
-    page.getByRole("button", { name: "Save", exact: true }),
-  ).toHaveCount(0);
-
-  const read = await expectPost(
+  const allow = page.getByRole("switch", { name: "Allow replies" });
+  await expect(allow).toBeChecked();
+  await allow.click();
+  await expect(page.getByText("Replies are off")).toBeVisible();
+  await expect(allow).not.toBeChecked();
+  // The owner still sees the composer.
+  await expect(page.locator("#reply-body-post")).toBeVisible();
+  let read = await expectPost(
     await s.posts.get({ owner: me.handle, post_id: post.post_id }, s.token),
     200,
   );
   expect(read).toMatchObject({ allow_replies: false });
+
+  await allow.click();
+  await expect(page.getByText("Replies are on")).toBeVisible();
+  read = await expectPost(
+    await s.posts.get({ owner: me.handle, post_id: post.post_id }, s.token),
+    200,
+  );
+  expect(read).toMatchObject({ allow_replies: true });
 });
 
-test("the post page has a heading and shows Save only after a change to who can reply", async ({
+test("the post page has a heading and no Save button for the replies switch", async ({
   page,
   request,
   hubUser,
@@ -345,28 +347,13 @@ test("the post page has a heading and shows Save only after a change to who can 
   await expect(
     page.getByRole("heading", { level: 1, name: "Post by Heading Owner" }),
   ).toBeVisible();
-  const save = page.getByRole("button", { name: "Save", exact: true });
-  const discard = page.getByRole("button", { name: "Discard changes" });
-  await expect(save).toHaveCount(0);
-  await expect(discard).toHaveCount(0);
+  await expect(
+    page.getByRole("switch", { name: "Allow replies" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save", exact: true }),
+  ).toHaveCount(0);
   await expect(page.getByText("Unsaved changes")).toHaveCount(0);
-
-  const replies = page.getByLabel("Who can reply");
-  await replies.focus();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
-  await expect(save).toBeVisible();
-  await expect(page.getByText("Unsaved changes")).toBeVisible();
-  await discard.click();
-  await expect(save).toHaveCount(0);
-  await expect(page.getByText("Unsaved changes")).toHaveCount(0);
-
-  const read = await expectPost(
-    await s.posts.get({ owner: me.handle, post_id: post.post_id }, s.token),
-    200,
-  );
-  expect(read.allow_replies).toBe(true);
 });
 
 test("a top-level post of an owner below Silver has no Edit button", async ({

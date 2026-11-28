@@ -36,7 +36,7 @@ interface ThreadContext {
   /** The handle of the signed-in user. */
   viewer: string | undefined;
   isPostOwner: boolean;
-  /** False when the author closed replies (PST-POS-004). */
+  /** False for everyone but the post owner when replies are off (PST-UI-009). */
   canReply: boolean;
   /** The reply a link names; the thread scrolls to it and highlights it. */
   focusID: string | undefined;
@@ -124,7 +124,11 @@ function ReplyComposer({
 function PostReplyComposer({ ctx }: { ctx: ThreadContext }) {
   const { t } = useTranslation();
   if (!ctx.canReply) {
-    return <Alert type="info" showIcon title={t("posts.thread.closed")} />;
+    return (
+      <Typography.Text type="secondary">
+        {t("posts.repliesClosed")}
+      </Typography.Text>
+    );
   }
   return <ReplyComposer ctx={ctx} />;
 }
@@ -505,7 +509,9 @@ export function Thread({
     postID: post.post_id,
     viewer,
     isPostOwner: viewer !== undefined && viewer === post.owner.handle,
-    canReply: post.allow_replies,
+    canReply:
+      post.allow_replies ||
+      (viewer !== undefined && viewer === post.owner.handle),
     focusID,
     focusParent,
   };
