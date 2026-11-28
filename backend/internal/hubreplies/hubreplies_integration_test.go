@@ -288,27 +288,22 @@ func TestRegisterRefusalsFollowTheDocumentedOrderIntegration(t *testing.T) {
 		t.Fatalf("unknown post: %s", got)
 	}
 	removed := f.newPost(owner, `state = 'removed', body = NULL, removed_at = now(),
-        locked_at = now()`)
+        allow_replies = false`)
 	if got := problemOf(t, register(removed, "")); got != "hub-post-not-found" {
-		t.Fatalf("removed and locked post: %s", got)
+		t.Fatalf("removed post with replies closed: %s", got)
 	}
 	elsewhere := f.newPost(f.newUser(), "")
 	if got := problemOf(t, register(elsewhere, "")); got != "hub-post-not-found" {
 		t.Fatalf("post of another owner: %s", got)
 	}
-	// A locked post, or a `nobody` policy, closes replies before the block
-	// check runs.
+	// A post with replies closed refuses before the block check runs.
 	f.exec(`INSERT INTO vetchium.hub_user_blocks (blocker_hub_user_did, blocked_hub_user_did,
             blocked_handle, blocked_tenant_id)
         VALUES ($1, $2, 'replier', 'sgp')`, owner, replier)
-	locked := f.newPost(owner, `locked_at = now()`)
-	if got := problemOf(t, register(locked, "")); got != "hub-post-replies-closed" {
-		t.Fatalf("locked post: %s", got)
-	}
-	nobody := f.newPost(owner, `reply_policy = 'nobody'`)
-	response := register(nobody, "")
+	closed := f.newPost(owner, `allow_replies = false`)
+	response := register(closed, "")
 	if got := problemOf(t, response); got != "hub-post-replies-closed" || response.Status != 409 {
-		t.Fatalf("nobody policy: %s %d", got, response.Status)
+		t.Fatalf("replies closed: %s %d", got, response.Status)
 	}
 	open := f.newPost(owner, "")
 	response = register(open, "")

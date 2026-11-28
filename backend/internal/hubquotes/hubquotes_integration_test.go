@@ -198,8 +198,7 @@ func (f *fixture) count(post string) string {
 }
 
 func (f *fixture) rows(post string) string {
-	return f.scalar(`SELECT count(*)::text || '/' ||
-            count(*) FILTER (WHERE detached_at IS NULL)::text
+	return f.scalar(`SELECT count(*)::text
         FROM vetchium.hub_post_quotes WHERE target_post_id = $1`, post)
 }
 
@@ -214,7 +213,7 @@ func TestQuotedInsertsAndCountsIntegration(t *testing.T) {
 	if got := f.count(target); got != "1" {
 		t.Fatalf("count = %s", got)
 	}
-	if got := f.rows(target); got != "1/1" {
+	if got := f.rows(target); got != "1" {
 		t.Fatalf("rows = %s", got)
 	}
 	if got := f.scalar(`SELECT quoter_tenant_id FROM vetchium.hub_post_quotes
@@ -223,22 +222,15 @@ func TestQuotedInsertsAndCountsIntegration(t *testing.T) {
 	}
 }
 
-func TestRefusedQuoteInsertsDetachedWithoutACountIntegration(t *testing.T) {
+func TestBlockedQuoterRecordsNothingIntegration(t *testing.T) {
 	f := newFixture(t)
 	owner, quoter := f.newUser(), f.newUser()
-	closed := f.newPost(owner, `quote_policy = 'nobody'`)
-	if got := f.quoted(owner, quoter, closed, f.newID(), 1); got != federationspec.EventApplied {
-		t.Fatalf("policy: %s", got)
-	}
-	if got := f.count(closed) + " " + f.rows(closed); got != "0 1/0" {
-		t.Fatalf("policy refusal = %s", got)
-	}
 	f.exec(`INSERT INTO vetchium.hub_user_blocks (blocker_hub_user_did, blocked_hub_user_did,
             blocked_handle, blocked_tenant_id)
         VALUES ($1, $2, 'quoter', 'sgp')`, owner, quoter)
 	open := f.newPost(owner, "")
 	f.quoted(owner, quoter, open, f.newID(), 1)
-	if got := f.count(open) + " " + f.rows(open); got != "0 1/0" {
+	if got := f.count(open) + " " + f.rows(open); got != "0 0" {
 		t.Fatalf("block refusal = %s", got)
 	}
 }
@@ -248,41 +240,36 @@ func TestQuotedRecordsNothingForAMissingOrRemovedTargetIntegration(t *testing.T)
 	owner, quoter := f.newUser(), f.newUser()
 	removed := f.newPost(owner, `state = 'removed', body = NULL, removed_at = now()`)
 	f.quoted(owner, quoter, removed, f.newID(), 1)
-	if got := f.rows(removed); got != "0/0" {
+	if got := f.rows(removed); got != "0" {
 		t.Fatalf("removed target rows = %s", got)
 	}
 	f.quoted(owner, quoter, f.newID(), f.newID(), 1)
 	elsewhere := f.newPost(f.newUser(), "")
 	f.quoted(owner, quoter, elsewhere, f.newID(), 1)
-	if got := f.rows(elsewhere); got != "0/0" {
+	if got := f.rows(elsewhere); got != "0" {
 		t.Fatalf("another owner's post rows = %s", got)
 	}
 }
 
-func TestUnquotedAfterDetachKeepsTheCountIntegration(t *testing.T) {
+func TestUnquotedDeletesTheRowAndLowersTheCountIntegration(t *testing.T) {
 	f := newFixture(t)
 	owner, quoter := f.newUser(), f.newUser()
 	target := f.newPost(owner, "")
-	attached, detached := f.newID(), f.newID()
-	f.quoted(owner, quoter, target, attached, 1)
-	f.quoted(owner, quoter, target, detached, 1)
+	first, second := f.newID(), f.newID()
+	f.quoted(owner, quoter, target, first, 1)
+	f.quoted(owner, quoter, target, second, 1)
 	if got := f.count(target); got != "2" {
 		t.Fatalf("count = %s", got)
 	}
-	// The owner detached one quote and lowered the count.
-	f.exec(`UPDATE vetchium.hub_post_quotes SET detached_at = now()
-        WHERE quote_post_id = $1`, detached)
-	f.exec(`UPDATE vetchium.hub_posts SET quote_count = 1 WHERE post_id = $1`, target)
-
-	if got := f.unquoted(owner, quoter, target, detached, 2); got != federationspec.EventApplied {
-		t.Fatalf("unquoted detached: %s", got)
+	if got := f.unquoted(owner, quoter, target, second, 2); got != federationspec.EventApplied {
+		t.Fatalf("unquoted: %s", got)
 	}
-	if got := f.count(target) + " " + f.rows(target); got != "1 1/1" {
-		t.Fatalf("after detached unquote = %s", got)
+	if got := f.count(target) + " " + f.rows(target); got != "1 1" {
+		t.Fatalf("after one unquote = %s", got)
 	}
-	f.unquoted(owner, quoter, target, attached, 2)
-	if got := f.count(target) + " " + f.rows(target); got != "0 0/0" {
-		t.Fatalf("after attached unquote = %s", got)
+	f.unquoted(owner, quoter, target, first, 2)
+	if got := f.count(target) + " " + f.rows(target); got != "0 0" {
+		t.Fatalf("after both unquotes = %s", got)
 	}
 }
 
@@ -293,7 +280,7 @@ func TestUnquotedIgnoresAnotherQuotersRowIntegration(t *testing.T) {
 	quote := f.newID()
 	f.quoted(owner, quoter, target, quote, 1)
 	f.unquoted(owner, stranger, target, quote, 2)
-	if got := f.count(target) + " " + f.rows(target); got != "1 1/1" {
+	if got := f.count(target) + " " + f.rows(target); got != "1 1" {
 		t.Fatalf("a stranger's unquote changed %s", got)
 	}
 }
@@ -309,7 +296,7 @@ func TestALateQuotedAfterUnquotedIsSupersededIntegration(t *testing.T) {
 	if got := f.quoted(owner, quoter, target, quote, 1); got != federationspec.EventSuperseded {
 		t.Fatalf("late quoted: %s", got)
 	}
-	if got := f.count(target) + " " + f.rows(target); got != "0 0/0" {
+	if got := f.count(target) + " " + f.rows(target); got != "0 0" {
 		t.Fatalf("late quoted changed %s", got)
 	}
 }

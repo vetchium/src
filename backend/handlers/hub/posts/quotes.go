@@ -216,8 +216,8 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 				}
 				inserted, err := q.InsertHubQuotePost(ctx, sqlc.InsertHubQuotePostParams{
 					PostID: id, Body: dbvalue.Text(request.Body),
-					ReplyPolicy: replyPolicy(request.AllowReplies),
-					QuotePolicy: sqlc.VetchiumHubPostPolicyEveryone,
+					AllowReplies: allowReplies(request.AllowReplies),
+					TagOids:      tagOIDs(request.Tags),
 					QuoteTargetType: sqlc.NullVetchiumHubQuoteTargetType{
 						VetchiumHubQuoteTargetType: target.targetType, Valid: true,
 					},

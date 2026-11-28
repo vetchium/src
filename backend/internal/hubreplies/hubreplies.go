@@ -117,7 +117,9 @@ type NewReply struct {
 	ReplyID       string
 	Post          PostRef
 	ParentReplyID *string
-	Body          string
+	// ParentAuthorDID is set exactly when ParentReplyID is (PST-RPL-016).
+	ParentAuthorDID pgtype.UUID
+	Body            string
 }
 
 // Prepare returns the hook that stores the pending reply text in the
@@ -154,7 +156,8 @@ func Prepare(tenantID string, now time.Time, reply NewReply) commands.PrepareFun
 			PostOwnerHandle:     reply.Post.OwnerHandle,
 			PostOwnerTenantID:   reply.Post.OwnerTenantID,
 			PostID:              reply.Post.PostID, ParentReplyID: parent,
-			OperationID: operationID, Body: dbvalue.Text(reply.Body),
+			ParentAuthorHubUserDid: reply.ParentAuthorDID,
+			OperationID:            operationID, Body: dbvalue.Text(reply.Body),
 		}); err != nil {
 			return nil, fmt.Errorf("insert pending reply text: %w", err)
 		}
@@ -248,8 +251,7 @@ func handleRegister(
 	case post.AuthorHubUserDid != command.Authority.DID ||
 		post.State != sqlc.VetchiumHubPostStateLive:
 		return commands.Rejected(hubproblem.HubPostNotFoundError), nil
-	case post.LockedAt.Valid ||
-		post.ReplyPolicy == sqlc.VetchiumHubPostPolicyNobody:
+	case !post.AllowReplies:
 		return commands.Rejected(hubproblem.HubPostRepliesClosedError), nil
 	}
 	blocked, err := q.HubUserBlockExists(ctx, sqlc.HubUserBlockExistsParams{

@@ -38,8 +38,7 @@ func (h *quotesHarness) quote(author pgtype.UUID, targetID string) (string, sqlc
 	id := h.newID()
 	row, err := h.q.InsertHubQuotePost(h.ctx, sqlc.InsertHubQuotePostParams{
 		PostID: id, Body: pgtype.Text{String: "my words", Valid: true},
-		ReplyPolicy: sqlc.VetchiumHubPostPolicyEveryone,
-		QuotePolicy: sqlc.VetchiumHubPostPolicyEveryone,
+		AllowReplies: true,
 		QuoteTargetType: sqlc.NullVetchiumHubQuoteTargetType{
 			VetchiumHubQuoteTargetType: sqlc.VetchiumHubQuoteTargetTypeTimelinePost, Valid: true,
 		},
@@ -53,11 +52,11 @@ func (h *quotesHarness) quote(author pgtype.UUID, targetID string) (string, sqlc
 	return id, row
 }
 
-func (h *quotesHarness) record(target string, quoter pgtype.UUID, quoteID string, detached bool, at time.Time) int64 {
+func (h *quotesHarness) record(target string, quoter pgtype.UUID, quoteID string, at time.Time) int64 {
 	h.t.Helper()
 	n, err := h.q.InsertHubPostQuote(h.ctx, sqlc.InsertHubPostQuoteParams{
 		TargetPostID: target, QuoterHubUserDid: quoter, QuoterHandle: "quoter",
-		QuoterTenantID: "tenant-a", QuotePostID: quoteID, Detached: detached,
+		QuoterTenantID: "tenant-a", QuotePostID: quoteID,
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -133,46 +132,46 @@ func TestHubPostQuoteInsertAndRedelivery(t *testing.T) {
 	target, _ := h.create(owner, "target")
 	qid := h.newID()
 
-	if n := h.record(target, quoter, qid, false, time.Now()); n != 1 {
+	if n := h.record(target, quoter, qid, time.Now()); n != 1 {
 		t.Fatalf("insert = %d, want 1", n)
 	}
 	if n, err := h.q.IncrementHubPostQuoteCount(h.ctx, target); err != nil || n != 1 {
 		t.Fatalf("increment = %d, %v", n, err)
 	}
-	if n := h.record(target, quoter, qid, false, time.Now()); n != 0 {
+	if n := h.record(target, quoter, qid, time.Now()); n != 0 {
 		t.Fatalf("redelivery inserted %d rows, want 0", n)
 	}
 	if c := h.quoteCount(target); c != 1 {
 		t.Fatalf("quote_count = %d, want 1", c)
 	}
 	got, err := h.q.GetHubPostQuote(h.ctx, sqlc.GetHubPostQuoteParams{TargetPostID: target, QuotePostID: qid})
-	if err != nil || got.DetachedAt.Valid {
+	if err != nil || got.QuotePostID != qid {
 		t.Fatalf("get = %+v, %v", got, err)
 	}
 	state, err := h.q.GetHubPostForQuote(h.ctx, target)
 	if err != nil || state.State != sqlc.VetchiumHubPostStateLive ||
-		state.QuotePolicy != sqlc.VetchiumHubPostPolicyEveryone || state.AuthorHubUserDid != owner {
+		state.AuthorHubUserDid != owner {
 		t.Fatalf("for quote = %+v, %v", state, err)
 	}
 }
 
-func TestHubPostQuoteDetachOnce(t *testing.T) {
+func TestHubPostQuoteDeleteAndDecrement(t *testing.T) {
 	h := newQuotesHarness(t)
 	owner, quoter := h.user("owner"), h.user("quoter")
 	h.setPlan(owner, "hub-silver-tier")
 	target, _ := h.create(owner, "target")
 	qid := h.newID()
-	h.record(target, quoter, qid, false, time.Now())
+	h.record(target, quoter, qid, time.Now())
 	if _, err := h.q.IncrementHubPostQuoteCount(h.ctx, target); err != nil {
 		t.Fatal(err)
 	}
 
-	args := sqlc.DetachHubPostQuoteParams{TargetPostID: target, QuotePostID: qid}
-	if n, err := h.q.DetachHubPostQuote(h.ctx, args); err != nil || n != 1 {
-		t.Fatalf("detach = %d, %v", n, err)
+	args := sqlc.DeleteHubPostQuoteParams{TargetPostID: target, QuotePostID: qid}
+	if n, err := h.q.DeleteHubPostQuote(h.ctx, args); err != nil || n != 1 {
+		t.Fatalf("delete = %d, %v", n, err)
 	}
-	if n, err := h.q.DetachHubPostQuote(h.ctx, args); err != nil || n != 0 {
-		t.Fatalf("second detach = %d, %v", n, err)
+	if n, err := h.q.DeleteHubPostQuote(h.ctx, args); err != nil || n != 0 {
+		t.Fatalf("second delete = %d, %v", n, err)
 	}
 	if n, err := h.q.DecrementHubPostQuoteCount(h.ctx, target); err != nil || n != 1 {
 		t.Fatalf("decrement = %d, %v", n, err)
@@ -189,28 +188,6 @@ func TestHubPostQuoteDetachOnce(t *testing.T) {
 	}
 }
 
-func TestHubPostQuoteDeleteReturnsDetachedAt(t *testing.T) {
-	h := newQuotesHarness(t)
-	owner, quoter := h.user("owner"), h.user("quoter")
-	h.setPlan(owner, "hub-silver-tier")
-	target, _ := h.create(owner, "target")
-	live, detached := h.newID(), h.newID()
-	h.record(target, quoter, live, false, time.Now())
-	h.record(target, quoter, detached, true, time.Now())
-
-	at, err := h.q.DeleteHubPostQuote(h.ctx, sqlc.DeleteHubPostQuoteParams{TargetPostID: target, QuotePostID: live})
-	if err != nil || at.Valid {
-		t.Fatalf("delete live = %+v, %v", at, err)
-	}
-	at, err = h.q.DeleteHubPostQuote(h.ctx, sqlc.DeleteHubPostQuoteParams{TargetPostID: target, QuotePostID: detached})
-	if err != nil || !at.Valid {
-		t.Fatalf("delete detached = %+v, %v", at, err)
-	}
-	if _, err := h.q.DeleteHubPostQuote(h.ctx, sqlc.DeleteHubPostQuoteParams{TargetPostID: target, QuotePostID: live}); err == nil {
-		t.Fatal("second delete found a row")
-	}
-}
-
 func TestHubPostQuoteListKeyset(t *testing.T) {
 	h := newQuotesHarness(t)
 	owner, quoter := h.user("owner"), h.user("quoter")
@@ -220,15 +197,15 @@ func TestHubPostQuoteListKeyset(t *testing.T) {
 	ids := make([]string, 4)
 	for i := range ids {
 		ids[i] = h.newID()
-		h.record(target, quoter, ids[i], i == 2, base.Add(time.Duration(i)*time.Minute))
+		h.record(target, quoter, ids[i], base.Add(time.Duration(i)*time.Minute))
 	}
 
 	page, err := h.q.ListHubPostQuotes(h.ctx, sqlc.ListHubPostQuotesParams{TargetPostID: target, PageLimit: 3})
 	if err != nil || len(page) != 3 {
 		t.Fatalf("first page = %d, %v", len(page), err)
 	}
-	// Newest first; the detached third row is left out.
-	if page[0].QuotePostID != ids[3] || page[1].QuotePostID != ids[1] || page[2].QuotePostID != ids[0] {
+	// Newest first; every row is listed.
+	if page[0].QuotePostID != ids[3] || page[1].QuotePostID != ids[2] || page[2].QuotePostID != ids[1] {
 		t.Fatalf("order = %v", page)
 	}
 	next, err := h.q.ListHubPostQuotes(h.ctx, sqlc.ListHubPostQuotesParams{
@@ -237,7 +214,7 @@ func TestHubPostQuoteListKeyset(t *testing.T) {
 		BeforeQuotePostID: pgtype.Text{String: page[0].QuotePostID, Valid: true},
 		PageLimit:         3,
 	})
-	if err != nil || len(next) != 2 || next[0].QuotePostID != ids[1] {
+	if err != nil || len(next) != 3 || next[0].QuotePostID != ids[2] {
 		t.Fatalf("next page = %v, %v", next, err)
 	}
 	// Cleanup deletes in bounded pages until a page is empty.

@@ -2928,7 +2928,7 @@ export async function waitForBlockedBy(
 }
 
 export interface HubPostQuoteRow {
-  detached: boolean;
+  quote_post_id: string;
 }
 
 /** The quote index row in the target owner's tenant (`hub_post_quotes`). */
@@ -2939,7 +2939,7 @@ export function hubPostQuoteRow(
   assertPostID(quotePostID);
   const value = sqlScalarForTenant(
     tenant,
-    `SELECT json_build_object('detached', detached_at IS NOT NULL)::text
+    `SELECT json_build_object('quote_post_id', quote_post_id)::text
      FROM vetchium.hub_post_quotes
      WHERE quote_post_id = ${sqlLiteral(quotePostID)};`,
   );

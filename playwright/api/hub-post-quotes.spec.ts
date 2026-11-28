@@ -166,17 +166,13 @@ async function awaitCount(w: World, count: number): Promise<void> {
     .toBe(count);
 }
 
-async function awaitRow(
-  quote: Post,
-  tenant: TestTenant,
-  detached: boolean,
-): Promise<void> {
+async function awaitRow(quote: Post, tenant: TestTenant): Promise<void> {
   await expect
-    .poll(() => hubPostQuoteRow(quote.post_id, tenant)?.detached, {
+    .poll(() => hubPostQuoteRow(quote.post_id, tenant)?.quote_post_id, {
       timeout: 30_000,
       intervals: [500],
     })
-    .toBe(detached);
+    .toBe(quote.post_id);
 }
 
 /** The quote as its quoter reads it, so the embed is read at response time. */
@@ -727,7 +723,7 @@ for (const scenario of scenarios) {
     try {
       const w = await world(cast, request, scenario);
       const quote = await say(w, w.from.quotes, w.quoter, "Fresh");
-      await awaitRow(quote, w.owner.tenant, false);
+      await awaitRow(quote, w.owner.tenant);
 
       // Without the row, a live target that anyone can quote shows.
       deleteHubPostQuoteRow(quote.post_id, w.owner.tenant);

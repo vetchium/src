@@ -107,6 +107,18 @@ func (r Reader) CardsByHandles(
 	return cards, nil
 }
 
+// tagsOf returns the stored tags, nil when none (PST-TAG-001).
+func tagsOf(oids []string) []common.OpeningTagOID {
+	if len(oids) == 0 {
+		return nil
+	}
+	tags := make([]common.OpeningTagOID, len(oids))
+	for index, oid := range oids {
+		tags[index] = common.OpeningTagOID(oid)
+	}
+	return tags
+}
+
 func owner(card profilespec.ProfileCard) postsspec.PostOwner {
 	return postsspec.PostOwner{
 		Handle: card.Handle, Alias: card.Alias,
@@ -118,17 +130,17 @@ func post(
 	card profilespec.ProfileCard, row sqlc.GetHubPostsByIDsRow,
 ) postsspec.Post {
 	result := postsspec.Post{
-		PostID: postsspec.PostID(row.PostID),
-		Owner:  owner(card),
-		Kind:   postsspec.PostKind(row.Kind),
-		Body:   row.Body.String,
-		AllowReplies: row.ReplyPolicy == sqlc.VetchiumHubPostPolicyEveryone &&
-			!row.LockedAt.Valid,
-		ReplyCount: row.ReplyCount,
-		QuoteCount: row.QuoteCount,
-		Revision:   row.Revision,
-		Edited:     row.Revision > 1,
-		CreatedAt:  row.CreatedAt.Time.UTC(),
+		PostID:       postsspec.PostID(row.PostID),
+		Owner:        owner(card),
+		Kind:         postsspec.PostKind(row.Kind),
+		Body:         row.Body.String,
+		AllowReplies: row.AllowReplies,
+		Tags:         tagsOf(row.TagOids),
+		ReplyCount:   row.ReplyCount,
+		QuoteCount:   row.QuoteCount,
+		Revision:     row.Revision,
+		Edited:       row.Revision > 1,
+		CreatedAt:    row.CreatedAt.Time.UTC(),
 	}
 	if row.EditedAt.Valid {
 		editedAt := row.EditedAt.Time.UTC()
@@ -254,8 +266,8 @@ func (r Reader) Posts(ctx context.Context, refs []PostRef) (Batch, error) {
 		}
 		batch.Found[ref] = post(card, sqlc.GetHubPostsByIDsRow{
 			PostID: row.PostID, Kind: row.Kind, Body: row.Body,
-			ReplyPolicy: row.ReplyPolicy, QuotePolicy: row.QuotePolicy,
-			LockedAt: row.LockedAt, ReplyCount: row.ReplyCount,
+			AllowReplies: row.AllowReplies, TagOids: row.TagOids,
+			ReplyCount: row.ReplyCount,
 			QuoteCount: row.QuoteCount, Revision: row.Revision,
 			Version: row.Version, CreatedAt: row.CreatedAt,
 			EditedAt: row.EditedAt, QuoteTargetType: row.QuoteTargetType,

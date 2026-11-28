@@ -5,6 +5,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/vetchium/src/typespec/common"
 	subscriptionspec "github.com/vetchium/src/typespec/hub/subscriptions"
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
@@ -81,12 +82,23 @@ func TestEditProblemOrder(t *testing.T) {
 
 func TestAllowRepliesDefaultsToTrue(t *testing.T) {
 	t.Parallel()
-	if got := replyPolicy(nil); got != sqlc.VetchiumHubPostPolicyEveryone {
-		t.Errorf("reply policy default = %q", got)
+	if !allowReplies(nil) {
+		t.Error("allow_replies default is false")
 	}
-	closed := false
-	if got := replyPolicy(&closed); got != sqlc.VetchiumHubPostPolicyNobody {
-		t.Errorf("reply policy = %q", got)
+	closed, open := false, true
+	if allowReplies(&closed) || !allowReplies(&open) {
+		t.Error("allow_replies ignores the request")
+	}
+}
+
+func TestTagOIDsStoreNullWhenNone(t *testing.T) {
+	t.Parallel()
+	if tagOIDs(nil) != nil || tagOIDs([]common.OpeningTagOID{}) != nil {
+		t.Error("no tags must store NULL")
+	}
+	got := tagOIDs([]common.OpeningTagOID{"golang", "rust"})
+	if len(got) != 2 || got[0] != "golang" || got[1] != "rust" {
+		t.Errorf("tagOIDs = %v", got)
 	}
 }
 

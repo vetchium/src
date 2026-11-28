@@ -111,11 +111,22 @@ func planRequired() problem.Body {
 	return hubproblem.PlanRequiredError(subscriptionspec.SilverTier)
 }
 
-func replyPolicy(allowReplies *bool) sqlc.VetchiumHubPostPolicy {
-	if allowReplies != nil && !*allowReplies {
-		return sqlc.VetchiumHubPostPolicyNobody
+// allowReplies is the stored value for an optional request field; absent
+// means true (PST-POS-004).
+func allowReplies(value *bool) bool {
+	return value == nil || *value
+}
+
+// tagOIDs is the stored tag array; NULL when there are none (PST-TAG-004).
+func tagOIDs(tags []common.OpeningTagOID) []string {
+	if len(tags) == 0 {
+		return nil
 	}
-	return sqlc.VetchiumHubPostPolicyEveryone
+	oids := make([]string, len(tags))
+	for index, tag := range tags {
+		oids[index] = string(tag)
+	}
+	return oids
 }
 
 // ownPost reads one live post of the caller after a write.
@@ -231,8 +242,8 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				}
 				inserted, err := q.InsertHubPost(ctx, sqlc.InsertHubPostParams{
 					PostID: id, Body: dbvalue.Text(request.Body),
-					ReplyPolicy:      replyPolicy(request.AllowReplies),
-					QuotePolicy:      sqlc.VetchiumHubPostPolicyEveryone,
+					AllowReplies:     allowReplies(request.AllowReplies),
+					TagOids:          tagOIDs(request.Tags),
 					AuthorHubUserDid: identity.UserDID,
 					EntitledPlanOids: entitledPlans(),
 					TenantID:         s.TenantID,
@@ -286,7 +297,8 @@ func Edit(s *hubruntime.Server) http.HandlerFunc {
 		row, err := s.Queries.EditHubPost(ctx, sqlc.EditHubPostParams{
 			PostID: string(request.PostID), AuthorHubUserDid: identity.UserDID,
 			Revision: request.Revision, EntitledPlanOids: entitledPlans(),
-			Body: dbvalue.Text(request.Body), TenantID: s.TenantID,
+			Body: dbvalue.Text(request.Body), TagOids: tagOIDs(request.Tags),
+			TenantID: s.TenantID,
 		})
 		if err != nil {
 			s.InternalError(ctx, w, "edit post", err)
@@ -384,11 +396,9 @@ func SetReplies(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		row, err := s.Queries.SetHubPostPolicies(
-			ctx, sqlc.SetHubPostPoliciesParams{
-				ReplyPolicy:      replyPolicy(&request.AllowReplies),
-				QuotePolicy:      sqlc.VetchiumHubPostPolicyEveryone,
-				Locked:           false,
+		row, err := s.Queries.SetHubPostAllowReplies(
+			ctx, sqlc.SetHubPostAllowRepliesParams{
+				AllowReplies:     request.AllowReplies,
 				PostID:           string(request.PostID),
 				AuthorHubUserDid: identity.UserDID, TenantID: s.TenantID,
 			},

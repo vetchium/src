@@ -4043,7 +4043,6 @@ CREATE INDEX hub_user_mutes_list_idx ON vetchium.hub_user_mutes
 -- Hub timeline posts (agent-guides/posts.md, Posts). The author's home tenant
 -- holds the words; removal clears them and keeps the row.
 CREATE TYPE vetchium.hub_post_kind AS ENUM ('post', 'quote');
-CREATE TYPE vetchium.hub_post_policy AS ENUM ('everyone', 'nobody');
 CREATE TYPE vetchium.hub_post_state AS ENUM ('live', 'removed', 'taken_down');
 CREATE TYPE vetchium.hub_quote_target_type AS ENUM ('timeline_post', 'opening');
 
@@ -4054,9 +4053,9 @@ CREATE TABLE vetchium.hub_posts (
         REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
     kind vetchium.hub_post_kind NOT NULL,
     body text,
-    reply_policy vetchium.hub_post_policy NOT NULL DEFAULT 'everyone',
-    quote_policy vetchium.hub_post_policy NOT NULL DEFAULT 'everyone',
-    locked_at timestamptz,
+    allow_replies boolean NOT NULL DEFAULT true,
+    -- 0 to 3 Opening catalog tags, NULL when none (PST-TAG-004).
+    tag_oids text[],
     reply_count integer NOT NULL DEFAULT 0 CHECK (reply_count >= 0),
     quote_count integer NOT NULL DEFAULT 0 CHECK (quote_count >= 0),
     state vetchium.hub_post_state NOT NULL DEFAULT 'live',
@@ -4096,6 +4095,13 @@ CREATE TABLE vetchium.hub_posts (
                 AND quote_target_id IS NULL
         END
     ),
+    CONSTRAINT hub_posts_tags_check CHECK (
+        tag_oids IS NULL OR (cardinality(tag_oids) BETWEEN 1 AND 3
+            AND array_position(tag_oids, NULL) IS NULL
+            AND vetchium.array_is_distinct(tag_oids)
+            AND array_to_string(tag_oids, ',')
+                ~ '^[a-z0-9]+(-[a-z0-9]+)*(,[a-z0-9]+(-[a-z0-9]+)*)*$')
+    ),
     -- A live body holds 1 to 512 code points with no surrounding whitespace
     -- (PST-GEN-003); a removed body is NULL (PST-POS-007).
     CHECK (
@@ -4108,6 +4114,9 @@ CREATE TABLE vetchium.hub_posts (
         END
     )
 );
+CREATE TRIGGER hub_posts_check_tag_oids
+BEFORE INSERT OR UPDATE OF tag_oids ON vetchium.hub_posts
+FOR EACH ROW EXECUTE FUNCTION vetchium.check_opening_tag_oids();
 CREATE INDEX hub_posts_author_live_idx ON vetchium.hub_posts
     (author_hub_user_did, created_at DESC, post_id DESC)
     WHERE state = 'live';
@@ -4124,6 +4133,8 @@ CREATE TABLE vetchium.hub_post_revisions (
         REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
     revision integer NOT NULL,
     body text NOT NULL,
+    -- The tags of this revision (PST-POS-006).
+    tag_oids text[],
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (post_id, revision)
 );
@@ -4140,14 +4151,10 @@ CREATE TABLE vetchium.hub_post_quotes (
     quote_post_id text COLLATE "C" NOT NULL
         CHECK (quote_post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     created_at timestamptz NOT NULL DEFAULT now(),
-    -- Set when the owner detached the quote, or when a policy or block
-    -- refused it on arrival (PST-QTE-005, PST-QTE-008).
-    detached_at timestamptz,
     PRIMARY KEY (target_post_id, quote_post_id)
 );
 CREATE INDEX hub_post_quotes_list_idx ON vetchium.hub_post_quotes
-    (target_post_id, created_at DESC, quote_post_id DESC)
-    WHERE detached_at IS NULL;
+    (target_post_id, created_at DESC, quote_post_id DESC);
 
 -- Hub post replies (agent-guides/posts.md, Replies). The reply author's tenant
 -- holds the words; the post owner's tenant holds the structure and a copy.
@@ -4171,6 +4178,8 @@ CREATE TABLE vetchium.hub_reply_texts (
         CHECK (post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     parent_reply_id text COLLATE "C"
         CHECK (parent_reply_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
+    -- The parent reply's author, for an edit's block check (PST-RPL-016).
+    parent_author_hub_user_did uuid,
     -- Set only while the reply is pending (PST-RPL-006, PST-RPL-008).
     operation_id uuid,
     body text,
@@ -4181,6 +4190,7 @@ CREATE TABLE vetchium.hub_reply_texts (
     edited_at timestamptz,
     removed_at timestamptz,
     CHECK ((state = 'pending') = (operation_id IS NOT NULL)),
+    CHECK ((parent_reply_id IS NULL) = (parent_author_hub_user_did IS NULL)),
     -- Words hold 1 to 512 code points with no surrounding whitespace
     -- (PST-GEN-003); removal clears them (PST-RPL-011).
     CHECK (
@@ -4386,7 +4396,6 @@ DROP TABLE IF EXISTS vetchium.hub_post_revisions;
 DROP TABLE IF EXISTS vetchium.hub_posts;
 DROP TYPE IF EXISTS vetchium.hub_quote_target_type;
 DROP TYPE IF EXISTS vetchium.hub_post_state;
-DROP TYPE IF EXISTS vetchium.hub_post_policy;
 DROP TYPE IF EXISTS vetchium.hub_post_kind;
 DROP TABLE IF EXISTS vetchium.hub_user_mutes;
 DROP TABLE IF EXISTS vetchium.hub_user_blocks;

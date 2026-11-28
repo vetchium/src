@@ -592,16 +592,15 @@ test("set-replies changes allow_replies, audits, and refuses invalid values", as
     expect(reopened.allow_replies).toBe(true);
     const events = hubAuditEventsForActor(
       author.did,
-      "hub.post.policies-changed",
+      "hub.post.replies-changed",
     );
     expect(events).toHaveLength(2);
-    expect(
-      events
-        .map(
-          (event) => (event.payload as { reply_policy: string }).reply_policy,
-        )
-        .sort(),
-    ).toEqual(["everyone", "nobody"]);
+    expect(events.map((event) => event.payload)).toEqual(
+      expect.arrayContaining([
+        { schema_version: 1, allow_replies: false },
+        { schema_version: 1, allow_replies: true },
+      ]),
+    );
     for (const body of [{ post_id: "short", allow_replies: false }]) {
       await expectProblem(
         await api.raw("/posts/set-replies", body, author.token),
