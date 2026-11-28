@@ -4078,6 +4078,29 @@ CREATE INDEX hub_follow_log_user_idx ON vetchium.hub_follow_log
 CREATE INDEX hub_follow_log_age_idx ON vetchium.hub_follow_log
     (followed_at);
 
+-- The reader's Timeline: one reference to a post for each followed author and
+-- the reader's own posts (PST-TL-001). The words stay in the author's tenant.
+CREATE TABLE vetchium.hub_timeline_entries (
+    reader_hub_user_did uuid NOT NULL
+        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    author_hub_user_did uuid NOT NULL,
+    author_handle text NOT NULL,
+    -- Routing hint only (federation.md); never authoritative.
+    author_tenant_id text NOT NULL,
+    post_id text COLLATE "C" NOT NULL
+        CHECK (post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
+    post_created_at timestamptz NOT NULL,
+    PRIMARY KEY (reader_hub_user_did, post_id)
+);
+CREATE INDEX hub_timeline_entries_list_idx
+    ON vetchium.hub_timeline_entries
+    (reader_hub_user_did, post_created_at DESC, post_id DESC);
+CREATE INDEX hub_timeline_entries_author_idx
+    ON vetchium.hub_timeline_entries
+    (reader_hub_user_did, author_hub_user_did);
+CREATE INDEX hub_timeline_entries_age_idx
+    ON vetchium.hub_timeline_entries (post_created_at);
+
 CREATE TABLE vetchium.hub_user_mutes (
     muter_hub_user_did uuid NOT NULL
         REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
@@ -4121,6 +4144,12 @@ CREATE TABLE vetchium.hub_posts (
     -- The last reply author whose hub-post-removed event a cleanup commit
     -- enqueued; the next commit resumes after it.
     cleanup_author_cursor uuid,
+    -- Set when fan-out to followers finished; NULL while it is pending
+    -- (PST-TL-003).
+    fanout_done_at timestamptz,
+    -- The last follower DID whose hub-timeline-post-added event a fan-out
+    -- commit enqueued; the next commit resumes after it.
+    fanout_cursor uuid,
     -- The quote target reference (PST-OWN-004, PST-QTE-002). The address is a
     -- handle or an Org domain; the tenant is a routing hint only
     -- (federation.md). The target ID is a post ID or an Opening number.
@@ -4179,6 +4208,9 @@ CREATE INDEX hub_posts_created_idx ON vetchium.hub_posts (created_at, post_id);
 -- The post cleanup scan (PST-RPL-013).
 CREATE INDEX hub_posts_cleanup_idx ON vetchium.hub_posts (removed_at, post_id)
     WHERE state <> 'live' AND cleanup_done_at IS NULL;
+-- The fan-out scan (PST-TL-003).
+CREATE INDEX hub_posts_fanout_idx ON vetchium.hub_posts (created_at, post_id)
+    WHERE fanout_done_at IS NULL;
 
 CREATE TABLE vetchium.hub_post_revisions (
     post_id text COLLATE "C" NOT NULL
@@ -4450,6 +4482,7 @@ DROP TYPE IF EXISTS vetchium.hub_quote_target_type;
 DROP TYPE IF EXISTS vetchium.hub_post_state;
 DROP TYPE IF EXISTS vetchium.hub_post_kind;
 DROP TABLE IF EXISTS vetchium.hub_user_mutes;
+DROP TABLE IF EXISTS vetchium.hub_timeline_entries;
 DROP TABLE IF EXISTS vetchium.hub_follow_log;
 DROP TABLE IF EXISTS vetchium.hub_relationship_copies;
 DROP TABLE IF EXISTS vetchium.hub_relationships;
