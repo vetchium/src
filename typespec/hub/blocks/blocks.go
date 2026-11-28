@@ -99,10 +99,27 @@ type ListMutedUsersResponse struct {
 	NextPaginationKey *common.PaginationKey `json:"next_pagination_key,omitempty"`
 }
 
-// BlockState tells whether the caller blocked and muted one user.
-type BlockState struct {
-	Blocked bool `json:"blocked"`
-	Muted   bool `json:"muted"`
+// RelationshipFollow is the caller's follow state toward one user. A refused
+// follow reads as none.
+type RelationshipFollow string
+
+const (
+	FollowNone      RelationshipFollow = "none"
+	FollowPending   RelationshipFollow = "pending"
+	FollowFollowing RelationshipFollow = "following"
+)
+
+func IsRelationshipFollow(value RelationshipFollow) bool {
+	return value == FollowNone || value == FollowPending || value == FollowFollowing
+}
+
+// RelationshipState is the caller's relationship with one other user, read
+// from the caller's own tenant (PST-REL-009).
+type RelationshipState struct {
+	Follow        RelationshipFollow `json:"follow"`
+	Blocked       bool               `json:"blocked"`
+	Muted         bool               `json:"muted"`
+	BlockedByThem bool               `json:"blocked_by_them"`
 }
 
 // CheckBlockRequest asks the blocker's tenant whether the blocker blocked the

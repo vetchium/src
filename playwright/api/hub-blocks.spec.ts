@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import type {
-  BlockState,
   CheckBlockRequest,
   CheckBlockResponse,
   ListBlockedUsersResponse,
+  RelationshipState,
 } from "typespec/hub/blocks/blocks";
 import type { OperationStatus } from "typespec/hub/operations/operations";
 import type { PublicProfile } from "typespec/hub/profile/public";
@@ -102,7 +102,7 @@ interface Kind {
   listPath: BlockOperation;
   created: string;
   deleted: string;
-  flag: keyof BlockState;
+  flag: "blocked" | "muted";
 }
 
 const kinds: Kind[] = [
@@ -156,11 +156,11 @@ async function stateOf(
   api: HubBlocksAPI,
   token: string,
   user: string,
-): Promise<BlockState> {
+): Promise<RelationshipState> {
   const response = await api.state({ user }, token);
   expect(response.status(), await response.text()).toBe(200);
   expect(response.headers()["cache-control"]).toBe("no-store");
-  return (await response.json()) as BlockState;
+  return (await response.json()) as RelationshipState;
 }
 
 async function handles(
@@ -194,7 +194,7 @@ for (const kind of kinds) {
       const local = await cast.user("sgp", "Local Target");
       const remote = await cast.user("usa1", "Remote Target");
 
-      expect(await stateOf(sgp, actor.token, local.handle)).toEqual({
+      expect(await stateOf(sgp, actor.token, local.handle)).toMatchObject({
         blocked: false,
         muted: false,
       });
@@ -239,7 +239,7 @@ for (const kind of kinds) {
       // The other side sees no change: empty state, empty lists, and the
       // actor's profile still reads.
       const mirror = new HubBlocksAPI(new HubAPI(request, "sgp"));
-      expect(await stateOf(mirror, local.token, actor.handle)).toEqual({
+      expect(await stateOf(mirror, local.token, actor.handle)).toMatchObject({
         blocked: false,
         muted: false,
       });
@@ -258,7 +258,7 @@ for (const kind of kinds) {
         actor.token,
       );
       expect(removed.status(), await removed.text()).toBe(204);
-      expect(await stateOf(sgp, actor.token, local.handle)).toEqual({
+      expect(await stateOf(sgp, actor.token, local.handle)).toMatchObject({
         blocked: false,
         muted: false,
       });
@@ -475,11 +475,11 @@ test("a block and a mute resolve an alias to the permanent handle", async ({
     expect(blocked.status(), await blocked.text()).toBe(204);
     const muted = await api.mute({ user: alias }, actor.token);
     expect(muted.status(), await muted.text()).toBe(204);
-    expect(await stateOf(api, actor.token, alias)).toEqual({
+    expect(await stateOf(api, actor.token, alias)).toMatchObject({
       blocked: true,
       muted: true,
     });
-    expect(await stateOf(api, actor.token, target.handle)).toEqual({
+    expect(await stateOf(api, actor.token, target.handle)).toMatchObject({
       blocked: true,
       muted: true,
     });
@@ -499,7 +499,7 @@ test("a block and a mute resolve an alias to the permanent handle", async ({
     ).toHaveLength(1);
     const unblocked = await api.unblock({ user: alias }, actor.token);
     expect(unblocked.status(), await unblocked.text()).toBe(204);
-    expect(await stateOf(api, actor.token, target.handle)).toEqual({
+    expect(await stateOf(api, actor.token, target.handle)).toMatchObject({
       blocked: false,
       muted: true,
     });

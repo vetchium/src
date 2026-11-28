@@ -181,6 +181,29 @@ type EducationalQualification struct {
 	EndMonth          *ProfileMonth             `json:"end_month,omitempty"`
 }
 
+// FollowerRange is a range of the follower count, never the number
+// (PST-FOL-011).
+type FollowerRange string
+
+const (
+	FollowerRangeNone   FollowerRange = "none"
+	FollowerRange1      FollowerRange = "1-9"
+	FollowerRange10     FollowerRange = "10-99"
+	FollowerRange100    FollowerRange = "100-999"
+	FollowerRange1000   FollowerRange = "1000-9999"
+	FollowerRange10000  FollowerRange = "10000-99999"
+	FollowerRange100000 FollowerRange = "100000+"
+)
+
+func IsFollowerRange(value FollowerRange) bool {
+	switch value {
+	case FollowerRangeNone, FollowerRange1, FollowerRange10, FollowerRange100,
+		FollowerRange1000, FollowerRange10000, FollowerRange100000:
+		return true
+	}
+	return false
+}
+
 type PublicProfile struct {
 	DisplayName               common.DisplayName         `json:"display_name"`
 	Handle                    hub.HubHandle              `json:"handle"`
@@ -188,6 +211,7 @@ type PublicProfile struct {
 	ResidentCountry           common.CountryCode         `json:"resident_country"`
 	ProfilePictureURL         *string                    `json:"profile_picture_url,omitempty"`
 	Biography                 *ProfileLongText           `json:"biography,omitempty"`
+	FollowerRange             FollowerRange              `json:"follower_range"`
 	Websites                  []Website                  `json:"websites"`
 	WorkExperiences           []WorkExperience           `json:"work_experiences"`
 	Certifications            []Certification            `json:"certifications"`

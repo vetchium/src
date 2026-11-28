@@ -51,12 +51,12 @@ import type {
 } from "typespec/hub/auth/totp";
 import type { AuthenticatedSessionResponse } from "typespec/hub/auth/types";
 import type {
-  BlockState,
   BlockUserRequest,
   ListBlockedUsersRequest,
   ListBlockedUsersResponse,
   ListMutedUsersRequest,
   ListMutedUsersResponse,
+  RelationshipState,
 } from "typespec/hub/blocks/blocks";
 import type {
   AwaitingConversationCounts,
@@ -475,7 +475,7 @@ export const hubAPI = {
   listBlockedUsers: (body: ListBlockedUsersRequest) =>
     apiRequest<ListBlockedUsersResponse>(`${base}/blocks/list`, { body }),
   blockState: (body: BlockUserRequest) =>
-    apiRequest<BlockState>(`${base}/blocks/state`, { body }),
+    apiRequest<RelationshipState>(`${base}/blocks/state`, { body }),
   muteUser: (body: BlockUserRequest) =>
     apiRequest<void>(`${base}/mutes/mute`, { body }),
   unmuteUser: (body: BlockUserRequest) =>

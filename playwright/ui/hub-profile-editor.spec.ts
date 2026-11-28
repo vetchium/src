@@ -60,6 +60,7 @@ async function openEditor(
     handle,
     resident_country: "SG",
     biography: "Original biography",
+    follower_range: "none",
     websites: [],
     work_experiences: [],
     educational_qualifications: [],

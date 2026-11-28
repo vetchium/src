@@ -10,6 +10,7 @@ const profile: PublicProfile = {
   profile_alias: "shared-name",
   resident_country: "DE",
   biography: "Building reliable systems.",
+  follower_range: "none",
   websites: [
     {
       id: "00000000-0000-4000-8000-0000000000a1",

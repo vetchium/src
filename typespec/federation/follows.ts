@@ -1,0 +1,131 @@
+import { isTenantID, type TenantID } from "../directory/directory.ts";
+import { isPostID, type PostID } from "../hub/posts/posts.ts";
+import type { HubHandle, HubUserDID } from "../hub/types.ts";
+import { isHubHandle, isHubUserDID } from "../hub/types.ts";
+import type { CommandKind } from "./commands.ts";
+import type { AggregateType, EventKind } from "./events.ts";
+
+/**
+ * The command the follower's home tenant sends to the followed user's tenant
+ * (PST-FOL-002). Its authority principal is the followed user and its
+ * aggregate id is the follower's DID.
+ */
+export const HubFollowSetKind: CommandKind = "hub-follow-set";
+
+/** Versions hub-follow-ended by follow_seq; the aggregate id is the follower's DID. */
+export const AggregateHubFollow: AggregateType = "hub_follow";
+
+/**
+ * Versions hub-relationship-changed by the relationship row's version; the
+ * aggregate id is the blocker's DID.
+ */
+export const AggregateHubRelationship: AggregateType = "hub_relationship";
+
+/** The most posts a follow answers (PST-FOL-005). */
+export const maxFollowBackfillPosts = 20;
+
+export interface HubFollowSetPayload {
+  follower_hub_user_did: HubUserDID;
+  follower_handle: HubHandle;
+  follower_tenant_id: TenantID;
+  followee_hub_user_did: HubUserDID;
+  /** The follower's copy follow_seq plus one. */
+  follow_seq: number;
+}
+
+function isPositiveInteger(value: unknown): boolean {
+  return Number.isSafeInteger(value) && (value as number) >= 1;
+}
+
+export function validateHubFollowSetPayload(
+  payload: HubFollowSetPayload,
+): string[] {
+  const fields: string[] = [];
+  if (!isHubUserDID(payload.follower_hub_user_did))
+    fields.push("follower_hub_user_did");
+  if (!isHubHandle(payload.follower_handle)) fields.push("follower_handle");
+  if (!isTenantID(payload.follower_tenant_id))
+    fields.push("follower_tenant_id");
+  if (!isHubUserDID(payload.followee_hub_user_did))
+    fields.push("followee_hub_user_did");
+  if (!isPositiveInteger(payload.follow_seq)) fields.push("follow_seq");
+  return fields;
+}
+
+export interface HubFollowBackfillPost {
+  post_id: PostID;
+  created_at: string;
+}
+
+export interface HubFollowSetResult {
+  following: boolean;
+  posts: HubFollowBackfillPost[];
+}
+
+export function validateHubFollowSetResult(
+  result: HubFollowSetResult,
+): string[] {
+  const valid =
+    Array.isArray(result.posts) &&
+    result.posts.length <= maxFollowBackfillPosts &&
+    result.posts.every(
+      (post) =>
+        isPostID(post.post_id) &&
+        typeof post.created_at === "string" &&
+        !Number.isNaN(Date.parse(post.created_at)),
+    );
+  return valid ? [] : ["posts"];
+}
+
+/**
+ * The event the follower's tenant enqueues for the followed user's tenant
+ * after an unfollow (PST-FOL-009).
+ */
+export const HubFollowEndedKind: EventKind = "hub-follow-ended";
+
+export interface HubFollowEndedPayload {
+  /** The origin: the follower. */
+  follower_hub_user_did: HubUserDID;
+  followee_hub_user_did: HubUserDID;
+  follow_seq: number;
+}
+
+export function validateHubFollowEndedPayload(
+  payload: HubFollowEndedPayload,
+): string[] {
+  const fields: string[] = [];
+  if (!isHubUserDID(payload.follower_hub_user_did))
+    fields.push("follower_hub_user_did");
+  if (!isHubUserDID(payload.followee_hub_user_did))
+    fields.push("followee_hub_user_did");
+  if (!isPositiveInteger(payload.follow_seq)) fields.push("follow_seq");
+  return fields;
+}
+
+/**
+ * The event the blocker's tenant enqueues for the other user's tenant after a
+ * block or unblock (PST-REL-006).
+ */
+export const HubRelationshipChangedKind: EventKind = "hub-relationship-changed";
+
+export interface HubRelationshipChangedPayload {
+  /** The origin: the blocker. */
+  owner_hub_user_did: HubUserDID;
+  owner_handle: HubHandle;
+  owner_tenant_id: TenantID;
+  remote_hub_user_did: HubUserDID;
+  blocked: boolean;
+}
+
+export function validateHubRelationshipChangedPayload(
+  payload: HubRelationshipChangedPayload,
+): string[] {
+  const fields: string[] = [];
+  if (!isHubUserDID(payload.owner_hub_user_did))
+    fields.push("owner_hub_user_did");
+  if (!isHubHandle(payload.owner_handle)) fields.push("owner_handle");
+  if (!isTenantID(payload.owner_tenant_id)) fields.push("owner_tenant_id");
+  if (!isHubUserDID(payload.remote_hub_user_did))
+    fields.push("remote_hub_user_did");
+  return fields;
+}

@@ -296,7 +296,7 @@ func State(s *hubruntime.Server) http.HandlerFunc {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		s.JSON(r.Context(), w, http.StatusOK,
-			blocksspec.BlockState{Blocked: blocked, Muted: muted})
+			blocksspec.RelationshipState{Follow: blocksspec.FollowNone, Blocked: blocked, Muted: muted})
 	}
 }
 

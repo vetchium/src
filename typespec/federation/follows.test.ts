@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { isCommandKind } from "./commands.ts";
+import { isAggregateType, isEventKind } from "./events.ts";
+import {
+  AggregateHubFollow,
+  AggregateHubRelationship,
+  HubFollowEndedKind,
+  HubFollowSetKind,
+  HubRelationshipChangedKind,
+  maxFollowBackfillPosts,
+  validateHubFollowEndedPayload,
+  validateHubFollowSetPayload,
+  validateHubFollowSetResult,
+  validateHubRelationshipChangedPayload,
+} from "./follows.ts";
+
+const did = "01987aef-1234-7abc-8abc-123456789abc";
+const postID = "0123456789abcdefghij0123456789abcdefghij";
+
+test("follow kinds are command, event, and aggregate names", () => {
+  assert.equal(isCommandKind(HubFollowSetKind), true);
+  assert.equal(HubFollowSetKind, "hub-follow-set");
+  assert.equal(isEventKind(HubFollowEndedKind), true);
+  assert.equal(isEventKind(HubRelationshipChangedKind), true);
+  assert.equal(isAggregateType(AggregateHubFollow), true);
+  assert.equal(AggregateHubRelationship, "hub_relationship");
+});
+
+test("follow set payload and result validate", () => {
+  const valid = {
+    follower_hub_user_did: did,
+    follower_handle: "abcde000-123456789ab",
+    follower_tenant_id: "sgp",
+    followee_hub_user_did: did,
+    follow_seq: 1,
+  };
+  assert.deepEqual(validateHubFollowSetPayload(valid), []);
+  assert.deepEqual(validateHubFollowSetPayload({ ...valid, follow_seq: 0 }), [
+    "follow_seq",
+  ]);
+  const post = { post_id: postID, created_at: "2026-01-02T03:04:05Z" };
+  assert.deepEqual(
+    validateHubFollowSetResult({ following: true, posts: [post] }),
+    [],
+  );
+  assert.deepEqual(
+    validateHubFollowSetResult({
+      following: true,
+      posts: Array(maxFollowBackfillPosts + 1).fill(post),
+    }),
+    ["posts"],
+  );
+});
+
+test("follow ended and relationship payloads validate", () => {
+  assert.deepEqual(
+    validateHubFollowEndedPayload({
+      follower_hub_user_did: did,
+      followee_hub_user_did: did,
+      follow_seq: 2,
+    }),
+    [],
+  );
+  assert.deepEqual(
+    validateHubFollowEndedPayload({
+      follower_hub_user_did: "x",
+      followee_hub_user_did: did,
+      follow_seq: 2,
+    }),
+    ["follower_hub_user_did"],
+  );
+  assert.deepEqual(
+    validateHubRelationshipChangedPayload({
+      owner_hub_user_did: did,
+      owner_handle: "abcde000-123456789ab",
+      owner_tenant_id: "deu",
+      remote_hub_user_did: did,
+      blocked: true,
+    }),
+    [],
+  );
+});

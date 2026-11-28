@@ -1,0 +1,75 @@
+import "../directory/directory.tsp";
+import "../hub/posts/posts.tsp";
+import "../hub/types.tsp";
+import "../problem/federation/commands.tsp";
+import "../problem/hub/follows.tsp";
+
+namespace Vetchium.Federation.Follows;
+
+/**
+ * The payload of the `hub-follow-set` command. Its initiator is the
+ * follower's home tenant and its authority principal is the followed user.
+ * Its aggregate id is the follower's DID (PST-FOL-002).
+ */
+model HubFollowSetPayload {
+  follower_hub_user_did: Vetchium.Hub.HubUserDID;
+  follower_handle: Vetchium.Hub.HubHandle;
+  follower_tenant_id: Vetchium.Directory.TenantID;
+  followee_hub_user_did: Vetchium.Hub.HubUserDID;
+
+  /** The follower's copy `follow_seq` plus one. */
+  @minValue(1)
+  follow_seq: int64;
+}
+
+model HubFollowBackfillPost {
+  post_id: Vetchium.Hub.Posts.PostID;
+  created_at: utcDateTime;
+}
+
+/**
+ * The stored `200` result of `hub-follow-set`: the followed user's latest
+ * live posts and quote posts, newest first (PST-FOL-005).
+ */
+model HubFollowSetResult {
+  following: boolean;
+
+  @maxItems(20)
+  posts: HubFollowBackfillPost[];
+}
+
+/** The deterministic rejections of `hub-follow-set`: a follower the followed user blocks, and a follower the sending tenant does not home. */
+alias HubFollowSetRejections =
+  | Vetchium.Problem.HubFollowRefusedErrorResponse
+  | Vetchium.Problem.FederationInitiatorMismatchErrorResponse;
+
+/**
+ * The payload of the `hub-follow-ended` event. Its origin is the follower's
+ * tenant; the destination is the followed user. Aggregate type `hub_follow`,
+ * aggregate id the follower's DID, version `follow_seq` (PST-FOL-009).
+ */
+model HubFollowEndedPayload {
+  /** The origin: the follower, whom the sending tenant must home. */
+  follower_hub_user_did: Vetchium.Hub.HubUserDID;
+
+  followee_hub_user_did: Vetchium.Hub.HubUserDID;
+
+  @minValue(1)
+  follow_seq: int64;
+}
+
+/**
+ * The payload of the `hub-relationship-changed` event. Its origin is the
+ * blocker's tenant; the destination is the other user. Aggregate type
+ * `hub_relationship`, aggregate id the blocker's DID, version the row's
+ * `version` (PST-REL-006).
+ */
+model HubRelationshipChangedPayload {
+  /** The origin: the blocker, whom the sending tenant must home. */
+  owner_hub_user_did: Vetchium.Hub.HubUserDID;
+
+  owner_handle: Vetchium.Hub.HubHandle;
+  owner_tenant_id: Vetchium.Directory.TenantID;
+  remote_hub_user_did: Vetchium.Hub.HubUserDID;
+  blocked: boolean;
+}

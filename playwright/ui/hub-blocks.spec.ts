@@ -89,7 +89,7 @@ test("cancelling the block confirmation blocks nobody", async ({
 
   const { api, token } = await apiFor(request, me);
   const response = await api.state({ user: other.handle }, token);
-  expect(await response.json()).toEqual({ blocked: false, muted: false });
+  expect(await response.json()).toMatchObject({ blocked: false, muted: false });
   await menuButton(page).click();
   await expect(
     page.getByRole("menuitem", { name: "Block", exact: true }),
@@ -156,7 +156,7 @@ test("a user in another region blocks and mutes across regions", async ({
 
   const { api, token } = await apiFor(request, me);
   const response = await api.state({ user: other.handle }, token);
-  expect(await response.json()).toEqual({ blocked: true, muted: true });
+  expect(await response.json()).toMatchObject({ blocked: true, muted: true });
 });
 
 test("the blocks page shows empty states for a new user", async ({
@@ -220,7 +220,7 @@ test("the blocks page lists both kinds, loads more, and undoes each", async ({
   await expect(page.getByText(`You unmuted @${muted.handle}.`)).toBeVisible();
   await expect(page.getByText("You have not muted anyone.")).toBeVisible();
   const state = await api.state({ user: first.handle }, token);
-  expect(await state.json()).toEqual({ blocked: false, muted: false });
+  expect(await state.json()).toMatchObject({ blocked: false, muted: false });
 });
 
 test("a failed Unblock shows the error and keeps the row", async ({
@@ -254,7 +254,7 @@ test("a failed Unblock shows the error and keeps the row", async ({
     page.getByRole("link", { name: `@${other.handle}` }),
   ).toBeVisible();
   const state = await api.state({ user: other.handle }, token);
-  expect(await state.json()).toEqual({ blocked: true, muted: false });
+  expect(await state.json()).toMatchObject({ blocked: true, muted: false });
 });
 
 test("the blocks page needs a session", async ({ page }) => {

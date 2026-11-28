@@ -13,6 +13,7 @@ import "./federation/events.tsp";
 import "./federation/hiring.tsp";
 import "./federation/marketplace.tsp";
 import "./federation/posts.tsp";
+import "./federation/follows.tsp";
 
 using TypeSpec.Http;
 

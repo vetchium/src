@@ -102,6 +102,17 @@ model EducationalQualification {
   end_month?: ProfileMonth;
 }
 
+/** A range of the follower count, never the number (PST-FOL-011). */
+enum FollowerRange {
+  None: "none",
+  From1: "1-9",
+  From10: "10-99",
+  From100: "100-999",
+  From1000: "1000-9999",
+  From10000: "10000-99999",
+  From100000: "100000+",
+}
+
 /** Only data visible to another authenticated Hub user crosses the mesh. */
 model PublicProfile {
   display_name: Vetchium.DisplayName;
@@ -110,6 +121,7 @@ model PublicProfile {
   resident_country: Vetchium.CountryCode;
   profile_picture_url?: url;
   biography?: ProfileLongText;
+  follower_range: FollowerRange;
 
   @maxItems(10)
   websites: Website[];

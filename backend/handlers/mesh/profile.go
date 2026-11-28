@@ -202,6 +202,8 @@ func publicProfileFromRow(
 		DisplayName:     common.DisplayName(row.DisplayName),
 		Handle:          hubspec.HubHandle(row.Handle),
 		ResidentCountry: common.CountryCode(row.ResidentCountry),
+		// T10 reads the real follower count.
+		FollowerRange: profilespec.FollowerRangeNone,
 	}
 	if row.ProfileAlias.Valid {
 		alias := directoryspec.HubAlias(row.ProfileAlias.String)
