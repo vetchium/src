@@ -10,7 +10,6 @@ import {
   Input,
   Skeleton,
   Space,
-  Switch,
   Tag,
   Typography,
 } from "antd";
@@ -22,8 +21,6 @@ import {
   isPostID,
   MaxBodyLength,
   type Post,
-  type QuotePolicy,
-  type ReplyPolicy,
 } from "typespec/hub/posts/posts";
 import { isProfileAddress } from "typespec/hub/profile/public";
 import { planIncludes, SilverTier } from "typespec/hub/subscriptions/plans";
@@ -32,12 +29,12 @@ import { isProblem } from "../api/client";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { NoIndex } from "../components/common/NoIndex";
 import { PostCard } from "../features/posts/PostCard";
-import { PolicySelect } from "../features/posts/PostComposer";
+import { PolicySelect, type ReplyChoice } from "../features/posts/PostComposer";
 import {
   useEditPostMutation,
   usePostQuery,
   useRemovePostMutation,
-  useSetPostPoliciesMutation,
+  useSetPostRepliesMutation,
 } from "../features/posts/queries";
 import { Thread } from "../features/posts/Thread";
 import { insideEditWindow } from "../features/posts/time";
@@ -96,18 +93,10 @@ function EditForm({ post, onDone }: { post: Post; onDone: () => void }) {
 function PolicyForm({ post }: { post: Post }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
-  const save = useSetPostPoliciesMutation();
-  const [replyPolicy, setReplyPolicy] = useState<ReplyPolicy>(
-    post.reply_policy,
-  );
-  const [quotePolicy, setQuotePolicy] = useState<QuotePolicy>(
-    post.quote_policy,
-  );
-  const [locked, setLocked] = useState(post.locked);
-  const dirty =
-    replyPolicy !== post.reply_policy ||
-    quotePolicy !== post.quote_policy ||
-    locked !== post.locked;
+  const save = useSetPostRepliesMutation();
+  const current: ReplyChoice = post.allow_replies ? "everyone" : "nobody";
+  const [replyPolicy, setReplyPolicy] = useState<ReplyChoice>(current);
+  const dirty = replyPolicy !== current;
   useUnsavedChangesGuard(dirty);
   return (
     <Card size="small" title={t("posts.policy.title")}>
@@ -119,9 +108,7 @@ function PolicyForm({ post }: { post: Post }) {
           void save
             .mutateAsync({
               post_id: post.post_id,
-              reply_policy: replyPolicy,
-              quote_policy: quotePolicy,
-              locked,
+              allow_replies: replyPolicy === "everyone",
             })
             .then(() => void message.success(t("posts.policy.saved")))
             .catch(() => undefined)
@@ -138,19 +125,6 @@ function PolicyForm({ post }: { post: Post }) {
               value={replyPolicy}
               onChange={(value) => setReplyPolicy(value)}
             />
-            <PolicySelect
-              id="policy-quote"
-              label={t("posts.quotePolicy")}
-              value={quotePolicy}
-              onChange={(value) => setQuotePolicy(value)}
-            />
-            <Form.Item
-              label={t("posts.policy.lock")}
-              htmlFor="policy-lock"
-              style={{ marginBottom: 0 }}
-            >
-              <Switch id="policy-lock" checked={locked} onChange={setLocked} />
-            </Form.Item>
           </Flex>
           {dirty ? (
             <Space wrap>
@@ -161,9 +135,7 @@ function PolicyForm({ post }: { post: Post }) {
               <Button
                 disabled={save.isPending}
                 onClick={() => {
-                  setReplyPolicy(post.reply_policy);
-                  setQuotePolicy(post.quote_policy);
-                  setLocked(post.locked);
+                  setReplyPolicy(current);
                   save.reset();
                 }}
               >
@@ -228,10 +200,7 @@ function OwnerControls({ post }: { post: Post }) {
         </Flex>
       )}
       <APIErrorAlert error={remove.error} />
-      <PolicyForm
-        key={`${post.reply_policy}-${post.quote_policy}-${post.locked}`}
-        post={post}
-      />
+      <PolicyForm key={String(post.allow_replies)} post={post} />
     </Flex>
   );
 }

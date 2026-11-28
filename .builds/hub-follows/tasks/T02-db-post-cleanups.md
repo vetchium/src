@@ -81,3 +81,5 @@ detach; list returns every row.
 - No column, type, or query refers to post policies, lock, or detach.
 
 ## Carried over
+
+From T01: `DetachHubPostQuote`, `DecrementHubPostQuoteCount`, and `hub.post.quote-detached` are now unused by Go; delete them with the detach columns.

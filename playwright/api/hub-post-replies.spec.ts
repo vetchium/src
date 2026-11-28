@@ -295,7 +295,7 @@ for (const scenario of scenarios) {
     }
   });
 
-  test(`reply (${scenario.name}) refuses a locked post, a nobody policy, a blocked replier, a removed post, a missing parent, and an unknown owner`, async ({
+  test(`reply (${scenario.name}) refuses a post with replies closed, a blocked replier, a removed post, a missing parent, and an unknown owner`, async ({
     request,
   }) => {
     const cast = new Cast(request);
@@ -312,22 +312,15 @@ for (const scenario of scenarios) {
           w.replier.token,
           cast.key(w.replier),
         );
-      const policies = (reply_policy: "everyone" | "nobody", locked: boolean) =>
-        w.at.posts.setPolicies(
-          {
-            post_id: w.post.post_id,
-            reply_policy,
-            quote_policy: "everyone",
-            locked,
-          },
+      const allow = (allow_replies: boolean) =>
+        w.at.posts.setReplies(
+          { post_id: w.post.post_id, allow_replies },
           w.owner.token,
         );
 
-      await expectPost(await policies("everyone", true), 200);
+      await expectPost(await allow(false), 200);
       await expectProblem(await attempt(), 409, HubPostRepliesClosedError.type);
-      await expectPost(await policies("nobody", false), 200);
-      await expectProblem(await attempt(), 409, HubPostRepliesClosedError.type);
-      await expectPost(await policies("everyone", false), 200);
+      await expectPost(await allow(true), 200);
       expect(await replyCount(w)).toBe(0);
 
       // A reply that is not in this post is not a parent.

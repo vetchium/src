@@ -1,6 +1,7 @@
 package posts
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -13,6 +14,8 @@ import (
 )
 
 const (
+	// MaxPostTags is the most tags on a post or quote (PST-TAG-001).
+	MaxPostTags  = 3
 	DefaultLimit = 20
 	MaxLimit     = 50
 	// MaxBodyLength is the most code points in a post or reply body
@@ -29,20 +32,6 @@ const (
 	KindQuote PostKind = "quote"
 )
 
-type ReplyPolicy string
-
-const (
-	ReplyEveryone ReplyPolicy = "everyone"
-	ReplyNobody   ReplyPolicy = "nobody"
-)
-
-type QuotePolicy string
-
-const (
-	QuoteEveryone QuotePolicy = "everyone"
-	QuoteNobody   QuotePolicy = "nobody"
-)
-
 var postIDPattern = regexp.MustCompile(`^[0-9a-v]{20}[0-9a-z]{20}$`)
 
 func IsPostID(value PostID) bool {
@@ -57,12 +46,21 @@ func IsBody(value string) bool {
 		strings.TrimSpace(value) == value && !strings.ContainsRune(value, 0)
 }
 
-func IsReplyPolicy(value ReplyPolicy) bool {
-	return value == ReplyEveryone || value == ReplyNobody
-}
-
-func IsQuotePolicy(value QuotePolicy) bool {
-	return value == QuoteEveryone || value == QuoteNobody
+// ValidTags reports `tags` and `tags.<index>` for a malformed OID, a repeat,
+// or more than MaxPostTags (PST-TAG-002).
+func ValidTags(tags []common.OpeningTagOID) []string {
+	fields := []string{}
+	if len(tags) > MaxPostTags {
+		fields = append(fields, "tags")
+	}
+	seen := map[common.OpeningTagOID]bool{}
+	for index, tag := range tags {
+		if !common.IsOpeningTagOID(tag) || seen[tag] {
+			fields = append(fields, fmt.Sprintf("tags.%d", index))
+		}
+		seen[tag] = true
+	}
+	return fields
 }
 
 // PostOwner holds card fields read from the owner's tenant at read time.
@@ -76,28 +74,29 @@ type PostOwner struct {
 // Post is a timeline post or a quote. QuoteTarget is set when Kind is
 // `quote`; Embed is the target as read at response time (PST-QTE-009).
 type Post struct {
-	PostID      PostID      `json:"post_id"`
-	Owner       PostOwner   `json:"owner"`
-	Kind        PostKind    `json:"kind"`
-	Body        string      `json:"body"`
-	ReplyPolicy ReplyPolicy `json:"reply_policy"`
-	QuotePolicy QuotePolicy `json:"quote_policy"`
-	Locked      bool        `json:"locked"`
-	ReplyCount  int32       `json:"reply_count"`
-	QuoteCount  int32       `json:"quote_count"`
-	Revision    int32       `json:"revision"`
-	Edited      bool        `json:"edited"`
-	CreatedAt   time.Time   `json:"created_at"`
-	EditedAt    *time.Time  `json:"edited_at,omitempty"`
+	PostID       PostID                 `json:"post_id"`
+	Owner        PostOwner              `json:"owner"`
+	Kind         PostKind               `json:"kind"`
+	Body         string                 `json:"body"`
+	AllowReplies bool                   `json:"allow_replies"`
+	Tags         []common.OpeningTagOID `json:"tags,omitempty"`
+	ReplyCount   int32                  `json:"reply_count"`
+	QuoteCount   int32                  `json:"quote_count"`
+	Revision     int32                  `json:"revision"`
+	Edited       bool                   `json:"edited"`
+	CreatedAt    time.Time              `json:"created_at"`
+	EditedAt     *time.Time             `json:"edited_at,omitempty"`
+	// BlockedByOwner comes from the viewer's relationship copy (PST-REL-008).
+	BlockedByOwner bool `json:"blocked_by_owner"`
 
 	QuoteTarget *QuoteTarget `json:"quote_target,omitempty"`
 	Embed       *PostEmbed   `json:"embed,omitempty"`
 }
 
 type CreatePostRequest struct {
-	Body        string       `json:"body"`
-	ReplyPolicy *ReplyPolicy `json:"reply_policy,omitempty"`
-	QuotePolicy *QuotePolicy `json:"quote_policy,omitempty"`
+	Body         string                 `json:"body"`
+	AllowReplies *bool                  `json:"allow_replies,omitempty"`
+	Tags         []common.OpeningTagOID `json:"tags,omitempty"`
 }
 
 func (r *CreatePostRequest) Normalize() {
@@ -109,19 +108,15 @@ func (r CreatePostRequest) Validate() []string {
 	if !IsBody(r.Body) {
 		fields = append(fields, "body")
 	}
-	if r.ReplyPolicy != nil && !IsReplyPolicy(*r.ReplyPolicy) {
-		fields = append(fields, "reply_policy")
-	}
-	if r.QuotePolicy != nil && !IsQuotePolicy(*r.QuotePolicy) {
-		fields = append(fields, "quote_policy")
-	}
-	return fields
+	return append(fields, ValidTags(r.Tags)...)
 }
 
 type EditPostRequest struct {
 	PostID   PostID `json:"post_id"`
 	Body     string `json:"body"`
 	Revision int32  `json:"revision"`
+	// Tags absent or empty clears the tags (PST-POS-006).
+	Tags []common.OpeningTagOID `json:"tags,omitempty"`
 }
 
 func (r *EditPostRequest) Normalize() {
@@ -139,7 +134,7 @@ func (r EditPostRequest) Validate() []string {
 	if r.Revision < 1 {
 		fields = append(fields, "revision")
 	}
-	return fields
+	return append(fields, ValidTags(r.Tags)...)
 }
 
 type RemovePostRequest struct {
@@ -155,27 +150,18 @@ func (r RemovePostRequest) Validate() []string {
 	return []string{}
 }
 
-type SetPostPoliciesRequest struct {
-	PostID      PostID      `json:"post_id"`
-	ReplyPolicy ReplyPolicy `json:"reply_policy"`
-	QuotePolicy QuotePolicy `json:"quote_policy"`
-	Locked      bool        `json:"locked"`
+type SetPostRepliesRequest struct {
+	PostID       PostID `json:"post_id"`
+	AllowReplies bool   `json:"allow_replies"`
 }
 
-func (r *SetPostPoliciesRequest) Normalize() {}
+func (r *SetPostRepliesRequest) Normalize() {}
 
-func (r SetPostPoliciesRequest) Validate() []string {
-	fields := []string{}
+func (r SetPostRepliesRequest) Validate() []string {
 	if !IsPostID(r.PostID) {
-		fields = append(fields, "post_id")
+		return []string{"post_id"}
 	}
-	if !IsReplyPolicy(r.ReplyPolicy) {
-		fields = append(fields, "reply_policy")
-	}
-	if !IsQuotePolicy(r.QuotePolicy) {
-		fields = append(fields, "quote_policy")
-	}
-	return fields
+	return []string{}
 }
 
 // ValidPage reports the invalid fields of a pagination key and limit.

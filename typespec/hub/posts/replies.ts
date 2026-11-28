@@ -27,6 +27,9 @@ export interface Reply {
   revision: number;
   edited: boolean;
   created_at: string;
+  /** The reply's author blocked the viewer, from the viewer's relationship
+   * copy (PST-THR-010). */
+  blocked_by_author: boolean;
 }
 
 /** The `Idempotency-Key` header travels beside this body. */

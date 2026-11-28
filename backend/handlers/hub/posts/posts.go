@@ -111,18 +111,11 @@ func planRequired() problem.Body {
 	return hubproblem.PlanRequiredError(subscriptionspec.SilverTier)
 }
 
-func replyPolicy(value *postsspec.ReplyPolicy) sqlc.VetchiumHubPostPolicy {
-	if value == nil {
-		return sqlc.VetchiumHubPostPolicy(postsspec.ReplyEveryone)
+func replyPolicy(allowReplies *bool) sqlc.VetchiumHubPostPolicy {
+	if allowReplies != nil && !*allowReplies {
+		return sqlc.VetchiumHubPostPolicyNobody
 	}
-	return sqlc.VetchiumHubPostPolicy(*value)
-}
-
-func quotePolicy(value *postsspec.QuotePolicy) sqlc.VetchiumHubPostPolicy {
-	if value == nil {
-		return sqlc.VetchiumHubPostPolicy(postsspec.QuoteEveryone)
-	}
-	return sqlc.VetchiumHubPostPolicy(*value)
+	return sqlc.VetchiumHubPostPolicyEveryone
 }
 
 // ownPost reads one live post of the caller after a write.
@@ -238,8 +231,8 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				}
 				inserted, err := q.InsertHubPost(ctx, sqlc.InsertHubPostParams{
 					PostID: id, Body: dbvalue.Text(request.Body),
-					ReplyPolicy:      replyPolicy(request.ReplyPolicy),
-					QuotePolicy:      quotePolicy(request.QuotePolicy),
+					ReplyPolicy:      replyPolicy(request.AllowReplies),
+					QuotePolicy:      sqlc.VetchiumHubPostPolicyEveryone,
 					AuthorHubUserDid: identity.UserDID,
 					EntitledPlanOids: entitledPlans(),
 					TenantID:         s.TenantID,
@@ -383,9 +376,9 @@ func Remove(s *hubruntime.Server) http.HandlerFunc {
 	}
 }
 
-func SetPolicies(s *hubruntime.Server) http.HandlerFunc {
+func SetReplies(s *hubruntime.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var request postsspec.SetPostPoliciesRequest
+		var request postsspec.SetPostRepliesRequest
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
@@ -393,15 +386,15 @@ func SetPolicies(s *hubruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.HubIdentityFromContext(ctx)
 		row, err := s.Queries.SetHubPostPolicies(
 			ctx, sqlc.SetHubPostPoliciesParams{
-				ReplyPolicy:      sqlc.VetchiumHubPostPolicy(request.ReplyPolicy),
-				QuotePolicy:      sqlc.VetchiumHubPostPolicy(request.QuotePolicy),
-				Locked:           request.Locked,
+				ReplyPolicy:      replyPolicy(&request.AllowReplies),
+				QuotePolicy:      sqlc.VetchiumHubPostPolicyEveryone,
+				Locked:           false,
 				PostID:           string(request.PostID),
 				AuthorHubUserDid: identity.UserDID, TenantID: s.TenantID,
 			},
 		)
 		if err != nil {
-			s.InternalError(ctx, w, "set post policies", err)
+			s.InternalError(ctx, w, "set post replies", err)
 			return
 		}
 		if row.UpdatedRows == 0 {

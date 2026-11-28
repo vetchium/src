@@ -15,7 +15,7 @@ import {
   validateGetPostRequest,
   validateListPostsRequest,
   validateRemovePostRequest,
-  validateSetPostPoliciesRequest,
+  validateSetPostRepliesRequest,
 } from "./posts.ts";
 
 const id = "0123456789abcdefghij0123456789abcdefghij";
@@ -51,7 +51,7 @@ test("body limit counts code points", () => {
   }
 });
 
-test("create request normalizes a copy and checks policies", () => {
+test("create request normalizes a copy and checks allow_replies", () => {
   const request = { body: "  line one\nline two  " };
   const normalized = normalizeCreatePostRequest(request);
   assert.equal(request.body, "  line one\nline two  ");
@@ -62,20 +62,34 @@ test("create request normalizes a copy and checks policies", () => {
     ["body"],
   );
   assert.deepEqual(
-    validateCreatePostRequest({ body: "a", reply_policy: "nobody" }),
+    validateCreatePostRequest({ body: "a", allow_replies: false }),
     [],
   );
+  assert.deepEqual(validateCreatePostRequest({ body: "a" }), []);
+});
+
+test("post tags allow 0 to 3 distinct catalog OIDs", () => {
+  const check = (tags?: string[]) =>
+    validateCreatePostRequest({ body: "a", ...(tags ? { tags } : {}) });
+  assert.deepEqual(check(), []);
+  assert.deepEqual(check([]), []);
+  assert.deepEqual(check(["golang"]), []);
+  assert.deepEqual(check(["golang", "rust", "artificial-intelligence"]), []);
+  assert.deepEqual(check(["a1", "b1", "c1", "d1"]), ["tags"]);
+  assert.deepEqual(check(["golang", "rust", "golang"]), ["tags.2"]);
+  assert.deepEqual(check(["golang", "Not Valid"]), ["tags.1"]);
   assert.deepEqual(
-    validateCreatePostRequest({
+    validateEditPostRequest({
+      post_id: id,
       body: "a",
-      reply_policy: "some" as never,
-      quote_policy: "some" as never,
+      revision: 1,
+      tags: ["x"],
     }),
-    ["reply_policy", "quote_policy"],
+    ["tags.0"],
   );
 });
 
-test("edit, remove, and policy requests validate", () => {
+test("edit, remove, and set-replies requests validate", () => {
   const edit = { post_id: id, body: "  new  ", revision: 1 };
   const normalized = normalizeEditPostRequest(edit);
   assert.equal(edit.body, "  new  ");
@@ -88,22 +102,12 @@ test("edit, remove, and policy requests validate", () => {
   assert.deepEqual(validateRemovePostRequest({ post_id: id }), []);
   assert.deepEqual(validateRemovePostRequest({ post_id: "x" }), ["post_id"]);
   assert.deepEqual(
-    validateSetPostPoliciesRequest({
-      post_id: id,
-      reply_policy: "nobody",
-      quote_policy: "everyone",
-      locked: true,
-    }),
+    validateSetPostRepliesRequest({ post_id: id, allow_replies: false }),
     [],
   );
   assert.deepEqual(
-    validateSetPostPoliciesRequest({
-      post_id: "x",
-      reply_policy: "x" as never,
-      quote_policy: "x" as never,
-      locked: false,
-    }),
-    ["post_id", "reply_policy", "quote_policy"],
+    validateSetPostRepliesRequest({ post_id: "x", allow_replies: true }),
+    ["post_id"],
   );
 });
 

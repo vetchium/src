@@ -200,7 +200,7 @@ test("a reply and a sub-reply appear, and a sub-reply has no Reply button", asyn
   ).toHaveCount(0);
 });
 
-test("a locked post and a nobody policy hide the composer", async ({
+test("a post with replies closed hides the composer", async ({
   page,
   request,
   hubUser,
@@ -212,28 +212,18 @@ test("a locked post and a nobody policy hide the composer", async ({
   await page.goto(postURL(ownerUser, post));
   await expect(page.locator("#reply-body-post")).toBeVisible();
 
-  for (const [reply_policy, locked] of [
-    ["everyone", true],
-    ["nobody", false],
-  ] as const) {
-    await expectPost(
-      await owner.posts.setPolicies(
-        {
-          post_id: post.post_id,
-          reply_policy,
-          quote_policy: "everyone",
-          locked,
-        },
-        owner.token,
-      ),
-      200,
-    );
-    await page.reload();
-    await expect(
-      page.getByText("Replies to this post are closed."),
-    ).toBeVisible();
-    await expect(page.locator("#reply-body-post")).toHaveCount(0);
-  }
+  await expectPost(
+    await owner.posts.setReplies(
+      { post_id: post.post_id, allow_replies: false },
+      owner.token,
+    ),
+    200,
+  );
+  await page.reload();
+  await expect(
+    page.getByText("Replies to this post are closed."),
+  ).toBeVisible();
+  await expect(page.locator("#reply-body-post")).toHaveCount(0);
 });
 
 test("a replier the owner blocked sees the refusal", async ({

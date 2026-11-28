@@ -5,7 +5,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	postsspec "github.com/vetchium/src/typespec/hub/posts"
 	subscriptionspec "github.com/vetchium/src/typespec/hub/subscriptions"
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
@@ -80,16 +79,13 @@ func TestEditProblemOrder(t *testing.T) {
 	}
 }
 
-func TestPolicyDefaultsToEveryone(t *testing.T) {
+func TestAllowRepliesDefaultsToTrue(t *testing.T) {
 	t.Parallel()
 	if got := replyPolicy(nil); got != sqlc.VetchiumHubPostPolicyEveryone {
 		t.Errorf("reply policy default = %q", got)
 	}
-	if got := quotePolicy(nil); got != sqlc.VetchiumHubPostPolicyEveryone {
-		t.Errorf("quote policy default = %q", got)
-	}
-	nobody := postsspec.ReplyNobody
-	if got := replyPolicy(&nobody); got != sqlc.VetchiumHubPostPolicyNobody {
+	closed := false
+	if got := replyPolicy(&closed); got != sqlc.VetchiumHubPostPolicyNobody {
 		t.Errorf("reply policy = %q", got)
 	}
 }

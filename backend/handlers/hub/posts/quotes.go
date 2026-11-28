@@ -2,7 +2,6 @@ package posts
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -17,7 +16,6 @@ import (
 	coordinatorproblem "github.com/vetchium/src/typespec/problem/global-coordinator"
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
-	"backend/handlers/hub/blocks"
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
@@ -218,8 +216,8 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 				}
 				inserted, err := q.InsertHubQuotePost(ctx, sqlc.InsertHubQuotePostParams{
 					PostID: id, Body: dbvalue.Text(request.Body),
-					ReplyPolicy: replyPolicy(request.ReplyPolicy),
-					QuotePolicy: quotePolicy(request.QuotePolicy),
+					ReplyPolicy: replyPolicy(request.AllowReplies),
+					QuotePolicy: sqlc.VetchiumHubPostPolicyEveryone,
 					QuoteTargetType: sqlc.NullVetchiumHubQuoteTargetType{
 						VetchiumHubQuoteTargetType: target.targetType, Valid: true,
 					},
@@ -261,104 +259,6 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 					Status: http.StatusCreated, Body: post,
 				}, nil, nil
 			})
-	}
-}
-
-// DetachQuote lets the owner of the target post detach a quote
-// (PST-QTE-008). A repeat changes nothing.
-func DetachQuote(s *hubruntime.Server) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var request postsspec.DetachQuoteRequest
-		if !apiserver.Decode(s, w, r, &request) {
-			return
-		}
-		ctx := r.Context()
-		identity, _ := middleware.HubIdentityFromContext(ctx)
-		resolved, failure := blocks.Lookup(ctx, s, request.Quoter)
-		switch failure {
-		case blocks.NotFound:
-			s.Problem(ctx, w, hubproblem.HubPostNotFoundError)
-			return
-		case blocks.Unavailable:
-			s.Problem(ctx, w, hubproblem.HubPostUnavailableError)
-			return
-		}
-		quoter, err := dbvalue.ParseUUID(string(resolved.HubUserDID))
-		if err != nil {
-			s.InternalError(ctx, w, "parse quoter", err)
-			return
-		}
-		tx, err := s.DB.Begin(ctx)
-		if err != nil {
-			s.InternalError(ctx, w, "begin quote detach", err)
-			return
-		}
-		defer func() { _ = tx.Rollback(ctx) }()
-		q := sqlc.New(tx)
-		target, err := q.GetHubPostForReply(ctx, string(request.PostID))
-		if errors.Is(err, pgx.ErrNoRows) ||
-			(err == nil && (target.AuthorHubUserDid != identity.UserDID ||
-				target.State != sqlc.VetchiumHubPostStateLive)) {
-			s.Problem(ctx, w, hubproblem.HubPostNotFoundError)
-			return
-		}
-		if err != nil {
-			s.InternalError(ctx, w, "lock quote target", err)
-			return
-		}
-		quote, err := q.GetHubPostQuote(ctx, sqlc.GetHubPostQuoteParams{
-			TargetPostID: string(request.PostID),
-			QuotePostID:  string(request.QuotePostID),
-		})
-		if errors.Is(err, pgx.ErrNoRows) ||
-			(err == nil && quote.QuoterHubUserDid != quoter) {
-			s.Problem(ctx, w, hubproblem.HubPostNotFoundError)
-			return
-		}
-		if err != nil {
-			s.InternalError(ctx, w, "read quote", err)
-			return
-		}
-		changed, err := q.DetachHubPostQuote(ctx, sqlc.DetachHubPostQuoteParams{
-			TargetPostID: string(request.PostID),
-			QuotePostID:  string(request.QuotePostID),
-		})
-		if err != nil {
-			s.InternalError(ctx, w, "detach quote", err)
-			return
-		}
-		if changed == 1 {
-			if _, err := q.DecrementHubPostQuoteCount(
-				ctx, string(request.PostID)); err != nil {
-				s.InternalError(ctx, w, "reduce quote count", err)
-				return
-			}
-			payload, err := json.Marshal(map[string]any{
-				"schema_version": 1, "post_id": string(request.PostID),
-				"quote_post_id": string(request.QuotePostID),
-			})
-			if err != nil {
-				s.InternalError(ctx, w, "encode audit payload", err)
-				return
-			}
-			if err := q.InsertHubPostAuditEvent(ctx,
-				sqlc.InsertHubPostAuditEventParams{
-					TenantID: s.TenantID, Action: "hub.post.quote-detached",
-					EntityType: "hub_post", EntityID: string(request.PostID),
-					ActorType:         "hub_user",
-					ActorID:           dbvalue.FormatUUID(identity.UserDID),
-					SubjectHubUserDid: identity.UserDID, Source: "hub-api",
-					Payload: payload,
-				}); err != nil {
-				s.InternalError(ctx, w, "write audit event", err)
-				return
-			}
-		}
-		if err := tx.Commit(ctx); err != nil {
-			s.InternalError(ctx, w, "commit quote detach", err)
-			return
-		}
-		s.Empty(ctx, w, http.StatusNoContent)
 	}
 }
 

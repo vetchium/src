@@ -101,7 +101,7 @@ func TestCreateQuoteRequest(t *testing.T) {
 	original := request
 	copyRequest := request
 	copyRequest.Normalize()
-	if request != original || copyRequest.Body != "agreed" ||
+	if !reflect.DeepEqual(request, original) || copyRequest.Body != "agreed" ||
 		string(copyRequest.Target.Owner) != ownerAddress || len(copyRequest.Validate()) != 0 {
 		t.Fatalf("normalize: %#v %v", copyRequest, copyRequest.Validate())
 	}
@@ -115,9 +115,8 @@ func TestCreateQuoteRequest(t *testing.T) {
 	}
 
 	bad := CreateQuoteRequest{Body: ""}
-	badReply, badQuote := ReplyPolicy("x"), QuotePolicy("x")
-	bad.ReplyPolicy, bad.QuotePolicy = &badReply, &badQuote
-	want := []string{"target", "body", "reply_policy", "quote_policy"}
+	bad.Tags = []common.OpeningTagOID{"golang", "golang"}
+	want := []string{"target", "body", "tags.1"}
 	if got := bad.Validate(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("bad request: %v", got)
 	}
@@ -133,7 +132,7 @@ func TestCreateQuoteRequest(t *testing.T) {
 	}
 }
 
-func TestQuoteListAndDetachRequests(t *testing.T) {
+func TestQuoteListRequests(t *testing.T) {
 	t.Parallel()
 	list := ListQuotesRequest{Owner: "  " + ownerAddress + "  ", PostID: validID}
 	list.Normalize()
@@ -157,16 +156,13 @@ func TestQuoteListAndDetachRequests(t *testing.T) {
 	if !reflect.DeepEqual(got, []string{"owner", "post_id", "pagination_key"}) {
 		t.Fatalf("bad list: %v", got)
 	}
+}
 
-	detach := DetachQuoteRequest{PostID: validID, Quoter: "  " + ownerAddress + "  ", QuotePostID: validID}
-	detach.Normalize()
-	if string(detach.Quoter) != ownerAddress || len(detach.Validate()) != 0 {
-		t.Fatalf("detach: %v", detach.Validate())
-	}
-	got = DetachQuoteRequest{Quoter: "BAD address"}.Validate()
-	if !reflect.DeepEqual(got, []string{"post_id", "quoter", "quote_post_id"}) {
-		t.Fatalf("bad detach: %v", got)
-	}
+func TestQuoteTags(t *testing.T) {
+	t.Parallel()
+	tagCases(t, func(tags []common.OpeningTagOID) []string {
+		return CreateQuoteRequest{Target: timelineTarget(), Body: "a", Tags: tags}.Validate()
+	})
 }
 
 func TestMeshQuoteRequests(t *testing.T) {

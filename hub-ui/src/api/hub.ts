@@ -101,11 +101,10 @@ import type {
   ListPostsResponse,
   Post,
   RemovePostRequest,
-  SetPostPoliciesRequest,
+  SetPostRepliesRequest,
 } from "typespec/hub/posts/posts";
 import type {
   CreateQuoteRequest,
-  DetachQuoteRequest,
   ListQuotesRequest,
   ListQuotesResponse,
 } from "typespec/hub/posts/quotes";
@@ -489,8 +488,8 @@ export const hubAPI = {
     apiRequest<Post>(`${base}/posts/edit`, { body }),
   removePost: (body: RemovePostRequest) =>
     apiRequest<void>(`${base}/posts/remove`, { body }),
-  setPostPolicies: (body: SetPostPoliciesRequest) =>
-    apiRequest<Post>(`${base}/posts/set-policies`, { body }),
+  setPostReplies: (body: SetPostRepliesRequest) =>
+    apiRequest<Post>(`${base}/posts/set-replies`, { body }),
   listPosts: (body: ListPostsRequest) =>
     apiRequest<ListPostsResponse>(`${base}/posts/list`, { body }),
   getPost: (body: GetPostRequest) =>
@@ -522,8 +521,6 @@ export const hubAPI = {
     apiRequest<Post>(`${base}/posts/create-quote`, { body, idempotencyKey }),
   listQuotes: (body: ListQuotesRequest) =>
     apiRequest<ListQuotesResponse>(`${base}/posts/list-quotes`, { body }),
-  detachQuote: (body: DetachQuoteRequest) =>
-    apiRequest<void>(`${base}/posts/detach-quote`, { body }),
   readCards: (body: ReadCardsRequest) =>
     apiRequest<ReadCardsResponse>(`${base}/profile/read-cards`, { body }),
   listProfessionalEmails: (body: ListProfessionalEmailsRequest) =>

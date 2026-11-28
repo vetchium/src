@@ -1,14 +1,11 @@
 import { Button, Flex, Form, Input, Select, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  isBody,
-  MaxBodyLength,
-  type QuotePolicy,
-  type ReplyPolicy,
-} from "typespec/hub/posts/posts";
+import { isBody, MaxBodyLength } from "typespec/hub/posts/posts";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
 import { useCreatePostMutation } from "./queries";
+
+export type ReplyChoice = "everyone" | "nobody";
 
 export function PolicySelect({
   value,
@@ -17,8 +14,8 @@ export function PolicySelect({
   disabled,
   id,
 }: {
-  value: ReplyPolicy | QuotePolicy;
-  onChange: (value: ReplyPolicy | QuotePolicy) => void;
+  value: ReplyChoice;
+  onChange: (value: ReplyChoice) => void;
   label: string;
   disabled?: boolean;
   /** Links the label to the select for assistive technology and tests. */
@@ -47,13 +44,12 @@ export function PostComposer() {
   const { t } = useTranslation();
   const create = useCreatePostMutation();
   const [body, setBody] = useState("");
-  const [replyPolicy, setReplyPolicy] = useState<ReplyPolicy>("everyone");
-  const [quotePolicy, setQuotePolicy] = useState<QuotePolicy>("everyone");
+  const [replyPolicy, setReplyPolicy] = useState<ReplyChoice>("everyone");
   const size = [...body].length;
   const valid = isBody(body.trim());
   const submit = () =>
     create.mutate(
-      { body, reply_policy: replyPolicy, quote_policy: quotePolicy },
+      { body, allow_replies: replyPolicy === "everyone" },
       { onSuccess: () => setBody("") },
     );
   return (
@@ -84,13 +80,6 @@ export function PostComposer() {
             label={t("posts.replyPolicy")}
             value={replyPolicy}
             onChange={(value) => setReplyPolicy(value)}
-            disabled={create.isPending}
-          />
-          <PolicySelect
-            id="post-quote-policy"
-            label={t("posts.quotePolicy")}
-            value={quotePolicy}
-            onChange={(value) => setQuotePolicy(value)}
             disabled={create.isPending}
           />
           <Button

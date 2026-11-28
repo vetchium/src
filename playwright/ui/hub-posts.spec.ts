@@ -66,7 +66,7 @@ async function upgrade(user: HubTestUser, s: Session): Promise<void> {
 async function createPost(
   s: Session,
   body: string,
-  extra: { reply_policy?: "everyone" | "nobody" } = {},
+  extra: { allow_replies?: boolean } = {},
 ): Promise<Post> {
   return expectPost(await s.posts.create({ body, ...extra }, s), 201);
 }
@@ -298,11 +298,7 @@ test("remove asks for a confirmation, cancel keeps the post, confirm removes it"
   await expect(page.getByText("Post not found")).toBeVisible();
 });
 
-test("the owner saves the reply policy and the lock", async ({
-  page,
-  request,
-  hubUser,
-}) => {
+test("the owner saves who can reply", async ({ page, request, hubUser }) => {
   const me = await hubUser("sgp");
   const s = await session(request, me);
   await upgrade(me, s);
@@ -319,11 +315,9 @@ test("the owner saves the reply policy and the lock", async ({
     "aria-expanded",
     "false",
   );
-  await page.getByRole("switch", { name: "Lock the post" }).click();
   await expect(page.getByText("Unsaved changes")).toBeVisible();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Your changes were saved.")).toBeVisible();
-  await expect(page.getByText("locked", { exact: true })).toBeVisible();
   // A saved form has nothing to save again.
   await expect(
     page.getByRole("button", { name: "Save", exact: true }),
@@ -333,14 +327,10 @@ test("the owner saves the reply policy and the lock", async ({
     await s.posts.get({ owner: me.handle, post_id: post.post_id }, s.token),
     200,
   );
-  expect(read).toMatchObject({
-    reply_policy: "nobody",
-    quote_policy: "everyone",
-    locked: true,
-  });
+  expect(read).toMatchObject({ allow_replies: false });
 });
 
-test("the post page has a heading and shows Save only after a policy change", async ({
+test("the post page has a heading and shows Save only after a change to who can reply", async ({
   page,
   request,
   hubUser,
@@ -357,29 +347,26 @@ test("the post page has a heading and shows Save only after a policy change", as
   ).toBeVisible();
   const save = page.getByRole("button", { name: "Save", exact: true });
   const discard = page.getByRole("button", { name: "Discard changes" });
-  const lock = page.getByRole("switch", { name: "Lock the post" });
   await expect(save).toHaveCount(0);
   await expect(discard).toHaveCount(0);
   await expect(page.getByText("Unsaved changes")).toHaveCount(0);
 
-  await lock.click();
-  await expect(lock).toBeChecked();
+  const replies = page.getByLabel("Who can reply");
+  await replies.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
   await expect(save).toBeVisible();
   await expect(page.getByText("Unsaved changes")).toBeVisible();
   await discard.click();
-  await expect(lock).not.toBeChecked();
   await expect(save).toHaveCount(0);
   await expect(page.getByText("Unsaved changes")).toHaveCount(0);
 
-  // Toggling back to the saved value leaves nothing to save.
-  await lock.click();
-  await lock.click();
-  await expect(save).toHaveCount(0);
   const read = await expectPost(
     await s.posts.get({ owner: me.handle, post_id: post.post_id }, s.token),
     200,
   );
-  expect(read.locked).toBe(false);
+  expect(read.allow_replies).toBe(true);
 });
 
 test("a top-level post of an owner below Silver has no Edit button", async ({

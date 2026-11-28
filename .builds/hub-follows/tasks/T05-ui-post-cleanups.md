@@ -73,3 +73,5 @@ broke from removed controls, so `make test` passes.
 - The composer, quote dialog, and edit form take up to 3 tags.
 
 ## Carried over
+
+From T01: hub-ui was cut down to compile. `PolicySelect` and `ReplyChoice` in `features/posts/PostComposer.tsx` stand in for the Allow replies control, `PostPage.tsx` `PolicyForm` keeps one reply select, and the quote button always shows. Replace them with the Allow replies switch and tags. Delete the unused `posts.policy.*`, `posts.replyPolicy`, `posts.quotePolicy`, `posts.locked`, and `posts.quotes.detach*` locale keys in every locale file.

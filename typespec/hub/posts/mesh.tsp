@@ -17,9 +17,10 @@ using TypeSpec.Http;
 
 namespace Vetchium.Hub.Posts;
 
-/** A post as the owner's tenant serves it to another tenant. */
+/** A post as the owner's tenant serves it to another tenant. It has no
+ * `blocked_by_owner`: the viewer's hub-api adds it (PST-REL-008). */
 model MeshPost {
-  ...Post;
+  ...OmitProperties<Post, "blocked_by_owner">;
   owner_hub_user_did: Vetchium.Hub.HubUserDID;
 }
 
@@ -85,10 +86,11 @@ model MeshGetManyPostsResponse {
   results: MeshPostResult[];
 }
 
-/** A reply as the post owner's tenant serves it. The author DID lets the
+/** A reply as the post owner's tenant serves it, without
+ * `blocked_by_author`. The author DID lets the
  * viewer's tenant filter muted authors (PST-THR-005). */
 model MeshReply {
-  ...Reply;
+  ...OmitProperties<Reply, "blocked_by_author">;
   author_hub_user_did: Vetchium.Hub.HubUserDID;
 }
 
@@ -191,7 +193,7 @@ model MeshEmbedFound {
   post: MeshPost;
 }
 
-/** A detached, removed, or missing target. */
+/** A removed, missing, or unpublished target. */
 model MeshEmbedUnavailable {
   status: "unavailable";
   target_post_id: PostID;
@@ -228,7 +230,7 @@ model MeshQuoteReference {
 }
 
 model MeshListQuotesResponse {
-  /** Not detached, newest first. */
+  /** Newest first. */
   quotes: MeshQuoteReference[];
 
   next_pagination_key?: Vetchium.PaginationKey;

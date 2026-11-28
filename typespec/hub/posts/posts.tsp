@@ -2,6 +2,7 @@ import "@typespec/http";
 
 import "../../common/authentication.tsp";
 import "../../common/localization.tsp";
+import "../../common/opening_tags.tsp";
 import "../../common/pagination.tsp";
 import "../../directory/directory.tsp";
 import "../../problem/common.tsp";
@@ -31,16 +32,6 @@ enum PostKind {
   Quote: "quote",
 }
 
-enum ReplyPolicy {
-  Everyone: "everyone",
-  Nobody: "nobody",
-}
-
-enum QuotePolicy {
-  Everyone: "everyone",
-  Nobody: "nobody",
-}
-
 /** The owner card fields come from the owner's tenant at read time. */
 model PostOwner {
   handle: Vetchium.Hub.HubHandle;
@@ -58,15 +49,22 @@ model EmbeddedPost {
   owner: PostOwner;
   kind: PostKind;
   body: PostBody;
-  reply_policy: ReplyPolicy;
-  quote_policy: QuotePolicy;
-  locked: boolean;
+  allow_replies: boolean;
+
+  /** Omitted when none (PST-TAG-001). */
+  @maxItems(3)
+  tags?: Vetchium.OpeningTagOID[];
+
   reply_count: int32;
   quote_count: int32;
   revision: int32;
   edited: boolean;
   created_at: utcDateTime;
   edited_at?: utcDateTime;
+
+  /** The owner blocked the viewer, from the viewer's relationship copy
+   * (PST-REL-008). */
+  blocked_by_owner: boolean;
 
   /** Set when `kind` is `quote`. The `owner` of a timeline target is the
    * permanent handle. */
@@ -84,11 +82,11 @@ model Post {
 model CreatePostRequest {
   body: PostBody;
 
-  /** Default `everyone`. */
-  reply_policy?: ReplyPolicy;
+  /** Default true. */
+  allow_replies?: boolean;
 
-  /** Default `everyone`. */
-  quote_policy?: QuotePolicy;
+  @maxItems(3)
+  tags?: Vetchium.OpeningTagOID[];
 }
 
 model EditPostRequest {
@@ -97,17 +95,19 @@ model EditPostRequest {
 
   /** The revision the caller read. A stale value is a conflict. */
   revision: int32;
+
+  /** Absent or empty clears the tags. */
+  @maxItems(3)
+  tags?: Vetchium.OpeningTagOID[];
 }
 
 model RemovePostRequest {
   post_id: PostID;
 }
 
-model SetPostPoliciesRequest {
+model SetPostRepliesRequest {
   post_id: PostID;
-  reply_policy: ReplyPolicy;
-  quote_policy: QuotePolicy;
-  locked: boolean;
+  allow_replies: boolean;
 }
 
 model ListPostsRequest {
@@ -183,9 +183,10 @@ interface PostOperations {
     | PostErrors
     | Vetchium.Problem.IdempotencyKeyConflictErrorResponse
     | Vetchium.Problem.HubPlanRequiredErrorResponse
-    | Vetchium.Problem.HubPostLimitReachedErrorResponse;
+    | Vetchium.Problem.HubPostLimitReachedErrorResponse
+    | Vetchium.Problem.HubPostTagUnknownErrorResponse;
 
-  /** Edits the words for 30 minutes after creation. */
+  /** Edits the words and tags for 30 minutes after creation. */
   @route("/edit")
   @post
   @useAuth(BearerAuth)
@@ -195,7 +196,8 @@ interface PostOperations {
     | Vetchium.Problem.HubPostNotFoundErrorResponse
     | Vetchium.Problem.HubPostEditClosedErrorResponse
     | Vetchium.Problem.HubPostConflictErrorResponse
-    | Vetchium.Problem.HubPlanRequiredErrorResponse;
+    | Vetchium.Problem.HubPlanRequiredErrorResponse
+    | Vetchium.Problem.HubPostTagUnknownErrorResponse;
 
   /** Clears the words and marks the post removed. */
   @route("/remove")
@@ -206,10 +208,10 @@ interface PostOperations {
     | PostErrors
     | Vetchium.Problem.HubPostNotFoundErrorResponse;
 
-  @route("/set-policies")
+  @route("/set-replies")
   @post
   @useAuth(BearerAuth)
-  setPolicies(@body request: SetPostPoliciesRequest):
+  setReplies(@body request: SetPostRepliesRequest):
     | PostResult
     | PostErrors
     | Vetchium.Problem.HubPostNotFoundErrorResponse;

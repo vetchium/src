@@ -49,7 +49,7 @@ const allOperations: PostOperation[] = [
   "/posts/create",
   "/posts/edit",
   "/posts/remove",
-  "/posts/set-policies",
+  "/posts/set-replies",
   "/posts/list",
   "/posts/get",
 ];
@@ -86,9 +86,7 @@ test("create makes a post on Silver, trims the body, keeps inner whitespace, and
     expect(first).toMatchObject({
       kind: "post",
       body: "Hello\n\n  world",
-      reply_policy: "everyone",
-      quote_policy: "everyone",
-      locked: false,
+      allow_replies: true,
       reply_count: 0,
       quote_count: 0,
       revision: 1,
@@ -99,16 +97,10 @@ test("create makes a post on Silver, trims the body, keeps inner whitespace, and
     expect(first.edited_at).toBeUndefined();
 
     const second = await expectPost(
-      await api.create(
-        { body: "Closed", reply_policy: "nobody", quote_policy: "nobody" },
-        author,
-      ),
+      await api.create({ body: "Closed", allow_replies: false }, author),
       201,
     );
-    expect(second).toMatchObject({
-      reply_policy: "nobody",
-      quote_policy: "nobody",
-    });
+    expect(second).toMatchObject({ allow_replies: false });
 
     const events = hubAuditEventsForActor(author.did, "hub.post.created");
     expect(events).toHaveLength(2);
@@ -164,9 +156,9 @@ test("create refuses invalid policies, malformed JSON, and a missing or bad sess
   try {
     const author = await cast.silver("sgp");
     for (const body of [
-      { body: "x", reply_policy: "friends" },
-      { body: "x", quote_policy: "" },
-      { reply_policy: "everyone" },
+      { body: "x", allow_replies: "friends" },
+      { body: "x", tags: "golang" },
+      { allow_replies: true },
       { body: 7 },
     ]) {
       const response = await api.raw("/posts/create", body, author.token);
@@ -408,13 +400,8 @@ test("edit after the 30-minute window returns hub-post-edit-closed, while polici
       200,
     );
     expect(read).toMatchObject({ body: "Aging post", revision: 1 });
-    const policies = await api.setPolicies(
-      {
-        post_id: post.post_id,
-        reply_policy: "nobody",
-        quote_policy: "everyone",
-        locked: false,
-      },
+    const policies = await api.setReplies(
+      { post_id: post.post_id, allow_replies: false },
       author.token,
     );
     expect(policies.status(), await policies.text()).toBe(200);
@@ -423,7 +410,7 @@ test("edit after the 30-minute window returns hub-post-edit-closed, while polici
   }
 });
 
-test("edit, remove, set-policies, and get of another user's post return hub-post-not-found and change nothing", async ({
+test("edit, remove, set-replies, and get of another user's post return hub-post-not-found and change nothing", async ({
   request,
 }) => {
   const cast = new Cast(request);
@@ -438,13 +425,8 @@ test("edit, remove, set-policies, and get of another user's post return hub-post
         stranger.token,
       ),
       await api.remove({ post_id: post.post_id }, stranger.token),
-      await api.setPolicies(
-        {
-          post_id: post.post_id,
-          reply_policy: "nobody",
-          quote_policy: "nobody",
-          locked: true,
-        },
+      await api.setReplies(
+        { post_id: post.post_id, allow_replies: false },
         stranger.token,
       ),
       await api.edit(
@@ -452,13 +434,8 @@ test("edit, remove, set-policies, and get of another user's post return hub-post
         author.token,
       ),
       await api.remove({ post_id: missingPostID }, author.token),
-      await api.setPolicies(
-        {
-          post_id: missingPostID,
-          reply_policy: "nobody",
-          quote_policy: "nobody",
-          locked: true,
-        },
+      await api.setReplies(
+        { post_id: missingPostID, allow_replies: false },
         author.token,
       ),
     ];
@@ -484,15 +461,14 @@ test("edit, remove, set-policies, and get of another user's post return hub-post
     expect(read).toMatchObject({
       body: "Mine",
       revision: 1,
-      reply_policy: "everyone",
-      locked: false,
+      allow_replies: true,
     });
   } finally {
     cast.cleanup();
   }
 });
 
-test("a downgrade below Silver freezes edits with hub-plan-required, while set-policies and remove still work", async ({
+test("a downgrade below Silver freezes edits with hub-plan-required, while set-replies and remove still work", async ({
   request,
 }) => {
   const cast = new Cast(request);
@@ -513,22 +489,15 @@ test("a downgrade below Silver freezes edits with hub-plan-required, while set-p
       required_plan_oid: "hub-silver-tier",
     });
     const policies = await expectPost(
-      await api.setPolicies(
-        {
-          post_id: frozen.post_id,
-          reply_policy: "nobody",
-          quote_policy: "nobody",
-          locked: true,
-        },
+      await api.setReplies(
+        { post_id: frozen.post_id, allow_replies: false },
         author.token,
       ),
       200,
     );
     expect(policies).toMatchObject({
       body: "Frozen soon",
-      reply_policy: "nobody",
-      quote_policy: "nobody",
-      locked: true,
+      allow_replies: false,
     });
     const remove = await api.remove({ post_id: removed.post_id }, author.token);
     expect(remove.status(), await remove.text()).toBe(204);
@@ -593,7 +562,7 @@ test("remove clears the post, answers hub-post-not-found on get and repeat, drop
   }
 });
 
-test("set-policies changes both policies and the lock, audits, and refuses invalid values", async ({
+test("set-replies changes allow_replies, audits, and refuses invalid values", async ({
   request,
 }) => {
   const cast = new Cast(request);
@@ -602,84 +571,55 @@ test("set-policies changes both policies and the lock, audits, and refuses inval
     const author = await cast.silver("sgp");
     const post = await created(api, author, "Policy post");
     const changed = await expectPost(
-      await api.setPolicies(
-        {
-          post_id: post.post_id,
-          reply_policy: "nobody",
-          quote_policy: "nobody",
-          locked: true,
-        },
+      await api.setReplies(
+        { post_id: post.post_id, allow_replies: false },
         author.token,
       ),
       200,
     );
     expect(changed).toMatchObject({
-      reply_policy: "nobody",
-      quote_policy: "nobody",
-      locked: true,
+      allow_replies: false,
       revision: 1,
       edited: false,
     });
     const reopened = await expectPost(
-      await api.setPolicies(
-        {
-          post_id: post.post_id,
-          reply_policy: "everyone",
-          quote_policy: "everyone",
-          locked: false,
-        },
+      await api.setReplies(
+        { post_id: post.post_id, allow_replies: true },
         author.token,
       ),
       200,
     );
-    expect(reopened.locked).toBe(false);
+    expect(reopened.allow_replies).toBe(true);
     const events = hubAuditEventsForActor(
       author.did,
       "hub.post.policies-changed",
     );
     expect(events).toHaveLength(2);
-    expect(events.map((event) => event.payload).sort(byLocked)).toEqual([
-      {
-        schema_version: 1,
-        reply_policy: "everyone",
-        quote_policy: "everyone",
-        locked: false,
-      },
-      {
-        schema_version: 1,
-        reply_policy: "nobody",
-        quote_policy: "nobody",
-        locked: true,
-      },
-    ]);
-    for (const body of [
-      {
-        post_id: "short",
-        reply_policy: "nobody",
-        quote_policy: "nobody",
-        locked: false,
-      },
-      {
-        post_id: post.post_id,
-        reply_policy: "x",
-        quote_policy: "nobody",
-        locked: false,
-      },
-      {
-        post_id: post.post_id,
-        reply_policy: "nobody",
-        quote_policy: "x",
-        locked: false,
-      },
-    ]) {
+    expect(
+      events
+        .map(
+          (event) => (event.payload as { reply_policy: string }).reply_policy,
+        )
+        .sort(),
+    ).toEqual(["everyone", "nobody"]);
+    for (const body of [{ post_id: "short", allow_replies: false }]) {
       await expectProblem(
-        await api.raw("/posts/set-policies", body, author.token),
+        await api.raw("/posts/set-replies", body, author.token),
         400,
         ValidationFailedError.type,
       );
     }
     await expectProblem(
-      await api.rawJSON("/posts/set-policies", "{", author.token),
+      await api.raw(
+        "/posts/set-replies",
+        { post_id: post.post_id, allow_replies: "x" },
+        author.token,
+      ),
+      400,
+      InvalidJSONError.type,
+    );
+    await expectProblem(
+      await api.rawJSON("/posts/set-replies", "{", author.token),
       400,
       InvalidJSONError.type,
     );
@@ -687,13 +627,6 @@ test("set-policies changes both policies and the lock, audits, and refuses inval
     cast.cleanup();
   }
 });
-
-function byLocked(
-  a: Record<string, unknown>,
-  b: Record<string, unknown>,
-): number {
-  return Number(a.locked) - Number(b.locked);
-}
 
 test("edit, remove, and get refuse invalid IDs, revisions, owners, and malformed JSON", async ({
   request,

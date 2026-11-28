@@ -1,4 +1,8 @@
 import type { DisplayName } from "../../common/localization.ts";
+import {
+  isOpeningTagOID,
+  type OpeningTagOID,
+} from "../../common/opening_tags.ts";
 import type { PaginationKey } from "../../common/pagination.ts";
 import { isPaginationKey } from "../../common/pagination.ts";
 import type { HubAlias } from "../../directory/directory.ts";
@@ -8,18 +12,16 @@ import type { PostEmbed, QuoteTarget } from "./quotes.ts";
 
 export const defaultLimit = 20;
 export const maxLimit = 50;
+/** The most tags on a post or quote (PST-TAG-001). */
+export const maxPostTags = 3;
 /** The most code points in a post or reply body (PST-GEN-003). */
 export const MaxBodyLength = 512;
 
 export type PostID = string;
 
 export type PostKind = "post" | "quote";
-export type ReplyPolicy = "everyone" | "nobody";
-export type QuotePolicy = "everyone" | "nobody";
 
 export const postKinds: readonly PostKind[] = ["post", "quote"];
-export const replyPolicies: readonly ReplyPolicy[] = ["everyone", "nobody"];
-export const quotePolicies: readonly QuotePolicy[] = ["everyone", "nobody"];
 
 export function isPostID(value: unknown): value is PostID {
   return typeof value === "string" && /^[0-9a-v]{20}[0-9a-z]{20}$/.test(value);
@@ -36,12 +38,19 @@ export function isBody(value: string): boolean {
   );
 }
 
-export function isReplyPolicy(value: unknown): value is ReplyPolicy {
-  return value === "everyone" || value === "nobody";
-}
-
-export function isQuotePolicy(value: unknown): value is QuotePolicy {
-  return value === "everyone" || value === "nobody";
+/** Reports `tags` and `tags.<index>` for a malformed OID, a repeat, or more
+ * than `maxPostTags` (PST-TAG-002). */
+export function validateTags(tags: OpeningTagOID[] | undefined): string[] {
+  const fields: string[] = [];
+  if (tags === undefined) return fields;
+  if (tags.length > maxPostTags) fields.push("tags");
+  const seen = new Set<string>();
+  for (const [index, tag] of tags.entries()) {
+    if (typeof tag !== "string" || !isOpeningTagOID(tag) || seen.has(tag))
+      fields.push(`tags.${index}`);
+    seen.add(tag);
+  }
+  return fields;
 }
 
 export interface PostOwner {
@@ -61,15 +70,18 @@ export interface EmbeddedPost {
   owner: PostOwner;
   kind: PostKind;
   body: string;
-  reply_policy: ReplyPolicy;
-  quote_policy: QuotePolicy;
-  locked: boolean;
+  allow_replies: boolean;
+  /** Omitted when none (PST-TAG-001). */
+  tags?: OpeningTagOID[];
   reply_count: number;
   quote_count: number;
   revision: number;
   edited: boolean;
   created_at: string;
   edited_at?: string;
+  /** The owner blocked the viewer, from the viewer's relationship copy
+   * (PST-REL-008). */
+  blocked_by_owner: boolean;
   /** Set when `kind` is `quote`. */
   quote_target?: QuoteTarget;
 }
@@ -81,8 +93,9 @@ export interface Post extends EmbeddedPost {
 
 export interface CreatePostRequest {
   body: string;
-  reply_policy?: ReplyPolicy;
-  quote_policy?: QuotePolicy;
+  /** Default true. */
+  allow_replies?: boolean;
+  tags?: OpeningTagOID[];
 }
 
 export function normalizeCreatePostRequest(
@@ -96,16 +109,7 @@ export function validateCreatePostRequest(
 ): string[] {
   const fields: string[] = [];
   if (!isBody(request.body)) fields.push("body");
-  if (
-    request.reply_policy !== undefined &&
-    !isReplyPolicy(request.reply_policy)
-  )
-    fields.push("reply_policy");
-  if (
-    request.quote_policy !== undefined &&
-    !isQuotePolicy(request.quote_policy)
-  )
-    fields.push("quote_policy");
+  fields.push(...validateTags(request.tags));
   return fields;
 }
 
@@ -113,6 +117,8 @@ export interface EditPostRequest {
   post_id: PostID;
   body: string;
   revision: number;
+  /** Absent or empty clears the tags. */
+  tags?: OpeningTagOID[];
 }
 
 export function normalizeEditPostRequest(
@@ -127,6 +133,7 @@ export function validateEditPostRequest(request: EditPostRequest): string[] {
   if (!isBody(request.body)) fields.push("body");
   if (!Number.isInteger(request.revision) || request.revision < 1)
     fields.push("revision");
+  fields.push(...validateTags(request.tags));
   return fields;
 }
 
@@ -140,21 +147,15 @@ export function validateRemovePostRequest(
   return isPostID(request.post_id) ? [] : ["post_id"];
 }
 
-export interface SetPostPoliciesRequest {
+export interface SetPostRepliesRequest {
   post_id: PostID;
-  reply_policy: ReplyPolicy;
-  quote_policy: QuotePolicy;
-  locked: boolean;
+  allow_replies: boolean;
 }
 
-export function validateSetPostPoliciesRequest(
-  request: SetPostPoliciesRequest,
+export function validateSetPostRepliesRequest(
+  request: SetPostRepliesRequest,
 ): string[] {
-  const fields: string[] = [];
-  if (!isPostID(request.post_id)) fields.push("post_id");
-  if (!isReplyPolicy(request.reply_policy)) fields.push("reply_policy");
-  if (!isQuotePolicy(request.quote_policy)) fields.push("quote_policy");
-  return fields;
+  return isPostID(request.post_id) ? [] : ["post_id"];
 }
 
 /** Reports the invalid fields of a pagination key and limit. */

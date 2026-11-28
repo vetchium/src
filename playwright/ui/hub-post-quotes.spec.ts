@@ -5,6 +5,7 @@ import type { Post } from "typespec/hub/posts/posts";
 import type { OrgOpening } from "typespec/orgs/openings/types";
 import { hubUserDIDForHandle, insertHubPosts } from "../lib/admin-db.ts";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
+import { HubBlocksAPI } from "../lib/hub-blocks.ts";
 import {
   expectNoContent,
   expectPost,
@@ -43,6 +44,7 @@ interface Session {
   hub: HubAPI;
   posts: HubPostsAPI;
   quotes: HubQuotesAPI;
+  blocks: HubBlocksAPI;
 }
 
 /** An API session for the user, to set up and check state outside the page. */
@@ -59,6 +61,7 @@ async function session(
     hub,
     posts: new HubPostsAPI(hub),
     quotes: new HubQuotesAPI(hub),
+    blocks: new HubBlocksAPI(hub),
   };
 }
 
@@ -73,12 +76,8 @@ async function upgrade(s: Session): Promise<void> {
   expect(response.status(), await response.text()).toBe(200);
 }
 
-async function createPost(
-  s: Session,
-  body: string,
-  extra: { quote_policy?: "everyone" | "nobody" } = {},
-): Promise<Post> {
-  return expectPost(await s.posts.create({ body, ...extra }, s), 201);
+async function createPost(s: Session, body: string): Promise<Post> {
+  return expectPost(await s.posts.create({ body }, s), 201);
 }
 
 /** Quotes `target` as `s` through the API. */
@@ -249,7 +248,7 @@ test("cancel closes the dialog, posts nothing, and keeps no draft", async ({
   expect(listed.posts).toHaveLength(0);
 });
 
-test("a policy change after the page loaded shows the refusal in the dialog", async ({
+test("a block after the page loaded shows the refusal in the dialog", async ({
   page,
   request,
   hubUser,
@@ -264,16 +263,11 @@ test("a policy change after the page loaded shows the refusal in the dialog", as
     page.getByRole("button", { name: "Quote", exact: true }),
   ).toBeVisible();
 
-  const changed = await owner.posts.setPolicies(
-    {
-      post_id: post.post_id,
-      reply_policy: "everyone",
-      quote_policy: "nobody",
-      locked: false,
-    },
+  const blocked = await owner.blocks.block(
+    { user: quoter.handle },
     owner.token,
   );
-  expect(changed.status(), await changed.text()).toBe(200);
+  expect(blocked.status(), await blocked.text()).toBe(204);
 
   const dialog = await openQuoteDialog(page, "Quote this post");
   await dialog.getByLabel("Add your words").fill("Too late");
@@ -300,32 +294,6 @@ test("the daily limit shows its message in the dialog", async ({
   await dialog.getByRole("button", { name: "Post quote" }).click();
   await expect(
     dialog.getByText("You reached your limit of posts for today."),
-  ).toBeVisible();
-});
-
-test("a post with quote policy nobody has no Quote button", async ({
-  page,
-  request,
-  hubUser,
-}) => {
-  const owner = await session(request, await hubUser("sgp"));
-  await upgrade(owner);
-  const open = await createPost(owner, `Open ${randomUUID()}`);
-  const closed = await createPost(owner, `Closed ${randomUUID()}`, {
-    quote_policy: "nobody",
-  });
-  const viewer = await hubUser("sgp");
-  await signIn(page, viewer);
-
-  await page.goto(postURL(closed));
-  await expect(page.getByText(closed.body)).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Quote", exact: true }),
-  ).toHaveCount(0);
-
-  await page.goto(postURL(open));
-  await expect(
-    page.getByRole("button", { name: "Quote", exact: true }),
   ).toBeVisible();
 });
 
@@ -393,10 +361,10 @@ test("the quotes page pages with Load more", async ({
   await page.goto(`${postURL(post)}/quotes`);
 
   await expect(page.getByRole("heading", { name: "Quotes" })).toBeVisible();
-  const detach = page.getByRole("button", { name: "Detach", exact: true });
-  await expect(detach).toHaveCount(20);
+  const quotes = page.getByText(/^Quote \d+$/);
+  await expect(quotes).toHaveCount(20);
   await page.getByRole("button", { name: "Load more" }).click();
-  await expect(detach).toHaveCount(21);
+  await expect(quotes).toHaveCount(21);
   await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
 });
 
@@ -413,47 +381,4 @@ test("a partial page shows the notice", async ({ page, request, hubUser }) => {
   await expect(
     page.getByText("Some items are not available now. Try again later."),
   ).toBeVisible();
-});
-
-test("the owner detaches a quote with a confirmation, and others see no Detach", async ({
-  page,
-  browser,
-  request,
-  hubUser,
-}) => {
-  const owner = await session(request, await hubUser("sgp"));
-  await upgrade(owner);
-  const quoter = await session(request, await hubUser("sgp"));
-  const post = await createPost(owner, `Original ${randomUUID()}`);
-  const quote = await quoteOf(quoter, post, `Detach me ${randomUUID()}`);
-  await awaitQuoteCount(owner, post, 1);
-
-  // The quoter sees the quote but no Detach.
-  await signIn(page, quoter.user);
-  await page.goto(`${postURL(post)}/quotes`);
-  await expect(page.getByText(quote.body)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Detach" })).toHaveCount(0);
-
-  // The owner signs in through a separate browser context.
-  const ownerPage = await (await browser.newContext()).newPage();
-  await signIn(ownerPage, owner.user);
-  await ownerPage.goto(`${postURL(post)}/quotes`);
-  await expect(ownerPage.getByText(quote.body)).toBeVisible();
-
-  await ownerPage.getByRole("button", { name: "Detach", exact: true }).click();
-  const dialog = ownerPage.getByRole("dialog", { name: "Detach this quote?" });
-  await expect(dialog).toContainText("The quote post stays on its author");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(ownerPage.getByText(quote.body)).toBeVisible();
-
-  await ownerPage.getByRole("button", { name: "Detach", exact: true }).click();
-  await ownerPage
-    .getByRole("dialog", { name: "Detach this quote?" })
-    .getByRole("button", { name: "Detach" })
-    .click();
-  await expect(ownerPage.getByText("The quote was detached.")).toBeVisible();
-  await expect(ownerPage.getByText(quote.body)).toHaveCount(0);
-  await expect(ownerPage.getByText("No quotes yet.")).toBeVisible();
-  await awaitQuoteCount(owner, post, 0);
 });

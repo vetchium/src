@@ -36,7 +36,7 @@ interface ThreadContext {
   /** The handle of the signed-in user. */
   viewer: string | undefined;
   isPostOwner: boolean;
-  /** False when the post is locked or its reply policy is `nobody`. */
+  /** False when the author closed replies (PST-POS-004). */
   canReply: boolean;
   /** The reply a link names; the thread scrolls to it and highlights it. */
   focusID: string | undefined;
@@ -505,7 +505,7 @@ export function Thread({
     postID: post.post_id,
     viewer,
     isPostOwner: viewer !== undefined && viewer === post.owner.handle,
-    canReply: !post.locked && post.reply_policy === "everyone",
+    canReply: post.allow_replies,
     focusID,
     focusParent,
   };

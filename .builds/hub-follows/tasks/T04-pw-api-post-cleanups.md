@@ -57,3 +57,5 @@ beside its assertion.
   `detach-quote`.
 
 ## Carried over
+
+From T01: existing API specs were cut down to compile and pass. Removed: the quote-policy and detach-quote tests, the mesh refused-by-policy case. `hub-posts.spec.ts` set-replies still asserts the old audit action `hub.post.policies-changed` by `reply_policy`; change it with T03. Add the tag, own-quote, and `blocked_by_*` cases.

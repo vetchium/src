@@ -164,8 +164,8 @@ func (s *postSeeder) seed(ctx context.Context) error {
 		for number, body := range seedPostBodies {
 			request := posts.CreatePostRequest{Body: body}
 			if index == 0 && number == 1 {
-				nobody := posts.ReplyNobody
-				request.ReplyPolicy = &nobody
+				closed := false
+				request.AllowReplies = &closed
 			}
 			var post posts.Post
 			if err := s.hubPostWithKey(ctx, author.seededApplicant, "posts/create", request, http.StatusCreated, &post); err != nil {
@@ -205,9 +205,8 @@ func (s *postSeeder) seed(ctx context.Context) error {
 	if _, err := s.reply(ctx, free[0], silver[0], locked, nil, seedReplyBody); err != nil {
 		return err
 	}
-	everyone, quoteEveryone := posts.ReplyEveryone, posts.QuoteEveryone
-	if err := s.hubPost(ctx, silver[0].seededApplicant, "posts/set-policies", posts.SetPostPoliciesRequest{
-		PostID: locked.PostID, ReplyPolicy: everyone, QuotePolicy: quoteEveryone, Locked: true,
+	if err := s.hubPost(ctx, silver[0].seededApplicant, "posts/set-replies", posts.SetPostRepliesRequest{
+		PostID: locked.PostID, AllowReplies: false,
 	}, http.StatusOK, nil); err != nil {
 		return fmt.Errorf("lock post: %w", err)
 	}

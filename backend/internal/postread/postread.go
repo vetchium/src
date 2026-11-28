@@ -118,18 +118,17 @@ func post(
 	card profilespec.ProfileCard, row sqlc.GetHubPostsByIDsRow,
 ) postsspec.Post {
 	result := postsspec.Post{
-		PostID:      postsspec.PostID(row.PostID),
-		Owner:       owner(card),
-		Kind:        postsspec.PostKind(row.Kind),
-		Body:        row.Body.String,
-		ReplyPolicy: postsspec.ReplyPolicy(row.ReplyPolicy),
-		QuotePolicy: postsspec.QuotePolicy(row.QuotePolicy),
-		Locked:      row.LockedAt.Valid,
-		ReplyCount:  row.ReplyCount,
-		QuoteCount:  row.QuoteCount,
-		Revision:    row.Revision,
-		Edited:      row.Revision > 1,
-		CreatedAt:   row.CreatedAt.Time.UTC(),
+		PostID: postsspec.PostID(row.PostID),
+		Owner:  owner(card),
+		Kind:   postsspec.PostKind(row.Kind),
+		Body:   row.Body.String,
+		AllowReplies: row.ReplyPolicy == sqlc.VetchiumHubPostPolicyEveryone &&
+			!row.LockedAt.Valid,
+		ReplyCount: row.ReplyCount,
+		QuoteCount: row.QuoteCount,
+		Revision:   row.Revision,
+		Edited:     row.Revision > 1,
+		CreatedAt:  row.CreatedAt.Time.UTC(),
 	}
 	if row.EditedAt.Valid {
 		editedAt := row.EditedAt.Time.UTC()

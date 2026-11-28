@@ -8,11 +8,10 @@ import type {
   ListPostsResponse,
   Post,
   RemovePostRequest,
-  SetPostPoliciesRequest,
+  SetPostRepliesRequest,
 } from "typespec/hub/posts/posts";
 import type {
   CreateQuoteRequest,
-  DetachQuoteRequest,
   ListQuotesRequest,
   ListQuotesResponse,
 } from "typespec/hub/posts/quotes";
@@ -87,7 +86,7 @@ export type PostOperation =
   | "/posts/create"
   | "/posts/edit"
   | "/posts/remove"
-  | "/posts/set-policies"
+  | "/posts/set-replies"
   | "/posts/list"
   | "/posts/get"
   | "/profile/read-cards";
@@ -117,11 +116,8 @@ export class HubPostsAPI {
     return this.hub.post("/posts/remove", body, { token });
   }
 
-  setPolicies(
-    body: SetPostPoliciesRequest,
-    token: string,
-  ): Promise<APIResponse> {
-    return this.hub.post("/posts/set-policies", body, { token });
+  setReplies(body: SetPostRepliesRequest, token: string): Promise<APIResponse> {
+    return this.hub.post("/posts/set-replies", body, { token });
   }
 
   list(body: ListPostsRequest, token: string): Promise<APIResponse> {
@@ -247,10 +243,7 @@ export class HubRepliesAPI {
   }
 }
 
-export type QuoteOperation =
-  | "/posts/create-quote"
-  | "/posts/list-quotes"
-  | "/posts/detach-quote";
+export type QuoteOperation = "/posts/create-quote" | "/posts/list-quotes";
 
 /** Typed clients for the quote operations. Malformed input goes through
  * `raw` and `rawJSON`. */
@@ -271,10 +264,6 @@ export class HubQuotesAPI {
 
   list(body: ListQuotesRequest, token: string): Promise<APIResponse> {
     return this.hub.post("/posts/list-quotes", body, { token });
-  }
-
-  detach(body: DetachQuoteRequest, token: string): Promise<APIResponse> {
-    return this.hub.post("/posts/detach-quote", body, { token });
   }
 
   /** A body of any shape, for validation cases. */

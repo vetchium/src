@@ -92,7 +92,7 @@ func RegisterHubRoutes(mux *http.ServeMux, s *hubruntime.Server) {
 		"POST /api/hub/posts/create":              hubposts.Create(s),
 		"POST /api/hub/posts/edit":                hubposts.Edit(s),
 		"POST /api/hub/posts/remove":              hubposts.Remove(s),
-		"POST /api/hub/posts/set-policies":        hubposts.SetPolicies(s),
+		"POST /api/hub/posts/set-replies":         hubposts.SetReplies(s),
 		"POST /api/hub/posts/list":                hubposts.List(s),
 		"POST /api/hub/posts/get":                 hubposts.Get(s),
 		"POST /api/hub/posts/reply":               hubposts.Reply(s),
@@ -105,7 +105,6 @@ func RegisterHubRoutes(mux *http.ServeMux, s *hubruntime.Server) {
 		"POST /api/hub/posts/list-author-replies": hubposts.ListAuthorReplies(s),
 		"POST /api/hub/posts/create-quote":        hubposts.CreateQuote(s),
 		"POST /api/hub/posts/list-quotes":         hubposts.ListQuotes(s),
-		"POST /api/hub/posts/detach-quote":        hubposts.DetachQuote(s),
 		"POST /api/hub/profile/read-cards":        hubprofile.ReadCards(s),
 	} {
 		mux.Handle(path, hubAuth(handler))

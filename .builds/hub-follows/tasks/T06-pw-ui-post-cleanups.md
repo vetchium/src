@@ -46,3 +46,5 @@ The steps above.
 - Each UI rule above has a passing test.
 
 ## Carried over
+
+From T01: UI specs were cut down to pass. `hub-posts.spec.ts` drives the single reply select with the keyboard; `hub-post-quotes.spec.ts` lost the detach and quote-policy tests and refuses through a block. Rewrite them for the Allow replies switch.

@@ -140,8 +140,7 @@ func (r Reader) Embeds(
 			// The hub-post-quoted event has not arrived yet. Apply the
 			// checks the receiver applies (PST-QTE-005), so a fresh quote
 			// does not show as unavailable.
-			if target.QuotePolicy != postsspec.QuoteEveryone ||
-				blocked[pair{refs[index].Owner, quoters[index]}] {
+			if blocked[pair{refs[index].Owner, quoters[index]}] {
 				continue
 			}
 		case quote.DetachedAt.Valid || quote.QuoterHubUserDid != quoters[index]:

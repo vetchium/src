@@ -16,13 +16,11 @@ import {
   normalizeCreatePostRequest,
   normalizeEditPostRequest,
   type Post,
-  type SetPostPoliciesRequest,
+  type SetPostRepliesRequest,
 } from "typespec/hub/posts/posts";
 import {
   type CreateQuoteRequest,
-  type DetachQuoteRequest,
   normalizeCreateQuoteRequest,
-  normalizeDetachQuoteRequest,
 } from "typespec/hub/posts/quotes";
 import {
   type EditReplyRequest,
@@ -125,11 +123,11 @@ export function useEditPostMutation() {
   });
 }
 
-export function useSetPostPoliciesMutation() {
+export function useSetPostRepliesMutation() {
   const invalidate = usePostsInvalidation();
   return useMutation({
-    mutationFn: (request: SetPostPoliciesRequest) =>
-      hubAPI.setPostPolicies(request),
+    mutationFn: (request: SetPostRepliesRequest) =>
+      hubAPI.setPostReplies(request),
     onSuccess: invalidate,
   });
 }
@@ -426,14 +424,5 @@ export function useQuotesQuery(
     getNextPageParam: (page) => page.next_pagination_key,
     retry: false,
     enabled,
-  });
-}
-
-export function useDetachQuoteMutation() {
-  const invalidate = usePostsInvalidation();
-  return useMutation({
-    mutationFn: (request: DetachQuoteRequest) =>
-      hubAPI.detachQuote(normalizeDetachQuoteRequest(request)),
-    onSuccess: invalidate,
   });
 }

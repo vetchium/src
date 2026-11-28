@@ -80,3 +80,5 @@ PST-GEN-004
   detach.
 
 ## Carried over
+
+From T01: the Go handlers only compile. `SetReplies` (route `/api/hub/posts/set-replies`) still writes the old `reply_policy` and `locked` columns through `SetHubPostPolicies`; `replyPolicy(*bool)` maps `allow_replies`; `postread.post` derives `AllowReplies` from `reply_policy` and `locked_at`; `InsertHubPost*` write `quote_policy` as `everyone`; `postread/quotes.go` dropped the quote-policy check; `DetachQuote` and its route are deleted; `blocked_by_owner`, `blocked_by_author`, `tags`, `hub-post-tag-unknown`, `hub-post-quote-own-post`, and `hub-post-reply-refused` on edit-reply are not served. Replace all of this on the new columns.

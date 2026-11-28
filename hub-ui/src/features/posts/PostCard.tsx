@@ -55,7 +55,6 @@ export function PostCard({
               <time dateTime={post.created_at}>{when}</time>
             )}
             {post.edited ? <Tag>{t("posts.edited")}</Tag> : null}
-            {post.locked ? <Tag>{t("posts.locked")}</Tag> : null}
           </Space>
           <Typography.Paragraph
             style={{
@@ -82,17 +81,15 @@ export function PostCard({
             <Link to={`${postPath(post)}/quotes`}>
               {t("posts.quoteCount", { count: post.quote_count })}
             </Link>
-            {post.quote_policy !== "nobody" ? (
-              <QuoteButton
-                title={t("posts.quote.title")}
-                target={{
-                  type: "timeline_post",
-                  owner: post.owner.handle,
-                  post_id: post.post_id,
-                }}
-                preview={<PostEmbed embed={{ state: "post", post }} />}
-              />
-            ) : null}
+            <QuoteButton
+              title={t("posts.quote.title")}
+              target={{
+                type: "timeline_post",
+                owner: post.owner.handle,
+                post_id: post.post_id,
+              }}
+              preview={<PostEmbed embed={{ state: "post", post }} />}
+            />
           </Space>
           {children}
         </Flex>

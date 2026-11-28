@@ -1,6 +1,9 @@
 package hub
 
-import "github.com/vetchium/src/typespec/problem"
+import (
+	"github.com/vetchium/src/typespec/common"
+	"github.com/vetchium/src/typespec/problem"
+)
 
 var HubPostNotFoundError = problem.Details{
 	Type:   "vetchium-problem-details/hub-post-not-found",
@@ -56,6 +59,31 @@ var HubPostQuoteRefusedError = problem.Details{
 	Title:  "Hub post quote refused",
 	Status: 403,
 	Detail: "You cannot quote this post",
+}
+
+var HubPostQuoteOwnPostError = problem.Details{
+	Type:   "vetchium-problem-details/hub-post-quote-own-post",
+	Title:  "You can't quote your own post",
+	Status: 422,
+	Detail: "Quote a post that someone else wrote",
+}
+
+type HubPostTagUnknownDetails struct {
+	problem.Details
+	UnknownTags []common.OpeningTagOID `json:"unknown_tags"`
+}
+
+// HubPostTagUnknownError lists each unknown OID once (PST-TAG-003).
+func HubPostTagUnknownError(unknown []common.OpeningTagOID) HubPostTagUnknownDetails {
+	return HubPostTagUnknownDetails{
+		Details: problem.Details{
+			Type:   "vetchium-problem-details/hub-post-tag-unknown",
+			Title:  "Hub post tag unknown",
+			Status: 422,
+			Detail: "A post tag is not in the catalog",
+		},
+		UnknownTags: unknown,
+	}
 }
 
 var HubReplyNotFoundError = problem.Details{
