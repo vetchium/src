@@ -26,8 +26,10 @@ WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
   AND r.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
 FOR UPDATE;
 
--- Applies a follow of the remote user to the local user. A sequence at or
--- below follower_seq, or a blocked row, changes nothing.
+-- Applies a follow of the remote user to the local user and refreshes the
+-- remote user's handle and routing hint, which an earlier unfollow event may
+-- have left empty. A sequence at or below follower_seq, or a blocked row,
+-- changes nothing.
 -- name: SetHubFollower :one
 WITH prev AS (
     SELECT r.is_follower
@@ -38,7 +40,9 @@ WITH prev AS (
     UPDATE vetchium.hub_relationships AS r
     SET is_follower = true,
         followed_at = CASE WHEN r.is_follower THEN r.followed_at ELSE now() END,
-        follower_seq = sqlc.arg(follower_seq)
+        follower_seq = sqlc.arg(follower_seq),
+        remote_handle = sqlc.arg(remote_handle),
+        remote_tenant_id = sqlc.arg(remote_tenant_id)
     WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
       AND r.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
       AND NOT r.is_blocked

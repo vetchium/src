@@ -54,7 +54,8 @@ func TestSetHubFollowerIgnoresLowerSequenceAndCounts(t *testing.T) {
 	}
 	set := func(seq int64) sqlc.SetHubFollowerRow {
 		row, err := h.q.SetHubFollower(h.ctx, sqlc.SetHubFollowerParams{
-			LocalHubUserDid: a, RemoteHubUserDid: b, FollowerSeq: seq})
+			LocalHubUserDid: a, RemoteHubUserDid: b, FollowerSeq: seq,
+			RemoteHandle: "fol-b1", RemoteTenantID: "tenant-b"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +104,8 @@ func TestSetHubFollowerRefusesABlockedRow(t *testing.T) {
 	a, b := h.user("fol-a2"), h.user("fol-b2")
 	h.block(a, b, "fol-b2")
 	row, err := h.q.SetHubFollower(h.ctx, sqlc.SetHubFollowerParams{
-		LocalHubUserDid: a, RemoteHubUserDid: b, FollowerSeq: 1})
+		LocalHubUserDid: a, RemoteHubUserDid: b, FollowerSeq: 1,
+		RemoteHandle: "fol-b2", RemoteTenantID: "tenant-b"})
 	if err != nil || row.UpdatedRows != 0 {
 		t.Fatalf("blocked follow = %+v, %v", row, err)
 	}
