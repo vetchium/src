@@ -786,3 +786,31 @@ func TestPostRemovedMarksOnlyPendingAndLiveRepliesIntegration(t *testing.T) {
 		t.Fatalf("other author's reply = %s", got)
 	}
 }
+
+func TestRepliesOffRefuseOthersButNotTheOwnerIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner, replier := f.newUser(), f.newUser()
+	open := f.newPost(owner, "")
+	topID := f.newID()
+	if response := f.register(owner, f.payload(open, topID, "", replier)); response.Status != 200 {
+		t.Fatalf("top-level reply while open: %d %s", response.Status, response.Body)
+	}
+	f.exec(`UPDATE vetchium.hub_posts SET allow_replies = false WHERE post_id = $1`, open)
+
+	// Others are refused, top-level and sub-reply.
+	for name, parent := range map[string]string{"top-level": "", "sub-reply": topID} {
+		response := f.register(owner, f.payload(open, f.newID(), parent, replier))
+		if got := problemOf(t, response); got != "hub-post-replies-closed" || response.Status != 409 {
+			t.Fatalf("%s while closed: %s %d", name, got, response.Status)
+		}
+	}
+	// The owner still replies, top-level and sub-reply (PST-RPL-003).
+	for name, parent := range map[string]string{"top-level": "", "sub-reply": topID} {
+		if response := f.register(owner, f.payload(open, f.newID(), parent, owner)); response.Status != 200 {
+			t.Fatalf("owner %s while closed: %d %s", name, response.Status, response.Body)
+		}
+	}
+	if got := f.counts(open); got != "3" {
+		t.Fatalf("reply count = %s, want 3", got)
+	}
+}

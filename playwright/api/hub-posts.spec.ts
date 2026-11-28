@@ -590,10 +590,7 @@ test("set-replies changes allow_replies, audits, and refuses invalid values", as
       200,
     );
     expect(reopened.allow_replies).toBe(true);
-    const events = hubAuditEventsForActor(
-      author.did,
-      "hub.post.replies-changed",
-    );
+    const events = hubAuditEventsForActor(author.did, "hub.post.replies-set");
     expect(events).toHaveLength(2);
     expect(events.map((event) => event.payload)).toEqual(
       expect.arrayContaining([

@@ -251,7 +251,7 @@ func handleRegister(
 	case post.AuthorHubUserDid != command.Authority.DID ||
 		post.State != sqlc.VetchiumHubPostStateLive:
 		return commands.Rejected(hubproblem.HubPostNotFoundError), nil
-	case !post.AllowReplies:
+	case !post.AllowReplies && replier != post.AuthorHubUserDid:
 		return commands.Rejected(hubproblem.HubPostRepliesClosedError), nil
 	}
 	blocked, err := q.HubUserBlockExists(ctx, sqlc.HubUserBlockExistsParams{

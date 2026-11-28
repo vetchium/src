@@ -67,3 +67,5 @@ PST-POS-009, PST-THR-010, PST-GEN-004
 - The four operations and `follower_range` are served per the contract.
 
 ## Carried over
+
+From T03: fill blocked_by_owner and blocked_by_author from the relationship copies; both are false today. Also refuse `edit-reply` with `hub-post-reply-refused` when the copy says the post owner or the parent reply author blocked the editor (PST-RPL-016); contract T01 lists it, no handler returns it yet.

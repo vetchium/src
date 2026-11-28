@@ -59,3 +59,5 @@ beside its assertion.
 ## Carried over
 
 From T01: existing API specs were cut down to compile and pass. Removed: the quote-policy and detach-quote tests, the mesh refused-by-policy case. `hub-posts.spec.ts` set-replies still asserts the old audit action `hub.post.policies-changed` by `reply_policy`; change it with T03. Add the tag, own-quote, and `blocked_by_*` cases.
+
+From T03: the audit action of set-replies is `hub.post.replies-set` with payload `{schema_version, allow_replies}`; hub-posts.spec.ts already asserts it. Add API cases for hub-post-tag-unknown (create, edit, create-quote), hub-post-quote-own-post, and an owner replying while replies are off.

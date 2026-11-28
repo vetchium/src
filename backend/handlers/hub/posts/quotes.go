@@ -50,6 +50,15 @@ type quoteTarget struct {
 	ownerDID pgtype.UUID
 }
 
+// ownTargetRefusal refuses a quote of the quoter's own post before any mesh
+// call (PST-QTE-002).
+func ownTargetRefusal(owner, quoter pgtype.UUID) problem.Body {
+	if owner == quoter {
+		return hubproblem.HubPostQuoteOwnPostError
+	}
+	return nil
+}
+
 // readTimelineTarget reads the post to quote from its owner's tenant
 // (PST-QTE-003). It returns the problem to write, or an error that is not a
 // declared problem.
@@ -63,6 +72,9 @@ func readTimelineTarget(
 	)
 	if details != nil {
 		return quoteTarget{}, details, nil
+	}
+	if refusal := ownTargetRefusal(target.did, quoter); refusal != nil {
+		return quoteTarget{}, refusal, nil
 	}
 	var post postsspec.Post
 	if target.local {
@@ -209,6 +221,11 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 				refused, err := admitPost(ctx, s, q, identity.UserDID)
 				if err != nil || refused != nil {
 					return handlerauth.Result[postsspec.Post]{}, refused, err
+				}
+				if refusal, err := unknownTags(ctx, q, request.Tags); err != nil {
+					return handlerauth.Result[postsspec.Post]{}, nil, err
+				} else if refusal != nil {
+					return handlerauth.Failure[postsspec.Post](refusal)
 				}
 				id, err := postid.New()
 				if err != nil {

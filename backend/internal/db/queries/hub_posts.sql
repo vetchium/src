@@ -175,7 +175,7 @@ WITH updated AS (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
         subject_hub_user_did, source, idempotency_key, payload
     )
-    SELECT sqlc.arg(tenant_id), 'hub.post.replies-changed', 'hub_post',
+    SELECT sqlc.arg(tenant_id), 'hub.post.replies-set', 'hub_post',
         updated.post_id, 'hub_user', updated.author_hub_user_did::text,
         updated.author_hub_user_did, 'hub-api',
         sqlc.narg(idempotency_key)::text,

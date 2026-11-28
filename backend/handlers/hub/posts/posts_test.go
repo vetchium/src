@@ -114,3 +114,19 @@ func TestEntitledPlansStartAtSilver(t *testing.T) {
 		}
 	}
 }
+
+func TestTagRefusalListsEachUnknownTag(t *testing.T) {
+	t.Parallel()
+	if tagRefusal(nil) != nil {
+		t.Fatal("no unknown tags refused")
+	}
+	refusal := tagRefusal([]string{"no-such-tag", "other-tag"})
+	if refusal == nil || refusal.ProblemDetails().Type != hubproblem.HubPostTagUnknownError(nil).Type ||
+		refusal.ProblemDetails().Status != 422 {
+		t.Fatalf("refusal = %v", refusal)
+	}
+	details, ok := refusal.(hubproblem.HubPostTagUnknownDetails)
+	if !ok || len(details.UnknownTags) != 2 || details.UnknownTags[0] != "no-such-tag" {
+		t.Fatalf("details = %#v", refusal)
+	}
+}

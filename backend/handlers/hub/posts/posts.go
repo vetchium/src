@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -129,6 +130,34 @@ func tagOIDs(tags []common.OpeningTagOID) []string {
 	return oids
 }
 
+// tagRefusal turns the catalog misses of a write into the refusal, or nil
+// when every tag is in the catalog (PST-TAG-003).
+func tagRefusal(unknown []string) problem.Body {
+	if len(unknown) == 0 {
+		return nil
+	}
+	oids := make([]common.OpeningTagOID, len(unknown))
+	for index, oid := range unknown {
+		oids[index] = common.OpeningTagOID(oid)
+	}
+	return hubproblem.HubPostTagUnknownError(oids)
+}
+
+// unknownTags reads the tags the Opening catalog lacks and answers the
+// refusal for them. A write without tags reads nothing.
+func unknownTags(
+	ctx context.Context, q sqlc.Querier, tags []common.OpeningTagOID,
+) (problem.Body, error) {
+	if len(tags) == 0 {
+		return nil, nil
+	}
+	unknown, err := q.UnknownOpeningTags(ctx, tagOIDs(tags))
+	if err != nil {
+		return nil, fmt.Errorf("read unknown post tags: %w", err)
+	}
+	return tagRefusal(unknown), nil
+}
+
 // ownPost reads one live post of the caller after a write.
 func ownPost(
 	ctx context.Context, s *hubruntime.Server, did pgtype.UUID,
@@ -236,6 +265,11 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil || refused != nil {
 					return handlerauth.Result[postsspec.Post]{}, refused, err
 				}
+				if refusal, err := unknownTags(ctx, q, request.Tags); err != nil {
+					return handlerauth.Result[postsspec.Post]{}, nil, err
+				} else if refusal != nil {
+					return handlerauth.Failure[postsspec.Post](refusal)
+				}
 				id, err := postid.New()
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
@@ -294,6 +328,15 @@ func Edit(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
+		refusal, err := unknownTags(ctx, s.Queries, request.Tags)
+		if err != nil {
+			s.InternalError(ctx, w, "check post tags", err)
+			return
+		}
+		if refusal != nil {
+			s.Problem(ctx, w, refusal)
+			return
+		}
 		row, err := s.Queries.EditHubPost(ctx, sqlc.EditHubPostParams{
 			PostID: string(request.PostID), AuthorHubUserDid: identity.UserDID,
 			Revision: request.Revision, EntitledPlanOids: entitledPlans(),

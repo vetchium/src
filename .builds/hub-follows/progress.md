@@ -1,7 +1,7 @@
 # Hub follows build progress
 
 branch: hub-follows
-current: T03
+current: T04
 phase: implement
 
 ## Tasks
@@ -10,7 +10,7 @@ phase: implement
 
 T01 done Contracts: Replace post policies with Allow replies and add post tags
 T02 done Database: Replace post policies, add post tags, and drop quote detach
-T03 todo Hub API: Serve Allow replies, post tags, and the new quote rules
+T03 done Hub API: Serve Allow replies, post tags, and the new quote rules
 T04 todo Playwright: Test Allow replies, post tags, and quote rules
 T05 todo Hub portal: Replace the policy controls with Allow replies and tags
 T06 todo Playwright: Test the Allow replies, tag, and quote screens
