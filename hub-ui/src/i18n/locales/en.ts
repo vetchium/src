@@ -543,7 +543,7 @@ export const en = {
       unblocked: "You unblocked @{{handle}}.",
       muteConfirmTitle: "Mute @{{handle}}?",
       muteConfirmContent:
-        "You follow this user. A mute ends your follow and hides their replies and quotes.",
+        "A mute ends your follow, or your pending follow, and hides their replies and quotes.",
       muted: "You muted @{{handle}}.",
       unmuted: "You unmuted @{{handle}}.",
     },

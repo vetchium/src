@@ -572,7 +572,7 @@ export const de = {
       unblocked: "Sie haben die Blockierung von @{{handle}} aufgehoben.",
       muteConfirmTitle: "@{{handle}} stummschalten?",
       muteConfirmContent:
-        "Sie folgen diesem Nutzer. Die Stummschaltung beendet das Folgen und blendet seine Antworten und Zitate aus.",
+        "Die Stummschaltung beendet Ihr Folgen oder Ihre offene Folgeanfrage und blendet seine Antworten und Zitate aus.",
       muted: "Sie haben @{{handle}} stummgeschaltet.",
       unmuted: "Sie haben die Stummschaltung von @{{handle}} aufgehoben.",
     },

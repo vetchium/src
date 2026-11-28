@@ -22,17 +22,20 @@ export function FollowButton({
   const unfollow = useUnfollowMutation();
   const unblock = useBlockActionMutation("unblock");
   const send = () =>
-    follow.mutate(handle, {
-      onSuccess: (result) =>
-        void message.success(
-          t(
-            result === "pending"
-              ? "follows.followPendingDone"
-              : "follows.followDone",
-            { handle },
+    follow.mutate(
+      { address: handle, current: state.follow },
+      {
+        onSuccess: (result) =>
+          void message.success(
+            t(
+              result === "pending"
+                ? "follows.followPendingDone"
+                : "follows.followDone",
+              { handle },
+            ),
           ),
-        ),
-    });
+      },
+    );
   const start = () => {
     if (!state.muted) {
       send();

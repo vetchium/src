@@ -6,7 +6,10 @@ import {
 } from "@tanstack/react-query";
 import { useRef } from "react";
 import type { PaginationKey } from "typespec/common/pagination";
-import { normalizeBlockUserRequest } from "typespec/hub/blocks/blocks";
+import {
+  normalizeBlockUserRequest,
+  type RelationshipFollow,
+} from "typespec/hub/blocks/blocks";
 import { normalizeFollowUserRequest } from "typespec/hub/follows/follows";
 import { hubAPI } from "../../api/hub";
 import { useIdempotencyKey } from "../../api/idempotency";
@@ -76,16 +79,29 @@ function useRelationshipInvalidation() {
  * Follows a user. The same Idempotency-Key lasts until the follow succeeds, so
  * a retry after an error or a `202` replays the first request. A `202` means
  * the followed user's region has not answered: the result is `pending` and the
- * relationship state shows "Follow pending" until it does.
+ * relationship state shows "Follow pending" until it does. The key rotates
+ * once the relationship is no longer `pending` after a `202`, because the
+ * replay would answer the old operation instead of starting a new follow.
  */
 export function useFollowMutation() {
   const invalidate = useRelationshipInvalidation();
   const key = useIdempotencyKey();
   const lastUser = useRef<string | null>(null);
+  const answeredPending = useRef(false);
   return useMutation({
-    mutationFn: async (address: string) => {
-      if (lastUser.current !== null && lastUser.current !== address) {
+    mutationFn: async ({
+      address,
+      current,
+    }: {
+      address: string;
+      current: RelationshipFollow;
+    }) => {
+      if (
+        (lastUser.current !== null && lastUser.current !== address) ||
+        (answeredPending.current && current !== "pending")
+      ) {
         key.rotate();
+        answeredPending.current = false;
       }
       lastUser.current = address;
       const result = await hubAPI.followUser(
@@ -95,8 +111,10 @@ export function useFollowMutation() {
       if (result === undefined) {
         key.rotate();
         lastUser.current = null;
+        answeredPending.current = false;
         return "following" as const;
       }
+      answeredPending.current = true;
       return "pending" as const;
     },
     onSettled: invalidate,
