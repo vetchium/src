@@ -19,6 +19,7 @@ func TestFollowKinds(t *testing.T) {
 	for kind, want := range map[EventKind]string{
 		HubFollowEndedKind:         "hub-follow-ended",
 		HubRelationshipChangedKind: "hub-relationship-changed",
+		HubTimelinePostAddedKind:   "hub-timeline-post-added",
 	} {
 		if !IsEventKind(kind) || string(kind) != want {
 			t.Errorf("event kind = %q, want %q", kind, want)
@@ -96,5 +97,21 @@ func TestFollowEndedAndRelationshipPayloads(t *testing.T) {
 	want = []string{"owner_hub_user_did", "owner_handle", "owner_tenant_id", "remote_hub_user_did"}
 	if got := (HubRelationshipChangedPayload{}).Validate(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("changed fields: %v", got)
+	}
+}
+
+func TestTimelinePostAddedPayload(t *testing.T) {
+	t.Parallel()
+	valid := HubTimelinePostAddedPayload{
+		AuthorHubUserDID: followDID, AuthorHandle: "abcde000-123456789ab",
+		AuthorTenantID: "sgp", PostID: "0123456789abcdefghij0123456789abcdefghij",
+		PostCreatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+	}
+	if got := valid.Validate(); len(got) != 0 {
+		t.Fatalf("valid payload rejected: %v", got)
+	}
+	want := []string{"author_hub_user_did", "author_handle", "author_tenant_id", "post_id", "post_created_at"}
+	if got := (HubTimelinePostAddedPayload{}).Validate(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("fields: %v", got)
 	}
 }

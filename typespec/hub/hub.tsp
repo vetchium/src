@@ -24,4 +24,5 @@ import "./follows/follows.tsp";
 import "./posts/posts.tsp";
 import "./posts/mesh.tsp";
 import "./posts/replies.tsp";
+import "./posts/timeline.tsp";
 import "./profile/cards.tsp";

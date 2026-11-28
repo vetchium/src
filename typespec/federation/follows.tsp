@@ -73,3 +73,19 @@ model HubRelationshipChangedPayload {
   remote_hub_user_did: Vetchium.Hub.HubUserDID;
   blocked: boolean;
 }
+
+/**
+ * The payload of the `hub-timeline-post-added` event. Its origin is the
+ * author's tenant; the destination is one follower. Aggregate type
+ * `hub_post`, aggregate id the post ID, version the post's `version`
+ * (PST-TL-004).
+ */
+model HubTimelinePostAddedPayload {
+  /** The origin: the author, whom the sending tenant must home. */
+  author_hub_user_did: Vetchium.Hub.HubUserDID;
+
+  author_handle: Vetchium.Hub.HubHandle;
+  author_tenant_id: Vetchium.Directory.TenantID;
+  post_id: Vetchium.Hub.Posts.PostID;
+  post_created_at: utcDateTime;
+}

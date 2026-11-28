@@ -129,3 +129,35 @@ export function validateHubRelationshipChangedPayload(
     fields.push("remote_hub_user_did");
   return fields;
 }
+
+/**
+ * The event the author's tenant enqueues for each follower's tenant after a
+ * new post or quote (PST-TL-004).
+ */
+export const HubTimelinePostAddedKind: EventKind = "hub-timeline-post-added";
+
+export interface HubTimelinePostAddedPayload {
+  /** The origin: the author. */
+  author_hub_user_did: HubUserDID;
+  author_handle: HubHandle;
+  author_tenant_id: TenantID;
+  post_id: PostID;
+  post_created_at: string;
+}
+
+export function validateHubTimelinePostAddedPayload(
+  payload: HubTimelinePostAddedPayload,
+): string[] {
+  const fields: string[] = [];
+  if (!isHubUserDID(payload.author_hub_user_did))
+    fields.push("author_hub_user_did");
+  if (!isHubHandle(payload.author_handle)) fields.push("author_handle");
+  if (!isTenantID(payload.author_tenant_id)) fields.push("author_tenant_id");
+  if (!isPostID(payload.post_id)) fields.push("post_id");
+  if (
+    typeof payload.post_created_at !== "string" ||
+    Number.isNaN(Date.parse(payload.post_created_at))
+  )
+    fields.push("post_created_at");
+  return fields;
+}

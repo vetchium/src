@@ -137,3 +137,37 @@ func (p HubRelationshipChangedPayload) Validate() []string {
 	}
 	return fields
 }
+
+// HubTimelinePostAddedKind is the event the author's tenant enqueues for each
+// follower's tenant after a new post or quote (PST-TL-004). Aggregate type
+// AggregateHubPost, aggregate id the post ID, version the post's version.
+const HubTimelinePostAddedKind EventKind = "hub-timeline-post-added"
+
+type HubTimelinePostAddedPayload struct {
+	// AuthorHubUserDID is the event's origin: the author.
+	AuthorHubUserDID hub.HubUserDID     `json:"author_hub_user_did"`
+	AuthorHandle     hub.HubHandle      `json:"author_handle"`
+	AuthorTenantID   directory.TenantID `json:"author_tenant_id"`
+	PostID           hubposts.PostID    `json:"post_id"`
+	PostCreatedAt    time.Time          `json:"post_created_at"`
+}
+
+func (p HubTimelinePostAddedPayload) Validate() []string {
+	fields := []string{}
+	if !hub.IsHubUserDID(p.AuthorHubUserDID) {
+		fields = append(fields, "author_hub_user_did")
+	}
+	if !hub.IsHubHandle(p.AuthorHandle) {
+		fields = append(fields, "author_handle")
+	}
+	if !directory.IsTenantID(p.AuthorTenantID) {
+		fields = append(fields, "author_tenant_id")
+	}
+	if !hubposts.IsPostID(p.PostID) {
+		fields = append(fields, "post_id")
+	}
+	if p.PostCreatedAt.IsZero() {
+		fields = append(fields, "post_created_at")
+	}
+	return fields
+}

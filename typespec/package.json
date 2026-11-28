@@ -67,6 +67,7 @@
     "./hub/posts/mesh": "./hub/posts/mesh.ts",
     "./hub/posts/quotes": "./hub/posts/quotes.ts",
     "./hub/posts/replies": "./hub/posts/replies.ts",
+    "./hub/posts/timeline": "./hub/posts/timeline.ts",
     "./hub/profile/cards": "./hub/profile/cards.ts",
     "./hub/types": "./hub/types.ts",
     "./hub/users/profile": "./hub/users/profile.ts",

@@ -9,11 +9,13 @@ import {
   HubFollowEndedKind,
   HubFollowSetKind,
   HubRelationshipChangedKind,
+  HubTimelinePostAddedKind,
   maxFollowBackfillPosts,
   validateHubFollowEndedPayload,
   validateHubFollowSetPayload,
   validateHubFollowSetResult,
   validateHubRelationshipChangedPayload,
+  validateHubTimelinePostAddedPayload,
 } from "./follows.ts";
 
 const did = "01987aef-1234-7abc-8abc-123456789abc";
@@ -24,6 +26,7 @@ test("follow kinds are command, event, and aggregate names", () => {
   assert.equal(HubFollowSetKind, "hub-follow-set");
   assert.equal(isEventKind(HubFollowEndedKind), true);
   assert.equal(isEventKind(HubRelationshipChangedKind), true);
+  assert.equal(HubTimelinePostAddedKind, "hub-timeline-post-added");
   assert.equal(isAggregateType(AggregateHubFollow), true);
   assert.equal(AggregateHubRelationship, "hub_relationship");
 });
@@ -80,5 +83,24 @@ test("follow ended and relationship payloads validate", () => {
       blocked: true,
     }),
     [],
+  );
+});
+
+test("timeline post added payload validates", () => {
+  const valid = {
+    author_hub_user_did: did,
+    author_handle: "abcde000-123456789ab",
+    author_tenant_id: "sgp",
+    post_id: postID,
+    post_created_at: "2026-01-02T03:04:05Z",
+  };
+  assert.deepEqual(validateHubTimelinePostAddedPayload(valid), []);
+  assert.deepEqual(
+    validateHubTimelinePostAddedPayload({
+      ...valid,
+      post_id: "x",
+      post_created_at: "nope",
+    }),
+    ["post_id", "post_created_at"],
   );
 });
