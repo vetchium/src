@@ -49,3 +49,5 @@ The steps above.
 ## Carried over
 
 From T16: CI runs `fan-out-hub-posts` every 1s, so a follower's Timeline shows a new post after fan-out plus event delivery; poll the Timeline instead of reading once. Own posts appear immediately.
+
+From T17: `POST /api/hub/timeline/list` is served by `ListTimeline` in `backend/handlers/hub/posts/timeline.go`; its key is signed per reader, so a key from another user or list answers `invalid-pagination-key`. A page can be short (a removed post or a region that does not answer is left out) and the list ends only when `next_pagination_key` is absent.
