@@ -102,6 +102,11 @@ Each item: what is not done, and what must be decided first.
   deferred.
 - Follows: no follow notifications, follow requests, private accounts, or
   following Orgs.
+- Get-many reads fail a whole owner group: when one post owner's region does
+  not answer, `RelayGetManyPosts` (`backend/handlers/mesh/posts.go`) answers
+  ProfileUnavailable for the whole request, against PST-RD-002. Add a per-item
+  `unavailable` status to `MeshPostResult` so one owner leaves out only its own
+  posts.
 - Account deletion must remove the user's relationship rows and copies,
   follow log entries, and Timeline entries, and the posts and replies of the
   user, in every tenant that holds them.

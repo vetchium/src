@@ -486,6 +486,55 @@ test("a follow answered with 202 shows Follow pending (PST-UI-011)", async ({
   await expect(followButton(page)).toHaveCount(0);
 });
 
+test("Follow, Unfollow, and Follow again on one page sends a new Idempotency-Key (PST-UI-011)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  await signIn(page, me.user);
+  let follow = "none";
+  const followKeys: string[] = [];
+  await page.route("**/api/hub/follows/follow", (route) => {
+    followKeys.push(route.request().headers()["idempotency-key"] ?? "");
+    follow = "pending";
+    return route.fulfill({
+      status: 202,
+      contentType: "application/json",
+      headers: { "Cache-Control": "no-store" },
+      body: JSON.stringify({ operation_id: randomUUID() }),
+    });
+  });
+  await page.route("**/api/hub/follows/unfollow", (route) => {
+    follow = "none";
+    return route.fulfill({ status: 204 });
+  });
+  await page.route("**/api/hub/relationships/state", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        follow,
+        blocked: false,
+        muted: false,
+        blocked_by_them: false,
+      }),
+    }),
+  );
+  await openProfile(page, other.user);
+
+  await followButton(page).click();
+  await expect(page.getByText("Follow pending", { exact: true })).toBeVisible();
+  await unfollowButton(page).click();
+  await expect(followButton(page)).toBeVisible();
+  await followButton(page).click();
+  await expect(page.getByText("Follow pending", { exact: true })).toBeVisible();
+
+  expect(followKeys).toHaveLength(2);
+  expect(followKeys[1]).not.toBe(followKeys[0]);
+});
+
 test("the profile header and the Following list fit a 390px screen", async ({
   page,
   request,

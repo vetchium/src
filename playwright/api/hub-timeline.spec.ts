@@ -291,7 +291,11 @@ for (const scenario of scenarios) {
       const w = await world(cast, request, scenario);
       await say(w.at, w.a, "A one");
       const own = await ownEntry(w, "B own");
+      // The marker author shares the followee's region and fan-out job, so a
+      // marker post that arrives proves the job passed the earlier post.
+      const marker = await cast.silver(scenario.followee, "Marker Author");
       await followed(cast, w);
+      await followed(cast, w, w.b, marker);
       expect(await ids(w.from, w.b)).toHaveLength(2);
 
       await expectNoContent(
@@ -299,13 +303,15 @@ for (const scenario of scenarios) {
       );
       expect(await ids(w.from, w.b)).toEqual([own.post_id]);
       // The block ended the follow, so a new post stays away.
-      await say(w.at, w.a, "A two");
+      const missed = await say(w.at, w.a, "A two");
+      const later = await say(w.at, marker, "Marker post");
       await expectNoContent(
         await w.from.blocks.unblock({ user: w.a.handle }, w.b.token),
       );
       await expect
-        .poll(() => ids(w.from, w.b), { timeout: 5_000, intervals: [500] })
-        .toEqual([own.post_id]);
+        .poll(() => ids(w.from, w.b), { timeout: 30_000, intervals: [500] })
+        .toContain(later.post_id);
+      expect(await ids(w.from, w.b)).not.toContain(missed.post_id);
     } finally {
       cast.cleanup();
     }
