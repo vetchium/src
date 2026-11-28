@@ -297,6 +297,24 @@ test("a post owner reaches a replier from the thread, blocks them, and finds the
   ).toBeVisible();
 });
 
+test("Home reaches the Following list through Timeline and its following count (PST-UI-008)", async ({
+  page,
+  hubUser,
+}) => {
+  await signIn(page, await hubUser("sgp"));
+  await openTimeline(page);
+
+  await page.getByRole("link", { name: "0 following" }).click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/following`);
+  await expect(
+    page.getByRole("heading", { name: "Following", level: 1 }),
+  ).toBeVisible();
+  await expectSelected(page, "Timeline");
+  await expect(page.getByText("You don't follow anyone yet")).toBeVisible();
+  await page.getByRole("link", { name: "Timeline", exact: true }).click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
+});
+
 test("the quote count on a Timeline post opens its quotes", async ({
   page,
   request,

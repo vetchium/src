@@ -38,3 +38,5 @@ present, `agent-guides/go.md`, `agent-guides/posts.md`
 - `make dev` seeds follows, tags, and a replies-off post without errors.
 
 ## Carried over
+
+From T10: follow through `/api/hub/follows/follow` with an `Idempotency-Key`; a follow to a region that answers returns `204`. A block ends follows both ways. `relationships/state` replaces `blocks/state`.

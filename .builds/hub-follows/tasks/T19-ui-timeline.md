@@ -43,3 +43,5 @@ T20 covers the screens.
 - Timeline shows the feed with the composer on top.
 
 ## Carried over
+
+From T12: `hub-ui/src/pages/TimelinePage.tsx` shows the "N following" link from `useFollowingCountQuery` (`hub-ui/src/features/follows/queries.ts`, a `follows/list` call with `limit: 1`); switch it to `following_count` of the Timeline response and drop that query if nothing else uses it (the own profile header also uses it). The sidebar selects Timeline on `/following` (`AppShell.tsx`). Locale keys are under `follows.*` in `en.ts`, `de.ts`, and `ta.ts`.

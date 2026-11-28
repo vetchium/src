@@ -47,3 +47,5 @@ PST-TL-001, PST-TL-004, PST-TL-006
 - The Timeline contract matches the BRIEF API table.
 
 ## Carried over
+
+From T07: the follow command and event payloads live in `typespec/federation/follows.{tsp,go,ts}` (`typespec.md` puts commands and events in `federation/`), not in `typespec/hub/follows/mesh.tsp`, which does not exist. Add `TimelinePostAddedEvent` there as `HubTimelinePostAddedPayload` with `HubTimelinePostAddedKind = "hub-timeline-post-added"` (the aggregate type `AggregateHubPost` already exists in `typespec/federation/posts.go`); `typespec/main.tsp` already imports `federation/follows.tsp`.

@@ -68,3 +68,5 @@ PST-FOL-007, PST-FOL-013, PST-REL-006, PST-GEN-004
 - Two jobs and one event are registered; every commit audits.
 
 ## Carried over
+
+From T09: `InsertTimelineEntries` and `DeleteTimelineEntries` are exported function variables in `backend/internal/hubfollows/hubfollows.go` (signature `func(ctx, q *sqlc.Queries, reader, author pgtype.UUID[, posts []federationspec.HubFollowBackfillPost]) error`); replace them from the new Timeline package in an `init` or constructor both `hub-api` and `workers`/`mesh-api` run, since `Unfollow`, `Block`, the settle hook, and both event receivers call them in their own transactions. The `hub-follow-set` result carries the posts to insert (`HubFollowBackfillPost`: `post_id`, `created_at`). The receivers `hub-follow-ended` and `hub-relationship-changed` already call `DeleteTimelineEntries` (block only). `hub_follow_log` trimming (24 hours) belongs to `trim-hub-timelines`.

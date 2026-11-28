@@ -1,0 +1,517 @@
+import { randomUUID } from "node:crypto";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import type { Post } from "typespec/hub/posts/posts";
+import type { Reply } from "typespec/hub/posts/replies";
+import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
+import { HubBlocksAPI } from "../lib/hub-blocks.ts";
+import {
+  expectFollowing,
+  expectState,
+  HubFollowsAPI,
+} from "../lib/hub-follows.ts";
+import {
+  expectPost,
+  expectReply,
+  HubPostsAPI,
+  HubRepliesAPI,
+  routeTestKeys,
+} from "../lib/hub-posts.ts";
+import { login } from "../lib/hub-signup.ts";
+import { HUB_PORTAL } from "../lib/portals.ts";
+import {
+  chooseRegion,
+  expect,
+  type HubTestUser,
+  test,
+} from "../lib/region-ui.ts";
+
+const blockedLine = "You can't follow, reply to, or quote this user";
+
+async function signIn(page: Page, user: HubTestUser): Promise<void> {
+  await routeTestKeys(
+    page,
+    user,
+    /\/api\/hub\/(posts\/(create|create-quote|reply)|follows\/follow)$/,
+  );
+  await page.goto(`${HUB_PORTAL}/login`);
+  await chooseRegion(page, user.tenant);
+  await page.getByLabel("Email address").fill(user.email);
+  await page.getByLabel("Password", { exact: true }).fill(user.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/`);
+}
+
+interface Session {
+  user: HubTestUser;
+  token: string;
+  hub: HubAPI;
+  follows: HubFollowsAPI;
+  blocks: HubBlocksAPI;
+  posts: HubPostsAPI;
+  replies: HubRepliesAPI;
+}
+
+async function session(
+  request: APIRequestContext,
+  user: HubTestUser,
+): Promise<Session> {
+  const hub = new HubAPI(request, user.tenant);
+  return {
+    user,
+    token: await login(request, user.tenant, user.email, user.password),
+    hub,
+    follows: new HubFollowsAPI(hub),
+    blocks: new HubBlocksAPI(hub),
+    posts: new HubPostsAPI(hub),
+    replies: new HubRepliesAPI(hub),
+  };
+}
+
+async function upgrade(s: Session): Promise<void> {
+  const key = hubIdempotencyKey();
+  s.user.keys.push(key);
+  const response = await s.hub.setSubscriptionPlan(
+    { plan_oid: "hub-silver-tier", billing_interval: "month" },
+    { token: s.token, idempotencyKey: key },
+  );
+  expect(response.status(), await response.text()).toBe(200);
+}
+
+async function createPost(s: Session, body: string): Promise<Post> {
+  const key = hubIdempotencyKey();
+  s.user.keys.push(key);
+  return expectPost(
+    await s.posts.create({ body }, { token: s.token, keys: s.user.keys }, key),
+    201,
+  );
+}
+
+async function replyTo(
+  s: Session,
+  post: Post,
+  body: string,
+  parent?: string,
+): Promise<Reply> {
+  const key = hubIdempotencyKey();
+  s.user.keys.push(key);
+  return expectReply(
+    await s.replies.reply(
+      {
+        owner: post.owner.handle,
+        post_id: post.post_id,
+        body,
+        ...(parent === undefined ? {} : { parent_reply_id: parent }),
+      },
+      s.token,
+      key,
+    ),
+    200,
+  );
+}
+
+async function follow(from: Session, to: Session): Promise<void> {
+  const key = hubIdempotencyKey();
+  from.user.keys.push(key);
+  const response = await from.follows.follow(
+    { user: to.user.handle },
+    from.token,
+    key,
+  );
+  expect(response.status(), await response.text()).toBe(204);
+  await expectFollowing(from.follows, from.token, to.user.handle);
+}
+
+/** The block reaches the other user's tenant by event. */
+async function expectBlockedBy(from: Session, by: Session): Promise<void> {
+  await expect
+    .poll(
+      async () =>
+        (
+          await expectState(
+            await from.follows.state({ user: by.user.handle }, from.token),
+          )
+        ).blocked_by_them,
+      { timeout: 30_000, intervals: [250] },
+    )
+    .toBe(true);
+}
+
+async function awaitReplies(
+  s: Session,
+  post: Post,
+  count: number,
+): Promise<void> {
+  await expect
+    .poll(
+      async () =>
+        (
+          await expectPost(
+            await s.posts.get(
+              { owner: post.owner.handle, post_id: post.post_id },
+              s.token,
+            ),
+            200,
+          )
+        ).reply_count,
+      { timeout: 30_000, intervals: [500] },
+    )
+    .toBe(count);
+}
+
+function followButton(page: Page): Locator {
+  return page.getByRole("button", { name: "Follow", exact: true });
+}
+
+function unfollowButton(page: Page): Locator {
+  return page.getByRole("button", { name: "Unfollow", exact: true });
+}
+
+function menuButton(page: Page): Locator {
+  return page.getByRole("button", { name: "User actions" });
+}
+
+async function openProfile(page: Page, user: HubTestUser): Promise<void> {
+  await page.goto(`${HUB_PORTAL}/u/${user.handle}`);
+  await expect(menuButton(page)).toBeVisible();
+}
+
+/** Nothing may spill past the viewport (390px width). */
+async function expectNoHorizontalScroll(page: Page): Promise<void> {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+}
+
+function navigation(page: Page, name: string): Locator {
+  return page.getByRole("menuitem", { name: new RegExp(`(^| )${name}$`) });
+}
+
+test.describe.configure({ timeout: 90_000 });
+
+test("a user follows from a profile reached through Timeline, sees the range, and unfollows from Following (PST-UI-008, PST-UI-011, PST-UI-015)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  await upgrade(me);
+  const other = await session(request, await hubUser("sgp"));
+  const post = await createPost(me, `Follow journey ${randomUUID()}`);
+  await replyTo(other, post, `Hello ${randomUUID()}`);
+  await awaitReplies(me, post, 1);
+  await signIn(page, me.user);
+
+  await navigation(page, "Timeline").click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
+  await expect(page.getByRole("link", { name: "0 following" })).toBeVisible();
+  await page.getByRole("link", { name: "1 reply" }).click();
+  await page.getByRole("link", { name: `@${other.user.handle}` }).click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/u/${other.user.handle}`);
+  await expect(page.getByText("No followers")).toBeVisible();
+
+  await followButton(page).click();
+  await expect(
+    page.getByText(`You follow @${other.user.handle}.`),
+  ).toBeVisible();
+  await expect(unfollowButton(page)).toBeVisible();
+  await expect(followButton(page)).toHaveCount(0);
+  await expect(page.getByText("1–9 followers")).toBeVisible();
+
+  // Timeline counts the follow and links to the list; the sidebar keeps
+  // Timeline selected on the list.
+  await navigation(page, "Timeline").click();
+  await page.getByRole("link", { name: "1 following" }).click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/following`);
+  await expect(
+    page.getByRole("heading", { name: "Following", level: 1 }),
+  ).toBeVisible();
+  await expect(navigation(page, "Timeline")).toHaveClass(
+    /ant-menu-item-selected/,
+  );
+  await expect(
+    page.getByRole("link", { name: `@${other.user.handle}` }),
+  ).toBeVisible();
+
+  await page
+    .getByRole("button", { name: `Unfollow @${other.user.handle}` })
+    .click();
+  await expect(
+    page.getByText(`You no longer follow @${other.user.handle}.`),
+  ).toBeVisible();
+  await expect(page.getByText("You don't follow anyone yet")).toBeVisible();
+  expect(
+    (
+      await expectState(
+        await me.follows.state({ user: other.user.handle }, me.token),
+      )
+    ).follow,
+  ).toBe("none");
+});
+
+test("Follow on a muted user asks first, and cancelling follows nobody (PST-UI-011)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  const muted = await me.blocks.mute({ user: other.user.handle }, me.token);
+  expect(muted.status()).toBe(204);
+  await signIn(page, me.user);
+  await openProfile(page, other.user);
+
+  await followButton(page).click();
+  const dialog = page.getByRole("dialog", {
+    name: `Follow @${other.user.handle} and unmute?`,
+  });
+  await expect(dialog).toContainText("Following them also unmutes them.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(followButton(page)).toBeVisible();
+  expect(
+    await expectState(
+      await me.follows.state({ user: other.user.handle }, me.token),
+    ),
+  ).toMatchObject({ follow: "none", muted: true });
+
+  await followButton(page).click();
+  await dialog.getByRole("button", { name: "Follow and unmute" }).click();
+  await expect(unfollowButton(page)).toBeVisible();
+  await expectFollowing(me.follows, me.token, other.user.handle);
+  expect(
+    await expectState(
+      await me.follows.state({ user: other.user.handle }, me.token),
+    ),
+  ).toMatchObject({ follow: "following", muted: false });
+});
+
+test("Mute while following asks first, and the mute ends the follow (PST-UI-014)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  await follow(me, other);
+  await signIn(page, me.user);
+  await openProfile(page, other.user);
+  await expect(unfollowButton(page)).toBeVisible();
+
+  await menuButton(page).click();
+  await page.getByRole("menuitem", { name: "Mute", exact: true }).click();
+  const dialog = page.getByRole("dialog", {
+    name: `Mute @${other.user.handle}?`,
+  });
+  await expect(dialog).toContainText("A mute ends your follow");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(unfollowButton(page)).toBeVisible();
+
+  await menuButton(page).click();
+  await page.getByRole("menuitem", { name: "Mute", exact: true }).click();
+  await dialog.getByRole("button", { name: "Mute" }).click();
+  await expect(
+    page.getByText(`You muted @${other.user.handle}.`),
+  ).toBeVisible();
+  await expect(followButton(page)).toBeVisible();
+  expect(
+    await expectState(
+      await me.follows.state({ user: other.user.handle }, me.token),
+    ),
+  ).toMatchObject({ follow: "none", muted: true });
+});
+
+test("the Block dialog says a block ends follows both ways (PST-UI-014)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  await follow(me, other);
+  await signIn(page, me.user);
+  await openProfile(page, other.user);
+
+  await menuButton(page).click();
+  await page.getByRole("menuitem", { name: "Block", exact: true }).click();
+  const dialog = page.getByRole("dialog", {
+    name: `Block @${other.user.handle}?`,
+  });
+  await expect(dialog).toContainText("The block ends follows both ways.");
+  await dialog.getByRole("button", { name: "Block" }).click();
+  await expect(
+    page.getByText(`You blocked @${other.user.handle}.`),
+  ).toBeVisible();
+  // The follow ended, and Follow is disabled with the reason.
+  await expect(page.getByText("You blocked this user")).toBeVisible();
+  expect(
+    (
+      await expectState(
+        await me.follows.state({ user: other.user.handle }, me.token),
+      )
+    ).follow,
+  ).toBe("none");
+});
+
+test("a user who blocked the other is told, cannot follow, and unblocks from the profile (PST-UI-013)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  const blocked = await me.blocks.block({ user: other.user.handle }, me.token);
+  expect(blocked.status()).toBe(204);
+  await signIn(page, me.user);
+  await openProfile(page, other.user);
+
+  await expect(followButton(page)).toBeDisabled();
+  await expect(
+    page.getByText("You blocked this user. Unblock to follow."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Unblock", exact: true }).click();
+  await expect(
+    page.getByText(`You unblocked @${other.user.handle}.`),
+  ).toBeVisible();
+  await expect(followButton(page)).toBeEnabled();
+  await expect(
+    page.getByText("You blocked this user. Unblock to follow."),
+  ).toHaveCount(0);
+});
+
+test("a blocked user is told on the profile, the post page, and the thread, with no Follow, Quote, or composer (PST-UI-010, PST-UI-012)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const post = await createPost(owner, `Blocked page ${randomUUID()}`);
+  const blocked = await owner.blocks.block(
+    { user: me.user.handle },
+    owner.token,
+  );
+  expect(blocked.status()).toBe(204);
+  await expectBlockedBy(me, owner);
+  await signIn(page, me.user);
+
+  await openProfile(page, owner.user);
+  await expect(page.getByText(blockedLine)).toBeVisible();
+  await expect(followButton(page)).toHaveCount(0);
+  await expect(unfollowButton(page)).toHaveCount(0);
+
+  await page.goto(`${HUB_PORTAL}/u/${owner.user.handle}/posts/${post.post_id}`);
+  await expect(page.getByText(blockedLine)).toBeVisible();
+  await expect(page.locator("#reply-body-post")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Quote" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Reply" })).toHaveCount(0);
+});
+
+test("a thread shows the line in place of a sub-reply composer and Edit below a reply whose author blocked the viewer (PST-UI-012)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const author = await session(request, await hubUser("sgp"));
+  const post = await createPost(owner, `Thread of blocks ${randomUUID()}`);
+  const topWords = `Top ${randomUUID()}`;
+  const top = await replyTo(author, post, topWords);
+  const subWords = `Sub ${randomUUID()}`;
+  await replyTo(me, post, subWords, top.reply_id);
+  await awaitReplies(owner, post, 2);
+  const blocked = await author.blocks.block(
+    { user: me.user.handle },
+    author.token,
+  );
+  expect(blocked.status()).toBe(204);
+  await expectBlockedBy(me, author);
+  await signIn(page, me.user);
+  await page.goto(`${HUB_PORTAL}/u/${owner.user.handle}/posts/${post.post_id}`);
+
+  // The post owner did not block the viewer: the composer shows.
+  await expect(page.locator("#reply-body-post")).toBeVisible();
+  const card = page.locator(".ant-card").filter({ hasText: topWords }).first();
+  await expect(card.getByText(blockedLine).first()).toBeVisible();
+  await expect(
+    card.getByRole("button", { name: "Reply", exact: true }),
+  ).toHaveCount(0);
+  await card.getByRole("button", { name: /Show 1 reply|1 reply/ }).click();
+  await expect(card.getByText(subWords)).toBeVisible();
+  await expect(card.getByRole("button", { name: "Edit" })).toHaveCount(0);
+  await expect(card.getByText(blockedLine)).toHaveCount(2);
+  // The viewer may still remove the reply.
+  await expect(card.getByRole("button", { name: "Remove" })).toBeVisible();
+});
+
+test("a follow answered with 202 shows Follow pending (PST-UI-011)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  await signIn(page, me.user);
+  let sent = false;
+  await page.route("**/api/hub/follows/follow", (route) => {
+    sent = true;
+    return route.fulfill({
+      status: 202,
+      contentType: "application/json",
+      headers: { "Cache-Control": "no-store" },
+      body: JSON.stringify({ operation_id: randomUUID() }),
+    });
+  });
+  await page.route("**/api/hub/relationships/state", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        follow: sent ? "pending" : "none",
+        blocked: false,
+        muted: false,
+        blocked_by_them: false,
+      }),
+    }),
+  );
+  await openProfile(page, other.user);
+
+  await followButton(page).click();
+  await expect(page.getByText("Follow pending", { exact: true })).toBeVisible();
+  await expect(unfollowButton(page)).toBeVisible();
+  await expect(followButton(page)).toHaveCount(0);
+});
+
+test("the profile header and the Following list fit a 390px screen", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  await follow(me, other);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, me.user);
+
+  await openProfile(page, other.user);
+  await expect(unfollowButton(page)).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  const box = await unfollowButton(page).boundingBox();
+  expect(box).not.toBeNull();
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+
+  await page.goto(`${HUB_PORTAL}/following`);
+  await expect(
+    page.getByRole("link", { name: `@${other.user.handle}` }),
+  ).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  const row = await page
+    .getByRole("button", { name: `Unfollow @${other.user.handle}` })
+    .boundingBox();
+  expect(row).not.toBeNull();
+  expect((row?.x ?? 0) + (row?.width ?? 0)).toBeLessThanOrEqual(390);
+});

@@ -46,3 +46,5 @@ across two tenants; `following_count`.
 - `/api/hub/timeline/list` serves the T14 contract.
 
 ## Carried over
+
+From T10: reuse `markBlockedOwners` in `backend/handlers/hub/posts/relationships.go` (it reads the copies by the owners' handles) for `blocked_by_owner` on Timeline posts; `attachEmbeds` already calls it. From T12: the portal reads the following count with `useFollowingCountQuery` in `hub-ui/src/features/follows/queries.ts` (a `follows/list` call with `limit: 1`); T19 switches it to the Timeline response.
