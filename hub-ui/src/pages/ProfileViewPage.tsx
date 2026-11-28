@@ -24,6 +24,7 @@ import {
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams, useSearchParams } from "react-router";
+import type { RelationshipState } from "typespec/hub/blocks/blocks";
 import type {
   EducationalQualification,
   LanguageAbility,
@@ -42,10 +43,13 @@ import { usePreferences } from "../app/PreferencesContext";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { NoIndex } from "../components/common/NoIndex";
 import { ProfileAvatar } from "../components/common/ProfileAvatar";
+import { useBlockActionMutation } from "../features/blocks/queries";
+import { FollowButton } from "../features/follows/FollowButton";
+import { followerRangeKeys } from "../features/follows/followerRange";
 import {
-  useBlockActionMutation,
-  useBlockStateQuery,
-} from "../features/blocks/queries";
+  useFollowingCountQuery,
+  useRelationshipStateQuery,
+} from "../features/follows/queries";
 import { PostsTab } from "../features/posts/PostsTab";
 import { RepliesTab } from "../features/posts/RepliesTab";
 import { canonicalProfileURL } from "../features/profile/canonical";
@@ -169,10 +173,15 @@ function EducationTimeline({
 }
 
 /** Block and mute controls for another user's profile (PST-BLK-008). */
-function BlockMenu({ profile }: { profile: PublicProfile }) {
+function BlockMenu({
+  profile,
+  state,
+}: {
+  profile: PublicProfile;
+  state: RelationshipState;
+}) {
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
-  const state = useBlockStateQuery(profile.handle, true);
   const block = useBlockActionMutation("block");
   const unblock = useBlockActionMutation("unblock");
   const mute = useBlockActionMutation("mute");
@@ -189,7 +198,6 @@ function BlockMenu({ profile }: { profile: PublicProfile }) {
           t(`blocks.menu.${done}`, { handle: profile.handle }),
         ),
     });
-  if (state.data === undefined) return null;
   return (
     <>
       <Dropdown
@@ -197,7 +205,7 @@ function BlockMenu({ profile }: { profile: PublicProfile }) {
         disabled={pending}
         menu={{
           items: [
-            state.data.blocked
+            state.blocked
               ? {
                   key: "unblock",
                   label: t("blocks.menu.unblock"),
@@ -218,7 +226,7 @@ function BlockMenu({ profile }: { profile: PublicProfile }) {
                       onOk: () => run(block, "blocked"),
                     }),
                 },
-            state.data.muted
+            state.muted
               ? {
                   key: "unmute",
                   label: t("blocks.menu.unmute"),
@@ -227,7 +235,19 @@ function BlockMenu({ profile }: { profile: PublicProfile }) {
               : {
                   key: "mute",
                   label: t("blocks.menu.mute"),
-                  onClick: () => run(mute, "muted"),
+                  onClick: () =>
+                    // A mute ends a follow, so ask before it does (PST-UI-014).
+                    state.follow === "none"
+                      ? run(mute, "muted")
+                      : modal.confirm({
+                          title: t("blocks.menu.muteConfirmTitle", {
+                            handle: profile.handle,
+                          }),
+                          content: t("blocks.menu.muteConfirmContent"),
+                          okText: t("blocks.menu.mute"),
+                          cancelText: t("common.cancel"),
+                          onOk: () => run(mute, "muted"),
+                        }),
                 },
           ],
         }}
@@ -241,6 +261,18 @@ function BlockMenu({ profile }: { profile: PublicProfile }) {
       </Dropdown>
       <APIErrorAlert error={mutations.find((m) => m.error)?.error} />
     </>
+  );
+}
+
+/** Follow and block controls under another user's name (PST-UI-011). */
+function RelationshipControls({ profile }: { profile: PublicProfile }) {
+  const state = useRelationshipStateQuery(profile.handle, true);
+  if (state.data === undefined) return null;
+  return (
+    <Flex gap="small" wrap align="start">
+      <FollowButton handle={profile.handle} state={state.data} />
+      <BlockMenu profile={profile} state={state.data} />
+    </Flex>
   );
 }
 
@@ -282,6 +314,8 @@ function ProfileContents({ profile }: { profile: PublicProfile }) {
           timeZone: "UTC",
         }).format(new Date(`${value}-01T00:00:00Z`));
   const canonicalURL = canonicalProfileURL(profile.handle);
+  const isOwn = me?.handle === profile.handle;
+  const following = useFollowingCountQuery(isOwn);
   const languageDisplay = new Intl.DisplayNames([preferences.language], {
     type: "language",
   });
@@ -318,6 +352,20 @@ function ProfileContents({ profile }: { profile: PublicProfile }) {
                   <EnvironmentOutlined /> {country}
                 </Typography.Text>
               </Space>
+              <div>
+                <Space size="small" wrap separator={<span>·</span>}>
+                  <Typography.Text type="secondary">
+                    {t(followerRangeKeys[profile.follower_range])}
+                  </Typography.Text>
+                  {isOwn && following.data !== undefined ? (
+                    <Link to="/following">
+                      {t("follows.followingCount", {
+                        count: following.data,
+                      })}
+                    </Link>
+                  ) : null}
+                </Space>
+              </div>
             </div>
             <Space size="middle" wrap>
               <Popover
@@ -342,7 +390,7 @@ function ProfileContents({ profile }: { profile: PublicProfile }) {
               {me?.handle === profile.handle ? (
                 <Link to="/settings/profile">{t("profileView.edit")}</Link>
               ) : me !== undefined ? (
-                <BlockMenu profile={profile} />
+                <RelationshipControls profile={profile} />
               ) : null}
             </Space>
             {profile.biography !== undefined ? (

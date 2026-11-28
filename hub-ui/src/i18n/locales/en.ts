@@ -514,10 +514,10 @@ export const en = {
     documentTitle: "Blocks and mutes | Vetchium",
     title: "Blocks and mutes",
     description:
-      "Manage the users you blocked or muted. Nobody is told about either.",
+      "Manage the users you blocked or muted. A blocked user is told; nobody is told about a mute.",
     blockedTitle: "Blocked users",
     blockedHelp:
-      "Blocked users cannot reply to your posts, reply below your replies, or quote your posts. They can still read your posts.",
+      "Blocked users cannot follow you, reply to your posts, reply below your replies, or quote your posts. A block ends follows both ways. They can still read your posts.",
     blockedEmpty: "You have not blocked anyone.",
     blockedUndoLabel: "Unblock",
     blockedUndo: "Unblock @{{handle}}",
@@ -538,11 +538,49 @@ export const en = {
       unmute: "Unmute",
       confirmTitle: "Block @{{handle}}?",
       confirmContent:
-        "This user cannot reply to your posts or quote them. Nobody is told about the block.",
+        "This user cannot follow you, reply to your posts, or quote them. The block ends follows both ways. The user sees that you blocked them.",
       blocked: "You blocked @{{handle}}.",
       unblocked: "You unblocked @{{handle}}.",
+      muteConfirmTitle: "Mute @{{handle}}?",
+      muteConfirmContent:
+        "You follow this user. A mute ends your follow and hides their replies and quotes.",
       muted: "You muted @{{handle}}.",
       unmuted: "You unmuted @{{handle}}.",
+    },
+  },
+  follows: {
+    follow: "Follow",
+    unfollow: "Unfollow",
+    pending: "Follow pending",
+    followDone: "You follow @{{handle}}.",
+    followPendingDone:
+      "Follow pending. @{{handle}}'s region has not answered yet.",
+    unfollowDone: "You no longer follow @{{handle}}.",
+    followingCount_one: "{{count}} following",
+    followingCount_other: "{{count}} following",
+    blockedByThem: "You can't follow, reply to, or quote this user",
+    blockedByYou: "You blocked this user. Unblock to follow.",
+    unmuteDialog: {
+      title: "Follow @{{handle}} and unmute?",
+      content: "You muted this user. Following them also unmutes them.",
+      confirm: "Follow and unmute",
+    },
+    range: {
+      none: "No followers",
+      from1: "1–9 followers",
+      from10: "10–99 followers",
+      from100: "100–999 followers",
+      from1000: "1,000–9,999 followers",
+      from10000: "10,000–99,999 followers",
+      from100000: "100,000+ followers",
+    },
+    page: {
+      title: "Following",
+      documentTitle: "Following | Vetchium",
+      description:
+        "The people whose posts you see on your Timeline. Only you see this list.",
+      empty: "You don't follow anyone yet",
+      unfollowLabel: "Unfollow @{{handle}}",
     },
   },
   timeline: {

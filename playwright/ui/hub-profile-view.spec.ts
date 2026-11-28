@@ -69,12 +69,25 @@ async function signedIn(page: Page) {
       }),
     );
   }, ownHandle);
-  // Another user's profile reads the caller's block state for its menu.
+  // Another user's profile reads the caller's relationship for its Follow
+  // button and menu, and the caller's following count for its own profile.
   await page.route("**/api/hub/relationships/state", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ blocked: false, muted: false }),
+      body: JSON.stringify({
+        follow: "none",
+        blocked: false,
+        muted: false,
+        blocked_by_them: false,
+      }),
+    }),
+  );
+  await page.route("**/api/hub/follows/list", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ users: [], following_count: 0 }),
     }),
   );
   // The portal shell reads the subscription on every page to decide whether an

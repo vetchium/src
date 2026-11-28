@@ -1,7 +1,6 @@
 import {
   useInfiniteQuery,
   useMutation,
-  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import type { PaginationKey } from "typespec/common/pagination";
@@ -10,8 +9,13 @@ import {
   normalizeBlockUserRequest,
 } from "typespec/hub/blocks/blocks";
 import { hubAPI } from "../../api/hub";
+import { postsQueryKey } from "../posts/queries";
+import { publicProfileQueryKey } from "../profile/queries";
 
 export const blocksQueryKey = ["hub", "blocks"] as const;
+
+/** The relationship states and follow lists a block, a mute, or a follow changes. */
+export const relationshipQueryKey = ["hub", "relationships"] as const;
 
 const pageSize = 20;
 
@@ -43,17 +47,6 @@ export function useMutedUsersQuery() {
   });
 }
 
-/** The caller's block and mute of one user, for the profile menu. */
-export function useBlockStateQuery(address: string, enabled: boolean) {
-  return useQuery({
-    queryKey: [...blocksQueryKey, "state", address],
-    queryFn: () =>
-      hubAPI.blockState(normalizeBlockUserRequest({ user: address })),
-    retry: false,
-    enabled,
-  });
-}
-
 type BlockAction = "block" | "unblock" | "mute" | "unmute";
 
 const actions: Record<BlockAction, (body: BlockUserRequest) => Promise<void>> =
@@ -64,13 +57,21 @@ const actions: Record<BlockAction, (body: BlockUserRequest) => Promise<void>> =
     unmute: hubAPI.unmuteUser,
   };
 
-/** Runs one block or mute change, then refreshes every list and state. */
+/** Runs one block or mute change, then refreshes every list and state a block
+ * or a mute ends a follow in. */
 export function useBlockActionMutation(action: BlockAction) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (address: string) =>
       actions[action](normalizeBlockUserRequest({ user: address })),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: blocksQueryKey }),
+      Promise.all(
+        [
+          blocksQueryKey,
+          relationshipQueryKey,
+          publicProfileQueryKey,
+          postsQueryKey,
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      ),
   });
 }

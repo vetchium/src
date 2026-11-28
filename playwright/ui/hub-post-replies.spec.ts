@@ -252,7 +252,7 @@ test("with replies off the owner still sees the composer and replies (PST-UI-009
     .toBe(words);
 });
 
-test("a replier the owner blocked sees the refusal", async ({
+test("a replier the owner blocked is told on the post page and sees no composer (PST-UI-012)", async ({
   page,
   request,
   hubUser,
@@ -268,11 +268,15 @@ test("a replier the owner blocked sees the refusal", async ({
   await signIn(page, replierUser);
   await page.goto(postURL(ownerUser, post));
 
-  const words = `Blocked ${randomUUID()}`;
-  await page.locator("#reply-body-post").fill(words);
-  await composer(page, "post").getByRole("button", { name: "Reply" }).click();
-  await expect(page.getByText("You cannot reply here.")).toBeVisible();
-  await expect(page.getByText(words, { exact: true })).toHaveCount(1);
+  // The block reaches the replier's tenant by event, so the page may need a
+  // moment to learn of it.
+  const told = page.getByText("You can't follow, reply to, or quote this user");
+  await expect(async () => {
+    await page.reload();
+    await expect(told).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(page.locator("#reply-body-post")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Quote" })).toHaveCount(0);
   expect(
     await threadOf(await session(request, replierUser), owner, post),
   ).toEqual([]);

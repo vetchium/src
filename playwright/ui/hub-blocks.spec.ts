@@ -52,7 +52,7 @@ test("the profile menu blocks after a confirmation and then offers Unblock", asy
   const dialog = page.getByRole("dialog", {
     name: `Block @${other.handle}?`,
   });
-  await expect(dialog).toContainText("Nobody is told about the block.");
+  await expect(dialog).toContainText("The block ends follows both ways.");
   await dialog.getByRole("button", { name: "Block" }).click();
   await expect(page.getByText(`You blocked @${other.handle}.`)).toBeVisible();
 

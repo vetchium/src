@@ -1,7 +1,7 @@
 # Hub follows build progress
 
 branch: hub-follows
-current: T12
+current: T13
 phase: implement
 
 ## Tasks
@@ -22,7 +22,7 @@ T08 done Database: Add Hub relationship rows, copies, and the follow log
 T09 done Federation: Send follows, unfollows, and block notices across tenants
 T10 done Hub API: Serve follows, relationship state, and block freezes
 T11 done Playwright: Test Hub follow and block APIs
-T12 todo Hub portal: Add Follow, the Following page, and blocked states
+T12 done Hub portal: Add Follow, the Following page, and blocked states
 T13 todo Playwright: Test the follow and block screens
 
 ### M3 Timeline feed

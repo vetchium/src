@@ -543,10 +543,10 @@ export const de = {
     documentTitle: "Blockierte und stummgeschaltete Nutzer | Vetchium",
     title: "Blockierte und stummgeschaltete Nutzer",
     description:
-      "Verwalten Sie Nutzer, die Sie blockiert oder stummgeschaltet haben. Niemand wird darüber informiert.",
+      "Verwalten Sie Nutzer, die Sie blockiert oder stummgeschaltet haben. Ein blockierter Nutzer erfährt es; über eine Stummschaltung wird niemand informiert.",
     blockedTitle: "Blockierte Nutzer",
     blockedHelp:
-      "Blockierte Nutzer können weder auf Ihre Beiträge antworten noch unter Ihren Antworten antworten oder Ihre Beiträge zitieren. Sie können Ihre Beiträge weiterhin lesen.",
+      "Blockierte Nutzer können Ihnen nicht folgen, weder auf Ihre Beiträge antworten noch unter Ihren Antworten antworten oder Ihre Beiträge zitieren. Eine Blockierung beendet das Folgen in beide Richtungen. Sie können Ihre Beiträge weiterhin lesen.",
     blockedEmpty: "Sie haben niemanden blockiert.",
     blockedUndoLabel: "Blockierung aufheben",
     blockedUndo: "Blockierung von @{{handle}} aufheben",
@@ -567,11 +567,52 @@ export const de = {
       unmute: "Stummschaltung aufheben",
       confirmTitle: "@{{handle}} blockieren?",
       confirmContent:
-        "Dieser Nutzer kann weder auf Ihre Beiträge antworten noch sie zitieren. Niemand wird über die Blockierung informiert.",
+        "Dieser Nutzer kann Ihnen nicht folgen, weder auf Ihre Beiträge antworten noch sie zitieren. Die Blockierung beendet das Folgen in beide Richtungen. Der Nutzer sieht, dass Sie ihn blockiert haben.",
       blocked: "Sie haben @{{handle}} blockiert.",
       unblocked: "Sie haben die Blockierung von @{{handle}} aufgehoben.",
+      muteConfirmTitle: "@{{handle}} stummschalten?",
+      muteConfirmContent:
+        "Sie folgen diesem Nutzer. Die Stummschaltung beendet das Folgen und blendet seine Antworten und Zitate aus.",
       muted: "Sie haben @{{handle}} stummgeschaltet.",
       unmuted: "Sie haben die Stummschaltung von @{{handle}} aufgehoben.",
+    },
+  },
+  follows: {
+    follow: "Folgen",
+    unfollow: "Nicht mehr folgen",
+    pending: "Folgen ausstehend",
+    followDone: "Sie folgen @{{handle}}.",
+    followPendingDone:
+      "Folgen ausstehend. Die Region von @{{handle}} hat noch nicht geantwortet.",
+    unfollowDone: "Sie folgen @{{handle}} nicht mehr.",
+    followingCount_one: "{{count}} gefolgt",
+    followingCount_other: "{{count}} gefolgt",
+    blockedByThem:
+      "Sie können diesem Nutzer nicht folgen, ihm nicht antworten und ihn nicht zitieren",
+    blockedByYou:
+      "Sie haben diesen Nutzer blockiert. Heben Sie die Blockierung auf, um ihm zu folgen.",
+    unmuteDialog: {
+      title: "@{{handle}} folgen und Stummschaltung aufheben?",
+      content:
+        "Sie haben diesen Nutzer stummgeschaltet. Wenn Sie ihm folgen, wird die Stummschaltung aufgehoben.",
+      confirm: "Folgen und Stummschaltung aufheben",
+    },
+    range: {
+      none: "Keine Follower",
+      from1: "1–9 Follower",
+      from10: "10–99 Follower",
+      from100: "100–999 Follower",
+      from1000: "1.000–9.999 Follower",
+      from10000: "10.000–99.999 Follower",
+      from100000: "100.000+ Follower",
+    },
+    page: {
+      title: "Gefolgt",
+      documentTitle: "Gefolgt | Vetchium",
+      description:
+        "Die Personen, deren Beiträge Sie in Ihrer Timeline sehen. Nur Sie sehen diese Liste.",
+      empty: "Sie folgen noch niemandem",
+      unfollowLabel: "@{{handle}} nicht mehr folgen",
     },
   },
   timeline: {
@@ -640,9 +681,9 @@ export const de = {
       button: "Zitieren",
       title: "Diesen Beitrag zitieren",
       openingTitle: "Diese Stelle zitieren",
-      label: "Deine Worte",
+      label: "Ihre Worte",
       submit: "Zitat veröffentlichen",
-      done: "Dein Zitat wurde veröffentlicht.",
+      done: "Ihr Zitat wurde veröffentlicht.",
     },
     embed: {
       label: "Zitiertes Element",
@@ -654,7 +695,7 @@ export const de = {
       documentTitle: "Zitate eines Beitrags von {{name}} | Vetchium",
       empty: "Noch keine Zitate.",
       partial:
-        "Einige Elemente sind jetzt nicht verfügbar. Versuche es später erneut.",
+        "Einige Elemente sind jetzt nicht verfügbar. Versuchen Sie es später erneut.",
     },
     thread: {
       loading: "Antworten werden geladen",

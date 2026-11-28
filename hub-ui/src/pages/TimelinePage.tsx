@@ -2,6 +2,7 @@ import { Flex, Skeleton, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
+import { useFollowingCountQuery } from "../features/follows/queries";
 import { PostsTab } from "../features/posts/PostsTab";
 import { useMyInfoQuery } from "../features/profile/queries";
 
@@ -9,6 +10,7 @@ import { useMyInfoQuery } from "../features/profile/queries";
 export function TimelinePage() {
   const { t } = useTranslation();
   const me = useMyInfoQuery();
+  const following = useFollowingCountQuery();
   return (
     <Flex vertical gap="large">
       <title>{t("timeline.documentTitle")}</title>
@@ -24,9 +26,16 @@ export function TimelinePage() {
         <Skeleton active />
       ) : (
         <>
-          <Link to={`/u/${me.data.handle}?tab=replies`}>
-            {t("timeline.replies")}
-          </Link>
+          <Flex gap="large" wrap>
+            {following.data !== undefined ? (
+              <Link to="/following">
+                {t("follows.followingCount", { count: following.data })}
+              </Link>
+            ) : null}
+            <Link to={`/u/${me.data.handle}?tab=replies`}>
+              {t("timeline.replies")}
+            </Link>
+          </Flex>
           <PostsTab handle={me.data.handle} isOwner />
         </>
       )}

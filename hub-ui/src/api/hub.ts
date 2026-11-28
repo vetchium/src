@@ -59,6 +59,11 @@ import type {
   RelationshipState,
 } from "typespec/hub/blocks/blocks";
 import type {
+  FollowUserRequest,
+  ListFollowingRequest,
+  ListFollowingResponse,
+} from "typespec/hub/follows/follows";
+import type {
   AwaitingConversationCounts,
   DeleteMessageRequest,
   GetConversationRequest,
@@ -474,8 +479,19 @@ export const hubAPI = {
     apiRequest<void>(`${base}/blocks/unblock`, { body }),
   listBlockedUsers: (body: ListBlockedUsersRequest) =>
     apiRequest<ListBlockedUsersResponse>(`${base}/blocks/list`, { body }),
-  blockState: (body: BlockUserRequest) =>
+  relationshipState: (body: BlockUserRequest) =>
     apiRequest<RelationshipState>(`${base}/relationships/state`, { body }),
+  // A 202 means the followed user's tenant has not answered yet; the follow
+  // reads as pending until it does.
+  followUser: (body: FollowUserRequest, idempotencyKey: IdempotencyKey) =>
+    apiRequest<PendingOperation | undefined>(`${base}/follows/follow`, {
+      body,
+      idempotencyKey,
+    }),
+  unfollowUser: (body: FollowUserRequest) =>
+    apiRequest<void>(`${base}/follows/unfollow`, { body }),
+  listFollowing: (body: ListFollowingRequest) =>
+    apiRequest<ListFollowingResponse>(`${base}/follows/list`, { body }),
   muteUser: (body: BlockUserRequest) =>
     apiRequest<void>(`${base}/mutes/mute`, { body }),
   unmuteUser: (body: BlockUserRequest) =>
