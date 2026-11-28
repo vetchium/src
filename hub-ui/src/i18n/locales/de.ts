@@ -619,8 +619,13 @@ export const de = {
     title: "Timeline",
     documentTitle: "Timeline | Vetchium",
     description:
-      "Ihre Beiträge, die neuesten zuerst. Andere Hub-Nutzer sehen sie in Ihrem Profil.",
+      "Ihre Beiträge und die Beiträge der Personen, denen Sie folgen, die neuesten zuerst.",
     replies: "Ihre Antworten ansehen",
+    loading: "Ihre Timeline wird geladen",
+    empty: {
+      title: "Folgen Sie Personen, um ihre Beiträge hier zu sehen",
+      composer: "Schreiben Sie oben Ihren ersten Beitrag.",
+    },
   },
   posts: {
     title: "Beitrag",

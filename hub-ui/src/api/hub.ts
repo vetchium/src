@@ -126,6 +126,10 @@ import type {
   Reply,
   ReplyRequest,
 } from "typespec/hub/posts/replies";
+import type {
+  ListTimelineRequest,
+  ListTimelineResponse,
+} from "typespec/hub/posts/timeline";
 import type { AliasState, SetAliasRequest } from "typespec/hub/profile/alias";
 import type {
   ReadCardsRequest,
@@ -508,6 +512,8 @@ export const hubAPI = {
     apiRequest<Post>(`${base}/posts/set-replies`, { body }),
   listPosts: (body: ListPostsRequest) =>
     apiRequest<ListPostsResponse>(`${base}/posts/list`, { body }),
+  listTimeline: (body: ListTimelineRequest) =>
+    apiRequest<ListTimelineResponse>(`${base}/timeline/list`, { body }),
   getPost: (body: GetPostRequest) =>
     apiRequest<Post>(`${base}/posts/get`, { body }),
   // A 202 means the post owner's tenant has not answered yet; replay the

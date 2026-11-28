@@ -42,3 +42,5 @@ The steps above.
 - Each Timeline UI rule has a passing test.
 
 ## Carried over
+
+From T19: `TimelinePage` renders `OwnerComposer` (extracted to `hub-ui/src/features/posts/OwnerComposer.tsx`, also used by `PostsTab`), the "N following" link (from the Timeline response) and "See your replies" link, then `PostCard`s with a "Load more" button (`posts.more`) while a next key exists; the empty state is an Ant Design `Empty` with "Follow people to see their posts here" and, on Silver and above, "Write your first post above."; the loading state is a `Skeleton`; errors use `APIErrorAlert`. The query is `useTimelineQuery` under `postsQueryKey`. Locale keys: `timeline.description`, `timeline.loading`, `timeline.empty.title`, `timeline.empty.composer`. Screens were checked on the CI stack (rebuild with `docker compose -f docker-compose-ci.json up --build --no-deps -d hub-ui`), not the tilt dev stack; only sgp offers Silver in CI, so a Silver reader is in sgp.

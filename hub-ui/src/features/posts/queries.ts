@@ -61,6 +61,26 @@ export function usePostsQuery(owner: string, enabled: boolean) {
   });
 }
 
+/**
+ * The caller's Timeline: own posts and quotes and those of followed users,
+ * newest first (PST-TL-001). A page can be short, so only a missing key ends
+ * the list (PST-TL-006). It sits under `postsQueryKey`, so a post, a quote, a
+ * follow, a block, and a mute refresh it.
+ */
+export function useTimelineQuery() {
+  return useInfiniteQuery({
+    queryKey: [...postsQueryKey, "timeline"],
+    queryFn: ({ pageParam }) =>
+      hubAPI.listTimeline({
+        limit: pageSize,
+        ...(pageParam !== undefined && { pagination_key: pageParam }),
+      }),
+    initialPageParam: undefined as PaginationKey | undefined,
+    getNextPageParam: (page) => page.next_pagination_key,
+    retry: false,
+  });
+}
+
 export function usePostQuery(owner: string, postID: string, enabled: boolean) {
   return useQuery({
     queryKey: [...postsQueryKey, "get", owner, postID],

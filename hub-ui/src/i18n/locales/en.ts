@@ -586,9 +586,13 @@ export const en = {
   timeline: {
     title: "Timeline",
     documentTitle: "Timeline | Vetchium",
-    description:
-      "Your posts, newest first. Other Hub users see them on your profile.",
+    description: "Your posts and the posts of people you follow, newest first.",
     replies: "See your replies",
+    loading: "Loading your Timeline",
+    empty: {
+      title: "Follow people to see their posts here",
+      composer: "Write your first post above.",
+    },
   },
   posts: {
     title: "Post",
