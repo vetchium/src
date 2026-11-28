@@ -1141,6 +1141,10 @@ export function cleanupHubUsers(
     WHERE hub_user_did::text IN ${dids};
     DELETE FROM vetchium.hub_agency_pointers
     WHERE hub_user_did::text IN ${dids};
+    DELETE FROM vetchium.hub_relationships
+    WHERE local_hub_user_did::text IN ${dids};
+    DELETE FROM vetchium.hub_relationship_copies
+    WHERE local_hub_user_did::text IN ${dids};
     DELETE FROM vetchium.hub_users
     WHERE email_address IN (${emails});
     DELETE FROM vetchium.idempotency_ledger
@@ -2376,6 +2380,52 @@ export function insertHubReplyTexts(
          md5(random()::text || n::text), 1, 40),
        'Filler ' || n, 'live'
      FROM generate_series(1, ${count}) AS n;`,
+  );
+}
+
+/**
+ * Adds `count` follows sent in the last hour to the user's follow log, so a
+ * test reaches the 200-a-day cap without 200 API calls. They cascade away with
+ * the user.
+ */
+export function insertHubFollowLog(
+  did: string,
+  tenant: TestTenant,
+  count: number,
+): void {
+  assertHubUserDID(did);
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error(`refusing to insert ${count} follow log rows`);
+  }
+  sqlScalarForTenant(
+    tenant,
+    `INSERT INTO vetchium.hub_follow_log (hub_user_did, followed_at)
+     SELECT ${sqlLiteral(did)}::uuid, now() - interval '1 hour'
+     FROM generate_series(1, ${count});`,
+  );
+}
+
+/**
+ * Gives the user `count` follows of made-up users, so a test reaches the
+ * 5,000-follow cap without 5,000 API calls. They cascade away with the user.
+ */
+export function insertHubFollowingCopies(
+  did: string,
+  tenant: TestTenant,
+  count: number,
+): void {
+  assertHubUserDID(did);
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error(`refusing to insert ${count} follows`);
+  }
+  sqlScalarForTenant(
+    tenant,
+    `INSERT INTO vetchium.hub_relationship_copies (
+       local_hub_user_did, remote_hub_user_did, remote_handle,
+       remote_tenant_id, follow_state, follow_seq, followed_at)
+     SELECT ${sqlLiteral(did)}::uuid, gen_random_uuid(), 'filler',
+       ${sqlLiteral(tenant)}, 'following', 1, now()
+     FROM generate_series(1, ${count});`,
   );
 }
 

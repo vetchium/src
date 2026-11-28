@@ -152,6 +152,17 @@ function randomHubUserDID(): string {
   return `018f7e32-7b5a-7d31-8fd0-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
 }
 
+/** The state of a pair with no follow and no block, with `flags` applied. */
+function relationship(flags: Partial<RelationshipState>): RelationshipState {
+  return {
+    follow: "none",
+    blocked: false,
+    muted: false,
+    blocked_by_them: false,
+    ...flags,
+  };
+}
+
 async function stateOf(
   api: HubBlocksAPI,
   token: string,
@@ -184,7 +195,7 @@ async function expectProblem(
 }
 
 for (const kind of kinds) {
-  test(`${kind.name} and ${kind.remove} change one-way state, audit once, and tell the other user nothing`, async ({
+  test(`${kind.name} and ${kind.remove} change one-way state, audit once, and tell the other user only of a block`, async ({
     request,
   }) => {
     const cast = new Cast(request);
@@ -194,10 +205,12 @@ for (const kind of kinds) {
       const local = await cast.user("sgp", "Local Target");
       const remote = await cast.user("usa1", "Remote Target");
 
-      expect(await stateOf(sgp, actor.token, local.handle)).toMatchObject({
-        blocked: false,
-        muted: false,
-      });
+      expect(await stateOf(sgp, actor.token, local.handle)).toEqual(
+        relationship({
+          blocked: false,
+          muted: false,
+        }),
+      );
       expect(await handles(await sgp[kind.list]({}, actor.token))).toEqual({
         users: [],
       });
@@ -208,10 +221,12 @@ for (const kind of kinds) {
       const repeat = await sgp[kind.add]({ user: local.handle }, actor.token);
       expect(repeat.status(), await repeat.text()).toBe(204);
       const other = kind.flag === "blocked" ? "muted" : "blocked";
-      expect(await stateOf(sgp, actor.token, local.handle)).toMatchObject({
-        [kind.flag]: true,
-        [other]: false,
-      });
+      expect(await stateOf(sgp, actor.token, local.handle)).toEqual(
+        relationship({
+          [kind.flag]: true,
+          [other]: false,
+        }),
+      );
       // A repeat is a no-op: one audit event, no words, no target DID in the
       // payload.
       const created = hubAuditEventsForActor(actor.did, kind.created, "sgp");
@@ -221,9 +236,11 @@ for (const kind of kinds) {
 
       const added = await sgp[kind.add]({ user: remote.handle }, actor.token);
       expect(added.status(), await added.text()).toBe(204);
-      expect(await stateOf(sgp, actor.token, remote.handle)).toMatchObject({
-        [kind.flag]: true,
-      });
+      expect(await stateOf(sgp, actor.token, remote.handle)).toEqual(
+        relationship({
+          [kind.flag]: true,
+        }),
+      );
       const listed = await handles(await sgp[kind.list]({}, actor.token));
       expect(listed.users.map((entry) => entry.handle)).toEqual([
         remote.handle,
@@ -236,13 +253,12 @@ for (const kind of kinds) {
         { users: [] },
       );
 
-      // The other side sees no change: empty state, empty lists, and the
-      // actor's profile still reads.
+      // The other side learns of a block (PST-REL-013) and nothing of a
+      // mute: its lists stay empty and the actor's profile still reads.
       const mirror = new HubBlocksAPI(new HubAPI(request, "sgp"));
-      expect(await stateOf(mirror, local.token, actor.handle)).toMatchObject({
-        blocked: false,
-        muted: false,
-      });
+      await expect
+        .poll(async () => await stateOf(mirror, local.token, actor.handle))
+        .toEqual(relationship({ blocked_by_them: kind.flag === "blocked" }));
       expect(await handles(await mirror[kind.list]({}, local.token))).toEqual({
         users: [],
       });
@@ -258,10 +274,15 @@ for (const kind of kinds) {
         actor.token,
       );
       expect(removed.status(), await removed.text()).toBe(204);
-      expect(await stateOf(sgp, actor.token, local.handle)).toMatchObject({
-        blocked: false,
-        muted: false,
-      });
+      expect(await stateOf(sgp, actor.token, local.handle)).toEqual(
+        relationship({
+          blocked: false,
+          muted: false,
+        }),
+      );
+      await expect
+        .poll(async () => await stateOf(mirror, local.token, actor.handle))
+        .toEqual(relationship({}));
       const afterRemove = await handles(await sgp[kind.list]({}, actor.token));
       expect(afterRemove.users.map((entry) => entry.handle)).toEqual([
         remote.handle,
@@ -475,14 +496,18 @@ test("a block and a mute resolve an alias to the permanent handle", async ({
     expect(blocked.status(), await blocked.text()).toBe(204);
     const muted = await api.mute({ user: alias }, actor.token);
     expect(muted.status(), await muted.text()).toBe(204);
-    expect(await stateOf(api, actor.token, alias)).toMatchObject({
-      blocked: true,
-      muted: true,
-    });
-    expect(await stateOf(api, actor.token, target.handle)).toMatchObject({
-      blocked: true,
-      muted: true,
-    });
+    expect(await stateOf(api, actor.token, alias)).toEqual(
+      relationship({
+        blocked: true,
+        muted: true,
+      }),
+    );
+    expect(await stateOf(api, actor.token, target.handle)).toEqual(
+      relationship({
+        blocked: true,
+        muted: true,
+      }),
+    );
     const blockedList = await handles(await api.listBlocks({}, actor.token));
     expect(blockedList.users.map((entry) => entry.handle)).toEqual([
       target.handle,
@@ -499,10 +524,12 @@ test("a block and a mute resolve an alias to the permanent handle", async ({
     ).toHaveLength(1);
     const unblocked = await api.unblock({ user: alias }, actor.token);
     expect(unblocked.status(), await unblocked.text()).toBe(204);
-    expect(await stateOf(api, actor.token, target.handle)).toMatchObject({
-      blocked: false,
-      muted: true,
-    });
+    expect(await stateOf(api, actor.token, target.handle)).toEqual(
+      relationship({
+        blocked: false,
+        muted: true,
+      }),
+    );
   } finally {
     cast.cleanup();
   }
