@@ -87,8 +87,11 @@ Each item: what is not done, and what must be decided first.
   `BrowserRouter`. The Preferences ideal-job editor shows "Unsaved changes"
   but does not block leaving. Decide whether hub-ui moves to a data router or
   the guard moves to `portal-ui`.
-- Timeline posts, not built: follows, the home feed, and the `following`
-  reply and quote policy; communities, tags, votes, moderators, and rank;
+- Timeline fan-out sends one event per follower (`fan-out-hub-posts`, 1,000
+  followers a commit). For large accounts, consider a gRPC stream or a shared
+  firehose so a followed user's tenant does not enqueue millions of events
+  (PST-TL-009).
+- Timeline posts, not built: communities, tags, votes, moderators, and rank;
   reactions, media in posts, mentions, and notifications; Admin takedown,
   reports, and appeals (the schema keeps `taken_down`); cleanup of posts and
   replies on account deletion; direct messages, Org timeline posts, and

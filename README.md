@@ -125,8 +125,10 @@ Opening, one block, and one mute.
 
 The workers job `reap-hub-pending-replies` deletes stale pending replies.
 `clean-removed-hub-posts` cleans the rows of removed posts. `purge-hub-posts`
-deletes every post more than five years after creation. Each job has a timer
-in the region's `config.json`.
+deletes every post more than five years after creation. `fan-out-hub-posts`
+sends each new post and quote to its author's followers' Timelines, and
+`trim-hub-timelines` deletes Timeline entries older than 90 days. Each job has
+a timer in the region's `config.json`.
 
 Every seeded address ends in `.test`, such as `admin@sgp.test`,
 `wei.tan@sgp.test`, and `agent1@age1.sgp.test`. Hub signup accepts addresses at `<region>.test`; `sgp` also accepts

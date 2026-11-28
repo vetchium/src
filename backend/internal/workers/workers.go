@@ -196,6 +196,16 @@ func New(
 			interval: config.PurgeHubPostsTimer,
 			run:      w.purgeHubPosts,
 		},
+		{
+			name:     "fan-out-hub-posts",
+			interval: config.FanOutHubPostsTimer,
+			run:      w.fanOutHubPosts,
+		},
+		{
+			name:     "trim-hub-timelines",
+			interval: config.TrimHubTimelinesTimer,
+			run:      w.trimHubTimelines,
+		},
 	}
 	if hubEmailDelivery != nil {
 		w.hubEmailDelivery = hubEmailDelivery

@@ -122,3 +122,9 @@ WHERE post_id = sqlc.arg(post_id);
 UPDATE vetchium.hub_posts
 SET fanout_done_at = now()
 WHERE post_id = sqlc.arg(post_id);
+
+-- The database clock, so the trim job and the stored timestamps use one clock
+-- (PST-TL-008).
+-- name: GetHubTimelineCutoffs :one
+SELECT (now() - interval '90 days')::timestamptz AS entries_before,
+    (now() - interval '24 hours')::timestamptz AS follow_log_before;

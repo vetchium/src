@@ -88,6 +88,8 @@ type Workers struct {
 	ReapHubPendingRepliesTimer   time.Duration
 	CleanRemovedHubPostsTimer    time.Duration
 	PurgeHubPostsTimer           time.Duration
+	FanOutHubPostsTimer          time.Duration
+	TrimHubTimelinesTimer        time.Duration
 	ReconcileHubSignupTimer      time.Duration
 	ReconcileHubEmailChangeTimer time.Duration
 	DriveFederationCommandsTimer time.Duration
@@ -291,6 +293,8 @@ type fileWorkers struct {
 	ReapHubPendingRepliesTimer   string `json:"reapHubPendingRepliesTimer"`
 	CleanRemovedHubPostsTimer    string `json:"cleanRemovedHubPostsTimer"`
 	PurgeHubPostsTimer           string `json:"purgeHubPostsTimer"`
+	FanOutHubPostsTimer          string `json:"fanOutHubPostsTimer"`
+	TrimHubTimelinesTimer        string `json:"trimHubTimelinesTimer"`
 	ReconcileHubSignupTimer      string `json:"reconcileHubSignupTimer"`
 	ReconcileHubEmailChangeTimer string `json:"reconcileHubEmailChangeTimer"`
 	DriveFederationCommandsTimer string `json:"driveFederationCommandsTimer"`
@@ -732,6 +736,18 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
+	fanOutHubPostsTimer, err := positiveDuration(
+		"workers.fanOutHubPostsTimer", raw.Workers.FanOutHubPostsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	trimHubTimelinesTimer, err := positiveDuration(
+		"workers.trimHubTimelinesTimer", raw.Workers.TrimHubTimelinesTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
 	reconcileHubSignupTimer, err := positiveDuration(
 		"workers.reconcileHubSignupTimer",
 		raw.Workers.ReconcileHubSignupTimer,
@@ -839,6 +855,8 @@ func LoadFile(path string) (Config, error) {
 			ReapHubPendingRepliesTimer:   reapHubPendingRepliesTimer,
 			CleanRemovedHubPostsTimer:    cleanRemovedHubPostsTimer,
 			PurgeHubPostsTimer:           purgeHubPostsTimer,
+			FanOutHubPostsTimer:          fanOutHubPostsTimer,
+			TrimHubTimelinesTimer:        trimHubTimelinesTimer,
 			ReconcileHubSignupTimer:      reconcileHubSignupTimer,
 			ReconcileHubEmailChangeTimer: reconcileHubEmailChangeTimer,
 			DriveFederationCommandsTimer: driveFederationCommandsTimer,

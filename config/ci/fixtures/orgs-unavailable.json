@@ -27,6 +27,8 @@
     "reapHubPendingRepliesTimer": "1s",
     "cleanRemovedHubPostsTimer": "1s",
     "purgeHubPostsTimer": "24h",
+    "fanOutHubPostsTimer": "1s",
+    "trimHubTimelinesTimer": "24h",
     "reconcileHubSignupTimer": "1s",
     "reconcileHubEmailChangeTimer": "1s",
     "driveFederationCommandsTimer": "1s",

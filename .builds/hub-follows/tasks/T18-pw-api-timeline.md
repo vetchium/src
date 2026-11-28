@@ -47,3 +47,5 @@ The steps above.
 - Contract coverage lists `/api/hub/timeline/list`.
 
 ## Carried over
+
+From T16: CI runs `fan-out-hub-posts` every 1s, so a follower's Timeline shows a new post after fan-out plus event delivery; poll the Timeline instead of reading once. Own posts appear immediately.

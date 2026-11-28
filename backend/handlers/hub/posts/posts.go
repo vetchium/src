@@ -31,6 +31,7 @@ import (
 	"backend/internal/handlerauth"
 	hubruntime "backend/internal/hub"
 	hubauthn "backend/internal/hub/auth"
+	"backend/internal/hubfollows"
 	"backend/internal/hubquotes"
 	"backend/internal/middleware"
 	"backend/internal/postid"
@@ -241,6 +242,17 @@ func createdPost(
 	return found[0], nil
 }
 
+// addOwnEntry puts a new post or quote on its author's own Timeline in the
+// post's transaction (PST-TL-002).
+func addOwnEntry(
+	ctx context.Context, s *hubruntime.Server, q *sqlc.Queries,
+	did pgtype.UUID, handle string, post postsspec.Post,
+) error {
+	return hubfollows.AddTimelinePost(ctx, q, did, hubfollows.User{
+		DID: did, Handle: handle, TenantID: s.TenantID,
+	}, string(post.PostID), post.CreatedAt)
+}
+
 // Create writes a top-level post. A repeat of the Idempotency-Key answers
 // the first answer and writes nothing (PST-POS-001).
 func Create(s *hubruntime.Server) http.HandlerFunc {
@@ -255,6 +267,11 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
+		_, authorHandle, err := viewerFields(ctx, s, identity.UserDID)
+		if err != nil {
+			s.InternalError(ctx, w, "read author", err)
+			return
+		}
 		handlerauth.RunIdempotent(
 			s, w, r, "hub:posts:create", dbvalue.FormatUUID(identity.UserDID),
 			key, request, s.CurrentTime().Add(replayWindow),
@@ -291,6 +308,10 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				}
 				post, err := createdPost(ctx, s, q, identity.UserDID, id)
 				if err != nil {
+					return handlerauth.Result[postsspec.Post]{}, nil, err
+				}
+				if err := addOwnEntry(ctx, s, q, identity.UserDID,
+					string(authorHandle), post); err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
 				return handlerauth.Result[postsspec.Post]{

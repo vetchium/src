@@ -19,6 +19,7 @@ import (
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
 	"github.com/vetchium/src/typespec/hub"
+	hubposts "github.com/vetchium/src/typespec/hub/posts"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
@@ -782,4 +783,136 @@ func TestMuteEndsTheMutersFollowIntegration(t *testing.T) {
 		}
 		return err
 	})
+}
+
+func (f *fixture) timelineCount(reader, author User) int {
+	f.t.Helper()
+	var n int
+	if err := f.owner.QueryRow(f.ctx, `SELECT count(*)
+        FROM vetchium.hub_timeline_entries
+        WHERE reader_hub_user_did = $1 AND author_hub_user_did = $2`,
+		reader.DID, author.DID).Scan(&n); err != nil {
+		f.t.Fatal(err)
+	}
+	return n
+}
+
+func (f *fixture) postAdded(
+	reader, author User, postID string, at time.Time, version int64,
+) federationspec.EventDeliveryOutcome {
+	return f.deliver(federationspec.HubTimelinePostAddedKind, reader.DID,
+		federationspec.AggregateHubPost, postID, version,
+		federationspec.HubTimelinePostAddedPayload{
+			AuthorHubUserDID: didOf(author), AuthorHandle: hub.HubHandle(author.Handle),
+			AuthorTenantID: "sgp", PostID: hubposts.PostID(postID), PostCreatedAt: at,
+		})
+}
+
+func TestFollowBackfillUnfollowAndBlockEventManageTimelineEntriesIntegration(t *testing.T) {
+	f := newFixture(t)
+	reader, author, other := f.newUser(), f.newUser(), f.newUser()
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	for i := 0; i < 22; i++ {
+		f.newPost(author, base.Add(time.Duration(i)*time.Minute), "live")
+	}
+	f.newPost(other, base, "live")
+
+	f.follow(reader, author)
+	if got := f.timelineCount(reader, author); got != 20 {
+		t.Fatalf("backfilled entries = %d, want 20", got)
+	}
+	if got := f.scalar(`SELECT DISTINCT author_handle || ':' || author_tenant_id
+        FROM vetchium.hub_timeline_entries WHERE reader_hub_user_did = $1`,
+		reader.DID); got != author.Handle+":sgp" {
+		t.Fatalf("entry author = %s", got)
+	}
+
+	f.inTx(func(q *sqlc.Queries) error {
+		_, err := Unfollow(f.ctx, q, "sgp", reader.DID, author.DID)
+		return err
+	})
+	if got := f.timelineCount(reader, author); got != 0 {
+		t.Fatalf("entries after unfollow = %d", got)
+	}
+
+	// The block receiver deletes the blocker's entries for the blocked user.
+	f.follow(reader, author)
+	if got := f.timelineCount(reader, author); got != 20 {
+		t.Fatalf("entries after refollow = %d", got)
+	}
+	f.changed(author, reader, 2, true)
+	if got := f.timelineCount(reader, author); got != 0 {
+		t.Fatalf("entries after block = %d", got)
+	}
+}
+
+func TestTimelinePostAddedInsertsOnlyForAFollowingCopyIntegration(t *testing.T) {
+	f := newFixture(t)
+	reader, author := f.newUser(), f.newUser()
+	postID := f.newPost(author, time.Now().UTC(), "live")
+	at := time.Now().UTC().Truncate(time.Second)
+
+	// No copy at all.
+	if got := f.postAdded(reader, author, postID, at, 1); got != federationspec.EventApplied {
+		t.Fatalf("outcome = %s", got)
+	}
+	if got := f.timelineCount(reader, author); got != 0 {
+		t.Fatalf("entries without a copy = %d", got)
+	}
+
+	f.follow(reader, author)
+	f.exec(`DELETE FROM vetchium.hub_timeline_entries WHERE reader_hub_user_did = $1`,
+		reader.DID)
+	second := f.newPost(author, time.Now().UTC(), "live")
+	f.postAdded(reader, author, second, at, 1)
+	if got := f.timelineCount(reader, author); got != 1 {
+		t.Fatalf("entries for a following copy = %d", got)
+	}
+	// A repeat of the same post is a no-op.
+	f.postAdded(reader, author, second, at, 2)
+	if got := f.timelineCount(reader, author); got != 1 {
+		t.Fatalf("entries after a repeat = %d", got)
+	}
+
+	// A pending or rejected copy takes no entry.
+	f.exec(`UPDATE vetchium.hub_relationship_copies
+        SET follow_state = 'none', followed_at = NULL
+        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+		reader.DID, author.DID)
+	third := f.newPost(author, time.Now().UTC(), "live")
+	f.postAdded(reader, author, third, at, 1)
+	if got := f.timelineCount(reader, author); got != 1 {
+		t.Fatalf("entries after the follow ended = %d", got)
+	}
+}
+
+func TestTimelinePostAddedTrimsToTheNewest1000Integration(t *testing.T) {
+	f := newFixture(t)
+	reader, author := f.newUser(), f.newUser()
+	f.follow(reader, author)
+	base := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
+	f.exec(`INSERT INTO vetchium.hub_timeline_entries
+        (reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
+         post_id, post_created_at)
+        SELECT $1, $2, 'author', 'sgp',
+            substr(md5(g::text) || md5('x' || g::text), 1, 40),
+            $3::timestamptz + g * interval '1 second'
+        FROM generate_series(1, $4::int) AS g`,
+		reader.DID, author.DID, base, MaxTimelineEntries)
+	if got := f.timelineCount(reader, author); got != MaxTimelineEntries {
+		t.Fatalf("entries = %d", got)
+	}
+	oldest := f.scalar(`SELECT post_id FROM vetchium.hub_timeline_entries
+        WHERE reader_hub_user_did = $1 ORDER BY post_created_at, post_id LIMIT 1`,
+		reader.DID)
+	newest := f.newPost(author, time.Now().UTC(), "live")
+	f.postAdded(reader, author, newest, time.Now().UTC().Truncate(time.Second), 1)
+	if got := f.timelineCount(reader, author); got != MaxTimelineEntries {
+		t.Fatalf("entries after the newest = %d", got)
+	}
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_timeline_entries
+        WHERE reader_hub_user_did = $1 AND post_id IN ($2, $3)`,
+		reader.DID, oldest, newest); got != "1" {
+		t.Fatalf("oldest and newest kept = %s, want only the newest", got)
+	}
 }

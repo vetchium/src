@@ -269,6 +269,10 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
+				if err := addOwnEntry(ctx, s, q, identity.UserDID,
+					string(quoterHandle), post); err != nil {
+					return handlerauth.Result[postsspec.Post]{}, nil, err
+				}
 				// The owner's tenant records the quote only after the event
 				// arrives, so the embed comes from the read that allowed it.
 				post.Embed = target.embed

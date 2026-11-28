@@ -45,21 +45,82 @@ const (
 	MaxFollowConflictRetries = 3
 )
 
-// InsertTimelineEntries stores the posts a follow answered as Timeline
-// entries of reader for author. It does nothing until the Timeline exists
-// (T16 replaces it); every caller is already inside the settling transaction.
-var InsertTimelineEntries = func(
-	_ context.Context, _ *sqlc.Queries, _, _ pgtype.UUID,
-	_ []federationspec.HubFollowBackfillPost,
+// MaxTimelineEntries is the most entries one Timeline keeps (PST-TL-005).
+const MaxTimelineEntries = 1000
+
+// AddTimelinePost inserts one Timeline entry for reader and then trims the
+// Timeline to its newest MaxTimelineEntries (PST-TL-005). A repeat inserts
+// nothing. It runs in the caller's transaction.
+func AddTimelinePost(
+	ctx context.Context, q *sqlc.Queries, reader pgtype.UUID, author User,
+	postID string, createdAt time.Time,
 ) error {
+	inserted, err := q.InsertHubTimelineEntry(ctx, sqlc.InsertHubTimelineEntryParams{
+		ReaderHubUserDid: reader, AuthorHubUserDid: author.DID,
+		AuthorHandle: author.Handle, AuthorTenantID: author.TenantID,
+		PostID: postID, PostCreatedAt: dbvalue.Timestamp(createdAt),
+	})
+	if err != nil {
+		return fmt.Errorf("insert timeline entry: %w", err)
+	}
+	if inserted == 0 {
+		return nil
+	}
+	return trimTimeline(ctx, q, reader)
+}
+
+func trimTimeline(ctx context.Context, q *sqlc.Queries, reader pgtype.UUID) error {
+	if _, err := q.TrimHubTimeline(ctx, sqlc.TrimHubTimelineParams{
+		ReaderHubUserDid: reader, Keep: MaxTimelineEntries,
+	}); err != nil {
+		return fmt.Errorf("trim timeline: %w", err)
+	}
 	return nil
 }
 
-// DeleteTimelineEntries removes the entries of author from reader's Timeline.
-// It does nothing until the Timeline exists (T16 replaces it).
-var DeleteTimelineEntries = func(
-	_ context.Context, _ *sqlc.Queries, _, _ pgtype.UUID,
+// insertBackfill stores the posts a follow answered as Timeline entries of
+// reader for author, taking the author's handle and tenant from the reader's
+// copy (PST-FOL-006).
+func insertBackfill(
+	ctx context.Context, q *sqlc.Queries, reader, author pgtype.UUID,
+	posts []federationspec.HubFollowBackfillPost,
 ) error {
+	if len(posts) == 0 {
+		return nil
+	}
+	copyRow, err := q.GetHubRelationshipCopy(ctx, sqlc.GetHubRelationshipCopyParams{
+		LocalHubUserDid: reader, RemoteHubUserDid: author,
+	})
+	if err != nil {
+		return fmt.Errorf("read relationship copy: %w", err)
+	}
+	postIDs := make([]string, len(posts))
+	createdAts := make([]pgtype.Timestamptz, len(posts))
+	for index, post := range posts {
+		postIDs[index] = string(post.PostID)
+		createdAts[index] = dbvalue.Timestamp(post.CreatedAt)
+	}
+	if _, err := q.InsertHubTimelineEntries(ctx, sqlc.InsertHubTimelineEntriesParams{
+		ReaderHubUserDid: reader, AuthorHubUserDid: author,
+		AuthorHandle: copyRow.RemoteHandle, AuthorTenantID: copyRow.RemoteTenantID,
+		PostIds: postIDs, PostCreatedAts: createdAts,
+	}); err != nil {
+		return fmt.Errorf("insert timeline entries: %w", err)
+	}
+	return trimTimeline(ctx, q, reader)
+}
+
+// deleteTimelineEntries removes the entries of author from reader's Timeline
+// (PST-TL-007).
+func deleteTimelineEntries(
+	ctx context.Context, q *sqlc.Queries, reader, author pgtype.UUID,
+) error {
+	if _, err := q.DeleteHubTimelineEntriesByAuthor(ctx,
+		sqlc.DeleteHubTimelineEntriesByAuthorParams{
+			ReaderHubUserDid: reader, AuthorHubUserDid: author,
+		}); err != nil {
+		return fmt.Errorf("delete timeline entries: %w", err)
+	}
 	return nil
 }
 
@@ -382,8 +443,8 @@ func settle(
 		return nil
 	}
 	if state == sqlc.VetchiumHubFollowStateFollowing {
-		if err := InsertTimelineEntries(ctx, q, follower, followee, result.Posts); err != nil {
-			return fmt.Errorf("insert timeline entries: %w", err)
+		if err := insertBackfill(ctx, q, follower, followee, result.Posts); err != nil {
+			return err
 		}
 	}
 	return writeAudit(ctx, q, auditEvent{
@@ -421,8 +482,8 @@ func Unfollow(
 	}); err != nil {
 		return false, fmt.Errorf("set copy none: %w", err)
 	}
-	if err := DeleteTimelineEntries(ctx, q, follower, followee); err != nil {
-		return false, fmt.Errorf("delete timeline entries: %w", err)
+	if err := deleteTimelineEntries(ctx, q, follower, followee); err != nil {
+		return false, err
 	}
 	followerDID := dbvalue.FormatUUID(follower)
 	if _, err := events.Enqueue(ctx, q, events.Outgoing{
