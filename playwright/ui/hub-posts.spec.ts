@@ -19,6 +19,7 @@ import {
   chooseRegion,
   expect,
   type HubTestUser,
+  searchAndChooseOption,
   test,
 } from "../lib/region-ui.ts";
 
@@ -296,6 +297,115 @@ test("remove asks for a confirmation, cancel keeps the post, confirm removes it"
 
   await page.goto(postURL(me.handle, post));
   await expect(page.getByText("Post not found")).toBeVisible();
+});
+
+/** Picks catalog tags in the composer's or the dialog's "Tags" select. */
+async function pickTags(page: Page, names: string[]): Promise<void> {
+  const select = page.getByRole("combobox", { name: "Tags" });
+  for (const name of names) {
+    await searchAndChooseOption(page, select, name);
+  }
+}
+
+test("a Silver owner composes a post with two tags and replies off from Timeline, and the post page shows them (PST-UI-006, PST-TAG-005)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await hubUser("sgp");
+  const s = await session(request, me);
+  await upgrade(me, s);
+  await signIn(page, me);
+  await page.getByRole("menuitem", { name: /Timeline$/ }).click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
+
+  const words = `Tagged ${randomUUID()}`;
+  await page.getByLabel("Write a post").fill(words);
+  await pickTags(page, ["Go", "Rust"]);
+  // The composer has a switch, no policy selects.
+  await expect(page.getByLabel("Who can reply")).toHaveCount(0);
+  await expect(page.getByLabel("Who can quote")).toHaveCount(0);
+  const allow = page.getByRole("switch", { name: "Allow replies" });
+  await expect(allow).toBeChecked();
+  await allow.click();
+  await page.getByRole("button", { name: "Post", exact: true }).click();
+  const card = page.locator(".ant-card").filter({ hasText: words });
+  await expect(card).toBeVisible();
+  // The composer resets: no tags, replies on.
+  await expect(page.getByLabel("Write a post")).toHaveValue("");
+  await expect(allow).toBeChecked();
+
+  const listed = await s.posts.list({ owner: me.handle }, s.token);
+  const [post] = ((await listed.json()) as { posts: Post[] }).posts;
+  expect(post).toMatchObject({
+    tags: ["golang", "rust"],
+    allow_replies: false,
+  });
+
+  await card.getByRole("link", { name: /now|second|minute|ago/ }).click();
+  const tags = page.getByRole("list", { name: "Tags of this post" });
+  await expect(tags.getByText("Go", { exact: true })).toBeVisible();
+  await expect(tags.getByText("Rust", { exact: true })).toBeVisible();
+  // A tag is not a link.
+  await expect(tags.getByRole("link")).toHaveCount(0);
+  await expect(
+    page.getByRole("switch", { name: "Allow replies" }),
+  ).not.toBeChecked();
+});
+
+test("the tag picker holds at most 3 tags (PST-TAG-001)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await hubUser("sgp");
+  const s = await session(request, me);
+  await upgrade(me, s);
+  await signIn(page, me);
+  await openPostsTab(page, me.handle);
+
+  await pickTags(page, ["Go", "Rust", "Python"]);
+  // The list stays open with every other tag out of reach.
+  await expect(
+    page
+      .locator(".ant-select-dropdown:visible")
+      .getByTitle("Accounting", { exact: true }),
+  ).toHaveClass(/ant-select-item-option-disabled/);
+});
+
+test("the owner edits the tags with the words inside the window, and the page shows the change (PST-UI-005)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await hubUser("sgp");
+  const s = await session(request, me);
+  await upgrade(me, s);
+  const post = await expectPost(
+    await s.posts.create(
+      { body: `Retag ${randomUUID()}`, tags: ["golang"] },
+      s,
+    ),
+    201,
+  );
+  await signIn(page, me);
+  await page.goto(postURL(me.handle, post));
+  const tags = page.getByRole("list", { name: "Tags of this post" });
+  await expect(tags.getByText("Go", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Edit" }).click();
+  // Backspace removes the last tag, Go; then add Rust.
+  await page.getByRole("combobox", { name: "Tags" }).press("Backspace");
+  await pickTags(page, ["Rust"]);
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(tags.getByText("Rust", { exact: true })).toBeVisible();
+  await expect(tags.getByText("Go", { exact: true })).toHaveCount(0);
+
+  const read = await expectPost(
+    await s.posts.get({ owner: me.handle, post_id: post.post_id }, s.token),
+    200,
+  );
+  expect(read).toMatchObject({ tags: ["rust"], revision: 2 });
 });
 
 test("the owner turns replies off and on with a switch that saves at once", async ({

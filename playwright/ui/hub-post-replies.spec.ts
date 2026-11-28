@@ -200,7 +200,7 @@ test("a reply and a sub-reply appear, and a sub-reply has no Reply button", asyn
   ).toHaveCount(0);
 });
 
-test("a post with replies closed hides the composer", async ({
+test("with replies off another user sees the notice and no composer (PST-UI-009)", async ({
   page,
   request,
   hubUser,
@@ -222,6 +222,32 @@ test("a post with replies closed hides the composer", async ({
   await page.reload();
   await expect(page.getByText("The author turned off replies")).toBeVisible();
   await expect(page.locator("#reply-body-post")).toHaveCount(0);
+});
+
+test("with replies off the owner still sees the composer and replies (PST-UI-009)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const ownerUser = await hubUser("sgp");
+  const { owner, post } = await ownerWithPost(request, ownerUser);
+  await expectPost(
+    await owner.posts.setReplies(
+      { post_id: post.post_id, allow_replies: false },
+      owner.token,
+    ),
+    200,
+  );
+  await signIn(page, ownerUser);
+  await page.goto(postURL(ownerUser, post));
+  await expect(page.getByText("The author turned off replies")).toHaveCount(0);
+
+  const words = `Owner reply ${randomUUID()}`;
+  await page.locator("#reply-body-post").fill(words);
+  await composer(page, "post").getByRole("button", { name: "Reply" }).click();
+  await expect(page.getByText(words, { exact: true })).toBeVisible();
+  const [mine] = await threadOf(owner, owner, post);
+  expect(mine?.body).toBe(words);
 });
 
 test("a replier the owner blocked sees the refusal", async ({

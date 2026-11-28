@@ -182,6 +182,34 @@ test("a Silver user posts from the sidebar Timeline and opens the post", async (
   await expectSelected(page, "Timeline");
 });
 
+test("a Silver user reaches a post's Allow replies switch from Home through the sidebar Timeline (PST-UI-009)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  await upgrade(me);
+  const words = `Switch journey ${randomUUID()}`;
+  const post = await createPost(me, words);
+  await signIn(page, me.user);
+  await openTimeline(page);
+
+  const card = page.locator(".ant-card").filter({ hasText: words });
+  await card.getByRole("link", { name: /now|second|minute|ago/ }).click();
+  const allow = page.getByRole("switch", { name: "Allow replies" });
+  await expect(allow).toBeChecked();
+  await allow.click();
+  await expect(page.getByText("Replies are off")).toBeVisible();
+  const read = await expectPost(
+    await me.posts.get(
+      { owner: me.user.handle, post_id: post.post_id },
+      me.token,
+    ),
+    200,
+  );
+  expect(read.allow_replies).toBe(false);
+});
+
 test("a free-tier user opens Timeline and follows the upgrade prompt to Plan", async ({
   page,
   hubUser,

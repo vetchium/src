@@ -1,7 +1,7 @@
 # Hub follows build progress
 
 branch: hub-follows
-current: T06
+current: T07
 phase: implement
 
 ## Tasks
@@ -13,7 +13,7 @@ T02 done Database: Replace post policies, add post tags, and drop quote detach
 T03 done Hub API: Serve Allow replies, post tags, and the new quote rules
 T04 done Playwright: Test Allow replies, post tags, and quote rules
 T05 done Hub portal: Replace the policy controls with Allow replies and tags
-T06 todo Playwright: Test the Allow replies, tag, and quote screens
+T06 done Playwright: Test the Allow replies, tag, and quote screens
 
 ### M2 Relationships and follows
 

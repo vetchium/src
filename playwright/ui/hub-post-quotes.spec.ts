@@ -297,6 +297,55 @@ test("the daily limit shows its message in the dialog", async ({
   ).toBeVisible();
 });
 
+test("the owner's own post has no Quote button, another user's post has one (PST-UI-010)", async ({
+  page,
+  browser,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const post = await createPost(owner, `Own ${randomUUID()}`);
+  const viewer = await hubUser("sgp");
+
+  await signIn(page, owner.user);
+  await page.goto(postURL(post));
+  await expect(page.getByText(post.body)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Quote", exact: true }),
+  ).toHaveCount(0);
+
+  const other = await (await browser.newContext()).newPage();
+  await signIn(other, viewer);
+  await other.goto(postURL(post));
+  await expect(
+    other.getByRole("button", { name: "Quote", exact: true }),
+  ).toBeVisible();
+});
+
+test("a quote count of 0 is plain text and a higher count links to the quotes page, which has no Detach (PST-UI-010)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const post = await createPost(owner, `Counted ${randomUUID()}`);
+  const quoter = await session(request, await hubUser("sgp"));
+  await signIn(page, owner.user);
+  await page.goto(postURL(post));
+  await expect(page.getByText("0 quotes")).toBeVisible();
+  await expect(page.getByRole("link", { name: "0 quotes" })).toHaveCount(0);
+
+  const quote = await quoteOf(quoter, post, `Quote ${randomUUID()}`);
+  await awaitQuoteCount(owner, post, 1);
+  await page.reload();
+  await page.getByRole("link", { name: "1 quote" }).click();
+  await expect(page).toHaveURL(`${postURL(post)}/quotes`);
+  await expect(page.getByText(quote.body)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Detach" })).toHaveCount(0);
+});
+
 test("a quote of a quote embeds one level and shows its target as a link", async ({
   page,
   request,
