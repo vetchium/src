@@ -144,8 +144,11 @@ func validationFailed(fields ...string) commands.Result {
 type auditEvent struct {
 	tenantID, action, entityID, source string
 	actorDID, subjectDID               pgtype.UUID
-	idempotencyKey                     string
-	payload                            map[string]any
+	// actorType and actorID name a non-user actor such as the worker; both
+	// empty means actorDID, a Hub user.
+	actorType, actorID string
+	idempotencyKey     string
+	payload            map[string]any
 }
 
 func writeAudit(ctx context.Context, q *sqlc.Queries, event auditEvent) error {
@@ -161,10 +164,14 @@ func writeAudit(ctx context.Context, q *sqlc.Queries, event auditEvent) error {
 	if event.idempotencyKey != "" {
 		key = dbvalue.Text(event.idempotencyKey)
 	}
+	actorType, actorID := "hub_user", dbvalue.FormatUUID(event.actorDID)
+	if event.actorType != "" {
+		actorType, actorID = event.actorType, event.actorID
+	}
 	if err := q.InsertHubPostAuditEvent(ctx, sqlc.InsertHubPostAuditEventParams{
 		TenantID: event.tenantID, Action: event.action,
 		EntityType: "hub_follow", EntityID: event.entityID,
-		ActorType: "hub_user", ActorID: dbvalue.FormatUUID(event.actorDID),
+		ActorType: actorType, ActorID: actorID,
 		SubjectHubUserDid: event.subjectDID, Source: event.source,
 		IdempotencyKey: key, Payload: encoded,
 	}); err != nil {
@@ -446,6 +453,10 @@ func settle(
 		if err := insertBackfill(ctx, q, follower, followee, result.Posts); err != nil {
 			return err
 		}
+	} else if err := deleteTimelineEntries(ctx, q, follower, followee); err != nil {
+		// A post that arrived while the copy was pending (PST-TL-005) stays
+		// away when the follow ends in none or rejected.
+		return err
 	}
 	return writeAudit(ctx, q, auditEvent{
 		tenantID: command.SourceTenantID, action: "hub.follow.settled",
@@ -482,11 +493,27 @@ func Unfollow(
 	}); err != nil {
 		return false, fmt.Errorf("set copy none: %w", err)
 	}
-	if err := deleteTimelineEntries(ctx, q, follower, followee); err != nil {
+	if err := announceUnfollow(ctx, q, follower, followee, seq); err != nil {
 		return false, err
 	}
+	return true, writeAudit(ctx, q, auditEvent{
+		tenantID: tenantID, action: "hub.follow.ended",
+		entityID: dbvalue.FormatUUID(followee), source: "hub-api",
+		actorDID: follower, subjectDID: follower,
+		payload: map[string]any{"follow_seq": seq},
+	})
+}
+
+// announceUnfollow deletes the followed user's Timeline entries and enqueues
+// hub-follow-ended with version seq (PST-FOL-007).
+func announceUnfollow(
+	ctx context.Context, q *sqlc.Queries, follower, followee pgtype.UUID, seq int64,
+) error {
+	if err := deleteTimelineEntries(ctx, q, follower, followee); err != nil {
+		return err
+	}
 	followerDID := dbvalue.FormatUUID(follower)
-	if _, err := events.Enqueue(ctx, q, events.Outgoing{
+	_, err := events.Enqueue(ctx, q, events.Outgoing{
 		Kind: federationspec.HubFollowEndedKind,
 		Destination: events.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: followee,
@@ -498,13 +525,37 @@ func Unfollow(
 			FolloweeHubUserDID: hub.HubUserDID(dbvalue.FormatUUID(followee)),
 			FollowSeq:          seq,
 		},
-	}); err != nil {
+	})
+	return err
+}
+
+// PendingFollow names one copy that may be past its 30 days.
+type PendingFollow struct{ Follower, Followee pgtype.UUID }
+
+// ExpirePendingFollow ends a follow whose copy is still pending 30 days after
+// the request, as an unfollow does, with an audit event of the worker
+// (PST-FOL-014). It reports whether it changed the copy. It runs in the
+// caller's transaction.
+func ExpirePendingFollow(
+	ctx context.Context, q *sqlc.Queries, tenantID string, pending PendingFollow,
+) (bool, error) {
+	seq, err := q.ExpirePendingHubFollow(ctx, sqlc.ExpirePendingHubFollowParams{
+		LocalHubUserDid: pending.Follower, RemoteHubUserDid: pending.Followee,
+	})
+	if isNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("expire pending follow: %w", err)
+	}
+	if err := announceUnfollow(ctx, q, pending.Follower, pending.Followee, seq); err != nil {
 		return false, err
 	}
 	return true, writeAudit(ctx, q, auditEvent{
-		tenantID: tenantID, action: "hub.follow.ended",
-		entityID: dbvalue.FormatUUID(followee), source: "hub-api",
-		actorDID: follower, subjectDID: follower,
+		tenantID: tenantID, action: "hub.follow.expired",
+		entityID: dbvalue.FormatUUID(pending.Followee), source: "workers",
+		actorType: "worker", actorID: "workers",
+		actorDID: pending.Follower, subjectDID: pending.Follower,
 		payload: map[string]any{"follow_seq": seq},
 	})
 }

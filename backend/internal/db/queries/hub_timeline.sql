@@ -68,7 +68,7 @@ WITH doomed AS (
     SELECT e.reader_hub_user_did, e.post_id
     FROM vetchium.hub_timeline_entries AS e
     WHERE e.post_created_at < sqlc.arg(before)::timestamptz
-    ORDER BY e.post_created_at, e.reader_hub_user_did, e.post_id
+    ORDER BY e.post_created_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
 )
@@ -79,8 +79,8 @@ WHERE e.reader_hub_user_did = doomed.reader_hub_user_did
 
 -- name: DeleteOldHubFollowLog :execrows
 DELETE FROM vetchium.hub_follow_log AS l
-WHERE l.ctid IN (
-    SELECT o.ctid
+WHERE l.follow_log_id IN (
+    SELECT o.follow_log_id
     FROM vetchium.hub_follow_log AS o
     WHERE o.followed_at < sqlc.arg(before)::timestamptz
     ORDER BY o.followed_at

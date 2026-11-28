@@ -85,15 +85,21 @@ SELECT u.follower_count
 FROM vetchium.hub_users AS u
 WHERE u.hub_user_did = sqlc.arg(hub_user_did);
 
+-- Creates the copy, or refreshes the routing hint of an existing one when the
+-- caller knows a different current tenant (the followed user moved), so a
+-- backfilled Timeline entry never carries a stale hint.
 -- name: EnsureHubRelationshipCopy :exec
-INSERT INTO vetchium.hub_relationship_copies (
+INSERT INTO vetchium.hub_relationship_copies AS c (
     local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id
 )
 VALUES (
     sqlc.arg(local_hub_user_did), sqlc.arg(remote_hub_user_did),
     sqlc.arg(remote_handle), sqlc.arg(remote_tenant_id)
 )
-ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO NOTHING;
+ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO UPDATE
+SET remote_tenant_id = excluded.remote_tenant_id
+WHERE excluded.remote_tenant_id <> ''
+  AND c.remote_tenant_id IS DISTINCT FROM excluded.remote_tenant_id;
 
 -- Locks the local user's copy; no row when none exists.
 -- name: LockHubRelationshipCopy :one
@@ -116,7 +122,9 @@ WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
   AND c.remote_hub_user_did = sqlc.arg(remote_hub_user_did);
 
 -- Moves a copy that is still pending with this follow_seq to the answered
--- state (PST-FOL-006). Rows changed is zero when the copy moved on.
+-- state (PST-FOL-006). Rows changed is zero when the copy moved on. It never
+-- sets blocked_by_remote: only the versioned hub-relationship-changed event
+-- does, so a stored refusal cannot overtake a later unblock.
 -- name: SettleHubFollow :execrows
 UPDATE vetchium.hub_relationship_copies AS c
 SET follow_state = sqlc.arg(follow_state)::vetchium.hub_follow_state,
@@ -124,13 +132,32 @@ SET follow_state = sqlc.arg(follow_state)::vetchium.hub_follow_state,
         WHEN sqlc.arg(follow_state)::vetchium.hub_follow_state = 'following'
             THEN c.followed_at
         ELSE NULL
-    END,
-    blocked_by_remote = c.blocked_by_remote
-        OR sqlc.arg(follow_state)::vetchium.hub_follow_state = 'rejected'
+    END
 WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
   AND c.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
   AND c.follow_state = 'pending'
   AND c.follow_seq = sqlc.arg(follow_seq);
+
+-- Pending copies past the 30-day operation life, oldest first, for the
+-- reap-hub-pending-follows job (PST-FOL-014). The job rechecks each one.
+-- name: ListExpiredPendingHubFollows :many
+SELECT c.local_hub_user_did, c.remote_hub_user_did
+FROM vetchium.hub_relationship_copies AS c
+WHERE c.follow_state = 'pending'
+  AND c.followed_at < now() - interval '30 days'
+ORDER BY c.followed_at, c.local_hub_user_did, c.remote_hub_user_did
+LIMIT sqlc.arg(page_limit);
+
+-- Ends one still-pending copy past its life as an unfollow does (PST-FOL-007)
+-- and returns the new follow_seq; no row when the copy moved on.
+-- name: ExpirePendingHubFollow :one
+UPDATE vetchium.hub_relationship_copies AS c
+SET follow_state = 'none', follow_seq = c.follow_seq + 1, followed_at = NULL
+WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
+  AND c.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
+  AND c.follow_state = 'pending'
+  AND c.followed_at < now() - interval '30 days'
+RETURNING c.follow_seq;
 
 -- Applies hub-relationship-changed to the local user's copy (PST-REL-006).
 -- name: ApplyHubRelationshipChanged :one

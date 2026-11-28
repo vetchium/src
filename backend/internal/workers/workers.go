@@ -187,6 +187,11 @@ func New(
 			run:      w.reapHubPendingReplies,
 		},
 		{
+			name:     "reap-hub-pending-follows",
+			interval: config.ReapHubPendingFollowsTimer,
+			run:      w.reapHubPendingFollows,
+		},
+		{
 			name:     "clean-removed-hub-posts",
 			interval: config.CleanRemovedHubPostsTimer,
 			run:      w.cleanRemovedHubPosts,

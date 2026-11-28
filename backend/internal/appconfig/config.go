@@ -86,6 +86,7 @@ type Workers struct {
 	ExpireChatRequestsTimer      time.Duration
 	RefreshHubApplicationsTimer  time.Duration
 	ReapHubPendingRepliesTimer   time.Duration
+	ReapHubPendingFollowsTimer   time.Duration
 	CleanRemovedHubPostsTimer    time.Duration
 	PurgeHubPostsTimer           time.Duration
 	FanOutHubPostsTimer          time.Duration
@@ -291,6 +292,7 @@ type fileWorkers struct {
 	ExpireChatRequestsTimer      string `json:"expireChatRequestsTimer"`
 	RefreshHubApplicationsTimer  string `json:"refreshHubApplicationsTimer"`
 	ReapHubPendingRepliesTimer   string `json:"reapHubPendingRepliesTimer"`
+	ReapHubPendingFollowsTimer   string `json:"reapHubPendingFollowsTimer"`
 	CleanRemovedHubPostsTimer    string `json:"cleanRemovedHubPostsTimer"`
 	PurgeHubPostsTimer           string `json:"purgeHubPostsTimer"`
 	FanOutHubPostsTimer          string `json:"fanOutHubPostsTimer"`
@@ -723,6 +725,13 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
+	reapHubPendingFollowsTimer, err := positiveDuration(
+		"workers.reapHubPendingFollowsTimer",
+		raw.Workers.ReapHubPendingFollowsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
 	cleanRemovedHubPostsTimer, err := positiveDuration(
 		"workers.cleanRemovedHubPostsTimer",
 		raw.Workers.CleanRemovedHubPostsTimer,
@@ -853,6 +862,7 @@ func LoadFile(path string) (Config, error) {
 			ExpireChatRequestsTimer:      expireChatRequestsTimer,
 			RefreshHubApplicationsTimer:  refreshHubApplicationsTimer,
 			ReapHubPendingRepliesTimer:   reapHubPendingRepliesTimer,
+			ReapHubPendingFollowsTimer:   reapHubPendingFollowsTimer,
 			CleanRemovedHubPostsTimer:    cleanRemovedHubPostsTimer,
 			PurgeHubPostsTimer:           purgeHubPostsTimer,
 			FanOutHubPostsTimer:          fanOutHubPostsTimer,

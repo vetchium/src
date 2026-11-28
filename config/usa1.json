@@ -25,6 +25,7 @@
     "expireChatRequestsTimer": "1m",
     "refreshHubApplicationsTimer": "1m",
     "reapHubPendingRepliesTimer": "1m",
+    "reapHubPendingFollowsTimer": "1m",
     "cleanRemovedHubPostsTimer": "1m",
     "purgeHubPostsTimer": "24h",
     "fanOutHubPostsTimer": "1m",

@@ -144,8 +144,9 @@ func TestSettleHubFollowChangesOnlyAMatchingPendingCopy(t *testing.T) {
 	}
 	copyRow, err := h.q.GetHubRelationshipCopy(h.ctx, sqlc.GetHubRelationshipCopyParams{
 		LocalHubUserDid: a, RemoteHubUserDid: b})
+	// Settling never sets blocked_by_remote: only the versioned event does.
 	if err != nil || copyRow.FollowState != sqlc.VetchiumHubFollowStateRejected ||
-		!copyRow.BlockedByRemote || copyRow.FollowedAt.Valid {
+		copyRow.BlockedByRemote || copyRow.FollowedAt.Valid {
 		t.Fatalf("copy = %+v, %v", copyRow, err)
 	}
 }

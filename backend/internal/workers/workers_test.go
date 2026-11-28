@@ -30,14 +30,15 @@ func TestNewUsesConfiguredJobInterval(t *testing.T) {
 		ExpireChatRequestsTimer:      interval,
 		RefreshHubApplicationsTimer:  interval,
 		ReapHubPendingRepliesTimer:   interval,
+		ReapHubPendingFollowsTimer:   interval,
 		CleanRemovedHubPostsTimer:    interval,
 		PurgeHubPostsTimer:           interval,
 		FanOutHubPostsTimer:          interval,
 		TrimHubTimelinesTimer:        interval,
 	}, appconfig.Marketplace{}, nil, nil, nil)
 
-	if len(worker.jobs) != 16 {
-		t.Fatalf("jobs = %d, want 16", len(worker.jobs))
+	if len(worker.jobs) != 17 {
+		t.Fatalf("jobs = %d, want 17", len(worker.jobs))
 	}
 	for _, job := range worker.jobs {
 		if got := job.interval; got != interval {

@@ -444,7 +444,7 @@ func TestLowerOrEqualSequenceIsANoOpAndABlockedFollowerIsRefusedIntegration(t *t
 	}
 }
 
-func TestSettleRefusalSetsRejectedAndBlockedByRemoteIntegration(t *testing.T) {
+func TestSettleRefusalSetsRejectedAndOnlyTheEventSetsBlockedByRemoteIntegration(t *testing.T) {
 	f := newFixture(t)
 	follower, followee := f.newUser(), f.newUser()
 	f.inTx(func(q *sqlc.Queries) error {
@@ -456,7 +456,37 @@ func TestSettleRefusalSetsRejectedAndBlockedByRemoteIntegration(t *testing.T) {
 		problemType(t, outcome.Response.Body) != "hub-follow-refused" {
 		t.Fatalf("follow = %+v, %v", outcome, err)
 	}
+	// The stored refusal is unversioned: only the block event sets the flag.
+	if got := f.copyState(follower, followee); got != "rejected:1:false" {
+		t.Fatalf("copy = %s", got)
+	}
+	if got := f.changed(followee, follower, 2, true); got != federationspec.EventApplied {
+		t.Fatalf("block event = %s", got)
+	}
 	if got := f.copyState(follower, followee); got != "rejected:1:true" {
+		t.Fatalf("copy after the block event = %s", got)
+	}
+}
+
+func TestRefusalSettleAfterANewerUnblockEventLeavesBlockedByRemoteFalseIntegration(t *testing.T) {
+	f := newFixture(t)
+	follower, followee := f.newUser(), f.newUser()
+	f.exec(`INSERT INTO vetchium.hub_relationship_copies
+        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
+         follow_state, follow_seq, followed_at)
+        VALUES ($1, $2, $3, 'sgp', 'pending', 1, now())`,
+		follower.DID, followee.DID, followee.Handle)
+	// The unblock event overtakes the stored refusal of the earlier block.
+	if got := f.changed(followee, follower, 3, false); got != federationspec.EventApplied {
+		t.Fatalf("unblock event = %s", got)
+	}
+	f.settleOutcome(follower, followee, commands.Outcome{
+		State: commands.StateFailed,
+		Response: commands.Response{
+			Body: []byte(`{"type":"vetchium-problem-details/hub-follow-refused"}`),
+		},
+	})
+	if got := f.copyState(follower, followee); got != "rejected:1:false" {
 		t.Fatalf("copy = %s", got)
 	}
 }
@@ -874,7 +904,7 @@ func TestTimelinePostAddedInsertsOnlyForAFollowingCopyIntegration(t *testing.T) 
 		t.Fatalf("entries after a repeat = %d", got)
 	}
 
-	// A pending or rejected copy takes no entry.
+	// A none copy takes no entry.
 	f.exec(`UPDATE vetchium.hub_relationship_copies
         SET follow_state = 'none', followed_at = NULL
         WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
@@ -883,6 +913,117 @@ func TestTimelinePostAddedInsertsOnlyForAFollowingCopyIntegration(t *testing.T) 
 	f.postAdded(reader, author, third, at, 1)
 	if got := f.timelineCount(reader, author); got != 1 {
 		t.Fatalf("entries after the follow ended = %d", got)
+	}
+	// A rejected copy takes no entry either.
+	f.exec(`UPDATE vetchium.hub_relationship_copies
+        SET follow_state = 'rejected', followed_at = NULL
+        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+		reader.DID, author.DID)
+	fourth := f.newPost(author, time.Now().UTC(), "live")
+	f.postAdded(reader, author, fourth, at, 1)
+	if got := f.timelineCount(reader, author); got != 1 {
+		t.Fatalf("entries for a rejected copy = %d", got)
+	}
+}
+
+// settleOutcome runs the Settle hook for the follower's pending follow with
+// follow_seq 1.
+func (f *fixture) settleOutcome(follower, followee User, outcome commands.Outcome) {
+	f.t.Helper()
+	payload, err := json.Marshal(Payload(follower, followee, 1))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	tx, err := f.app.Begin(f.ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(f.ctx) }()
+	if err := settle(f.ctx, tx, commands.Command{
+		SourceTenantID: "sgp", Payload: payload,
+	}, mustUUID(f.t), outcome); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := tx.Commit(f.ctx); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestTimelinePostAddedWhilePendingIsKeptOnSettleAndDeletedWhenTheFollowEndsIntegration(t *testing.T) {
+	f := newFixture(t)
+	at := time.Now().UTC().Truncate(time.Second)
+	pending := func(reader, author User) {
+		f.exec(`INSERT INTO vetchium.hub_relationship_copies
+            (local_hub_user_did, remote_hub_user_did, remote_handle,
+             remote_tenant_id, follow_state, follow_seq, followed_at)
+            VALUES ($1, $2, $3, 'sgp', 'pending', 1, now())`,
+			reader.DID, author.DID, author.Handle)
+	}
+	succeeded := func(posts ...federationspec.HubFollowBackfillPost) commands.Outcome {
+		body, err := json.Marshal(federationspec.HubFollowSetResult{
+			Following: true, Posts: posts,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return commands.Outcome{
+			State: commands.StateSucceeded, Response: commands.Response{Body: body},
+		}
+	}
+
+	// The post made after the accept arrives before the settle and stays.
+	reader, author := f.newUser(), f.newUser()
+	pending(reader, author)
+	postID := f.newPost(author, at, "live")
+	if got := f.postAdded(reader, author, postID, at, 1); got != federationspec.EventApplied {
+		t.Fatalf("outcome = %s", got)
+	}
+	if got := f.timelineCount(reader, author); got != 1 {
+		t.Fatalf("entries while pending = %d", got)
+	}
+	f.settleOutcome(reader, author, succeeded())
+	if got := f.copyState(reader, author); got != "following:1:false" {
+		t.Fatalf("copy = %s", got)
+	}
+	if got := f.timelineCount(reader, author); got != 1 {
+		t.Fatalf("entries after a successful settle = %d", got)
+	}
+
+	// A follow that settles as none or rejected removes the entry.
+	for name, outcome := range map[string]commands.Outcome{
+		"unavailable": {State: commands.StateUnavailable},
+		"refused": {
+			State: commands.StateFailed,
+			Response: commands.Response{
+				Body: []byte(`{"type":"vetchium-problem-details/hub-follow-refused"}`),
+			},
+		},
+	} {
+		reader, author := f.newUser(), f.newUser()
+		pending(reader, author)
+		other := f.newPost(author, at, "live")
+		f.postAdded(reader, author, other, at, 1)
+		if got := f.timelineCount(reader, author); got != 1 {
+			t.Fatalf("%s: entries while pending = %d", name, got)
+		}
+		f.settleOutcome(reader, author, outcome)
+		if got := f.timelineCount(reader, author); got != 0 {
+			t.Fatalf("%s: entries after the follow ended = %d", name, got)
+		}
+	}
+}
+
+func TestPrepareRefreshesTheRoutingHintOfAnExistingCopyIntegration(t *testing.T) {
+	f := newFixture(t)
+	follower, followee := f.newUser(), f.newUser()
+	f.exec(`INSERT INTO vetchium.hub_relationship_copies
+        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id)
+        VALUES ($1, $2, $3, 'old-region')`, follower.DID, followee.DID, followee.Handle)
+	f.follow(follower, followee)
+	if got := f.scalar(`SELECT remote_tenant_id FROM vetchium.hub_relationship_copies
+        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+		follower.DID, followee.DID); got != "sgp" {
+		t.Fatalf("remote_tenant_id = %s", got)
 	}
 }
 

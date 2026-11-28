@@ -4066,9 +4066,17 @@ CREATE INDEX hub_relationship_copies_following_idx
     ON vetchium.hub_relationship_copies
     (local_hub_user_did, followed_at DESC, remote_hub_user_did)
     WHERE follow_state IN ('pending', 'following');
+-- Unfollow and block lookups by the stored handle (PST-REL-008, PST-REL-010).
+CREATE INDEX hub_relationship_copies_handle_idx
+    ON vetchium.hub_relationship_copies (local_hub_user_did, remote_handle);
+-- The reap-hub-pending-follows scan (PST-FOL-014).
+CREATE INDEX hub_relationship_copies_pending_idx
+    ON vetchium.hub_relationship_copies (followed_at)
+    WHERE follow_state = 'pending';
 
 -- One row per follow the user sent, for the daily limit (PST-FOL-004).
 CREATE TABLE vetchium.hub_follow_log (
+    follow_log_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     hub_user_did uuid NOT NULL
         REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
     followed_at timestamptz NOT NULL DEFAULT now()

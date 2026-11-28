@@ -66,7 +66,8 @@ func EnqueueTimelinePost(
 }
 
 // applyTimelinePostAdded adds the post to the destination's Timeline only
-// while the destination follows the author (PST-TL-005).
+// while the destination follows the author or the follow is pending
+// (PST-TL-005).
 func applyTimelinePostAdded(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	var payload federationspec.HubTimelinePostAddedPayload
 	if err := hubreplies.DecodeEvent(event, &payload); err != nil {
@@ -96,7 +97,12 @@ func applyTimelinePostAdded(ctx context.Context, tx pgx.Tx, event events.Event) 
 	if err != nil {
 		return fmt.Errorf("lock relationship copy: %w", err)
 	}
-	if row.FollowState != sqlc.VetchiumHubFollowStateFollowing {
+	// The authority fans out only to accepted followers, so a post that
+	// arrives while the copy is pending was made after the accept and before
+	// the settle. Settle deletes it again when the follow ends in none or
+	// rejected.
+	if row.FollowState != sqlc.VetchiumHubFollowStateFollowing &&
+		row.FollowState != sqlc.VetchiumHubFollowStatePending {
 		return nil
 	}
 	return AddTimelinePost(ctx, q, reader, User{

@@ -128,7 +128,8 @@ other's posts, and two users follow a Silver author of the next region, so
 every seeded user's Timeline shows followed posts. The fan-out job delivers
 posts written after a follow within a minute.
 
-The workers job `reap-hub-pending-replies` deletes stale pending replies.
+The workers job `reap-hub-pending-replies` deletes stale pending replies,
+and `reap-hub-pending-follows` ends follows pending for 30 days.
 `clean-removed-hub-posts` cleans the rows of removed posts. `purge-hub-posts`
 deletes every post more than five years after creation. `fan-out-hub-posts`
 sends each new post and quote to its author's followers' Timelines, and

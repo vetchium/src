@@ -384,8 +384,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-FOL-006** The `Settle` hook changes the copy only when it is still
   `pending` with the payload's `follow_seq`: success sets `following` and
   inserts the answered posts as Timeline entries; `hub-follow-refused` sets
-  `rejected` and `blocked_by_remote`; any other failure or an abandon sets
-  `none`.
+  `rejected`; any other failure or an abandon sets `none`. Settle never sets
+  `blocked_by_remote`: only the versioned `hub-relationship-changed` event
+  does (PST-REL-006). A settle that ends in `none` or `rejected` deletes that
+  user's Timeline entries (PST-TL-007).
 - **PST-FOL-007** An unfollow is local and cannot be refused. In one
   transaction the follower's tenant sets the copy to `none` and adds 1 to
   `follow_seq`, deletes that user's Timeline entries in the follower's
@@ -411,6 +413,12 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `followed_at`, and `following_count`. No other user reads them.
 - **PST-FOL-013** `hub_follow_log` rows older than 24 hours are deleted by
   the `trim-hub-timelines` job (PST-TL-008).
+- **PST-FOL-014** The `reap-hub-pending-follows` job ends a copy still
+  `pending` 30 days after `followed_at` (the life of the command's operation)
+  as PST-FOL-007 does: `none`, `follow_seq` plus 1, delete the user's Timeline
+  entries, enqueue `hub-follow-ended`. It commits once for each copy and
+  audits `hub.follow.expired` with the worker as actor. A copy that moved on
+  changes nothing.
 
 ## Timeline
 
@@ -430,7 +438,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `hub_post`, the post ID, and the post's `version`. Its origin is the
   author, named in the payload field `author_hub_user_did`.
 - **PST-TL-005** The receiver inserts the entry only when the reader's copy
-  for the author is `following`. A repeat is a no-op. Then it deletes the
+  for the author is `following` or `pending`: the authority fans out only to
+  accepted followers, so a post that arrives while the copy is `pending` was
+  made after the accept and before the settle (PST-FOL-006). A repeat is a
+  no-op. Then it deletes the
   reader's entries beyond the newest 1,000.
 - **PST-TL-006** `/api/hub/timeline/list` reads the reader's entries, then
   reads the posts from each author's tenant in parallel through the fan-out
