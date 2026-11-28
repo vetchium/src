@@ -20,6 +20,8 @@ import {
   HubPostEditClosedError,
   HubPostLimitReachedError,
   HubPostNotFoundError,
+  type HubPostTagUnknownDetails,
+  HubPostTagUnknownErrorType,
 } from "typespec/problem/hub/posts";
 import {
   ProfileNotFoundError,
@@ -148,7 +150,7 @@ test("create accepts 512 multi-byte code points and refuses 513, empty, blank, a
   }
 });
 
-test("create refuses invalid policies, malformed JSON, and a missing or bad session", async ({
+test("create refuses invalid allow_replies and tags, malformed JSON, and a missing or bad session", async ({
   request,
 }) => {
   const cast = new Cast(request);
@@ -224,6 +226,138 @@ test("create returns 429 hub-post-limit-reached after 100 posts in 24 hours and 
       await api.list({ owner: author.handle, limit: 1 }, author.token),
     );
     expect(page.posts[0]?.body).toBe("The hundredth");
+  } finally {
+    cast.cleanup();
+  }
+});
+
+test("create and edit carry 0 to 3 tags, refuse 4, a repeat, and a malformed OID, and edit changes words and tags together (PST-TAG-001, PST-TAG-002, PST-POS-006)", async ({
+  request,
+}) => {
+  const cast = new Cast(request);
+  const api = new HubPostsAPI(new HubAPI(request, "sgp"));
+  try {
+    const author = await cast.silver("sgp");
+    const plain = await created(api, author, "No tags");
+    expect(plain.tags).toBeUndefined();
+    const one = await expectPost(
+      await api.create({ body: "One", tags: ["golang"] }, author),
+      201,
+    );
+    expect(one.tags).toEqual(["golang"]);
+    const three = await expectPost(
+      await api.create(
+        { body: "Three", tags: ["golang", "rust", "python"] },
+        author,
+      ),
+      201,
+    );
+    expect(three.tags).toEqual(["golang", "rust", "python"]);
+    const read = await expectPost(
+      await api.get(
+        { owner: author.handle, post_id: three.post_id },
+        author.token,
+      ),
+      200,
+    );
+    expect(read.tags).toEqual(["golang", "rust", "python"]);
+
+    for (const [tags, field] of [
+      [["golang", "rust", "python", "java"], "tags"],
+      [["golang", "golang"], "tags.1"],
+      [["Not Valid"], "tags.0"],
+    ] as const) {
+      const response = await api.create(
+        { body: "Bad", tags: [...tags] },
+        author,
+      );
+      await expectProblem(response, 400, ValidationFailedError.type);
+      expect(
+        ((await response.json()) as { fields: string[] }).fields,
+      ).toContain(field);
+    }
+
+    // An edit inside the window changes the words and the tags together; an
+    // edit without tags clears them.
+    const edited = await expectPost(
+      await api.edit(
+        {
+          post_id: one.post_id,
+          body: "One, edited",
+          revision: 1,
+          tags: ["rust"],
+        },
+        author.token,
+      ),
+      200,
+    );
+    expect(edited).toMatchObject({
+      body: "One, edited",
+      tags: ["rust"],
+      revision: 2,
+      edited: true,
+    });
+    const cleared = await expectPost(
+      await api.edit(
+        { post_id: one.post_id, body: "One, again", revision: 2 },
+        author.token,
+      ),
+      200,
+    );
+    expect(cleared.tags).toBeUndefined();
+    const refused = await api.edit(
+      {
+        post_id: one.post_id,
+        body: "Too many",
+        revision: 3,
+        tags: ["a1", "b1", "c1", "d1"],
+      },
+      author.token,
+    );
+    await expectProblem(refused, 400, ValidationFailedError.type);
+  } finally {
+    cast.cleanup();
+  }
+});
+
+test("create and edit refuse an unknown tag with hub-post-tag-unknown and write nothing (PST-TAG-003)", async ({
+  request,
+}) => {
+  const cast = new Cast(request);
+  const api = new HubPostsAPI(new HubAPI(request, "sgp"));
+  try {
+    const author = await cast.silver("sgp");
+    const first = `unknown-${randomUUID().slice(0, 8)}`;
+    const second = `missing-${randomUUID().slice(0, 8)}`;
+    const response = await api.create(
+      { body: "Unknown", tags: ["golang", first, second] },
+      author,
+    );
+    await expectProblem(response, 422, HubPostTagUnknownErrorType);
+    const details = (await response.json()) as HubPostTagUnknownDetails;
+    expect(details.unknown_tags).toEqual([first, second]);
+    const listed = await expectList(
+      await api.list({ owner: author.handle }, author.token),
+    );
+    expect(listed.posts).toHaveLength(0);
+
+    const post = await created(api, author, "Valid");
+    const editRefused = await api.edit(
+      { post_id: post.post_id, body: "Edited", revision: 1, tags: [first] },
+      author.token,
+    );
+    await expectProblem(editRefused, 422, HubPostTagUnknownErrorType);
+    expect(
+      ((await editRefused.json()) as HubPostTagUnknownDetails).unknown_tags,
+    ).toEqual([first]);
+    const read = await expectPost(
+      await api.get(
+        { owner: author.handle, post_id: post.post_id },
+        author.token,
+      ),
+      200,
+    );
+    expect(read).toMatchObject({ body: "Valid", revision: 1 });
   } finally {
     cast.cleanup();
   }
@@ -378,7 +512,7 @@ test("edit with a stale revision returns hub-post-conflict and keeps the body", 
   }
 });
 
-test("edit after the 30-minute window returns hub-post-edit-closed, while policies and removal still work", async ({
+test("edit after the 30-minute window returns hub-post-edit-closed, while set-replies and removal still work", async ({
   request,
 }) => {
   const cast = new Cast(request);

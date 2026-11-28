@@ -22,7 +22,10 @@ import { OpeningNotFoundError } from "typespec/problem/hub/openings";
 import {
   HubPostLimitReachedError,
   HubPostNotFoundError,
+  HubPostQuoteOwnPostError,
   HubPostQuoteRefusedError,
+  type HubPostTagUnknownDetails,
+  HubPostTagUnknownErrorType,
   HubPostUnavailableError,
 } from "typespec/problem/hub/posts";
 import { ProfileNotFoundError } from "typespec/problem/hub/profile";
@@ -416,6 +419,132 @@ for (const scenario of scenarios) {
       await expectProblem(await attempt(), 404, HubPostNotFoundError.type);
     } finally {
       if (owner !== undefined) setHubHome(owner.did, owner.tenant);
+      cast.cleanup();
+    }
+  });
+
+  test(`create-quote (${scenario.name}) quotes a post with replies off and another user's quote, refuses an own post and an own quote, and echoes tags (PST-QTE-001, PST-QTE-002, PST-POS-004)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await world(cast, request, scenario);
+      // Replies off on the target does not stop a quote (PST-POS-004).
+      await expectPost(
+        await w.at.posts.setReplies(
+          { post_id: w.post.post_id, allow_replies: false },
+          w.owner.token,
+        ),
+        200,
+      );
+      const first = await say(w, w.from.quotes, w.quoter, "Replies off", {
+        tags: ["golang", "rust"],
+        allow_replies: false,
+      });
+      expect(first).toMatchObject({
+        tags: ["golang", "rust"],
+        allow_replies: false,
+      });
+      await awaitCount(w, 1);
+
+      // A quote of another user's quote succeeds.
+      const second = await expectPost(
+        await w.at.quotes.create(
+          {
+            target: {
+              type: "timeline_post",
+              owner: w.quoter.handle,
+              post_id: first.post_id,
+            },
+            body: "A quote of a quote",
+          },
+          w.owner,
+        ),
+        201,
+      );
+      expect(second.quote_target).toMatchObject({ post_id: first.post_id });
+
+      // The quoter's own post and own quote refuse before any count changes.
+      await expectProblem(
+        await w.at.quotes.create(
+          { target: target(w), body: "My own" },
+          w.owner,
+        ),
+        422,
+        HubPostQuoteOwnPostError.type,
+      );
+      await expectProblem(
+        await w.from.quotes.create(
+          {
+            target: {
+              type: "timeline_post",
+              owner: w.quoter.handle,
+              post_id: first.post_id,
+            },
+            body: "My own quote",
+          },
+          w.quoter,
+        ),
+        422,
+        HubPostQuoteOwnPostError.type,
+      );
+      expect(await quoteCount(w)).toBe(1);
+    } finally {
+      cast.cleanup();
+    }
+  });
+
+  test(`create-quote (${scenario.name}) refuses an unknown tag with the list and writes nothing (PST-TAG-003)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await world(cast, request, scenario);
+      const unknown = `unknown-${randomUUID().slice(0, 8)}`;
+      const response = await w.from.quotes.create(
+        {
+          target: target(w),
+          body: "Tagged",
+          tags: ["golang", unknown, unknown.replace("unknown", "missing")],
+        },
+        w.quoter,
+      );
+      await expectProblem(response, 422, HubPostTagUnknownErrorType);
+      const body = (await response.json()) as HubPostTagUnknownDetails;
+      expect(body.unknown_tags).toEqual([
+        unknown,
+        unknown.replace("unknown", "missing"),
+      ]);
+      expect(await quoteCount(w)).toBe(0);
+    } finally {
+      cast.cleanup();
+    }
+  });
+
+  test(`removing a quote (${scenario.name}) lowers the quote count once (PST-QTE-006)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await world(cast, request, scenario);
+      const one = await say(w, w.from.quotes, w.quoter, "one");
+      const two = await say(w, w.from.quotes, w.quoter, "two");
+      await awaitCount(w, 2);
+      await expectNoContent(
+        await w.from.posts.remove({ post_id: two.post_id }, w.quoter.token),
+      );
+      await awaitCount(w, 1);
+      // A second removal is a not-found and changes nothing.
+      await expectProblem(
+        await w.from.posts.remove({ post_id: two.post_id }, w.quoter.token),
+        404,
+        HubPostNotFoundError.type,
+      );
+      expect(await quoteCount(w)).toBe(1);
+      expect(
+        (await quotesOf(w, w.owner, w.at)).posts.map((p) => p.post_id),
+      ).toEqual([one.post_id]);
+    } finally {
       cast.cleanup();
     }
   });

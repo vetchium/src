@@ -64,8 +64,11 @@ export const HubPostQuoteOwnPostError: Readonly<Details> = {
   detail: "Quote a post that someone else wrote",
 };
 
+export const HubPostTagUnknownErrorType =
+  "vetchium-problem-details/hub-post-tag-unknown";
+
 export interface HubPostTagUnknownDetails extends Details {
-  type: "vetchium-problem-details/hub-post-tag-unknown";
+  type: typeof HubPostTagUnknownErrorType;
   /** Each unknown OID once. */
   unknown_tags: OpeningTagOID[];
 }

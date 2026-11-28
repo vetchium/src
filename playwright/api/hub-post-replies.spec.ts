@@ -295,6 +295,62 @@ for (const scenario of scenarios) {
     }
   });
 
+  test(`reply (${scenario.name}) with replies off refuses others' top-level replies and sub-replies, accepts the owner's, and keeps existing replies (PST-POS-005, PST-RPL-003)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await world(cast, request, scenario);
+      const existing = await say(cast, w, w.from.replies, w.replier, "Before");
+      await expectPost(
+        await w.at.posts.setReplies(
+          { post_id: w.post.post_id, allow_replies: false },
+          w.owner.token,
+        ),
+        200,
+      );
+      const attempt = (parent?: string) =>
+        w.from.replies.reply(
+          {
+            owner: w.owner.handle,
+            post_id: w.post.post_id,
+            body: "Hi",
+            ...(parent === undefined ? {} : { parent_reply_id: parent }),
+          },
+          w.replier.token,
+          cast.key(w.replier),
+        );
+      await expectProblem(await attempt(), 409, HubPostRepliesClosedError.type);
+      await expectProblem(
+        await attempt(existing.reply_id),
+        409,
+        HubPostRepliesClosedError.type,
+      );
+
+      // The owner still replies, top-level and under an existing reply.
+      const top = await say(cast, w, w.at.replies, w.owner, "Owner top");
+      const sub = await say(
+        cast,
+        w,
+        w.at.replies,
+        w.owner,
+        "Owner sub",
+        existing.reply_id,
+      );
+      expect(sub.parent_reply_id).toBe(existing.reply_id);
+
+      // Existing replies stay listed.
+      const listed = await thread(w, w.at.replies, w.owner);
+      expect(listed.replies.map((reply) => reply.reply_id)).toEqual([
+        existing.reply_id,
+        top.reply_id,
+      ]);
+      expect(await replyCount(w)).toBe(3);
+    } finally {
+      cast.cleanup();
+    }
+  });
+
   test(`reply (${scenario.name}) refuses a post with replies closed, a blocked replier, a removed post, a missing parent, and an unknown owner`, async ({
     request,
   }) => {
