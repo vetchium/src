@@ -91,14 +91,22 @@ Each item: what is not done, and what must be decided first.
   followers a commit). For large accounts, consider a gRPC stream or a shared
   firehose so a followed user's tenant does not enqueue millions of events
   (PST-TL-009).
-- Timeline posts, not built: communities, tags, votes, moderators, and rank;
+- Timeline posts, not built: communities, votes, moderators, and rank;
   reactions, media in posts, mentions, and notifications; Admin takedown,
-  reports, and appeals (the schema keeps `taken_down`); cleanup of posts and
-  replies on account deletion; direct messages, Org timeline posts, and
-  public post pages; reading old post revisions.
-- Hub post discovery: a Hub user reaches another user's posts only through
-  a reply, a quote, or the blocks list. A user with no interactions finds
-  nobody. Follows and the home feed close this gap.
+  reports, and appeals (the schema keeps `taken_down`); direct messages, Org
+  timeline posts, and public post pages; reading old post revisions; replies
+  and reposts without words in the Timeline.
+- Hub post discovery: follows and the Timeline feed exist, but a Hub user
+  still finds a user to follow only through a reply, a quote, a profile
+  address, or the blocks list. User search and follow suggestions are
+  deferred.
+- Follows: no follow notifications, follow requests, private accounts, or
+  following Orgs.
+- Account deletion must remove the user's relationship rows and copies,
+  follow log entries, and Timeline entries, and the posts and replies of the
+  user, in every tenant that holds them.
+- Tags on posts have no tag pages and no Timeline or post filters by tag;
+  tags come only from the catalog.
 
 ## Orgs
 
