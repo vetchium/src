@@ -28,6 +28,10 @@ import type {
   Reply,
   ReplyRequest,
 } from "typespec/hub/posts/replies";
+import type {
+  ListTimelineRequest,
+  ListTimelineResponse,
+} from "typespec/hub/posts/timeline";
 import type { ReadCardsRequest } from "typespec/hub/profile/cards";
 import {
   cleanupHubAliasClaim,
@@ -89,6 +93,7 @@ export type PostOperation =
   | "/posts/set-replies"
   | "/posts/list"
   | "/posts/get"
+  | "/timeline/list"
   | "/profile/read-cards";
 
 /** Typed clients for the post and card operations. Malformed input goes
@@ -126,6 +131,10 @@ export class HubPostsAPI {
 
   get(body: GetPostRequest, token: string): Promise<APIResponse> {
     return this.hub.post("/posts/get", body, { token });
+  }
+
+  timeline(body: ListTimelineRequest, token: string): Promise<APIResponse> {
+    return this.hub.post("/timeline/list", body, { token });
   }
 
   readCards(body: ReadCardsRequest, token: string): Promise<APIResponse> {
@@ -441,6 +450,14 @@ export async function expectList(
   expect(response.status(), await response.text()).toBe(200);
   expect(response.headers()["cache-control"]).toBe("no-store");
   return (await response.json()) as ListPostsResponse;
+}
+
+export async function expectTimeline(
+  response: APIResponse,
+): Promise<ListTimelineResponse> {
+  expect(response.status(), await response.text()).toBe(200);
+  expect(response.headers()["cache-control"]).toBe("no-store");
+  return (await response.json()) as ListTimelineResponse;
 }
 
 export async function expectReply(

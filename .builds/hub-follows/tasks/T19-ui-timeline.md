@@ -45,3 +45,5 @@ T20 covers the screens.
 ## Carried over
 
 From T12: `hub-ui/src/pages/TimelinePage.tsx` shows the "N following" link from `useFollowingCountQuery` (`hub-ui/src/features/follows/queries.ts`, a `follows/list` call with `limit: 1`); switch it to `following_count` of the Timeline response and drop that query if nothing else uses it (the own profile header also uses it). The sidebar selects Timeline on `/following` (`AppShell.tsx`). Locale keys are under `follows.*` in `en.ts`, `de.ts`, and `ta.ts`.
+
+From T18: CI regions: only `sgp` offers Silver and accepts the default signup country; `usa1` is free tier only (readers there quote, never post). The Timeline API tests use `lib/hub-posts.ts` `HubPostsAPI.timeline` and `expectTimeline`, and `followSettled` in `lib/hub-follows.ts`. The `make clean` step is needed after a migration edit: `make test-environment` reuses an existing database volume.

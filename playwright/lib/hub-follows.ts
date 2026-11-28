@@ -103,3 +103,27 @@ export async function expectFollowing(
     )
     .toBe(want);
 }
+
+/**
+ * Follows and waits for `204`. A follow to another region answers `202` until
+ * the followed user's tenant answers, so the same key repeats until it settles.
+ */
+export async function followSettled(
+  api: HubFollowsAPI,
+  token: string,
+  user: string,
+  idempotencyKey: string,
+): Promise<void> {
+  const response = await api.follow({ user }, token, idempotencyKey);
+  if (response.status() === 202) {
+    await expect
+      .poll(
+        async () =>
+          (await api.follow({ user }, token, idempotencyKey)).status(),
+        { timeout: 30_000, intervals: [500] },
+      )
+      .toBe(204);
+    return;
+  }
+  expect(response.status(), await response.text()).toBe(204);
+}

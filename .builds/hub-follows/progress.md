@@ -1,7 +1,7 @@
 # Hub follows build progress
 
 branch: hub-follows
-current: T18
+current: T19
 phase: implement
 
 ## Tasks
@@ -31,7 +31,7 @@ T14 done Contracts: Add the Hub Timeline list
 T15 done Database: Add Timeline entries and post fan-out columns
 T16 done Workers: Fan out posts to followers and trim Timelines
 T17 done Hub API: Serve the Timeline
-T18 todo Playwright: Test the Hub Timeline API
+T18 done Playwright: Test the Hub Timeline API
 T19 todo Hub portal: Show the feed on Timeline
 T20 todo Playwright: Test the Timeline screens
 
