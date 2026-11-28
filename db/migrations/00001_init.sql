@@ -126,6 +126,8 @@ CREATE TABLE vetchium.hub_users (
             char_length(ideal_job) BETWEEN 1 AND 2000
         )
     ),
+    -- Maintained with hub_relationships.is_follower (PST-FOL-010).
+    follower_count integer NOT NULL DEFAULT 0 CHECK (follower_count >= 0),
     totp_secret_ciphertext bytea,
     totp_enabled boolean NOT NULL DEFAULT false,
     totp_last_timestep bigint,
@@ -4011,20 +4013,70 @@ CREATE TABLE vetchium.hub_chat_request_sends (
 CREATE INDEX hub_chat_request_sends_day_idx
     ON vetchium.hub_chat_request_sends (hub_user_did, created_on);
 
--- One-way blocks and mutes between Hub users (agent-guides/posts.md).
-CREATE TABLE vetchium.hub_user_blocks (
-    blocker_hub_user_did uuid NOT NULL
+-- One-way blocks, follows, and mutes between Hub users (agent-guides/posts.md).
+CREATE TYPE vetchium.hub_follow_state AS ENUM
+    ('none', 'pending', 'following', 'rejected');
+
+-- The authority for one pair (PST-REL-001): the remote user follows the local
+-- user, and the local user blocks the remote user.
+CREATE TABLE vetchium.hub_relationships (
+    local_hub_user_did uuid NOT NULL
         REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
-    blocked_hub_user_did uuid NOT NULL,
-    blocked_handle text NOT NULL,
+    remote_hub_user_did uuid NOT NULL,
+    remote_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
-    blocked_tenant_id text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (blocker_hub_user_did, blocked_hub_user_did),
-    CHECK (blocker_hub_user_did <> blocked_hub_user_did)
+    remote_tenant_id text NOT NULL,
+    is_follower boolean NOT NULL DEFAULT false,
+    followed_at timestamptz,
+    -- The highest follow_seq applied from the remote follower.
+    follower_seq bigint NOT NULL DEFAULT 0,
+    is_blocked boolean NOT NULL DEFAULT false,
+    blocked_at timestamptz,
+    -- Versions hub-relationship-changed (PST-REL-006).
+    version bigint NOT NULL DEFAULT 1,
+    PRIMARY KEY (local_hub_user_did, remote_hub_user_did),
+    CHECK (local_hub_user_did <> remote_hub_user_did),
+    CHECK (is_follower = (followed_at IS NOT NULL)),
+    CHECK (is_blocked = (blocked_at IS NOT NULL)),
+    CHECK (NOT (is_follower AND is_blocked))
 );
-CREATE INDEX hub_user_blocks_list_idx ON vetchium.hub_user_blocks
-    (blocker_hub_user_did, created_at DESC, blocked_hub_user_did);
+CREATE INDEX hub_relationships_blocks_idx ON vetchium.hub_relationships
+    (local_hub_user_did, blocked_at DESC, remote_hub_user_did)
+    WHERE is_blocked;
+CREATE INDEX hub_relationships_followers_idx ON vetchium.hub_relationships
+    (local_hub_user_did, remote_hub_user_did) WHERE is_follower;
+
+-- The local user's own view of one pair, for screens (PST-REL-008).
+CREATE TABLE vetchium.hub_relationship_copies (
+    local_hub_user_did uuid NOT NULL
+        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    remote_hub_user_did uuid NOT NULL,
+    remote_handle text NOT NULL,
+    remote_tenant_id text NOT NULL,
+    follow_state vetchium.hub_follow_state NOT NULL DEFAULT 'none',
+    follow_seq bigint NOT NULL DEFAULT 0,
+    followed_at timestamptz,
+    blocked_by_remote boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (local_hub_user_did, remote_hub_user_did),
+    CHECK (local_hub_user_did <> remote_hub_user_did),
+    CHECK ((follow_state IN ('pending', 'following'))
+        = (followed_at IS NOT NULL))
+);
+CREATE INDEX hub_relationship_copies_following_idx
+    ON vetchium.hub_relationship_copies
+    (local_hub_user_did, followed_at DESC, remote_hub_user_did)
+    WHERE follow_state IN ('pending', 'following');
+
+-- One row per follow the user sent, for the daily limit (PST-FOL-004).
+CREATE TABLE vetchium.hub_follow_log (
+    hub_user_did uuid NOT NULL
+        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    followed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX hub_follow_log_user_idx ON vetchium.hub_follow_log
+    (hub_user_did, followed_at);
+CREATE INDEX hub_follow_log_age_idx ON vetchium.hub_follow_log
+    (followed_at);
 
 CREATE TABLE vetchium.hub_user_mutes (
     muter_hub_user_did uuid NOT NULL
@@ -4398,7 +4450,10 @@ DROP TYPE IF EXISTS vetchium.hub_quote_target_type;
 DROP TYPE IF EXISTS vetchium.hub_post_state;
 DROP TYPE IF EXISTS vetchium.hub_post_kind;
 DROP TABLE IF EXISTS vetchium.hub_user_mutes;
-DROP TABLE IF EXISTS vetchium.hub_user_blocks;
+DROP TABLE IF EXISTS vetchium.hub_follow_log;
+DROP TABLE IF EXISTS vetchium.hub_relationship_copies;
+DROP TABLE IF EXISTS vetchium.hub_relationships;
+DROP TYPE IF EXISTS vetchium.hub_follow_state;
 DROP TABLE IF EXISTS vetchium.hub_chat_request_sends;
 DROP TABLE IF EXISTS vetchium.hub_chat_request_creations;
 DROP TABLE IF EXISTS vetchium.hub_message_notices;

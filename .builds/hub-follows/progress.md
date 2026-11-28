@@ -1,7 +1,7 @@
 # Hub follows build progress
 
 branch: hub-follows
-current: T08
+current: T09
 phase: implement
 
 ## Tasks
@@ -18,7 +18,7 @@ T06 done Playwright: Test the Allow replies, tag, and quote screens
 ### M2 Relationships and follows
 
 T07 done Contracts: Add Hub follows and relationship state
-T08 todo Database: Add Hub relationship rows, copies, and the follow log
+T08 done Database: Add Hub relationship rows, copies, and the follow log
 T09 todo Federation: Send follows, unfollows, and block notices across tenants
 T10 todo Hub API: Serve follows, relationship state, and block freezes
 T11 todo Playwright: Test Hub follow and block APIs

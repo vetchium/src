@@ -225,9 +225,9 @@ func TestQuotedInsertsAndCountsIntegration(t *testing.T) {
 func TestBlockedQuoterRecordsNothingIntegration(t *testing.T) {
 	f := newFixture(t)
 	owner, quoter := f.newUser(), f.newUser()
-	f.exec(`INSERT INTO vetchium.hub_user_blocks (blocker_hub_user_did, blocked_hub_user_did,
-            blocked_handle, blocked_tenant_id)
-        VALUES ($1, $2, 'quoter', 'sgp')`, owner, quoter)
+	f.exec(`INSERT INTO vetchium.hub_relationships (local_hub_user_did, remote_hub_user_did,
+            remote_handle, remote_tenant_id, is_blocked, blocked_at)
+        VALUES ($1, $2, 'quoter', 'sgp', true, now())`, owner, quoter)
 	open := f.newPost(owner, "")
 	f.quoted(owner, quoter, open, f.newID(), 1)
 	if got := f.count(open) + " " + f.rows(open); got != "0 0" {

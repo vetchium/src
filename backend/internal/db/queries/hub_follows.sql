@@ -1,0 +1,216 @@
+-- Hub follows and relationship copies (agent-guides/posts.md, Relationships
+-- and Follows). hub_relationships is the authority for one pair in the local
+-- user's tenant; hub_relationship_copies is the local user's own view. A query
+-- here always runs beside an audited statement (a federation hook, a handler,
+-- a worker job), so none carries an audit CTE; the caller writes the event.
+-- A lock row is created only by a caller that goes on to change it, because a
+-- row insert without an audit event is refused at commit.
+
+-- name: EnsureHubRelationship :exec
+INSERT INTO vetchium.hub_relationships (
+    local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id
+)
+VALUES (
+    sqlc.arg(local_hub_user_did), sqlc.arg(remote_hub_user_did),
+    sqlc.arg(remote_handle), sqlc.arg(remote_tenant_id)
+)
+ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO NOTHING;
+
+-- Locks the pair's relationship row (PST-REL-002); no row when none exists.
+-- name: LockHubRelationship :one
+SELECT r.local_hub_user_did, r.remote_hub_user_did, r.remote_handle,
+    r.remote_tenant_id, r.is_follower, r.followed_at, r.follower_seq,
+    r.is_blocked, r.blocked_at, r.version
+FROM vetchium.hub_relationships AS r
+WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
+  AND r.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
+FOR UPDATE;
+
+-- Applies a follow of the remote user to the local user. A sequence at or
+-- below follower_seq, or a blocked row, changes nothing.
+-- name: SetHubFollower :one
+WITH prev AS (
+    SELECT r.is_follower
+    FROM vetchium.hub_relationships AS r
+    WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
+      AND r.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
+), changed AS (
+    UPDATE vetchium.hub_relationships AS r
+    SET is_follower = true,
+        followed_at = CASE WHEN r.is_follower THEN r.followed_at ELSE now() END,
+        follower_seq = sqlc.arg(follower_seq)
+    WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
+      AND r.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
+      AND NOT r.is_blocked
+      AND r.follower_seq < sqlc.arg(follower_seq)
+    RETURNING r.remote_hub_user_did
+)
+SELECT (SELECT count(*) FROM changed)::bigint AS updated_rows,
+    ((SELECT count(*) FROM changed) > 0
+        AND NOT COALESCE((SELECT bool_or(prev.is_follower) FROM prev), false)
+    )::boolean AS became_follower;
+
+-- Applies an unfollow. A sequence at or below follower_seq changes nothing.
+-- name: ClearHubFollower :one
+WITH prev AS (
+    SELECT r.is_follower
+    FROM vetchium.hub_relationships AS r
+    WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
+      AND r.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
+), changed AS (
+    UPDATE vetchium.hub_relationships AS r
+    SET is_follower = false, followed_at = NULL,
+        follower_seq = sqlc.arg(follower_seq)
+    WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
+      AND r.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
+      AND r.follower_seq < sqlc.arg(follower_seq)
+    RETURNING r.remote_hub_user_did
+)
+SELECT (SELECT count(*) FROM changed)::bigint AS updated_rows,
+    ((SELECT count(*) FROM changed) > 0
+        AND COALESCE((SELECT bool_or(prev.is_follower) FROM prev), false)
+    )::boolean AS was_follower;
+
+-- name: AddHubFollowerCount :exec
+UPDATE vetchium.hub_users
+SET follower_count = follower_count + sqlc.arg(delta)::integer
+WHERE hub_user_did = sqlc.arg(hub_user_did);
+
+-- name: GetHubFollowerCount :one
+SELECT u.follower_count
+FROM vetchium.hub_users AS u
+WHERE u.hub_user_did = sqlc.arg(hub_user_did);
+
+-- name: EnsureHubRelationshipCopy :exec
+INSERT INTO vetchium.hub_relationship_copies (
+    local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id
+)
+VALUES (
+    sqlc.arg(local_hub_user_did), sqlc.arg(remote_hub_user_did),
+    sqlc.arg(remote_handle), sqlc.arg(remote_tenant_id)
+)
+ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO NOTHING;
+
+-- Locks the local user's copy; no row when none exists.
+-- name: LockHubRelationshipCopy :one
+SELECT c.local_hub_user_did, c.remote_hub_user_did, c.remote_handle,
+    c.remote_tenant_id, c.follow_state, c.follow_seq, c.followed_at,
+    c.blocked_by_remote
+FROM vetchium.hub_relationship_copies AS c
+WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
+  AND c.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
+FOR UPDATE;
+
+-- Sets the follow fields of a locked copy. followed_at is set exactly for
+-- pending and following (the table check).
+-- name: SetHubRelationshipCopyFollow :exec
+UPDATE vetchium.hub_relationship_copies AS c
+SET follow_state = sqlc.arg(follow_state)::vetchium.hub_follow_state,
+    follow_seq = sqlc.arg(follow_seq),
+    followed_at = sqlc.narg(followed_at)::timestamptz
+WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
+  AND c.remote_hub_user_did = sqlc.arg(remote_hub_user_did);
+
+-- Moves a copy that is still pending with this follow_seq to the answered
+-- state (PST-FOL-006). Rows changed is zero when the copy moved on.
+-- name: SettleHubFollow :execrows
+UPDATE vetchium.hub_relationship_copies AS c
+SET follow_state = sqlc.arg(follow_state)::vetchium.hub_follow_state,
+    followed_at = CASE
+        WHEN sqlc.arg(follow_state)::vetchium.hub_follow_state = 'following'
+            THEN c.followed_at
+        ELSE NULL
+    END,
+    blocked_by_remote = c.blocked_by_remote
+        OR sqlc.arg(follow_state)::vetchium.hub_follow_state = 'rejected'
+WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
+  AND c.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
+  AND c.follow_state = 'pending'
+  AND c.follow_seq = sqlc.arg(follow_seq);
+
+-- Applies hub-relationship-changed to the local user's copy (PST-REL-006).
+-- name: ApplyHubRelationshipChanged :one
+INSERT INTO vetchium.hub_relationship_copies AS c (
+    local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
+    blocked_by_remote
+)
+VALUES (
+    sqlc.arg(local_hub_user_did), sqlc.arg(remote_hub_user_did),
+    sqlc.arg(remote_handle), sqlc.arg(remote_tenant_id),
+    sqlc.arg(blocked)::boolean
+)
+ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO UPDATE
+SET remote_handle = excluded.remote_handle,
+    remote_tenant_id = excluded.remote_tenant_id,
+    blocked_by_remote = excluded.blocked_by_remote,
+    follow_state = CASE
+        WHEN excluded.blocked_by_remote
+            AND c.follow_state IN ('pending', 'following') THEN 'rejected'
+        WHEN NOT excluded.blocked_by_remote
+            AND c.follow_state = 'rejected' THEN 'none'
+        ELSE c.follow_state
+    END,
+    followed_at = CASE
+        WHEN excluded.blocked_by_remote THEN NULL
+        ELSE c.followed_at
+    END
+RETURNING c.follow_state, c.blocked_by_remote;
+
+-- name: GetHubRelationshipCopy :one
+SELECT c.local_hub_user_did, c.remote_hub_user_did, c.remote_handle,
+    c.remote_tenant_id, c.follow_state, c.follow_seq, c.followed_at,
+    c.blocked_by_remote
+FROM vetchium.hub_relationship_copies AS c
+WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
+  AND c.remote_hub_user_did = sqlc.arg(remote_hub_user_did);
+
+-- The users among the candidates who blocked the local user, from the local
+-- user's copies (PST-REL-008).
+-- name: HubBlockedByAny :many
+SELECT c.remote_hub_user_did
+FROM vetchium.hub_relationship_copies AS c
+WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
+  AND c.blocked_by_remote
+  AND c.remote_hub_user_did = ANY(sqlc.arg(candidate_dids)::uuid[]);
+
+-- name: CountHubFollowing :one
+SELECT count(*)::integer AS following_count
+FROM vetchium.hub_relationship_copies AS c
+WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
+  AND c.follow_state IN ('pending', 'following');
+
+-- name: CountHubFollowLogSince :one
+SELECT count(*)::bigint AS follow_count
+FROM vetchium.hub_follow_log AS l
+WHERE l.hub_user_did = sqlc.arg(hub_user_did)
+  AND l.followed_at > sqlc.arg(since)::timestamptz;
+
+-- name: InsertHubFollowLog :exec
+INSERT INTO vetchium.hub_follow_log (hub_user_did)
+VALUES (sqlc.arg(hub_user_did));
+
+-- The local user's follows, newest first (PST-FOL-012).
+-- name: ListHubFollowing :many
+SELECT c.remote_hub_user_did, c.remote_handle, c.remote_tenant_id,
+    c.follow_state, c.followed_at
+FROM vetchium.hub_relationship_copies AS c
+WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
+  AND c.follow_state IN ('pending', 'following')
+  AND (
+        sqlc.narg(before_followed_at)::timestamptz IS NULL
+        OR (c.followed_at, c.remote_hub_user_did) < (
+            sqlc.narg(before_followed_at)::timestamptz,
+            sqlc.narg(before_remote_hub_user_did)::uuid
+        )
+    )
+ORDER BY c.followed_at DESC, c.remote_hub_user_did DESC
+LIMIT sqlc.arg(page_limit);
+
+-- The author's latest live posts and quote posts, newest first (PST-FOL-005).
+-- name: ListHubLatestLivePosts :many
+SELECT p.post_id, p.created_at
+FROM vetchium.hub_posts AS p
+WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
+  AND p.state = 'live'
+ORDER BY p.created_at DESC, p.post_id DESC
+LIMIT sqlc.arg(page_limit);

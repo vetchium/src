@@ -92,3 +92,5 @@ PST-FOL-010, PST-TL-007 (Timeline deletes are added in T16), PST-GEN-004
 - One command and two events are registered and tested; every write audits.
 
 ## Carried over
+
+From T08: there is no single `LockHubRelationship` upsert. Call `EnsureHubRelationship` (insert, `DO NOTHING`) and then `LockHubRelationship` (plain `SELECT ... FOR UPDATE`; copies likewise with `EnsureHubRelationshipCopy` and `LockHubRelationshipCopy`), and call `Ensure*` only on a path that goes on to change the row, because an insert with no audit event is refused at commit (an unfollow of an unknown copy returns before `Ensure*`). `InsertHubUserBlock` and `DeleteHubUserBlock` carry their own audit CTE and return `version` (the event version); `InsertHubUserBlock` also returns `was_follower`. `SetHubFollower` returns `became_follower` and `ClearHubFollower` returns `was_follower` for the count. `ListHubLatestLivePosts` takes `page_limit`. The queries in `hub_follows.sql` carry no audit CTE; the caller audits. sqlc names the enum `VetchiumHubFollowState`.

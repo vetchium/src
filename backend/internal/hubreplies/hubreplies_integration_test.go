@@ -297,9 +297,9 @@ func TestRegisterRefusalsFollowTheDocumentedOrderIntegration(t *testing.T) {
 		t.Fatalf("post of another owner: %s", got)
 	}
 	// A post with replies closed refuses before the block check runs.
-	f.exec(`INSERT INTO vetchium.hub_user_blocks (blocker_hub_user_did, blocked_hub_user_did,
-            blocked_handle, blocked_tenant_id)
-        VALUES ($1, $2, 'replier', 'sgp')`, owner, replier)
+	f.exec(`INSERT INTO vetchium.hub_relationships (local_hub_user_did, remote_hub_user_did,
+            remote_handle, remote_tenant_id, is_blocked, blocked_at)
+        VALUES ($1, $2, 'replier', 'sgp', true, now())`, owner, replier)
 	closed := f.newPost(owner, `allow_replies = false`)
 	response := register(closed, "")
 	if got := problemOf(t, response); got != "hub-post-replies-closed" || response.Status != 409 {
@@ -314,7 +314,7 @@ func TestRegisterRefusalsFollowTheDocumentedOrderIntegration(t *testing.T) {
 	if got := problemOf(t, register(open, f.newID())); got != "hub-post-reply-refused" {
 		t.Fatalf("blocked replier with a parent: %s", got)
 	}
-	f.exec(`DELETE FROM vetchium.hub_user_blocks WHERE blocker_hub_user_did = $1`, owner)
+	f.exec(`DELETE FROM vetchium.hub_relationships WHERE local_hub_user_did = $1`, owner)
 
 	// Parent checks.
 	if got := problemOf(t, register(open, f.newID())); got != "hub-reply-not-found" {
@@ -507,9 +507,9 @@ func TestPrepareSettlesLiveOnSuccessAndReplayRunsItOnceIntegration(t *testing.T)
 func TestSettleDiscardsAPendingReplyOnRejectionIntegration(t *testing.T) {
 	f := newFixture(t)
 	owner, replier := f.newUser(), f.newUser()
-	f.exec(`INSERT INTO vetchium.hub_user_blocks (blocker_hub_user_did, blocked_hub_user_did,
-            blocked_handle, blocked_tenant_id)
-        VALUES ($1, $2, 'replier', 'sgp')`, owner, replier)
+	f.exec(`INSERT INTO vetchium.hub_relationships (local_hub_user_did, remote_hub_user_did,
+            remote_handle, remote_tenant_id, is_blocked, blocked_at)
+        VALUES ($1, $2, 'replier', 'sgp', true, now())`, owner, replier)
 	post := f.newPost(owner, "")
 	reply := f.newID()
 
