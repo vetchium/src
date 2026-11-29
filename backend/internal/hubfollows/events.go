@@ -138,11 +138,12 @@ func applyFollowEnded(ctx context.Context, tx pgx.Tx, event events.Event) error 
 		LocalHubUserDid: followee, RemoteHubUserDid: follower,
 	}); isNoRows(err) {
 		// The unfollow overtook its follow command. The row records the
-		// sequence, so the late command is a no-op; the command fills in the
-		// follower's handle.
+		// sequence, so the late command is a no-op. The row holds no handle
+		// and no tenant, so the idle scrub (PST-REL-015) matches it. The
+		// command fills in both.
 		if err := q.EnsureHubRelationship(ctx, sqlc.EnsureHubRelationshipParams{
 			LocalHubUserDid: followee, RemoteHubUserDid: follower,
-			RemoteHandle: "", RemoteTenantID: event.SourceTenantID,
+			RemoteHandle: "", RemoteTenantID: "",
 		}); err != nil {
 			return fmt.Errorf("ensure relationship: %w", err)
 		}

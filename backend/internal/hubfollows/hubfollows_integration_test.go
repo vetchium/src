@@ -797,6 +797,25 @@ func TestFollowEndedBeforeItsFollowCommandLeavesTheCommandANoOpIntegration(t *te
 	}
 }
 
+func TestScrubClearsTheRowAnEndedEventCreatedBeforeItsCommandIntegration(t *testing.T) {
+	f := newFixture(t)
+	follower, followee := f.newUser(), f.newUser()
+	if got := f.ended(mustUUID(t), follower, followee, 2); got != federationspec.EventApplied {
+		t.Fatalf("unfollow event = %s", got)
+	}
+	f.age("hub_relationships", followee.DID, follower.DID)
+	if _, err := sqlc.New(f.owner).ScrubIdleHubRelationships(f.ctx, 1000); err != nil {
+		t.Fatal(err)
+	}
+	got := f.scalar(`SELECT remote_handle || '|' || remote_tenant_id
+        FROM vetchium.hub_relationships
+        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+		followee.DID, follower.DID)
+	if got != "|" {
+		t.Fatalf("handle and tenant after the scrub = %q, want both empty", got)
+	}
+}
+
 func TestUnfollowEndsTheCopyAndEnqueuesTheEventIntegration(t *testing.T) {
 	f := newFixture(t)
 	follower, followee := f.newUser(), f.newUser()
