@@ -377,14 +377,19 @@ mesh reads, commands, events, workers, and Hub portal screens.
   tenant keeps about another user's follow and block state once a pair has
   been idle for 30 days (the life of a follow command): copies with
   `follow_state` `none` or `rejected` and `blocked_by_remote` false are
-  deleted; relationship rows with `is_follower` and `is_blocked` false lose
+  deleted, unless an outbox event `hub-follow-ended` for the pair is
+  undelivered and not failed, or a `hub-follow-set` operation for the pair is
+  pending and not expired; relationship rows with `is_follower` and `is_blocked` false lose
   `remote_handle` and `remote_tenant_id` and keep their DID, `follower_seq`,
   and `version`. The job never deletes a relationship row. The other tenant
   keeps event watermarks that are never pruned: the `hub-follow-ended`
   watermark for `follower_seq` and the `hub-relationship-changed` watermark
   for `version`. A new row would restart both counters, and the watermarks
-  would drop the next unfollow or block as superseded. A copy keeps no
-  counter that outlives it: its `follow_seq` restarts safely, because the
+  would drop the next unfollow or block as superseded. An outbox event never
+  expires, so a copy deleted before its `hub-follow-ended` event arrives
+  would restart `follow_seq`: a new follow with the same sequence would
+  show `following` while the late event ends it at the authority. Once no such
+  event or operation is open, the restart is safe, because the
   `hub-timeline-post-added` watermark is keyed by post, not by the copy. It
   changes at most 1,000 rows of one table in each commit and audits each
   commit. A reaped copy sends `follow_seq` 1 and gets `following` false with

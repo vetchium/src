@@ -1410,6 +1410,11 @@ func (f *fixture) endedAt(follower, followee User, seq int64) {
 	if got := f.ended(mustUUID(f.t), follower, followee, seq); got != federationspec.EventApplied {
 		f.t.Fatalf("unfollow event = %s", got)
 	}
+	// The delivery above stands for the outbox's: the reaper keeps a copy
+	// while an event of the pair is undelivered.
+	f.exec(`UPDATE vetchium.federation_outbox SET delivered_at = now()
+        WHERE kind = 'hub-follow-ended' AND destination_principal_did = $1`,
+		followee.DID)
 }
 
 // The reaper removed the follower's copy while the followed user's row kept
@@ -1768,5 +1773,99 @@ func TestSameTenantFollowsBlocksAndMutesOfAPairDoNotDeadlockIntegration(t *testi
 				t.Errorf("round %d task %d: %v", round, i, err)
 			}
 		}
+	}
+}
+
+// agedCopy follows and unfollows, so the copy is none at seq 2 and the
+// authority's hub-follow-ended event is in the outbox, then ages the copy.
+func (f *fixture) agedCopy(follower, followee User) outboxEvent {
+	f.t.Helper()
+	f.follow(follower, followee)
+	f.inTx(func(q *sqlc.Queries) error {
+		_, err := Unfollow(f.ctx, q, "sgp", follower.DID, followee.DID)
+		return err
+	})
+	ended := f.outbox("hub-follow-ended", followee)
+	if len(ended) != 1 || ended[0].version != 2 {
+		f.t.Fatalf("hub-follow-ended events = %+v", ended)
+	}
+	f.reap(follower, followee)
+	return ended[0]
+}
+
+// B follows A and unfollows, but A's region is unreachable, so the ended event
+// stays undelivered. The reaper keeps B's copy: a copy that restarted at
+// follow_seq 0 would follow again with seq 1, and the late ended event (seq 2)
+// would then end that follow at A while B shows following (PST-REL-015).
+func TestReaperKeepsACopyWhoseEndedEventIsUndeliveredIntegration(t *testing.T) {
+	f := newFixture(t)
+	follower, followee := f.newUser(), f.newUser()
+	ended := f.agedCopy(follower, followee)
+	if got := f.copyState(follower, followee); got != "none:2:false" {
+		t.Fatalf("copy after the reaper = %s", got)
+	}
+
+	// The follow takes seq 3, above the late event, so both tenants agree.
+	f.follow(follower, followee)
+	if got := f.deliverStored(federationspec.HubFollowEndedKind,
+		federationspec.AggregateHubFollow, dbvalue.FormatUUID(follower.DID),
+		followee, ended); got != federationspec.EventApplied {
+		t.Fatalf("late ended event = %s", got)
+	}
+	if got := f.authorityState(followee, follower); got != "true:3:false:1" {
+		t.Fatalf("authority = %s", got)
+	}
+	if got := f.copyState(follower, followee); got != "following:3:false" {
+		t.Fatalf("copy = %s", got)
+	}
+}
+
+func TestReaperDeletesACopyOnceTheEndedEventIsDeliveredOrFailedIntegration(t *testing.T) {
+	for _, column := range []string{"delivered_at", "failed_at"} {
+		t.Run(column, func(t *testing.T) {
+			f := newFixture(t)
+			follower, followee := f.newUser(), f.newUser()
+			f.agedCopy(follower, followee)
+			f.exec("UPDATE vetchium.federation_outbox SET "+column+` = now()
+                WHERE kind = 'hub-follow-ended' AND destination_principal_did = $1`,
+				followee.DID)
+			f.reap(follower, followee)
+			if got := f.copyState(follower, followee); got != "gone" {
+				t.Fatalf("copy = %s", got)
+			}
+		})
+	}
+}
+
+func TestReaperKeepsACopyWhileAFollowOperationIsPendingIntegration(t *testing.T) {
+	f := newFixture(t)
+	follower, followee := f.newUser(), f.newUser()
+	f.exec(`INSERT INTO vetchium.hub_relationship_copies
+        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
+         follow_seq)
+        VALUES ($1, $2, $3, 'sgp', 2)`, follower.DID, followee.DID, followee.Handle)
+	operation := func(expiresIn string) {
+		f.exec(`INSERT INTO vetchium.federation_operations
+            (operation_id, command_id, kind, target_authority, aggregate_id,
+             owner_principal_type, owner_principal_id, idempotency_key,
+             request_digest, payload_bytes, created_at, updated_at, expires_at,
+             authority_principal_type, authority_principal_did)
+            VALUES (gen_random_uuid(), gen_random_uuid(), 'hub-follow-set',
+                'tenant', $1::text, 'hub_user', $1::text, $3, sha256('x'),
+                '{}', now() - interval '40 days', now() - interval '40 days',
+                now() + $4::interval, 'hub_user', $2)`,
+			dbvalue.FormatUUID(follower.DID), followee.DID, f.key(), expiresIn)
+	}
+	operation("1 day")
+	f.reap(follower, followee)
+	if got := f.copyState(follower, followee); got != "none:2:false" {
+		t.Fatalf("copy with a pending operation = %s", got)
+	}
+	f.exec(`UPDATE vetchium.federation_operations
+        SET expires_at = now() - interval '1 day'
+        WHERE owner_principal_id = $1::text`, dbvalue.FormatUUID(follower.DID))
+	f.reap(follower, followee)
+	if got := f.copyState(follower, followee); got != "gone" {
+		t.Fatalf("copy after the operation expired = %s", got)
 	}
 }

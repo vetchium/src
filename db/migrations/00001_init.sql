@@ -689,6 +689,12 @@ CREATE INDEX federation_outbox_due_idx
     ON vetchium.federation_outbox (next_attempt_at, created_at, event_id)
     WHERE delivered_at IS NULL AND failed_at IS NULL;
 
+-- The reap-hub-relationships job asks whether an event for a pair is still
+-- undelivered (PST-REL-015).
+CREATE INDEX federation_outbox_undelivered_aggregate_idx
+    ON vetchium.federation_outbox (kind, destination_principal_did, aggregate_id)
+    WHERE delivered_at IS NULL AND failed_at IS NULL;
+
 -- One receipt per event ever received, so a redelivery is a no-op.
 CREATE TABLE vetchium.federation_inbox (
     event_id uuid PRIMARY KEY,

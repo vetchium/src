@@ -301,12 +301,34 @@ FROM doomed
 WHERE r.local_hub_user_did = doomed.local_hub_user_did
   AND r.remote_hub_user_did = doomed.remote_hub_user_did;
 
+-- Deletes idle copies (PST-REL-015). A copy that is gone restarts follow_seq
+-- at 0, so a new follow can reuse a sequence that a late hub-follow-ended
+-- event then ends. A copy therefore stays while an event of that kind for the
+-- pair is undelivered (an outbox event never expires) or a hub-follow-set
+-- operation for the pair is pending. The operation test repeats what the
+-- 30-day operation life implies, so the two 30-day limits need not agree.
 -- name: DeleteIdleHubRelationshipCopies :execrows
 WITH doomed AS (
     SELECT c.local_hub_user_did, c.remote_hub_user_did
     FROM vetchium.hub_relationship_copies AS c
     WHERE c.follow_state IN ('none', 'rejected') AND NOT c.blocked_by_remote
       AND c.updated_at < now() - interval '30 days'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM vetchium.federation_outbox AS o
+          WHERE o.kind = 'hub-follow-ended'
+            AND o.destination_principal_did = c.remote_hub_user_did
+            AND o.aggregate_id = c.local_hub_user_did::text
+            AND o.delivered_at IS NULL AND o.failed_at IS NULL
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM vetchium.federation_operations AS p
+          WHERE p.kind = 'hub-follow-set'
+            AND p.aggregate_id = c.local_hub_user_did::text
+            AND p.authority_principal_did = c.remote_hub_user_did
+            AND p.state = 'pending' AND p.expires_at > now()
+      )
     ORDER BY c.updated_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
