@@ -264,11 +264,13 @@ export const en = {
     postReplyRefused: "You cannot reply here.",
     postQuoteRefused: "You cannot quote this post.",
     replyNotFound: "This reply was not found.",
-    followRefused: "This user does not accept your follow.",
+    followRefused: "You can't follow, reply to, or quote this user",
     followBlockedByYou: "You blocked this user. Unblock them to follow.",
     followConflict: "Your follow changed while this request ran. Try again.",
-    followLimitReached:
-      "You follow the most users allowed, or followed too many users today. Unfollow someone or try again tomorrow.",
+    followLimitFollowing:
+      "You follow 5,000 users, the most allowed. Unfollow someone to follow a new user.",
+    followLimitDaily:
+      "You followed 200 users in the last 24 hours, the most allowed. Try again later.",
     followUnavailable:
       "The region of this user did not answer. Try again later.",
   },
@@ -559,6 +561,8 @@ export const en = {
     follow: "Follow",
     unfollow: "Unfollow",
     pending: "Follow pending",
+    pendingHelp: "Your follow completes when @{{handle}}'s region answers.",
+    muted: "Muted",
     followDone: "You follow @{{handle}}.",
     followPendingDone:
       "Follow pending. @{{handle}}'s region has not answered yet.",
@@ -636,7 +640,7 @@ export const en = {
     },
     upgrade: {
       title: "Posting needs the Silver plan",
-      description: "Upgrade to Silver to write posts on your profile.",
+      description: "Upgrade to Silver to write posts.",
       link: "View plans",
     },
     edit: {

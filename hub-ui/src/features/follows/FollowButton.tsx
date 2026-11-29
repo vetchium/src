@@ -58,12 +58,16 @@ export function FollowButton({
   return (
     <Flex vertical gap="small" align="start">
       {state.blocked_by_them ? (
-        <Typography.Text type="secondary">
-          {t("follows.blockedByThem")}
-        </Typography.Text>
+        <Flex gap="small" align="center" wrap>
+          <Typography.Text type="secondary">
+            {t("follows.blockedByThem")}
+          </Typography.Text>
+          {state.muted ? <Tag>{t("follows.muted")}</Tag> : null}
+        </Flex>
       ) : state.blocked ? (
         <Flex gap="small" align="center" wrap>
           <Button disabled>{t("follows.follow")}</Button>
+          {state.muted ? <Tag>{t("follows.muted")}</Tag> : null}
           <Typography.Text type="secondary">
             {t("follows.blockedByYou")}
           </Typography.Text>
@@ -80,18 +84,29 @@ export function FollowButton({
           </Button>
         </Flex>
       ) : state.follow === "none" ? (
-        <Button type="primary" loading={follow.isPending} onClick={start}>
-          {t("follows.follow")}
-        </Button>
-      ) : (
         <Flex gap="small" align="center" wrap>
-          {state.follow === "pending" ? (
-            <Tag>{t("follows.pending")}</Tag>
-          ) : null}
-          <Button loading={unfollow.isPending} onClick={stop}>
-            {t("follows.unfollow")}
+          <Button type="primary" loading={follow.isPending} onClick={start}>
+            {t("follows.follow")}
           </Button>
+          {state.muted ? <Tag>{t("follows.muted")}</Tag> : null}
         </Flex>
+      ) : (
+        <>
+          <Flex gap="small" align="center" wrap>
+            {state.follow === "pending" ? (
+              <Tag>{t("follows.pending")}</Tag>
+            ) : null}
+            <Button loading={unfollow.isPending} onClick={stop}>
+              {t("follows.unfollow")}
+            </Button>
+            {state.muted ? <Tag>{t("follows.muted")}</Tag> : null}
+          </Flex>
+          {state.follow === "pending" ? (
+            <Typography.Text type="secondary">
+              {t("follows.pendingHelp", { handle })}
+            </Typography.Text>
+          ) : null}
+        </>
       )}
       <APIErrorAlert error={error} />
     </Flex>

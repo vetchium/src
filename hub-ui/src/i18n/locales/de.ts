@@ -285,13 +285,16 @@ export const de = {
     postReplyRefused: "Sie können hier nicht antworten.",
     postQuoteRefused: "Sie können diesen Beitrag nicht zitieren.",
     replyNotFound: "Diese Antwort wurde nicht gefunden.",
-    followRefused: "Dieser Nutzer nimmt Ihr Folgen nicht an.",
+    followRefused:
+      "Sie können diesem Nutzer nicht folgen, ihm nicht antworten und ihn nicht zitieren",
     followBlockedByYou:
       "Sie haben diesen Nutzer blockiert. Heben Sie die Blockierung auf, um ihm zu folgen.",
     followConflict:
       "Ihr Folgen hat sich während dieser Anfrage geändert. Versuchen Sie es erneut.",
-    followLimitReached:
-      "Sie folgen bereits den maximal erlaubten Nutzern oder sind heute zu vielen gefolgt. Beenden Sie ein Folgen oder versuchen Sie es morgen erneut.",
+    followLimitFollowing:
+      "Sie folgen 5.000 Nutzern, dem Maximum. Beenden Sie ein Folgen, um einem neuen Nutzer zu folgen.",
+    followLimitDaily:
+      "Sie sind in den letzten 24 Stunden 200 Nutzern gefolgt, dem Maximum. Versuchen Sie es später erneut.",
     followUnavailable:
       "Die Region dieses Nutzers hat nicht geantwortet. Versuchen Sie es später erneut.",
   },
@@ -590,6 +593,9 @@ export const de = {
     follow: "Folgen",
     unfollow: "Nicht mehr folgen",
     pending: "Folgen ausstehend",
+    pendingHelp:
+      "Ihr Folgen wird abgeschlossen, sobald die Region von @{{handle}} antwortet.",
+    muted: "Stummgeschaltet",
     followDone: "Sie folgen @{{handle}}.",
     followPendingDone:
       "Folgen ausstehend. Die Region von @{{handle}} hat noch nicht geantwortet.",
@@ -671,8 +677,7 @@ export const de = {
     },
     upgrade: {
       title: "Beiträge erfordern den Silver-Tarif",
-      description:
-        "Wechseln Sie zu Silver, um Beiträge auf Ihrem Profil zu schreiben.",
+      description: "Wechseln Sie zu Silver, um Beiträge zu schreiben.",
       link: "Tarife ansehen",
     },
     edit: {

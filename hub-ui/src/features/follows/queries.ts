@@ -4,6 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { getProblemType } from "@vetchium/portal-ui/api";
 import { useRef } from "react";
 import type { PaginationKey } from "typespec/common/pagination";
 import {
@@ -16,6 +17,8 @@ import { useIdempotencyKey } from "../../api/idempotency";
 import { blocksQueryKey, relationshipQueryKey } from "../blocks/queries";
 import { postsQueryKey } from "../posts/queries";
 import { publicProfileQueryKey } from "../profile/queries";
+import { followFailureEndsKey } from "./followKey";
+import { pendingPollInterval } from "./pollInterval";
 
 const pageSize = 20;
 
@@ -32,7 +35,9 @@ export function useRelationshipStateQuery(address: string, enabled: boolean) {
     retry: false,
     enabled,
     refetchInterval: (query) =>
-      query.state.data?.follow === "pending" ? 5000 : false,
+      query.state.data?.follow === "pending"
+        ? pendingPollInterval(query.state.dataUpdateCount)
+        : false,
   });
 }
 
@@ -76,8 +81,9 @@ function useRelationshipInvalidation() {
 }
 
 /**
- * Follows a user. The same Idempotency-Key lasts until the follow succeeds, so
- * a retry after an error or a `202` replays the first request. A `202` means
+ * Follows a user. The same Idempotency-Key lasts until the follow succeeds or
+ * ends in a definite failure, so a retry after a network error or a `202`
+ * replays the first request. A `202` means
  * the followed user's region has not answered: the result is `pending` and the
  * relationship state shows "Follow pending" until it does. The key rotates
  * once the relationship is no longer `pending` after a `202`, because the
@@ -104,10 +110,23 @@ export function useFollowMutation() {
         answeredPending.current = false;
       }
       lastUser.current = address;
-      const result = await hubAPI.followUser(
-        normalizeFollowUserRequest({ user: address }),
-        key.current(),
-      );
+      let result: Awaited<ReturnType<typeof hubAPI.followUser>>;
+      try {
+        result = await hubAPI.followUser(
+          normalizeFollowUserRequest({ user: address }),
+          key.current(),
+        );
+      } catch (error) {
+        // A stored refusal, the block, a limit, or a lost conflict answers the
+        // same under the same key, so the next follow starts fresh. A network
+        // error keeps the key and its retry replays the first request.
+        if (followFailureEndsKey(getProblemType(error))) {
+          key.rotate();
+          lastUser.current = null;
+          answeredPending.current = false;
+        }
+        throw error;
+      }
       if (result === undefined) {
         key.rotate();
         lastUser.current = null;

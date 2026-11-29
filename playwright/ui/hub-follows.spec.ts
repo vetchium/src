@@ -260,6 +260,8 @@ test("Follow on a muted user asks first, and cancelling follows nobody (PST-UI-0
   expect(muted.status()).toBe(204);
   await signIn(page, me.user);
   await openProfile(page, other.user);
+  // The profile of a muted user says so next to Follow.
+  await expect(page.getByText("Muted", { exact: true })).toBeVisible();
 
   await followButton(page).click();
   const dialog = page.getByRole("dialog", {
@@ -278,6 +280,7 @@ test("Follow on a muted user asks first, and cancelling follows nobody (PST-UI-0
   await followButton(page).click();
   await dialog.getByRole("button", { name: "Follow and unmute" }).click();
   await expect(unfollowButton(page)).toBeVisible();
+  await expect(page.getByText("Muted", { exact: true })).toHaveCount(0);
   await expectFollowing(me.follows, me.token, other.user.handle);
   expect(
     await expectState(
@@ -482,6 +485,11 @@ test("a follow answered with 202 shows Follow pending (PST-UI-011)", async ({
 
   await followButton(page).click();
   await expect(page.getByText("Follow pending", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      `Your follow completes when @${other.user.handle}'s region answers.`,
+    ),
+  ).toBeVisible();
   await expect(unfollowButton(page)).toBeVisible();
   await expect(followButton(page)).toHaveCount(0);
 });
@@ -627,4 +635,217 @@ test("Following offers the way to follow someone when it is empty", async ({
       "You don't follow anyone yet. Open a profile from a post or reply and choose Follow.",
     ),
   ).toBeVisible();
+});
+
+test("a pending follow in the Following list says what happens next", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  await signIn(page, me.user);
+  await page.route("**/api/hub/follows/list", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        users: [
+          {
+            handle: other.user.handle,
+            state: "pending",
+            followed_at: new Date().toISOString(),
+          },
+        ],
+        following_count: 1,
+      }),
+    }),
+  );
+  await page.goto(`${HUB_PORTAL}/following`);
+  await expect(page.getByText("Follow pending", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      `Your follow completes when @${other.user.handle}'s region answers.`,
+    ),
+  ).toBeVisible();
+});
+
+test("a refused follow starts the next follow with a new Idempotency-Key, and a network error keeps the key (PST-UI-011)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  await signIn(page, me.user);
+  const keys: string[] = [];
+  const answers = ["refused", "network", "network-retry", "limit", "done"];
+  await page.route("**/api/hub/follows/follow", (route) => {
+    keys.push(route.request().headers()["idempotency-key"] ?? "");
+    const answer = answers[keys.length - 1];
+    if (answer === "refused") {
+      return route.fulfill({
+        status: 403,
+        contentType: "application/problem+json",
+        body: JSON.stringify({
+          type: "vetchium-problem-details/hub-follow-refused",
+          title: "You can't follow this user",
+          status: 403,
+          detail: "This user does not accept your follow",
+        }),
+      });
+    }
+    if (answer === "network" || answer === "network-retry") {
+      return route.abort("failed");
+    }
+    if (answer === "limit") {
+      return route.fulfill({
+        status: 429,
+        contentType: "application/problem+json",
+        body: JSON.stringify({
+          type: "vetchium-problem-details/hub-follow-limit-reached",
+          title: "Follow limit reached",
+          status: 429,
+          detail:
+            "You follow the most users allowed, or followed too many today",
+          limit: "daily",
+        }),
+      });
+    }
+    return route.fulfill({ status: 204 });
+  });
+  await page.route("**/api/hub/relationships/state", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        follow: "none",
+        blocked: false,
+        muted: false,
+        blocked_by_them: false,
+      }),
+    }),
+  );
+  await openProfile(page, other.user);
+
+  // The refusal is stored under its key: the next follow needs a new one.
+  await followButton(page).click();
+  await expect(
+    page.getByText("You can't follow, reply to, or quote this user"),
+  ).toBeVisible();
+  // A network error is not an answer: the retry repeats the key.
+  await followButton(page).click();
+  await followButton(page).click();
+  await expect.poll(() => keys.length).toBe(3);
+  expect(keys[1]).not.toBe(keys[0]);
+  expect(keys[2]).toBe(keys[1]);
+  // The limit names its figure and also ends the key.
+  await followButton(page).click();
+  await expect(
+    page.getByText(
+      "You followed 200 users in the last 24 hours, the most allowed. Try again later.",
+    ),
+  ).toBeVisible();
+  await followButton(page).click();
+  await expect.poll(() => keys.length).toBe(5);
+  expect(keys[3]).toBe(keys[2]);
+  expect(keys[4]).not.toBe(keys[3]);
+});
+
+test("the follow limit says 5,000 users when the cap is reached", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  await signIn(page, me.user);
+  await page.route("**/api/hub/follows/follow", (route) =>
+    route.fulfill({
+      status: 429,
+      contentType: "application/problem+json",
+      body: JSON.stringify({
+        type: "vetchium-problem-details/hub-follow-limit-reached",
+        title: "Follow limit reached",
+        status: 429,
+        detail: "You follow the most users allowed, or followed too many today",
+        limit: "following",
+      }),
+    }),
+  );
+  await openProfile(page, other.user);
+  await followButton(page).click();
+  await expect(
+    page.getByText(
+      "You follow 5,000 users, the most allowed. Unfollow someone to follow a new user.",
+    ),
+  ).toBeVisible();
+});
+
+test("the profile menu opens and chooses an item by keyboard and by mouse", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  await signIn(page, me.user);
+  await openProfile(page, other.user);
+
+  // Enter opens the menu with its first item focused; Arrow Down moves to
+  // Mute and Enter chooses it.
+  await menuButton(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("menuitem", { name: "Block", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    page.getByRole("menuitem", { name: "Mute", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByText(`You muted @${other.user.handle}.`),
+  ).toBeVisible();
+  await expect(page.getByText("Muted", { exact: true })).toBeVisible();
+
+  await menuButton(page).click();
+  await page.getByRole("menuitem", { name: "Unmute", exact: true }).click();
+  await expect(
+    page.getByText(`You unmuted @${other.user.handle}.`),
+  ).toBeVisible();
+  await expect(page.getByText("Muted", { exact: true })).toHaveCount(0);
+});
+
+test("a profile opened from the middle of the Timeline starts at its top, and Back keeps the Timeline position", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  await upgrade(other);
+  for (let index = 0; index < 12; index++) {
+    await createPost(other, `Scroll journey ${index} ${randomUUID()}`);
+  }
+  await follow(me, other);
+  await signIn(page, me.user);
+  await page.goto(`${HUB_PORTAL}/timeline`);
+  const authors = page.getByRole("link", { name: `@${other.user.handle}` });
+  await expect(authors.first()).toBeVisible();
+  await expect(authors).toHaveCount(12);
+
+  await authors.last().scrollIntoViewIfNeeded();
+  const timelineOffset = await page.evaluate(() => window.scrollY);
+  expect(timelineOffset).toBeGreaterThan(200);
+  await authors.last().click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/u/${other.user.handle}`);
+  await expect(unfollowButton(page)).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+  await page.goBack();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY))
+    .toBeGreaterThan(200);
 });

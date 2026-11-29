@@ -563,8 +563,13 @@ mesh reads, commands, events, workers, and Hub portal screens.
   count links to the quotes page.
 - **PST-UI-011** The profile of another user shows Follow when `follow` is
   `none`, "Follow pending" with Unfollow when `pending`, and Unfollow when
-  `following`. A `202` follow shows "Follow pending". Follow on a muted user
-  opens a dialog that says Follow also unmutes.
+  `following`. A `202` follow shows "Follow pending". "Follow pending" has the
+  secondary text "Your follow completes when @x's region answers." on the
+  profile and in the Following list. The relationship state reads again every
+  5 seconds for the first minute, every 30 seconds for the next four minutes,
+  then no more. A muted user's profile shows a "Muted" tag next to the follow
+  control. Follow on a muted user opens a dialog that says Follow also
+  unmutes.
 - **PST-UI-012** When `blocked_by_them` is true, the profile shows "You can't
   follow, reply to, or quote this user" in place of Follow. The post page
   shows the same text in place of the reply composer, and the thread shows
@@ -580,3 +585,11 @@ mesh reads, commands, events, workers, and Hub portal screens.
   Timeline show the following count.
 - **PST-UI-016** The Timeline empty state says "Follow people to see their
   posts here" and, on Silver+, points to the composer.
+- **PST-UI-017** A link that opens a page at another path scrolls to the top.
+  Back and Forward, and a change of the query string, keep the position.
+- **PST-UI-018** The follow `Idempotency-Key` lasts until the follow succeeds
+  or ends in a definite failure (`hub-follow-refused`,
+  `hub-follow-blocked-by-you`, `hub-follow-limit-reached`,
+  `hub-follow-conflict`), then rotates. A network error keeps it. The limit
+  message names 5,000 users followed or 200 follows in 24 hours, by the
+  problem's `limit`.

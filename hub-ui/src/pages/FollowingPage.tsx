@@ -65,6 +65,11 @@ export function FollowingPage() {
                 <Typography.Text type="secondary">
                   {cards?.get(user.handle)?.display_name}
                 </Typography.Text>
+                {user.state === "pending" ? (
+                  <Typography.Text type="secondary">
+                    {t("follows.pendingHelp", { handle: user.handle })}
+                  </Typography.Text>
+                ) : null}
               </Flex>
               <Button
                 size="small"

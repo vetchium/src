@@ -203,6 +203,9 @@ function BlockMenu({
     <>
       <Dropdown
         trigger={["click"]}
+        // Moves focus into the menu when it opens, so Enter on the button
+        // and then the arrow keys and Enter choose an item.
+        autoFocus
         disabled={pending}
         menu={{
           items: [
