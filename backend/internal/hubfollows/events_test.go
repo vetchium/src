@@ -27,8 +27,10 @@ func TestRelationshipTransition(t *testing.T) {
 		wantEndsSent bool
 	}{
 		{"block ends a following copy and raises the sequence", following, 1, true, 1, rejected, 2, true},
-		{"block ends a pending copy and raises the sequence", pending, 1, true, 0, rejected, 2, true},
-		{"block ends a following copy accepted after the unblock", following, 1, true, 0, rejected, 2, true},
+		{"block ends a pending copy the authority accepted", pending, 1, true, 1, rejected, 2, true},
+		{"block ends a copy below the authority's sequence", following, 1, true, 3, rejected, 2, true},
+		{"block keeps a following copy accepted after the unblock", following, 1, true, 0, following, 1, false},
+		{"block keeps a pending copy the authority has not judged", pending, 2, true, 1, pending, 2, false},
 		{"block leaves a none copy", none, 3, true, 3, none, 3, false},
 		{"unblock clears a rejected copy", rejected, 2, false, 1, none, 2, false},
 		{"unblock converges a following copy the authority ended", following, 1, false, 1, none, 1, false},

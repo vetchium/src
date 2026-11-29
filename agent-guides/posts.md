@@ -322,13 +322,15 @@ mesh reads, commands, events, workers, and Hub portal screens.
   (PST-FOL-008); audits.
 - **PST-REL-006** The `hub-relationship-changed` receiver in B's tenant
   locks the copy (local B, remote A) and upserts it. On a block it sets
-  `blocked_by_remote`, sets `follow_state` `rejected` when it is `pending` or
-  `following`, and deletes A's Timeline entries in B's Timeline. An active
-  copy also gets `follow_seq` plus 1 and an `hub-follow-ended` event to A with
-  that sequence. A `pending` copy needs it because the follow command may
-  still be on its way. A `following` copy needs it because A may have accepted
-  the follow after the unblock that a delayed block event precedes. A
-  redundant ended event is a no-op at A (PST-FOL-009). On an unblock it clears
+  `blocked_by_remote`. The payload's `follower_seq` F is A's sequence for B
+  at block time. A `pending` or `following` copy with `follow_seq` at or below
+  F was accepted before the block: the receiver sets `follow_state`
+  `rejected`, deletes A's Timeline entries in B's Timeline, raises
+  `follow_seq` by 1, and sends `hub-follow-ended` to A with that sequence. An
+  active copy with `follow_seq` above F stays. A `following` one was accepted
+  after an unblock that undid this block. A `pending` one is not judged yet,
+  and A judges it when the command arrives. A redundant ended event is a no-op
+  at A (PST-FOL-009). On an unblock it clears
   `blocked_by_remote` and sets `rejected` to `none`. The event carries A's
   `follower_seq` for B, because a newer event can overtake an older one and
   the older one is then dropped. A `pending` or `following` copy with

@@ -342,16 +342,17 @@ func (f *fixture) ended(
 		})
 }
 
-// changed delivers hub-relationship-changed from an authority that has not
-// accepted a follow from remote.
+// changed delivers hub-relationship-changed from an authority whose
+// follower_seq for remote is followerSeq.
 func (f *fixture) changed(
-	owner, remote User, version int64, blocked bool,
+	owner, remote User, version int64, blocked bool, followerSeq int64,
 ) federationspec.EventDeliveryOutcome {
 	return f.deliver(federationspec.HubRelationshipChangedKind, remote.DID,
 		federationspec.AggregateHubRelationship, dbvalue.FormatUUID(owner.DID),
 		version, federationspec.HubRelationshipChangedPayload{
 			OwnerHubUserDID: didOf(owner), OwnerHandle: hub.HubHandle(owner.Handle),
 			OwnerTenantID: "sgp", RemoteHubUserDID: didOf(remote), Blocked: blocked,
+			FollowerSeq: followerSeq,
 		})
 }
 
@@ -576,7 +577,7 @@ func TestSettleRefusalSetsRejectedAndOnlyTheEventSetsBlockedByRemoteIntegration(
 	if got := f.copyState(follower, followee); got != "rejected:1:false" {
 		t.Fatalf("copy = %s", got)
 	}
-	if got := f.changed(followee, follower, 2, true); got != federationspec.EventApplied {
+	if got := f.changed(followee, follower, 2, true, 0); got != federationspec.EventApplied {
 		t.Fatalf("block event = %s", got)
 	}
 	if got := f.copyState(follower, followee); got != "rejected:1:true" {
@@ -593,7 +594,7 @@ func TestRefusalSettleAfterANewerUnblockEventLeavesBlockedByRemoteFalseIntegrati
         VALUES ($1, $2, $3, 'sgp', 'pending', 1, now())`,
 		follower.DID, followee.DID, followee.Handle)
 	// The unblock event overtakes the stored refusal of the earlier block.
-	if got := f.changed(followee, follower, 3, false); got != federationspec.EventApplied {
+	if got := f.changed(followee, follower, 3, false, 0); got != federationspec.EventApplied {
 		t.Fatalf("unblock event = %s", got)
 	}
 	f.settleOutcome(follower, followee, commands.Outcome{
@@ -693,7 +694,7 @@ func TestFollowThenBlockEndsRejectedWhicheverArrivesFirstIntegration(t *testing.
          follow_state, follow_seq, followed_at)
         VALUES ($1, $2, $3, 'sgp', 'pending', 1, now())`,
 		follower.DID, followee.DID, followee.Handle)
-	if got := f.changed(followee, follower, 2, true); got != federationspec.EventApplied {
+	if got := f.changed(followee, follower, 2, true, 1); got != federationspec.EventApplied {
 		t.Fatalf("block event = %s", got)
 	}
 	// An active copy raises follow_seq so the command still on its way is a
@@ -722,7 +723,7 @@ func TestFollowThenBlockEndsRejectedWhicheverArrivesFirstIntegration(t *testing.
 		_, err := Block(f.ctx, q, "sgp", "", followee, follower)
 		return err
 	})
-	if got := f.changed(followee, follower, 2, true); got != federationspec.EventApplied {
+	if got := f.changed(followee, follower, 2, true, 1); got != federationspec.EventApplied {
 		t.Fatalf("block event = %s", got)
 	}
 	if got := f.copyState(follower, followee); got != "rejected:2:true" {
@@ -882,13 +883,13 @@ func TestBlockEndsFollowsBothWaysAndUnblockRestoresNoneIntegration(t *testing.T)
 	if got := f.authorityState(blocker, other); got != "false:1:false:0" {
 		t.Fatalf("authority after unblock = %s", got)
 	}
-	if got := f.changed(blocker, other, 2, true); got != federationspec.EventApplied {
+	if got := f.changed(blocker, other, 2, true, 1); got != federationspec.EventApplied {
 		t.Fatalf("block event = %s", got)
 	}
 	if got := f.copyState(other, blocker); got != "rejected:2:true" {
 		t.Fatalf("other's copy after block = %s", got)
 	}
-	if got := f.changed(blocker, other, 3, false); got != federationspec.EventApplied {
+	if got := f.changed(blocker, other, 3, false, 1); got != federationspec.EventApplied {
 		t.Fatalf("unblock event = %s", got)
 	}
 	if got := f.copyState(other, blocker); got != "none:2:false" {
@@ -900,11 +901,11 @@ func TestUnblockEventMovesRejectedToNoneIntegration(t *testing.T) {
 	f := newFixture(t)
 	follower, followee := f.newUser(), f.newUser()
 	f.follow(follower, followee)
-	f.changed(followee, follower, 2, true)
+	f.changed(followee, follower, 2, true, 1)
 	if got := f.copyState(follower, followee); got != "rejected:2:true" {
 		t.Fatalf("copy = %s", got)
 	}
-	f.changed(followee, follower, 3, false)
+	f.changed(followee, follower, 3, false, 1)
 	if got := f.copyState(follower, followee); got != "none:2:false" {
 		t.Fatalf("copy after unblock = %s", got)
 	}
@@ -988,7 +989,7 @@ func TestFollowBackfillUnfollowAndBlockEventManageTimelineEntriesIntegration(t *
 	if got := f.timelineCount(reader, author); got != 20 {
 		t.Fatalf("entries after refollow = %d", got)
 	}
-	f.changed(author, reader, 2, true)
+	f.changed(author, reader, 2, true, 1)
 	if got := f.timelineCount(reader, author); got != 0 {
 		t.Fatalf("entries after block = %d", got)
 	}
@@ -1273,61 +1274,89 @@ func TestRelationshipEventLeavesANewerFollowAloneIntegration(t *testing.T) {
 	}
 }
 
-func TestBlockAndUnblockWhileAFollowIsPendingKeepTheFollowerCountIntegration(t *testing.T) {
-	for _, commandFirst := range []bool{false, true} {
-		name := "ended first"
-		if commandFirst {
-			name = "command first"
-		}
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t)
-			follower, owner := f.newUser(), f.newUser()
-			// The owner's region was down: the follow is pending at seq 1.
-			f.pendingCopy(follower, owner, 1)
-			f.block(owner, follower)
-			f.unblock(owner, follower)
-			deliver := func(kind federationspec.EventKind, version int64) {
-				event := f.relationshipEvent(kind, owner, follower, version)
-				if got := f.deliverStored(kind, federationspec.AggregateHubRelationship,
-					dbvalue.FormatUUID(owner.DID), follower, event); got != federationspec.EventApplied {
-					t.Fatalf("version %d = %s", version, got)
-				}
-			}
-			deliver(federationspec.HubRelationshipChangedKind, 2)
-			if got := f.copyState(follower, owner); got != "rejected:2:true" {
-				t.Fatalf("copy after the block = %s", got)
-			}
-			deliver(federationspec.HubRelationshipChangedKind, 3)
-			if got := f.copyState(follower, owner); got != "none:2:false" {
-				t.Fatalf("copy after the unblock = %s", got)
-			}
-			ended := f.outbox("hub-follow-ended", owner)
-			if len(ended) != 1 || ended[0].version != 2 {
-				t.Fatalf("hub-follow-ended events = %+v", ended)
-			}
-			deliverEnded := func() {
-				if got := f.deliverStored(federationspec.HubFollowEndedKind,
-					federationspec.AggregateHubFollow, dbvalue.FormatUUID(follower.DID),
-					owner, ended[0]); got != federationspec.EventApplied {
-					t.Fatalf("hub-follow-ended = %s", got)
-				}
-			}
-			// The recovered command and the ended event meet in either order.
-			if commandFirst {
-				if got := f.execute(follower, owner, 1); got.Status != 200 {
-					t.Fatalf("recovered follow = %d", got.Status)
-				}
-				deliverEnded()
-			} else {
-				deliverEnded()
-				if got := f.execute(follower, owner, 1); got.Status != 200 {
-					t.Fatalf("recovered follow = %d", got.Status)
-				}
-			}
-			if got := f.authorityState(owner, follower); got != "false:2:false:0" {
-				t.Fatalf("authority = %s, want false:2:false:0", got)
-			}
-		})
+// deliverRelationship delivers the stored hub-relationship-changed event of
+// version to the follower.
+func (f *fixture) deliverRelationship(owner, follower User, version int64) {
+	f.t.Helper()
+	event := f.relationshipEvent(federationspec.HubRelationshipChangedKind, owner, follower, version)
+	if got := f.deliverStored(federationspec.HubRelationshipChangedKind,
+		federationspec.AggregateHubRelationship, dbvalue.FormatUUID(owner.DID),
+		follower, event); got != federationspec.EventApplied {
+		f.t.Fatalf("version %d = %s", version, got)
+	}
+}
+
+// The owner's region was down: the follow is pending at seq 1 and the owner
+// has not seen it. The block and unblock events carry follower_seq 0, so the
+// pending follow is not theirs to end; the owner judges the late command.
+func TestBlockAndUnblockEventsKeepAPendingFollowTheOwnerHasNotSeenIntegration(t *testing.T) {
+	f := newFixture(t)
+	follower, owner := f.newUser(), f.newUser()
+	f.pendingCopy(follower, owner, 1)
+	f.block(owner, follower)
+	f.unblock(owner, follower)
+	f.deliverRelationship(owner, follower, 2)
+	if got := f.copyState(follower, owner); got != "pending:1:true" {
+		t.Fatalf("copy after the block = %s", got)
+	}
+	f.deliverRelationship(owner, follower, 3)
+	if got := f.copyState(follower, owner); got != "pending:1:false" {
+		t.Fatalf("copy after the unblock = %s", got)
+	}
+	if ended := f.outbox("hub-follow-ended", owner); len(ended) != 0 {
+		t.Fatalf("hub-follow-ended events = %+v", ended)
+	}
+	if got := f.execute(follower, owner, 1); got.Status != 200 {
+		t.Fatalf("recovered follow = %d", got.Status)
+	}
+	f.settleOutcome(follower, owner, commands.Outcome{
+		State: commands.StateSucceeded,
+		Response: commands.Response{
+			Body: []byte(`{"following":true,"follower_seq":1,"posts":[]}`),
+		},
+	})
+	if got := f.authorityState(owner, follower); got != "true:1:false:1" {
+		t.Fatalf("authority = %s", got)
+	}
+	if got := f.copyState(follower, owner); got != "following:1:false" {
+		t.Fatalf("copy after the settle = %s", got)
+	}
+}
+
+// The owner accepted the follow, then blocked and unblocked. The events carry
+// follower_seq 1, so the pending copy ends, and its ended event keeps the
+// follower count right whether or not it meets a replayed command.
+func TestBlockEventEndsAPendingFollowTheOwnerAcceptedIntegration(t *testing.T) {
+	f := newFixture(t)
+	follower, owner := f.newUser(), f.newUser()
+	f.pendingCopy(follower, owner, 1)
+	if got := f.execute(follower, owner, 1); got.Status != 200 {
+		t.Fatalf("follow = %d", got.Status)
+	}
+	f.block(owner, follower)
+	f.unblock(owner, follower)
+	f.deliverRelationship(owner, follower, 2)
+	if got := f.copyState(follower, owner); got != "rejected:2:true" {
+		t.Fatalf("copy after the block = %s", got)
+	}
+	f.deliverRelationship(owner, follower, 3)
+	if got := f.copyState(follower, owner); got != "none:2:false" {
+		t.Fatalf("copy after the unblock = %s", got)
+	}
+	ended := f.outbox("hub-follow-ended", owner)
+	if len(ended) != 1 || ended[0].version != 2 {
+		t.Fatalf("hub-follow-ended events = %+v", ended)
+	}
+	if got := f.deliverStored(federationspec.HubFollowEndedKind,
+		federationspec.AggregateHubFollow, dbvalue.FormatUUID(follower.DID),
+		owner, ended[0]); got != federationspec.EventApplied {
+		t.Fatalf("hub-follow-ended = %s", got)
+	}
+	if got := f.execute(follower, owner, 1); got.Status != 200 {
+		t.Fatalf("replayed follow = %d", got.Status)
+	}
+	if got := f.authorityState(owner, follower); got != "false:2:false:0" {
+		t.Fatalf("authority = %s, want false:2:false:0", got)
 	}
 }
 
@@ -1546,10 +1575,10 @@ func TestFollowAndUnfollowAfterBothSidesWereReapedEndTheFollowIntegration(t *tes
 }
 
 // A blocks B (v2) and unblocks (v3); both events are still in A's outbox. B
-// follows, and A accepts, because the block is lifted. The late block must not
-// leave B's copy ended while A still lists B as a follower, in either order of
-// the two events.
-func TestLateBlockEventEndsAFollowAcceptedAfterTheUnblockIntegration(t *testing.T) {
+// follows, and A accepts, because the block is lifted. The late block carries
+// follower_seq 0, below B's follow, so B keeps the follow and both tenants
+// agree, in either order of the two events.
+func TestLateBlockEventKeepsAFollowAcceptedAfterTheUnblockIntegration(t *testing.T) {
 	for _, blockFirst := range []bool{true, false} {
 		name := "block first"
 		if !blockFirst {
@@ -1594,6 +1623,11 @@ func TestLateBlockEventEndsAFollowAcceptedAfterTheUnblockIntegration(t *testing.
 			isFollower := strings.HasPrefix(authority, "true")
 			if following != isFollower {
 				t.Fatalf("copy = %s but authority = %s", copyState, authority)
+			}
+			// The block event's follower_seq (0) is below the follow's
+			// sequence, so the follow made after the unblock stays.
+			if !following {
+				t.Fatalf("copy = %s, want the follow to stay", copyState)
 			}
 		})
 	}

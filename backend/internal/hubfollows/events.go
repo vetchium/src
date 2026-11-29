@@ -173,10 +173,13 @@ func applyFollowEnded(ctx context.Context, tx pgx.Tx, event events.Event) error 
 
 // relationshipTransition decides the copy's new follow state and follow_seq
 // for one hub-relationship-changed event (PST-REL-006). endsFollow is true
-// when an active copy became rejected: the authority may not have seen the
-// command yet, or may have accepted it after the unblock this block precedes,
-// so the receiver raises follow_seq and ends the follow there. A redundant
-// end is a no-op at the authority.
+// when an active copy became rejected. The payload's follower_seq is the
+// authority's sequence at block time. A copy with follow_seq at or below it
+// was accepted before the block, so the receiver raises follow_seq and ends
+// the follow there. An active copy above it was made after the unblock that
+// undid this block, or the authority has not judged it yet; the authority
+// judges it correctly, so the copy stays. A redundant end is a no-op at the
+// authority.
 //
 // A newer event can overtake an older one, and the older one is then dropped
 // as superseded. So every unblock carries the authority's follower_seq, and a
@@ -190,7 +193,7 @@ func relationshipTransition(
 	active := state == sqlc.VetchiumHubFollowStatePending ||
 		state == sqlc.VetchiumHubFollowStateFollowing
 	switch {
-	case payload.Blocked && active:
+	case payload.Blocked && active && seq <= payload.FollowerSeq:
 		return sqlc.VetchiumHubFollowStateRejected, seq + 1, true
 	case payload.Blocked:
 		return state, seq, false
