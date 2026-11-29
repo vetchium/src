@@ -107,7 +107,21 @@ Each item: what is not done, and what must be decided first.
   following Orgs.
 - Account deletion must remove the user's relationship rows and copies,
   follow log entries, and Timeline entries, and the posts and replies of the
-  user, in every tenant that holds them.
+  user, in every tenant that holds them. It must also handle what keys on the
+  user's DID in every tenant:
+  - `federation_event_watermarks` and `federation_inbox` receipts for the
+    user's follow, relationship, and post events;
+  - `federation_operations` and `federation_outbox` payloads that hold the
+    user's handle, such as `hub-follow-set` and
+    `hub-relationship-changed`;
+  - the scrubbed relationship rows that the reaper keeps for `follower_seq`
+    and `version`.
+  Delete the watermarks, receipts, and scrubbed rows only after the DID is
+  retired, because a late event or command for a live DID needs them.
+- `hub-timeline-post-added` watermarks, one for each follower and post, are
+  never pruned and grow with followers times posts. The federation retention
+  item above covers their pruning; the post and reader counts make it a first
+  candidate.
 - Tags on posts have no tag pages and no Timeline or post filters by tag;
   tags come only from the catalog.
 

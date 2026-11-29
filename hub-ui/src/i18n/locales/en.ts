@@ -569,7 +569,7 @@ export const en = {
     unfollowDone: "You no longer follow @{{handle}}.",
     followingCount_one: "{{count}} following",
     followingCount_other: "{{count}} following",
-    blockedByThem: "You can't follow, reply to, or quote this user",
+    blockedByThem: "You can't follow, reply to, or quote this user.",
     blockedByYou: "You blocked this user. Unblock to follow.",
     unmuteDialog: {
       title: "Follow @{{handle}} and unmute?",
