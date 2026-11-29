@@ -125,11 +125,10 @@ type HubRelationshipChangedPayload struct {
 	OwnerTenantID    directory.TenantID `json:"owner_tenant_id"`
 	RemoteHubUserDID hub.HubUserDID     `json:"remote_hub_user_did"`
 	Blocked          bool               `json:"blocked"`
-	// IsFollower is whether the other user follows the owner when the event
-	// is made, and FollowerSeq is the owner's follower_seq for that user. A
-	// receiver whose copy is not newer than FollowerSeq converges on them
-	// when a newer event overtakes an older one (PST-REL-006).
-	IsFollower  bool  `json:"is_follower"`
+	// FollowerSeq is the owner's follower_seq for the other user when the
+	// event is made. A receiver whose copy is not newer than FollowerSeq
+	// converges on "not a follower" when a newer unblock overtakes an older
+	// event (PST-REL-006).
 	FollowerSeq int64 `json:"follower_seq"`
 }
 

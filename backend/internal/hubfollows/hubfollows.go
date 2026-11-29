@@ -595,9 +595,8 @@ func enqueueRelationshipChanged(
 			OwnerTenantID:    directoryspec.TenantID(tenantID),
 			RemoteHubUserDID: hub.HubUserDID(dbvalue.FormatUUID(remote.DID)),
 			Blocked:          blocked,
-			// The follow state the receiver converges on when this event
+			// The sequence the receiver converges on when this event
 			// overtakes an older one (PST-REL-006).
-			IsFollower:  row.IsFollower,
 			FollowerSeq: row.FollowerSeq,
 		},
 	})
@@ -645,8 +644,6 @@ func Block(
 			return false, fmt.Errorf("count follower: %w", err)
 		}
 	}
-	// A block ends the follow and leaves follower_seq as it was.
-	locked.IsFollower = false
 	if err := enqueueRelationshipChanged(ctx, q, tenantID, blocker, blocked,
 		true, locked, row.Version); err != nil {
 		return false, err

@@ -696,8 +696,8 @@ func TestFollowThenBlockEndsRejectedWhicheverArrivesFirstIntegration(t *testing.
 	if got := f.changed(followee, follower, 2, true); got != federationspec.EventApplied {
 		t.Fatalf("block event = %s", got)
 	}
-	// A pending follow raises follow_seq so the command still on its way is
-	// a no-op at the authority.
+	// An active copy raises follow_seq so the command still on its way is a
+	// no-op at the authority.
 	if got := f.copyState(follower, followee); got != "rejected:2:true" {
 		t.Fatalf("copy after the block event = %s", got)
 	}
@@ -725,7 +725,7 @@ func TestFollowThenBlockEndsRejectedWhicheverArrivesFirstIntegration(t *testing.
 	if got := f.changed(followee, follower, 2, true); got != federationspec.EventApplied {
 		t.Fatalf("block event = %s", got)
 	}
-	if got := f.copyState(follower, followee); got != "rejected:1:true" {
+	if got := f.copyState(follower, followee); got != "rejected:2:true" {
 		t.Fatalf("copy after the settle then the block = %s", got)
 	}
 	if got := f.authorityState(followee, follower); got != "false:1:true:0" {
@@ -885,13 +885,13 @@ func TestBlockEndsFollowsBothWaysAndUnblockRestoresNoneIntegration(t *testing.T)
 	if got := f.changed(blocker, other, 2, true); got != federationspec.EventApplied {
 		t.Fatalf("block event = %s", got)
 	}
-	if got := f.copyState(other, blocker); got != "rejected:1:true" {
+	if got := f.copyState(other, blocker); got != "rejected:2:true" {
 		t.Fatalf("other's copy after block = %s", got)
 	}
 	if got := f.changed(blocker, other, 3, false); got != federationspec.EventApplied {
 		t.Fatalf("unblock event = %s", got)
 	}
-	if got := f.copyState(other, blocker); got != "none:1:false" {
+	if got := f.copyState(other, blocker); got != "none:2:false" {
 		t.Fatalf("other's copy after unblock = %s", got)
 	}
 }
@@ -901,11 +901,11 @@ func TestUnblockEventMovesRejectedToNoneIntegration(t *testing.T) {
 	follower, followee := f.newUser(), f.newUser()
 	f.follow(follower, followee)
 	f.changed(followee, follower, 2, true)
-	if got := f.copyState(follower, followee); got != "rejected:1:true" {
+	if got := f.copyState(follower, followee); got != "rejected:2:true" {
 		t.Fatalf("copy = %s", got)
 	}
 	f.changed(followee, follower, 3, false)
-	if got := f.copyState(follower, followee); got != "none:1:false" {
+	if got := f.copyState(follower, followee); got != "none:2:false" {
 		t.Fatalf("copy after unblock = %s", got)
 	}
 }
@@ -1259,15 +1259,16 @@ func TestRelationshipEventLeavesANewerFollowAloneIntegration(t *testing.T) {
 			t.Fatalf("version %d = %s", version, got)
 		}
 	}
-	// The block arrives, the follower follows again, and the old unblock
-	// carries follower_seq 1: the newer follow at seq 2 stays.
+	// The block arrives and ends the copy at seq 2. The follower follows
+	// again at seq 3, and the old unblock carries follower_seq 1: the newer
+	// follow stays.
 	deliver(2)
 	f.follow(follower, owner)
-	if got := f.copyState(follower, owner); got != "following:2:true" {
+	if got := f.copyState(follower, owner); got != "following:3:true" {
 		t.Fatalf("copy after the refollow = %s", got)
 	}
 	deliver(3)
-	if got := f.copyState(follower, owner); got != "following:2:false" {
+	if got := f.copyState(follower, owner); got != "following:3:false" {
 		t.Fatalf("copy = %s", got)
 	}
 }
@@ -1541,5 +1542,57 @@ func TestFollowAndUnfollowAfterBothSidesWereReapedEndTheFollowIntegration(t *tes
 	}
 	if got := f.authorityState(followee, follower); got != "false:4:false:0" {
 		t.Fatalf("authority after the unfollow = %s", got)
+	}
+}
+
+// A blocks B (v2) and unblocks (v3); both events are still in A's outbox. B
+// follows, and A accepts, because the block is lifted. The late block must not
+// leave B's copy ended while A still lists B as a follower, in either order of
+// the two events.
+func TestLateBlockEventEndsAFollowAcceptedAfterTheUnblockIntegration(t *testing.T) {
+	for _, blockFirst := range []bool{true, false} {
+		name := "block first"
+		if !blockFirst {
+			name = "unblock first"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			follower, owner := f.newUser(), f.newUser()
+			f.block(owner, follower)
+			f.unblock(owner, follower)
+			f.follow(follower, owner)
+			if got := f.authorityState(owner, follower); got != "true:1:false:1" {
+				t.Fatalf("authority after the follow = %s", got)
+			}
+			deliver := func(version int64) {
+				event := f.relationshipEvent(federationspec.HubRelationshipChangedKind, owner, follower, version)
+				if got := f.deliverStored(federationspec.HubRelationshipChangedKind,
+					federationspec.AggregateHubRelationship, dbvalue.FormatUUID(owner.DID),
+					follower, event); got != federationspec.EventApplied &&
+					!(version == 2 && got == federationspec.EventSuperseded) {
+					t.Fatalf("version %d = %s", version, got)
+				}
+			}
+			if blockFirst {
+				deliver(2)
+				deliver(3)
+			} else {
+				deliver(3)
+				deliver(2)
+			}
+			// Deliver what the receiver sent back to the owner.
+			for _, event := range f.outbox("hub-follow-ended", owner) {
+				f.deliverStored(federationspec.HubFollowEndedKind,
+					federationspec.AggregateHubFollow, dbvalue.FormatUUID(follower.DID),
+					owner, event)
+			}
+			copyState := f.copyState(follower, owner)
+			authority := f.authorityState(owner, follower)
+			following := strings.HasPrefix(copyState, "following")
+			isFollower := strings.HasPrefix(authority, "true")
+			if following != isFollower {
+				t.Fatalf("copy = %s but authority = %s", copyState, authority)
+			}
+		})
 	}
 }

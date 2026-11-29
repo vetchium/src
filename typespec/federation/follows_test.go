@@ -94,7 +94,7 @@ func TestFollowEndedAndRelationshipPayloads(t *testing.T) {
 	changed := HubRelationshipChangedPayload{
 		OwnerHubUserDID: followDID, OwnerHandle: "abcde000-123456789ab",
 		OwnerTenantID: "deu", RemoteHubUserDID: followDID, Blocked: true,
-		IsFollower: false, FollowerSeq: 3,
+		FollowerSeq: 3,
 	}
 	if got := changed.Validate(); len(got) != 0 {
 		t.Fatalf("valid changed rejected: %v", got)

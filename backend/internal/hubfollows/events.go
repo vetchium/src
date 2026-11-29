@@ -172,31 +172,31 @@ func applyFollowEnded(ctx context.Context, tx pgx.Tx, event events.Event) error 
 }
 
 // relationshipTransition decides the copy's new follow state and follow_seq
-// for one hub-relationship-changed event (PST-REL-006). endsPending is true
-// when a pending follow became rejected: the authority may not have seen the
-// command yet, so the receiver raises follow_seq and ends the follow there.
+// for one hub-relationship-changed event (PST-REL-006). endsFollow is true
+// when an active copy became rejected: the authority may not have seen the
+// command yet, or may have accepted it after the unblock this block precedes,
+// so the receiver raises follow_seq and ends the follow there. A redundant
+// end is a no-op at the authority.
 //
 // A newer event can overtake an older one, and the older one is then dropped
-// as superseded. So every event carries the authority's follow state, and a
+// as superseded. So every unblock carries the authority's follower_seq, and a
 // following or pending copy whose follow_seq the authority already passed
-// converges on the authority's "not a follower" from any newer version.
+// converges on "not a follower" (an unblock row was blocked, so it never
+// follows).
 func relationshipTransition(
 	state sqlc.VetchiumHubFollowState, seq int64,
 	payload federationspec.HubRelationshipChangedPayload,
-) (newState sqlc.VetchiumHubFollowState, newSeq int64, endsPending bool) {
+) (newState sqlc.VetchiumHubFollowState, newSeq int64, endsFollow bool) {
 	active := state == sqlc.VetchiumHubFollowStatePending ||
 		state == sqlc.VetchiumHubFollowStateFollowing
 	switch {
 	case payload.Blocked && active:
-		if state == sqlc.VetchiumHubFollowStatePending {
-			return sqlc.VetchiumHubFollowStateRejected, seq + 1, true
-		}
-		return sqlc.VetchiumHubFollowStateRejected, seq, false
+		return sqlc.VetchiumHubFollowStateRejected, seq + 1, true
 	case payload.Blocked:
 		return state, seq, false
 	case state == sqlc.VetchiumHubFollowStateRejected:
 		return sqlc.VetchiumHubFollowStateNone, seq, false
-	case active && !payload.IsFollower && seq <= payload.FollowerSeq:
+	case active && seq <= payload.FollowerSeq:
 		return sqlc.VetchiumHubFollowStateNone, seq, false
 	}
 	return state, seq, false
@@ -238,7 +238,7 @@ func applyRelationshipChanged(
 	} else if !isNoRows(err) {
 		return fmt.Errorf("lock relationship copy: %w", err)
 	}
-	newState, newSeq, endsPending := relationshipTransition(state, seq, payload)
+	newState, newSeq, endsFollow := relationshipTransition(state, seq, payload)
 	if err := q.ApplyHubRelationshipChanged(ctx, sqlc.ApplyHubRelationshipChangedParams{
 		LocalHubUserDid: remote, RemoteHubUserDid: owner,
 		RemoteHandle:   string(payload.OwnerHandle),
@@ -255,11 +255,13 @@ func applyRelationshipChanged(
 			return err
 		}
 	}
-	if !endsPending {
+	if !endsFollow {
 		return nil
 	}
-	// The command may still be on its way to the owner's tenant. The higher
-	// follow_seq makes it a no-op there, or clears the follower it made.
+	// The command may still be on its way to the owner's tenant, or the owner
+	// may have accepted a follow made after the unblock that follows this
+	// block. The higher follow_seq makes the command a no-op there, or clears
+	// the follower it made.
 	if err := announceUnfollow(ctx, q, remote, owner, newSeq); err != nil {
 		return err
 	}

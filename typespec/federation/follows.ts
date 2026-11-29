@@ -121,8 +121,6 @@ export interface HubRelationshipChangedPayload {
   owner_tenant_id: TenantID;
   remote_hub_user_did: HubUserDID;
   blocked: boolean;
-  /** Whether the other user follows the owner when the event was made. */
-  is_follower: boolean;
   /** The owner's follower_seq for the other user when the event was made. */
   follower_seq: number;
 }

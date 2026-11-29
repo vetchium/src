@@ -82,9 +82,6 @@ model HubRelationshipChangedPayload {
   remote_hub_user_did: Vetchium.Hub.HubUserDID;
   blocked: boolean;
 
-  /** Whether the other user follows the owner when the event was made. */
-  is_follower: boolean;
-
   /** The owner's `follower_seq` for the other user when the event was made. */
   @minValue(0)
   follower_seq: int64;
