@@ -1566,10 +1566,12 @@ func TestLateBlockEventEndsAFollowAcceptedAfterTheUnblockIntegration(t *testing.
 			}
 			deliver := func(version int64) {
 				event := f.relationshipEvent(federationspec.HubRelationshipChangedKind, owner, follower, version)
-				if got := f.deliverStored(federationspec.HubRelationshipChangedKind,
+				got := f.deliverStored(federationspec.HubRelationshipChangedKind,
 					federationspec.AggregateHubRelationship, dbvalue.FormatUUID(owner.DID),
-					follower, event); got != federationspec.EventApplied &&
-					!(version == 2 && got == federationspec.EventSuperseded) {
+					follower, event)
+				// An unblock that arrives first supersedes its block.
+				superseded := version == 2 && got == federationspec.EventSuperseded
+				if got != federationspec.EventApplied && !superseded {
 					t.Fatalf("version %d = %s", version, got)
 				}
 			}
