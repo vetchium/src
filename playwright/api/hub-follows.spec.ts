@@ -16,11 +16,17 @@ import {
   HubFollowUnavailableError,
 } from "typespec/problem/hub/follows";
 import { HubPostReplyRefusedError } from "typespec/problem/hub/posts";
-import { ProfileNotFoundError } from "typespec/problem/hub/profile";
 import {
+  ProfileNotFoundError,
+  ProfileUnavailableError,
+} from "typespec/problem/hub/profile";
+import {
+  cleanupGlobalHubPrincipal,
+  deleteHubRelationshipCopy,
   hubAuditEventsForActor,
   insertHubFollowingCopies,
   insertHubFollowLog,
+  seedGlobalHubPrincipal,
   type TestTenant,
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
@@ -51,10 +57,20 @@ interface Scenario {
   follower: TestTenant;
 }
 
+const sameRegion: Scenario = {
+  name: "same region",
+  followee: "sgp",
+  follower: "sgp",
+};
+
 const scenarios: Scenario[] = [
-  { name: "same region", followee: "sgp", follower: "sgp" },
+  sameRegion,
   { name: "cross region", followee: "sgp", follower: "usa1" },
 ];
+
+function randomHubUserDID(): string {
+  return `018f7e32-7b5a-7d31-8fd0-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+}
 
 function unknownHandle(): string {
   return `${randomUUID().replaceAll("-", "").slice(0, 8)}-0123456789a`;
@@ -760,6 +776,65 @@ test("the follow list pages newest first by signed keys and the key binds to its
       400,
       InvalidPaginationKeyError.type,
     );
+  } finally {
+    cast.cleanup();
+  }
+});
+
+// The alias names a user homed in ind1, whose directory link is deliberately
+// broken in CI (config/ci/ind1.json). The global directory resolves the alias,
+// but the profile relay cannot read the permanent handle from ind1.
+test("follow, unfollow, state, block, and mute answer 503 hub-profile-unavailable when the address is an alias of a user in an unreachable region", async ({
+  request,
+}) => {
+  const cast = new Cast(request);
+  const did = randomHubUserDID();
+  const alias = `e2e-${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+  try {
+    const w = await world(cast, request, sameRegion);
+    seedGlobalHubPrincipal(did, "ind1", alias);
+    const user = alias;
+    const token = w.b.token;
+    for (const send of [
+      () => w.from.follows.follow({ user }, token, cast.key(w.b)),
+      () => w.from.follows.unfollow({ user }, token),
+      () => w.from.follows.state({ user }, token),
+      () => w.from.blocks.block({ user }, token),
+      () => w.from.blocks.unblock({ user }, token),
+      () => w.from.blocks.mute({ user }, token),
+      () => w.from.blocks.unmute({ user }, token),
+    ]) {
+      await expectProblem(await send(), 503, ProfileUnavailableError.type);
+    }
+    // Nothing was stored.
+    expect(
+      (await expectFollowList(await w.from.follows.list({}, token)))
+        .following_count,
+    ).toBe(0);
+  } finally {
+    cleanupGlobalHubPrincipal(did, alias);
+    cast.cleanup();
+  }
+});
+
+test("follow succeeds after the follower's copy was reaped following an unfollow, by retrying with the sequence the followed user's tenant holds (PST-FOL-006)", async ({
+  request,
+}) => {
+  const cast = new Cast(request);
+  try {
+    const w = await world(cast, request, sameRegion);
+    await follow(cast, w.from, w.b, w.a);
+    await expectFollowing(w.from.follows, w.b.token, w.a.handle);
+    await expectNoContent(
+      await w.from.follows.unfollow({ user: w.a.handle }, w.b.token),
+    );
+    // The followed user's tenant has applied the unfollow once the follower
+    // count is gone, so its follower_seq is ahead of a reaped copy's.
+    await expect.poll(() => rangeOf(w.from, w.b, w.a)).toBe("none");
+    deleteHubRelationshipCopy(w.b.tenant, w.b.did, w.a.did);
+
+    await follow(cast, w.from, w.b, w.a);
+    await expectFollowing(w.from.follows, w.b.token, w.a.handle);
   } finally {
     cast.cleanup();
   }

@@ -255,6 +255,14 @@ alias MeshErrors =
   | Vetchium.Problem.HubProfileUnavailableErrorResponse
   | Vetchium.Problem.InternalServerErrorResponse;
 
+// The relay answers an unreachable region per item, so a get-many or embeds
+// read through it never fails with `503`.
+alias MeshRelayItemErrors =
+  | Vetchium.Problem.InvalidJSONErrorResponse
+  | Vetchium.Problem.ValidationFailedErrorResponse
+  | Vetchium.Problem.HubProfileNotFoundErrorResponse
+  | Vetchium.Problem.InternalServerErrorResponse;
+
 alias MeshReplyErrors =
   | MeshErrors
   | Vetchium.Problem.HubPostNotFoundErrorResponse
@@ -304,6 +312,22 @@ alias MeshReadQuoteTargetResult =
   | Vetchium.Problem.HubPostNotFoundErrorResponse
   | Vetchium.Problem.HubPostQuoteRefusedErrorResponse;
 
+alias MeshRelayGetManyPostsResult =
+  | {
+      @statusCode status_code: 200;
+      @header("Cache-Control") cache_control: "no-store";
+      @body body: MeshGetManyPostsResponse;
+    }
+  | MeshRelayItemErrors;
+
+alias MeshRelayReadEmbedsResult =
+  | {
+      @statusCode status_code: 200;
+      @header("Cache-Control") cache_control: "no-store";
+      @body body: MeshReadEmbedsResponse;
+    }
+  | MeshRelayItemErrors;
+
 alias MeshReadEmbedsResult =
   | {
       @statusCode status_code: 200;
@@ -344,7 +368,7 @@ interface PostRelayOperations {
   @route("/get-many")
   @post
   getMany(@body request: MeshGetManyPostsRequest):
-    | MeshGetManyPostsResult
+    | MeshRelayGetManyPostsResult
     | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse;
 
   @route("/list-replies")
@@ -374,7 +398,7 @@ interface PostRelayOperations {
   @route("/read-embeds")
   @post
   readEmbeds(@body request: MeshReadEmbedsRequest):
-    | MeshReadEmbedsResult
+    | MeshRelayReadEmbedsResult
     | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse;
 
   @route("/list-quotes")

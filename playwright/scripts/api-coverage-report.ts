@@ -18,6 +18,9 @@ const PROBLEM_TYPE_PREFIX = "vetchium-problem-details/";
 const PLAYWRIGHT_UNTESTABLE_STATUSES = new Set(["429", "500"]);
 const PLAYWRIGHT_UNTESTABLE_VARIANTS = new Set([
   "POST /api/admin/disable-user 409 vetchium-problem-details/last-admin-manager",
+  // The handler retries a stale or conflicting attempt, so the answer needs a
+  // concurrent change of the follower's copy on every attempt.
+  "POST /api/hub/follows/follow 409 vetchium-problem-details/hub-follow-conflict",
 ]);
 
 type JSONObject = Record<string, unknown>;

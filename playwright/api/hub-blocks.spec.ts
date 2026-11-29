@@ -19,12 +19,14 @@ import {
   ProfileUnavailableError,
 } from "typespec/problem/hub/profile";
 import {
+  cleanupGlobalHubPrincipal,
   cleanupHubAliasClaim,
   cleanupHubIdempotency,
   cleanupHubSignupDomain,
   cleanupHubUser,
   cleanupHubUserAuditEvents,
   hubAuditEventsForActor,
+  seedGlobalHubPrincipal,
   seedHubSignupDomain,
   type TestTenant,
 } from "../lib/admin-db.ts";
@@ -695,4 +697,35 @@ test("mesh block check reports unavailable when the serving tenant cannot reach 
   });
   expect(response.status, JSON.stringify(response.body)).toBe(503);
   expect(response.body).toMatchObject({ type: ProfileUnavailableError.type });
+});
+
+// The blocker is homed in ind1, which cannot verify the viewer. The relay of
+// the viewer's own tenant passes that answer on.
+test("mesh block check relay reports unavailable when the blocker's region cannot reach its directory", async ({
+  request,
+  apiCoverage,
+}) => {
+  const cast = new Cast(request);
+  const blockerDID = randomHubUserDID();
+  const alias = `e2e-${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+  try {
+    const viewer = await cast.user("sgp", "Viewer");
+    seedGlobalHubPrincipal(blockerDID, "ind1", alias);
+    const body: CheckBlockRequest = {
+      blocker_hub_user_did: blockerDID,
+      blocked_hub_user_did: viewer.did,
+      viewer_handle: viewer.handle,
+    };
+    const response = meshRelayRequest(
+      "sgp",
+      "/mesh/blocks/check",
+      body,
+      apiCoverage,
+    );
+    expect(response.status, JSON.stringify(response.body)).toBe(503);
+    expect(response.body).toMatchObject({ type: ProfileUnavailableError.type });
+  } finally {
+    cleanupGlobalHubPrincipal(blockerDID, alias);
+    cast.cleanup();
+  }
 });

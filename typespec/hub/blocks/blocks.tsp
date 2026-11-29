@@ -88,8 +88,12 @@ alias UserBlockErrors =
   | BlockErrors
   | Vetchium.Problem.HubProfileNotFoundErrorResponse;
 
+// A list resolves no other user, so it never fails with `503`.
 alias ListBlockErrors =
-  | BlockErrors
+  | Vetchium.Problem.InvalidJSONErrorResponse
+  | Vetchium.Problem.ValidationFailedErrorResponse
+  | Vetchium.Problem.HubAuthenticationRequiredErrorResponse
+  | Vetchium.Problem.InternalServerErrorResponse
   | Vetchium.Problem.InvalidPaginationKeyErrorResponse;
 
 alias NoContent = {

@@ -22,6 +22,7 @@ import {
   HubPostNotFoundError,
   type HubPostTagUnknownDetails,
   HubPostTagUnknownErrorType,
+  HubPostUnavailableError,
 } from "typespec/problem/hub/posts";
 import {
   ProfileNotFoundError,
@@ -37,6 +38,7 @@ import {
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { HubAPI } from "../lib/hub-api.ts";
+import { setHubHome } from "../lib/hub-applicant.ts";
 import { HubBlocksAPI } from "../lib/hub-blocks.ts";
 import {
   Cast,
@@ -1070,6 +1072,38 @@ test("list and get read a post of a user in another region and page with signed 
   }
 });
 
+test("list and get answer 503 hub-post-unavailable when the owner's region does not answer", async ({
+  request,
+}) => {
+  const cast = new Cast(request);
+  const viewerAPI = new HubPostsAPI(new HubAPI(request, "usa1"));
+  const remote = new HubPostsAPI(new HubAPI(request, "sgp"));
+  let owner: { did: string; tenant: string } | undefined;
+  try {
+    const author = await cast.silver("sgp", "Silent Poster");
+    const viewer = await cast.user("usa1", "Waiting Viewer");
+    const post = await created(remote, author, "unreachable words");
+    owner = author;
+    setHubHome(author.did, "gone");
+    await expectProblem(
+      await viewerAPI.list({ owner: author.handle }, viewer.token),
+      503,
+      HubPostUnavailableError.type,
+    );
+    await expectProblem(
+      await viewerAPI.get(
+        { owner: author.handle, post_id: post.post_id },
+        viewer.token,
+      ),
+      503,
+      HubPostUnavailableError.type,
+    );
+  } finally {
+    if (owner !== undefined) setHubHome(owner.did, owner.tenant);
+    cast.cleanup();
+  }
+});
+
 test("mesh post list and get-many serve a verified viewer and refuse an unverified one", async ({
   request,
   apiCoverage,
@@ -1363,5 +1397,35 @@ test("mesh post reads report unavailable when the serving tenant cannot reach it
     });
     expect(response.status, JSON.stringify(response.body)).toBe(503);
     expect(response.body).toMatchObject({ type: ProfileUnavailableError.type });
+  }
+});
+
+// A relay whose owner is homed in ind1 passes on the unavailable answer of
+// ind1, which cannot verify the viewer (config/ci/ind1.json).
+test("mesh post list relay reports unavailable when the owner's region cannot reach its directory", async ({
+  request,
+  apiCoverage,
+}) => {
+  const cast = new Cast(request);
+  const unreachableDID = randomHubUserDID();
+  const unreachableAlias = `e2e-${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+  try {
+    const viewer = await cast.user("sgp", "Relay Viewer");
+    seedGlobalHubPrincipal(unreachableDID, "ind1", unreachableAlias);
+    const response = meshRelayRequest(
+      "sgp",
+      "/mesh/posts/list",
+      {
+        viewer_hub_user_did: viewer.did,
+        viewer_handle: viewer.handle,
+        owner_hub_user_did: unreachableDID,
+      } satisfies MeshListPostsRequest,
+      apiCoverage,
+    );
+    expect(response.status, JSON.stringify(response.body)).toBe(503);
+    expect(response.body).toMatchObject({ type: ProfileUnavailableError.type });
+  } finally {
+    cleanupGlobalHubPrincipal(unreachableDID, unreachableAlias);
+    cast.cleanup();
   }
 });
