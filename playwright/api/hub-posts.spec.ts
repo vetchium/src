@@ -29,9 +29,11 @@ import {
 } from "typespec/problem/hub/profile";
 import { PlanRequiredErrorType } from "typespec/problem/hub/subscriptions";
 import {
+  cleanupGlobalHubPrincipal,
   hubAuditEventsForActor,
   insertHubPosts,
   moveHubPostCreatedAtBack,
+  seedGlobalHubPrincipal,
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { HubAPI } from "../lib/hub-api.ts";
@@ -1283,6 +1285,51 @@ test("mesh post reads reject malformed JSON, invalid fields, bad pagination keys
     );
     expect(relayBadKey.status, JSON.stringify(relayBadKey.body)).toBe(400);
   } finally {
+    cast.cleanup();
+  }
+});
+
+// A region that cannot answer leaves only its own posts out (PST-RD-002):
+// sgp's relay reads the readable post from sgp and answers `unavailable` for
+// the owner homed in ind1, whose coordinator link is broken in CI.
+test("mesh get-many answers per item when one owner's region is unavailable", async ({
+  request,
+  apiCoverage,
+}) => {
+  const cast = new Cast(request);
+  const remote = new HubPostsAPI(new HubAPI(request, "sgp"));
+  // Signup cannot finish in ind1, so a directory entry homed there stands in
+  // for its user.
+  const unreachableDID = randomHubUserDID();
+  const unreachableAlias = `e2e-${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+  try {
+    seedGlobalHubPrincipal(unreachableDID, "ind1", unreachableAlias);
+    const author = await cast.silver("sgp", "Readable Poster");
+    const viewer = await cast.user("sgp", "Relay Viewer");
+    const post = await created(remote, author, "still readable");
+    const response = meshRelayRequest(
+      "sgp",
+      "/mesh/posts/get-many",
+      {
+        viewer_hub_user_did: viewer.did,
+        viewer_handle: viewer.handle,
+        posts: [
+          { owner_hub_user_did: unreachableDID, post_id: missingPostID },
+          { owner_hub_user_did: author.did, post_id: post.post_id },
+        ],
+      } satisfies MeshGetManyPostsRequest,
+      apiCoverage,
+    );
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    const results = (response.body as MeshGetManyPostsResponse).results;
+    expect(results.map((result) => result.status)).toEqual([
+      "unavailable",
+      "found",
+    ]);
+    expect(results[0]).not.toHaveProperty("post");
+    expect(results[1]).toMatchObject({ post: { body: "still readable" } });
+  } finally {
+    cleanupGlobalHubPrincipal(unreachableDID, unreachableAlias);
     cast.cleanup();
   }
 });

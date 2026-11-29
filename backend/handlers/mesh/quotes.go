@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -154,12 +155,15 @@ func RelayReadEmbeds(s *meshapi.Server) http.HandlerFunc {
 		if !relayViewer(s, w, r, request.ViewerHubUserDID, request.ViewerHandle) {
 			return
 		}
+		started := time.Now()
+		ctx, cancel := context.WithTimeout(r.Context(), getManyBudget)
+		defer cancel()
 		results := make([]postsspec.MeshEmbedResult, len(request.Items))
 		owners := make([]hubspec.HubUserDID, len(request.Items))
 		for index, item := range request.Items {
 			owners[index] = item.OwnerHubUserDID
 		}
-		homes := resolveHomes(r.Context(), s, owners)
+		homes := resolveHomes(ctx, s, owners, resolveDeadline)
 		groups := map[directoryspec.TenantID][]int{}
 		for index, item := range request.Items {
 			results[index] = unavailableEmbed(item)
@@ -176,16 +180,17 @@ func RelayReadEmbeds(s *meshapi.Server) http.HandlerFunc {
 				continue
 			}
 			local, err := postReader(s).Embeds(
-				r.Context(), pickEmbeds(request.Items, indexes))
+				ctx, pickEmbeds(request.Items, indexes))
 			if err != nil {
-				s.InternalError(r.Context(), w, "read embeds", err)
+				s.InternalError(ctx, w, "read embeds", err)
 				return
 			}
 			for position, index := range indexes {
 				results[index] = local[position]
 			}
 		}
-		answers := fanout.Do(r.Context(), remote, func(
+		peerDeadline := max(getManyBudget-time.Since(started), time.Millisecond)
+		answers := fanout.Do(ctx, remote, func(
 			ctx context.Context, tenant directoryspec.TenantID, indexes []int,
 		) ([]postsspec.MeshEmbedResult, error) {
 			outcome, err := s.Posts.PeerReadEmbeds(ctx, tenant,
@@ -201,7 +206,7 @@ func RelayReadEmbeds(s *meshapi.Server) http.HandlerFunc {
 				return nil, errors.New(outcome.Problem.Type)
 			}
 			return outcome.Value.Results, nil
-		}, fanout.DefaultDeadline)
+		}, peerDeadline)
 		for tenant, indexes := range remote {
 			answer := answers[tenant]
 			if answer.Err != nil {

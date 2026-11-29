@@ -185,3 +185,59 @@ func TestTimelineRefsGroupByAuthorTenant(t *testing.T) {
 		t.Fatalf("groups = %v", groups)
 	}
 }
+
+// An owner the relay marks `unavailable` leaves out only its own posts, even
+// when the same region group holds readable posts; the quote list reports it
+// as partial (PST-RD-002, PST-QTE-012).
+func TestReadQuotePostsKeepsReadablePostsBesideAnUnavailableOwner(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request postsspec.MeshGetManyPostsRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode: %v", err)
+		}
+		results := make([]postsspec.MeshPostResult, len(request.Posts))
+		for index, ref := range request.Posts {
+			results[index] = postsspec.MeshPostResult{
+				Status: postsspec.MeshPostUnavailable, OwnerHubUserDID: ref.OwnerHubUserDID,
+				PostID: ref.PostID,
+			}
+			if string(ref.OwnerHubUserDID) != timelineDownDID {
+				results[index].Status = postsspec.MeshPostFound
+				results[index].Post = &postsspec.MeshPost{
+					Post:            postsspec.Post{PostID: ref.PostID, Kind: postsspec.KindPost},
+					OwnerHubUserDID: ref.OwnerHubUserDID,
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(postsspec.MeshGetManyPostsResponse{Results: results})
+	}))
+	t.Cleanup(server.Close)
+	s := &hubruntime.Server{
+		Queries: timelineQueries{},
+		Posts:   postsclient.NewRelay(server.URL, "credential", 2*time.Second),
+	}
+	viewer, err := dbvalue.ParseUUID(timelineViewerDID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	rows := []sqlc.ListHubTimelineEntriesRow{
+		timelineRow(timelineSgpDID, "sgp-author", "sgp", timelineID("a"), now),
+		timelineRow(timelineDownDID, "down-author", "sgp", timelineID("b"), now),
+	}
+
+	found, partial, err := readQuotePosts(context.Background(), s, viewer, timelineRefs(rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := found[postsspec.PostID(timelineID("a"))]; !ok || len(found) != 1 || !partial {
+		t.Fatalf("found = %v, partial = %v", found, partial)
+	}
+
+	posts, err := readTimelinePosts(context.Background(), s, viewer, rows)
+	if err != nil || len(posts) != 1 || string(posts[0].PostID) != timelineID("a") {
+		t.Fatalf("timeline = %v, %v", posts, err)
+	}
+}

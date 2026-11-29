@@ -96,10 +96,19 @@ export interface MeshPostNotHomed {
   post_id: PostID;
 }
 
+/** The relay could not read the owner's region in time. Only the posts of
+ * that owner are unavailable. Peer tenants never answer this status. */
+export interface MeshPostUnavailable {
+  status: "unavailable";
+  owner_hub_user_did: HubUserDID;
+  post_id: PostID;
+}
+
 export type MeshPostResult =
   | MeshPostFound
   | MeshPostNotFound
-  | MeshPostNotHomed;
+  | MeshPostNotHomed
+  | MeshPostUnavailable;
 
 export interface MeshGetManyPostsResponse {
   results: MeshPostResult[];

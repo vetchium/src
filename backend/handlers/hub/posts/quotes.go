@@ -379,10 +379,12 @@ func groupQuoteRefs(
 	return groups
 }
 
-// regionRead is one region's answer to a get-many.
+// regionRead is one region's answer to a get-many. unavailable is true when
+// the relay could not read some owner, so the region's answer is partial.
 type regionRead struct {
-	found    map[postsspec.PostID]postsspec.Post
-	notHomed []postsspec.MeshPostReference
+	found       map[postsspec.PostID]postsspec.Post
+	notHomed    []postsspec.MeshPostReference
+	unavailable bool
 }
 
 func readRegion(
@@ -405,14 +407,16 @@ func readRegion(
 			read.found[result.PostID] = result.Post.Post
 		case postsspec.MeshPostNotHomed:
 			read.notHomed = append(read.notHomed, refs[index])
+		case postsspec.MeshPostUnavailable:
+			read.unavailable = true
 		}
 	}
 	return read, nil
 }
 
 // readQuotePosts reads the quote posts from the home tenant of each quoter in
-// parallel (PST-QTE-012). A region that did not answer sets partial and its
-// quotes stay out. A quoter that moved is read once more at the new tenant.
+// parallel (PST-QTE-012). A region that did not answer, or an owner the relay
+// could not read, sets partial and its quotes stay out. A quoter that moved is read once more at the new tenant.
 func readQuotePosts(
 	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID,
 	refs []postsspec.MeshQuoteReference,
@@ -438,6 +442,7 @@ func readQuotePosts(
 		for id, post := range answer.Value.found {
 			posts[id] = post
 		}
+		partial = partial || answer.Value.unavailable
 		moved = append(moved, answer.Value.notHomed...)
 	}
 	if len(moved) == 0 {
@@ -480,7 +485,7 @@ func readQuotePosts(
 			posts[id] = post
 		}
 		// A quoter that is not homed twice stays unread.
-		if len(answer.Value.notHomed) > 0 {
+		if len(answer.Value.notHomed) > 0 || answer.Value.unavailable {
 			partial = true
 		}
 	}

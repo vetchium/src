@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -250,10 +251,20 @@ type home struct {
 	missing bool
 }
 
+// Get-many and embed-read budget. hub-api gives each region 2 seconds (PST-RD-001), so the
+// relay answers inside 1.8 seconds with whatever it read: owners resolve in
+// the first 0.6 seconds and the peer reads use the rest. A slow region then
+// leaves out only its own posts.
+const (
+	getManyBudget   = 1800 * time.Millisecond
+	resolveDeadline = 600 * time.Millisecond
+)
+
 // resolveHomes asks the directory for the home of each user in parallel
 // (PST-RD-001). A user whose lookup failed has an error in its result.
 func resolveHomes(
 	ctx context.Context, s *meshapi.Server, dids []hubspec.HubUserDID,
+	deadline time.Duration,
 ) map[hubspec.HubUserDID]fanout.Result[home] {
 	unique := map[hubspec.HubUserDID]struct{}{}
 	for _, did := range dids {
@@ -277,7 +288,7 @@ func resolveHomes(
 			return home{}, errors.New(details.Type)
 		}
 		return home{tenant: resolved.HomeTenantID}, nil
-	}, fanout.DefaultDeadline)
+	}, deadline)
 }
 
 func writeGetMany(
@@ -291,7 +302,9 @@ func writeGetMany(
 
 // RelayGetManyPosts answers a local hub-api that reads posts by owner and
 // ID. It groups the references by the home tenant of each owner and reads
-// each remote tenant in parallel (PST-RD-001).
+// each remote tenant in parallel (PST-RD-001). An owner that cannot be
+// resolved or whose region does not answer leaves only its own posts
+// `unavailable` (PST-RD-002).
 func RelayGetManyPosts(s *meshapi.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !authenticateRelay(s.Runtime, w, r, s.Credential) {
@@ -304,19 +317,21 @@ func RelayGetManyPosts(s *meshapi.Server) http.HandlerFunc {
 		if !relayViewer(s, w, r, request.ViewerHubUserDID, request.ViewerHandle) {
 			return
 		}
+		started := time.Now()
+		ctx, cancel := context.WithTimeout(r.Context(), getManyBudget)
+		defer cancel()
 		owners := make([]hubspec.HubUserDID, len(request.Posts))
 		for index, reference := range request.Posts {
 			owners[index] = reference.OwnerHubUserDID
 		}
-		homes := resolveHomes(r.Context(), s, owners)
+		homes := resolveHomes(ctx, s, owners, resolveDeadline)
 		results := make([]postsspec.MeshPostResult, len(request.Posts))
 		groups := map[directoryspec.TenantID][]int{}
 		for index, reference := range request.Posts {
 			found := homes[reference.OwnerHubUserDID]
 			switch {
 			case found.Err != nil:
-				s.Problem(r.Context(), w, hubproblem.ProfileUnavailableError)
-				return
+				results[index] = unavailableResult(reference)
 			case found.Value.missing:
 				// One unknown owner leaves the other posts readable.
 				results[index] = postsspec.MeshPostResult{
@@ -336,16 +351,19 @@ func RelayGetManyPosts(s *meshapi.Server) http.HandlerFunc {
 				continue
 			}
 			references := pick(request.Posts, indexes)
-			local, err := serveGetMany(r.Context(), s, references)
+			local, err := serveGetMany(ctx, s, references)
 			if err != nil {
-				s.InternalError(r.Context(), w, "get posts", err)
+				s.InternalError(ctx, w, "get posts", err)
 				return
 			}
 			for position, index := range indexes {
 				results[index] = local[position]
 			}
 		}
-		answers := fanout.Do(r.Context(), remote, func(
+		// Zero or less would mean the default deadline, so an exhausted
+		// budget still gets the shortest positive one.
+		peerDeadline := max(getManyBudget-time.Since(started), time.Millisecond)
+		answers := fanout.Do(ctx, remote, func(
 			ctx context.Context, tenant directoryspec.TenantID, indexes []int,
 		) ([]postsspec.MeshPostResult, error) {
 			outcome, err := s.Posts.PeerGetMany(ctx, tenant,
@@ -361,18 +379,28 @@ func RelayGetManyPosts(s *meshapi.Server) http.HandlerFunc {
 				return nil, errors.New(outcome.Problem.Type)
 			}
 			return outcome.Results.Results, nil
-		}, fanout.DefaultDeadline)
+		}, peerDeadline)
 		for tenant, indexes := range remote {
 			answer := answers[tenant]
-			if answer.Err != nil {
-				s.Problem(r.Context(), w, hubproblem.ProfileUnavailableError)
-				return
-			}
 			for position, index := range indexes {
+				if answer.Err != nil {
+					results[index] = unavailableResult(request.Posts[index])
+					continue
+				}
 				results[index] = answer.Value[position]
 			}
 		}
 		writeGetMany(s, w, r, results)
+	}
+}
+
+func unavailableResult(
+	reference postsspec.MeshPostReference,
+) postsspec.MeshPostResult {
+	return postsspec.MeshPostResult{
+		Status:          postsspec.MeshPostUnavailable,
+		OwnerHubUserDID: reference.OwnerHubUserDID,
+		PostID:          reference.PostID,
 	}
 }
 

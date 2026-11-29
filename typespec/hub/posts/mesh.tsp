@@ -79,7 +79,19 @@ model MeshPostNotHomed {
   post_id: PostID;
 }
 
-alias MeshPostResult = MeshPostFound | MeshPostNotFound | MeshPostNotHomed;
+/** The relay could not read the owner's region in time. Only the posts of
+ * that owner are unavailable. Peer tenants never answer this status. */
+model MeshPostUnavailable {
+  status: "unavailable";
+  owner_hub_user_did: Vetchium.Hub.HubUserDID;
+  post_id: PostID;
+}
+
+alias MeshPostResult =
+  | MeshPostFound
+  | MeshPostNotFound
+  | MeshPostNotHomed
+  | MeshPostUnavailable;
 
 model MeshGetManyPostsResponse {
   /** One result for each requested reference, in request order. */

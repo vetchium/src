@@ -93,6 +93,9 @@ const (
 	MeshPostFound    MeshPostStatus = "found"
 	MeshPostNotFound MeshPostStatus = "not-found"
 	MeshPostNotHomed MeshPostStatus = "not-homed"
+	// MeshPostUnavailable is answered only by the relay, for an owner whose
+	// region it could not read in time.
+	MeshPostUnavailable MeshPostStatus = "unavailable"
 )
 
 // MeshPostResult is one get-many result. Post is set only when Status is

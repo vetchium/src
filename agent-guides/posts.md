@@ -466,7 +466,11 @@ mesh reads, commands, events, workers, and Hub portal screens.
   tenant.
 - **PST-RD-002** A batch read reads each table once for all its items, never
   once per item. One item that cannot be read leaves only that item
-  unavailable.
+  unavailable. The relay answers `unavailable` for the posts of an owner it
+  could not resolve or whose region did not answer, within 1.8 seconds so
+  hub-api's 2-second deadline still holds. Callers treat it like an
+  unreachable region: the Timeline leaves the post out; the quote list sets
+  `partial`.
 - **PST-RD-003** Every mesh read carries the viewer's DID and handle. The
   serving tenant verifies that the calling tenant homes the viewer
   (`federation.md`, "Reads and privacy").
