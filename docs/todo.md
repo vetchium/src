@@ -42,7 +42,10 @@ Each item: what is not done, and what must be decided first.
   `check_opening_tag_oids` trigger is reached by no test, because the write
   statement refuses an unknown OID first (OPN-TAG-009).
 - Flaky Playwright specs under full-suite load. Each passes on a one-worker
-  rerun: `ui/orgs-opening-editor.spec.ts` (lines 240 and 966),
+  rerun, except `ui/orgs-opening-editor.spec.ts:966`: it failed 1 of 5
+  one-worker runs. `leave.click()` timed out after a `history.back()` that
+  raised no prompt, which looks like a race in the Orgs leave guard. The other
+  specs: `ui/orgs-opening-editor.spec.ts:240`,
   `ui/orgs-typed-pickers.spec.ts:125`,
   `api/orgs-application-transitions.spec.ts:917` (409 version conflict),
   `ui/hub-applications.spec.ts:419`, and `ui/hub-region-links.spec.ts:45`.
