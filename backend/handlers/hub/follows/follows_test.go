@@ -10,6 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/vetchium/src/typespec/common"
+	federationspec "github.com/vetchium/src/typespec/federation"
 	operationspec "github.com/vetchium/src/typespec/hub/operations"
 	"github.com/vetchium/src/typespec/problem"
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
@@ -82,6 +84,74 @@ func TestOutcomesMapToTheContract(t *testing.T) {
 			body.Type != tc.problem {
 			t.Errorf("%s: problem %q (%v), want %q", name, body.Type, err, tc.problem)
 		}
+	}
+}
+
+func succeeded(t *testing.T, result federationspec.HubFollowSetResult) commands.Outcome {
+	t.Helper()
+	body, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return commands.Outcome{
+		State:    commands.StateSucceeded,
+		Response: commands.Response{Status: 200, Body: body},
+	}
+}
+
+func TestAStaleFollowRetriesWithAFreshKeyThenAnswersAConflict(t *testing.T) {
+	t.Parallel()
+	posts := []federationspec.HubFollowBackfillPost{}
+	stale := succeeded(t, federationspec.HubFollowSetResult{
+		Following: false, Posts: posts, FollowerSeq: 4,
+	})
+	accepted := succeeded(t, federationspec.HubFollowSetResult{
+		Following: true, Posts: posts, FollowerSeq: 5,
+	})
+	if !isStale(stale) || isStale(accepted) ||
+		isStale(commands.Outcome{State: commands.StateSucceeded}) {
+		t.Fatal("isStale must hold only for a succeeded result that is not following")
+	}
+
+	key := common.IdempotencyKey("0123456789abcdef0123456789abcdef")
+	seen := map[common.IdempotencyKey]bool{}
+	attempt := 0
+	outcome, err := sendWithRetry(func() (commands.Outcome, error) {
+		attempt++
+		seen[attemptKey(key, attempt)] = true
+		if attempt < 2 {
+			return stale, nil
+		}
+		return accepted, nil
+	})
+	if err != nil || attempt != 2 || isStale(outcome) || len(seen) != 2 {
+		t.Fatalf("attempts = %d, keys = %d, outcome = %+v, err = %v",
+			attempt, len(seen), outcome, err)
+	}
+	for number := 1; number <= hubfollows.MaxFollowConflictRetries; number++ {
+		if !common.IsIdempotencyKey(attemptKey(key, number)) {
+			t.Errorf("attempt %d key %q is not a valid key", number, attemptKey(key, number))
+		}
+	}
+	if attemptKey(key, 1) != key || attemptKey(key, 2) == attemptKey(key, 3) {
+		t.Error("the first attempt keeps the key; later attempts differ")
+	}
+
+	// A copy that never catches up ends in the conflict problem.
+	attempt = 0
+	outcome, err = sendWithRetry(func() (commands.Outcome, error) {
+		attempt++
+		return stale, nil
+	})
+	if err != nil || attempt != hubfollows.MaxFollowConflictRetries {
+		t.Fatalf("attempts = %d, err = %v", attempt, err)
+	}
+	response := respond(t, outcome)
+	var body problem.Details
+	if response.Code != http.StatusConflict ||
+		json.Unmarshal(response.Body.Bytes(), &body) != nil ||
+		body.Type != hubproblem.HubFollowConflictError.Type {
+		t.Fatalf("answer = %d %s", response.Code, response.Body.String())
 	}
 }
 

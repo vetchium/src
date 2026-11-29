@@ -1362,3 +1362,116 @@ func TestPrepareIsANoOpForAnAlreadyFollowedUserIntegration(t *testing.T) {
 		t.Fatalf("requested audit events = %s", got)
 	}
 }
+
+// endedAt follows and unfollows until the pair's sequences reach seq, and
+// delivers the last unfollow, so the followed user's row keeps follower_seq
+// seq and is not a follower.
+func (f *fixture) endedAt(follower, followee User, seq int64) {
+	f.t.Helper()
+	for f.copySeq(follower, followee) < seq {
+		f.follow(follower, followee)
+		f.inTx(func(q *sqlc.Queries) error {
+			_, err := Unfollow(f.ctx, q, "sgp", follower.DID, followee.DID)
+			return err
+		})
+	}
+	if got := f.ended(mustUUID(f.t), follower, followee, seq); got != federationspec.EventApplied {
+		f.t.Fatalf("unfollow event = %s", got)
+	}
+}
+
+// The reaper removed the follower's copy while the followed user's row kept
+// follower_seq 4. The new follow sends seq 1, which the authority cannot
+// apply: it answers its sequence, the settle raises the copy to it, and the
+// next attempt follows (PST-REL-015).
+func TestFollowAfterTheCopyWasReapedConvergesThroughAConflictIntegration(t *testing.T) {
+	f := newFixture(t)
+	follower, followee := f.newUser(), f.newUser()
+	f.endedAt(follower, followee, 4)
+	if got := f.authorityState(followee, follower); got != "false:4:false:0" {
+		t.Fatalf("authority = %s", got)
+	}
+	f.exec(`DELETE FROM vetchium.hub_relationship_copies
+        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+		follower.DID, followee.DID)
+
+	outcome, err := f.send(follower, followee, 1, time.Now())
+	if err != nil || outcome.State != commands.StateSucceeded {
+		t.Fatalf("first attempt = %+v, %v", outcome, err)
+	}
+	var result federationspec.HubFollowSetResult
+	if err := json.Unmarshal(outcome.Response.Body, &result); err != nil ||
+		result.Following || result.FollowerSeq != 4 {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
+	if got := f.copyState(follower, followee); got != "none:4:false" {
+		t.Fatalf("copy after the stale attempt = %s", got)
+	}
+	if got := f.authorityState(followee, follower); got != "false:4:false:0" {
+		t.Fatalf("authority after the stale attempt = %s", got)
+	}
+
+	f.follow(follower, followee)
+	if got := f.copyState(follower, followee); got != "following:5:false" {
+		t.Fatalf("copy after the second attempt = %s", got)
+	}
+	if got := f.authorityState(followee, follower); got != "true:5:false:1" {
+		t.Fatalf("authority after the second attempt = %s", got)
+	}
+	// The unfollow after it is above the authority's sequence.
+	f.inTx(func(q *sqlc.Queries) error {
+		_, err := Unfollow(f.ctx, q, "sgp", follower.DID, followee.DID)
+		return err
+	})
+	if got := f.ended(mustUUID(t), follower, followee, 6); got != federationspec.EventApplied {
+		t.Fatalf("unfollow event = %s", got)
+	}
+	if got := f.authorityState(followee, follower); got != "false:6:false:0" {
+		t.Fatalf("authority after the unfollow = %s", got)
+	}
+}
+
+// The reaper removed the followed user's row while the follower's copy kept
+// follow_seq 4: the next follow sends seq 5, above the new row's 0.
+func TestFollowAfterTheAuthorityRowWasReapedIsAcceptedIntegration(t *testing.T) {
+	f := newFixture(t)
+	follower, followee := f.newUser(), f.newUser()
+	f.endedAt(follower, followee, 4)
+	f.exec(`DELETE FROM vetchium.hub_relationships
+        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+		followee.DID, follower.DID)
+
+	f.follow(follower, followee)
+	if got := f.copyState(follower, followee); got != "following:5:false" {
+		t.Fatalf("copy = %s", got)
+	}
+	if got := f.authorityState(followee, follower); got != "true:5:false:1" {
+		t.Fatalf("authority = %s", got)
+	}
+}
+
+// A relationship row that held a block keeps its version when the reaper
+// scrubs it, so the next block is a newer event and the other tenant applies
+// it (PST-REL-015).
+func TestBlockAfterAScrubbedRowKeepsTheEventVersionsRisingIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner, other := f.newUser(), f.newUser()
+	f.block(owner, other)
+	f.unblock(owner, other)
+	f.exec(`UPDATE vetchium.hub_relationships SET remote_handle = '', remote_tenant_id = ''
+        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+		owner.DID, other.DID)
+	f.block(owner, other)
+	versions := []int64{}
+	for _, event := range f.outbox("hub-relationship-changed", other) {
+		versions = append(versions, event.version)
+	}
+	if len(versions) != 3 || versions[0] != 2 || versions[1] != 3 || versions[2] != 4 {
+		t.Fatalf("event versions = %v, want 2 3 4", versions)
+	}
+	if got := f.scalar(`SELECT remote_handle FROM vetchium.hub_relationships
+        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+		owner.DID, other.DID); got != other.Handle {
+		t.Fatalf("handle after the new block = %q", got)
+	}
+}

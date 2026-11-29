@@ -358,6 +358,7 @@ func handleSet(
 		return commands.Rejected(hubproblem.HubFollowRefusedError), nil
 	}
 	following := row.IsFollower
+	followerSeq := row.FollowerSeq
 	if payload.FollowSeq > row.FollowerSeq {
 		set, err := q.SetHubFollower(ctx, sqlc.SetHubFollowerParams{
 			LocalHubUserDid: followee, RemoteHubUserDid: follower,
@@ -375,6 +376,9 @@ func handleSet(
 			}
 		}
 		following = following || set.UpdatedRows > 0
+		if set.UpdatedRows > 0 {
+			followerSeq = payload.FollowSeq
+		}
 		if set.UpdatedRows > 0 {
 			if err := writeAudit(ctx, q, auditEvent{
 				tenantID: command.TenantID, action: "hub.follow.accepted",
@@ -394,7 +398,8 @@ func handleSet(
 		return commands.Result{}, fmt.Errorf("list latest posts: %w", err)
 	}
 	result := federationspec.HubFollowSetResult{
-		Following: following, Posts: make([]federationspec.HubFollowBackfillPost, 0, len(posts)),
+		Following: following, FollowerSeq: followerSeq,
+		Posts: make([]federationspec.HubFollowBackfillPost, 0, len(posts)),
 	}
 	for _, post := range posts {
 		result.Posts = append(result.Posts, federationspec.HubFollowBackfillPost{
@@ -423,12 +428,17 @@ func settle(
 		return fmt.Errorf("parse followee: %w", err)
 	}
 	state := sqlc.VetchiumHubFollowStateNone
+	// followerSeq is the authority's sequence for this follower. A copy that
+	// lost its sequence (the reaper removed it) learns it here, so the next
+	// follow and the unfollow after it are above it (PST-FOL-006).
+	var followerSeq int64
 	var result federationspec.HubFollowSetResult
 	switch outcome.State {
 	case commands.StateSucceeded:
 		if err := json.Unmarshal(outcome.Response.Body, &result); err != nil {
 			return fmt.Errorf("decode follow result: %w", err)
 		}
+		followerSeq = result.FollowerSeq
 		if result.Following {
 			state = sqlc.VetchiumHubFollowStateFollowing
 		}
@@ -448,6 +458,7 @@ func settle(
 	rows, err := q.SettleHubFollow(ctx, sqlc.SettleHubFollowParams{
 		LocalHubUserDid: follower, RemoteHubUserDid: followee,
 		FollowSeq: payload.FollowSeq, FollowState: state,
+		FollowerSeq: followerSeq,
 	})
 	if err != nil {
 		return fmt.Errorf("settle follow: %w", err)
@@ -568,7 +579,7 @@ func ExpirePendingFollow(
 
 func enqueueRelationshipChanged(
 	ctx context.Context, q *sqlc.Queries, tenantID string, owner, remote User,
-	blocked bool, row sqlc.VetchiumHubRelationship, version int64,
+	blocked bool, row sqlc.LockHubRelationshipRow, version int64,
 ) error {
 	ownerDID := dbvalue.FormatUUID(owner.DID)
 	_, err := events.Enqueue(ctx, q, events.Outgoing{

@@ -36,6 +36,15 @@ model HubFollowSetResult {
 
   @maxItems(20)
   posts: HubFollowBackfillPost[];
+
+  /**
+   * The followed user's `follower_seq` for the follower after the command. A
+   * follower whose copy was reaped sends a `follow_seq` at or below it and
+   * gets `following` false; the follower raises its copy to this value and
+   * follows again (PST-FOL-005, PST-FOL-006).
+   */
+  @minValue(0)
+  follower_seq: int64;
 }
 
 /** The deterministic rejections of `hub-follow-set`: a follower the followed user blocks, and a follower the sending tenant does not home. */

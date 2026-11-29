@@ -4032,8 +4032,11 @@ CREATE TABLE vetchium.hub_relationships (
     follower_seq bigint NOT NULL DEFAULT 0,
     is_blocked boolean NOT NULL DEFAULT false,
     blocked_at timestamptz,
-    -- Versions hub-relationship-changed (PST-REL-006).
+    -- Versions hub-relationship-changed (PST-REL-006). A row that ever held a
+    -- block keeps this counter, so the reaper scrubs it and never deletes it.
     version bigint NOT NULL DEFAULT 1,
+    -- Set by a trigger on every change; the reaper reads it (PST-REL-015).
+    updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (local_hub_user_did, remote_hub_user_did),
     CHECK (local_hub_user_did <> remote_hub_user_did),
     CHECK (is_follower = (followed_at IS NOT NULL)),
@@ -4045,6 +4048,25 @@ CREATE INDEX hub_relationships_blocks_idx ON vetchium.hub_relationships
     WHERE is_blocked;
 CREATE INDEX hub_relationships_followers_idx ON vetchium.hub_relationships
     (local_hub_user_did, remote_hub_user_did) WHERE is_follower;
+-- The reap-hub-relationships scan (PST-REL-015).
+CREATE INDEX hub_relationships_idle_idx ON vetchium.hub_relationships
+    (updated_at) WHERE NOT is_follower AND NOT is_blocked
+        AND (version = 1 OR remote_handle <> '');
+
+-- +goose StatementBegin
+CREATE FUNCTION vetchium.touch_hub_relationship()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    NEW.updated_at := now();
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER hub_relationships_touch
+BEFORE UPDATE ON vetchium.hub_relationships
+FOR EACH ROW EXECUTE FUNCTION vetchium.touch_hub_relationship();
 
 -- The local user's own view of one pair, for screens (PST-REL-008).
 CREATE TABLE vetchium.hub_relationship_copies (
@@ -4057,6 +4079,8 @@ CREATE TABLE vetchium.hub_relationship_copies (
     follow_seq bigint NOT NULL DEFAULT 0,
     followed_at timestamptz,
     blocked_by_remote boolean NOT NULL DEFAULT false,
+    -- Set by a trigger on every change; the reaper reads it (PST-REL-015).
+    updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (local_hub_user_did, remote_hub_user_did),
     CHECK (local_hub_user_did <> remote_hub_user_did),
     CHECK ((follow_state IN ('pending', 'following'))
@@ -4073,6 +4097,13 @@ CREATE INDEX hub_relationship_copies_handle_idx
 CREATE INDEX hub_relationship_copies_pending_idx
     ON vetchium.hub_relationship_copies (followed_at)
     WHERE follow_state = 'pending';
+-- The reap-hub-relationships scan (PST-REL-015).
+CREATE INDEX hub_relationship_copies_idle_idx
+    ON vetchium.hub_relationship_copies (updated_at)
+    WHERE follow_state IN ('none', 'rejected') AND NOT blocked_by_remote;
+CREATE TRIGGER hub_relationship_copies_touch
+BEFORE UPDATE ON vetchium.hub_relationship_copies
+FOR EACH ROW EXECUTE FUNCTION vetchium.touch_hub_relationship();
 
 -- One row per follow the user sent, for the daily limit (PST-FOL-004).
 CREATE TABLE vetchium.hub_follow_log (
@@ -4683,4 +4714,5 @@ DROP DOMAIN IF EXISTS vetchium.profile_domain;
 DROP FUNCTION IF EXISTS vetchium.enforce_hub_profile_entry_limit();
 DROP FUNCTION IF EXISTS vetchium.array_is_distinct(text[]);
 DROP FUNCTION IF EXISTS vetchium.require_audit();
+DROP FUNCTION IF EXISTS vetchium.touch_hub_relationship();
 DROP FUNCTION IF EXISTS vetchium.mark_transaction_audited();

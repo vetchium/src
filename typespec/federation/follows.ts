@@ -60,11 +60,14 @@ export interface HubFollowBackfillPost {
 export interface HubFollowSetResult {
   following: boolean;
   posts: HubFollowBackfillPost[];
+  /** The followed user's follower_seq for the follower after the command. */
+  follower_seq: number;
 }
 
 export function validateHubFollowSetResult(
   result: HubFollowSetResult,
 ): string[] {
+  const fields: string[] = [];
   const valid =
     Array.isArray(result.posts) &&
     result.posts.length <= maxFollowBackfillPosts &&
@@ -74,7 +77,10 @@ export function validateHubFollowSetResult(
         typeof post.created_at === "string" &&
         !Number.isNaN(Date.parse(post.created_at)),
     );
-  return valid ? [] : ["posts"];
+  if (!valid) fields.push("posts");
+  if (!Number.isSafeInteger(result.follower_seq) || result.follower_seq < 0)
+    fields.push("follower_seq");
+  return fields;
 }
 
 /**

@@ -91,6 +91,7 @@ type Workers struct {
 	PurgeHubPostsTimer           time.Duration
 	FanOutHubPostsTimer          time.Duration
 	TrimHubTimelinesTimer        time.Duration
+	ReapHubRelationshipsTimer    time.Duration
 	ReconcileHubSignupTimer      time.Duration
 	ReconcileHubEmailChangeTimer time.Duration
 	DriveFederationCommandsTimer time.Duration
@@ -297,6 +298,7 @@ type fileWorkers struct {
 	PurgeHubPostsTimer           string `json:"purgeHubPostsTimer"`
 	FanOutHubPostsTimer          string `json:"fanOutHubPostsTimer"`
 	TrimHubTimelinesTimer        string `json:"trimHubTimelinesTimer"`
+	ReapHubRelationshipsTimer    string `json:"reapHubRelationshipsTimer"`
 	ReconcileHubSignupTimer      string `json:"reconcileHubSignupTimer"`
 	ReconcileHubEmailChangeTimer string `json:"reconcileHubEmailChangeTimer"`
 	DriveFederationCommandsTimer string `json:"driveFederationCommandsTimer"`
@@ -757,6 +759,12 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
+	reapHubRelationshipsTimer, err := positiveDuration(
+		"workers.reapHubRelationshipsTimer", raw.Workers.ReapHubRelationshipsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
 	reconcileHubSignupTimer, err := positiveDuration(
 		"workers.reconcileHubSignupTimer",
 		raw.Workers.ReconcileHubSignupTimer,
@@ -867,6 +875,7 @@ func LoadFile(path string) (Config, error) {
 			PurgeHubPostsTimer:           purgeHubPostsTimer,
 			FanOutHubPostsTimer:          fanOutHubPostsTimer,
 			TrimHubTimelinesTimer:        trimHubTimelinesTimer,
+			ReapHubRelationshipsTimer:    reapHubRelationshipsTimer,
 			ReconcileHubSignupTimer:      reconcileHubSignupTimer,
 			ReconcileHubEmailChangeTimer: reconcileHubEmailChangeTimer,
 			DriveFederationCommandsTimer: driveFederationCommandsTimer,

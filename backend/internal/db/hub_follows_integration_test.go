@@ -157,7 +157,7 @@ func TestApplyHubRelationshipChangedStoresTheChosenState(t *testing.T) {
 	now := time.Now().UTC()
 	h.ensureCopy(a, b, "fol-b4")
 	h.setCopy(a, b, "following", 3, &now)
-	apply := func(blocked bool, state sqlc.VetchiumHubFollowState, seq int64) sqlc.VetchiumHubRelationshipCopy {
+	apply := func(blocked bool, state sqlc.VetchiumHubFollowState, seq int64) sqlc.GetHubRelationshipCopyRow {
 		if err := h.q.ApplyHubRelationshipChanged(h.ctx, sqlc.ApplyHubRelationshipChangedParams{
 			LocalHubUserDid: a, RemoteHubUserDid: b, RemoteHandle: "fol-b4",
 			RemoteTenantID: "tenant-b", Blocked: blocked,
@@ -169,7 +169,7 @@ func TestApplyHubRelationshipChangedStoresTheChosenState(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return sqlc.VetchiumHubRelationshipCopy(row)
+		return row
 	}
 	// Leaving pending or following clears followed_at (the table check).
 	row := apply(true, sqlc.VetchiumHubFollowStateRejected, 4)

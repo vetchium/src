@@ -45,13 +45,26 @@ test("follow set payload and result validate", () => {
   ]);
   const post = { post_id: postID, created_at: "2026-01-02T03:04:05Z" };
   assert.deepEqual(
-    validateHubFollowSetResult({ following: true, posts: [post] }),
+    validateHubFollowSetResult({
+      following: true,
+      posts: [post],
+      follower_seq: 1,
+    }),
     [],
+  );
+  assert.deepEqual(
+    validateHubFollowSetResult({
+      following: false,
+      posts: [post],
+      follower_seq: -1,
+    }),
+    ["follower_seq"],
   );
   assert.deepEqual(
     validateHubFollowSetResult({
       following: true,
       posts: Array(maxFollowBackfillPosts + 1).fill(post),
+      follower_seq: 0,
     }),
     ["posts"],
   );

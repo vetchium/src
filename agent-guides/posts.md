@@ -360,6 +360,22 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-REL-013** Neither user is told about a mute. A blocked user is told
   on the screens of PST-UI-012.
 
+- **PST-REL-014** `hub_relationships` and `hub_relationship_copies` keep
+  `updated_at`, set by a trigger on every change.
+- **PST-REL-015** The daily `reap-hub-relationships` job removes what a
+  tenant keeps about another user's follow and block state once a pair has
+  been idle for 30 days (the life of a follow command): copies with
+  `follow_state` `none` or `rejected` and `blocked_by_remote` false are
+  deleted; relationship rows with `is_follower` and `is_blocked` false and
+  `version` 1 are deleted; relationship rows with those flags false and
+  `version` above 1 lose `remote_handle` and `remote_tenant_id` and keep their
+  DID and `version`, because a new row would restart the event versions
+  (PST-REL-006). It changes at most 1,000 rows of one table in each commit and
+  audits each commit. The sequences stay correct when only one side is
+  reaped: a reaped copy sends `follow_seq` 1 and gets `following` false with
+  the authority's `follower_seq`, which Settle stores (PST-FOL-006); a reaped
+  authority row counts from 0, below any later `follow_seq`.
+
 ## Follows
 
 - **PST-FOL-001** Every tier follows and is followed. A Hub user follows
@@ -375,7 +391,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   nothing when the copy is already `pending` or `following`: the request ends
   `204` with no command and no `hub_follow_log` row. It returns
   `hub-follow-conflict` (`409`) when `follow_seq` changed. The handler retries
-  the whole request up to 3 times before it answers that problem.
+  the whole request up to 3 times before it answers that problem. A result
+  with `following` false is also a conflict (PST-FOL-005); each attempt after
+  the first uses an idempotency key derived from the request's key.
 - **PST-FOL-004** The `Prepare` hook, in order: refuses when the follower
   blocks the followed user (`hub-follow-blocked-by-you`, `409`); refuses at
   5,000 copies in `pending` or `following`, or at 200 rows in
@@ -389,11 +407,13 @@ mesh reads, commands, events, workers, and Hub portal screens.
   Otherwise it sets `is_follower`, `followed_at`, and `follower_seq`, adds 1
   to the follower count when `is_follower` was false, audits, and answers the
   followed user's latest 20 live posts and quote posts as (post ID,
-  `created_at`).
+  `created_at`) and `follower_seq`. A `follow_seq` at or below `follower_seq`
+  from a user who is not a follower answers `following` false.
 - **PST-FOL-006** The `Settle` hook changes the copy only when it is still
   `pending` with the payload's `follow_seq`: success sets `following` and
   inserts the answered posts as Timeline entries; `hub-follow-refused` sets
-  `rejected`; any other failure or an abandon sets `none`. Settle never sets
+  `rejected`; any other failure or an abandon sets `none`. Settle raises
+  `follow_seq` to the answered `follower_seq` when that is higher. Settle never sets
   `blocked_by_remote`: only the versioned `hub-relationship-changed` event
   does (PST-REL-006). A settle that ends in `none` or `rejected` deletes that
   user's Timeline entries (PST-TL-007).

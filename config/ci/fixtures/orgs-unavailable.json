@@ -30,6 +30,7 @@
     "purgeHubPostsTimer": "24h",
     "fanOutHubPostsTimer": "1s",
     "trimHubTimelinesTimer": "24h",
+    "reapHubRelationshipsTimer": "24h",
     "reconcileHubSignupTimer": "1s",
     "reconcileHubEmailChangeTimer": "1s",
     "driveFederationCommandsTimer": "1s",

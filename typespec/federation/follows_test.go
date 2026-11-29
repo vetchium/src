@@ -62,6 +62,10 @@ func TestFollowSetResult(t *testing.T) {
 	if got := (HubFollowSetResult{Following: true, Posts: []HubFollowBackfillPost{post}}).Validate(); len(got) != 0 {
 		t.Fatalf("valid result rejected: %v", got)
 	}
+	negative := HubFollowSetResult{Posts: []HubFollowBackfillPost{post}, FollowerSeq: -1}
+	if got := negative.Validate(); !reflect.DeepEqual(got, []string{"follower_seq"}) {
+		t.Fatalf("negative follower_seq: %v", got)
+	}
 	tooMany := make([]HubFollowBackfillPost, MaxFollowBackfillPosts+1)
 	for i := range tooMany {
 		tooMany[i] = post

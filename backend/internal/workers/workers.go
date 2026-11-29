@@ -213,6 +213,11 @@ func New(
 			interval: config.TrimHubTimelinesTimer,
 			run:      w.trimHubTimelines,
 		},
+		{
+			name:     "reap-hub-relationships",
+			interval: config.ReapHubRelationshipsTimer,
+			run:      w.reapHubRelationships,
+		},
 	}
 	if hubEmailDelivery != nil {
 		w.hubEmailDelivery = hubEmailDelivery

@@ -124,10 +124,12 @@ WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
 -- Moves a copy that is still pending with this follow_seq to the answered
 -- state (PST-FOL-006). Rows changed is zero when the copy moved on. It never
 -- sets blocked_by_remote: only the versioned hub-relationship-changed event
--- does, so a stored refusal cannot overtake a later unblock.
+-- does, so a stored refusal cannot overtake a later unblock. follower_seq is
+-- the authority's sequence; the copy never falls below it.
 -- name: SettleHubFollow :execrows
 UPDATE vetchium.hub_relationship_copies AS c
 SET follow_state = sqlc.arg(follow_state)::vetchium.hub_follow_state,
+    follow_seq = GREATEST(c.follow_seq, sqlc.arg(follower_seq)::bigint),
     followed_at = CASE
         WHEN sqlc.arg(follow_state)::vetchium.hub_follow_state = 'following'
             THEN c.followed_at
@@ -264,3 +266,56 @@ WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.state = 'live'
 ORDER BY p.created_at DESC, p.post_id DESC
 LIMIT sqlc.arg(page_limit);
+
+-- The reap-hub-relationships job (PST-REL-015). It removes the remote user's
+-- handle and routing hint from the local tenant once a pair has been idle for
+-- the 30-day life of a follow command. A row that ever held a block has
+-- version above 1; it keeps its DID and version, because a new row would
+-- restart the hub-relationship-changed versions and the other tenant would
+-- drop the next block as superseded.
+-- name: DeleteIdleHubRelationships :execrows
+WITH doomed AS (
+    SELECT r.local_hub_user_did, r.remote_hub_user_did
+    FROM vetchium.hub_relationships AS r
+    WHERE NOT r.is_follower AND NOT r.is_blocked AND r.version = 1
+      AND r.updated_at < now() - interval '30 days'
+    ORDER BY r.updated_at
+    LIMIT sqlc.arg(batch)::int
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM vetchium.hub_relationships AS r
+USING doomed
+WHERE r.local_hub_user_did = doomed.local_hub_user_did
+  AND r.remote_hub_user_did = doomed.remote_hub_user_did;
+
+-- name: ScrubIdleHubRelationships :execrows
+WITH doomed AS (
+    SELECT r.local_hub_user_did, r.remote_hub_user_did
+    FROM vetchium.hub_relationships AS r
+    WHERE NOT r.is_follower AND NOT r.is_blocked AND r.version > 1
+      AND r.remote_handle <> ''
+      AND r.updated_at < now() - interval '30 days'
+    ORDER BY r.updated_at
+    LIMIT sqlc.arg(batch)::int
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE vetchium.hub_relationships AS r
+SET remote_handle = '', remote_tenant_id = ''
+FROM doomed
+WHERE r.local_hub_user_did = doomed.local_hub_user_did
+  AND r.remote_hub_user_did = doomed.remote_hub_user_did;
+
+-- name: DeleteIdleHubRelationshipCopies :execrows
+WITH doomed AS (
+    SELECT c.local_hub_user_did, c.remote_hub_user_did
+    FROM vetchium.hub_relationship_copies AS c
+    WHERE c.follow_state IN ('none', 'rejected') AND NOT c.blocked_by_remote
+      AND c.updated_at < now() - interval '30 days'
+    ORDER BY c.updated_at
+    LIMIT sqlc.arg(batch)::int
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM vetchium.hub_relationship_copies AS c
+USING doomed
+WHERE c.local_hub_user_did = doomed.local_hub_user_did
+  AND c.remote_hub_user_did = doomed.remote_hub_user_did;

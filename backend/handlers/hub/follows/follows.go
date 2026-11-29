@@ -8,11 +8,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/vetchium/src/typespec/common"
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
 	hubspec "github.com/vetchium/src/typespec/hub"
@@ -70,6 +72,10 @@ func writeOutcome(
 	ctx := r.Context()
 	switch outcome.State {
 	case commands.StateSucceeded:
+		if isStale(outcome) {
+			s.Problem(ctx, w, hubproblem.HubFollowConflictError)
+			return
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		s.Empty(ctx, w, http.StatusNoContent)
 	case commands.StateFailed:
@@ -91,18 +97,40 @@ func isConflict(body []byte) bool {
 		details.Type == hubproblem.HubFollowConflictError.Type
 }
 
+// isStale reports a follow the followed user's tenant could not apply because
+// its follower_seq is already at or above the one sent, and the follower is
+// not following. It happens when the follower's copy was reaped while the
+// followed user's row was not. The settle has raised the copy's follow_seq to
+// the authority's, so a new attempt sends a higher one (PST-FOL-006).
+func isStale(outcome commands.Outcome) bool {
+	var result federationspec.HubFollowSetResult
+	return outcome.State == commands.StateSucceeded &&
+		json.Unmarshal(outcome.Response.Body, &result) == nil && !result.Following
+}
+
+// attemptKey is the idempotency key of one attempt. A stale attempt stores an
+// operation, so the next one needs its own key; the keys derive from the
+// request's key, so a replay of the request repeats the same attempts.
+func attemptKey(key common.IdempotencyKey, attempt int) common.IdempotencyKey {
+	if attempt <= 1 {
+		return key
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%d", key, attempt)))
+	return common.IdempotencyKey(fmt.Sprintf("retry%d-%x", attempt, sum))
+}
+
 // sendWithRetry sends a follow, and sends it again while the copy changed
-// under it, up to hubfollows.MaxFollowConflictRetries attempts in all
-// (PST-FOL-003). send reads the copy's sequence afresh on every attempt. A
-// refused Prepare stores no operation, so every attempt may reuse the key.
+// under it or the authority found the sequence stale, up to
+// hubfollows.MaxFollowConflictRetries attempts in all (PST-FOL-003). send
+// reads the copy's sequence afresh on every attempt.
 func sendWithRetry(
 	send func() (commands.Outcome, error),
 ) (commands.Outcome, error) {
 	for attempt := 1; ; attempt++ {
 		outcome, err := send()
-		if err != nil || attempt >= hubfollows.MaxFollowConflictRetries ||
-			outcome.State != commands.StateFailed ||
-			!isConflict(outcome.Response.Body) {
+		retry := isStale(outcome) || (outcome.State == commands.StateFailed &&
+			isConflict(outcome.Response.Body))
+		if err != nil || attempt >= hubfollows.MaxFollowConflictRetries || !retry {
 			return outcome, err
 		}
 	}
@@ -174,7 +202,9 @@ func Follow(s *hubruntime.Server) http.HandlerFunc {
 				return
 			}
 		}
+		attempt := 0
 		outcome, err := sendWithRetry(func() (commands.Outcome, error) {
+			attempt++
 			seq, _, err := copySeq(ctx, s.Queries, follower.DID, followee.DID)
 			if err != nil {
 				return commands.Outcome{}, err
@@ -190,9 +220,10 @@ func Follow(s *hubruntime.Server) http.HandlerFunc {
 				Owner: commands.Owner{
 					Type: commands.OwnerHubUser, ID: aggregate,
 				},
-				IdempotencyKey: key, RequestDigest: requestDigest(request),
-				Payload: hubfollows.Payload(follower, followee, seq),
-				Prepare: hubfollows.Prepare(s.TenantID, now, follower, followee, seq),
+				IdempotencyKey: attemptKey(key, attempt),
+				RequestDigest:  requestDigest(request),
+				Payload:        hubfollows.Payload(follower, followee, seq),
+				Prepare:        hubfollows.Prepare(s.TenantID, now, follower, followee, seq),
 			})
 		})
 		if errors.Is(err, commands.ErrIdempotencyConflict) {

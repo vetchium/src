@@ -63,19 +63,25 @@ type HubFollowBackfillPost struct {
 type HubFollowSetResult struct {
 	Following bool                    `json:"following"`
 	Posts     []HubFollowBackfillPost `json:"posts"`
+	// FollowerSeq is the followed user's follower_seq for the follower after
+	// the command (PST-FOL-005).
+	FollowerSeq int64 `json:"follower_seq"`
 }
 
 func (r HubFollowSetResult) Validate() []string {
 	fields := []string{}
 	if r.Posts == nil || len(r.Posts) > MaxFollowBackfillPosts {
 		fields = append(fields, "posts")
-		return fields
-	}
-	for _, post := range r.Posts {
-		if !hubposts.IsPostID(post.PostID) || post.CreatedAt.IsZero() {
-			fields = append(fields, "posts")
-			break
+	} else {
+		for _, post := range r.Posts {
+			if !hubposts.IsPostID(post.PostID) || post.CreatedAt.IsZero() {
+				fields = append(fields, "posts")
+				break
+			}
 		}
+	}
+	if r.FollowerSeq < 0 {
+		fields = append(fields, "follower_seq")
 	}
 	return fields
 }

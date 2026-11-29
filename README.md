@@ -133,7 +133,9 @@ and `reap-hub-pending-follows` ends follows pending for 30 days.
 `clean-removed-hub-posts` cleans the rows of removed posts. `purge-hub-posts`
 deletes every post more than five years after creation. `fan-out-hub-posts`
 sends each new post and quote to its author's followers' Timelines, and
-`trim-hub-timelines` deletes Timeline entries older than 90 days. Each job has
+`trim-hub-timelines` deletes Timeline entries older than 90 days.
+`reap-hub-relationships` removes the follow and block rows and copies of idle
+pairs after 30 days. Each job has
 a timer in the region's `config.json`.
 
 Every seeded address ends in `.test`, such as `admin@sgp.test`,
