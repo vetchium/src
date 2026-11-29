@@ -264,7 +264,7 @@ export const en = {
     postReplyRefused: "You cannot reply here.",
     postQuoteRefused: "You cannot quote this post.",
     replyNotFound: "This reply was not found.",
-    followRefused: "You can't follow, reply to, or quote this user",
+    followRefused: "You can't follow, reply to, or quote this user.",
     followBlockedByYou: "You blocked this user. Unblock them to follow.",
     followConflict: "Your follow changed while this request ran. Try again.",
     followLimitFollowing:

@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { getProblemType } from "@vetchium/portal-ui/api";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { PaginationKey } from "typespec/common/pagination";
 import {
   normalizeBlockUserRequest,
@@ -18,7 +18,7 @@ import { blocksQueryKey, relationshipQueryKey } from "../blocks/queries";
 import { postsQueryKey } from "../posts/queries";
 import { publicProfileQueryKey } from "../profile/queries";
 import { followFailureEndsKey } from "./followKey";
-import { pendingPollInterval } from "./pollInterval";
+import { pendingPollTracker } from "./pollInterval";
 
 const pageSize = 20;
 
@@ -28,16 +28,20 @@ const pageSize = 20;
  * is read again until the followed user's region answers.
  */
 export function useRelationshipStateQuery(address: string, enabled: boolean) {
+  const [pollInterval] = useState(pendingPollTracker);
   return useQuery({
     queryKey: [...relationshipQueryKey, "state", address],
     queryFn: () =>
       hubAPI.relationshipState(normalizeBlockUserRequest({ user: address })),
     retry: false,
     enabled,
+    // The budget runs from the moment the follow became pending, not from
+    // the count of reads, so a second follow polls again (PST-UI-011).
     refetchInterval: (query) =>
-      query.state.data?.follow === "pending"
-        ? pendingPollInterval(query.state.dataUpdateCount)
-        : false,
+      pollInterval(
+        query.state.data?.follow === "pending" ? address : null,
+        Date.now(),
+      ),
   });
 }
 

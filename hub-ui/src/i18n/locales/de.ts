@@ -286,7 +286,7 @@ export const de = {
     postQuoteRefused: "Sie können diesen Beitrag nicht zitieren.",
     replyNotFound: "Diese Antwort wurde nicht gefunden.",
     followRefused:
-      "Sie können diesem Nutzer nicht folgen, ihm nicht antworten und ihn nicht zitieren",
+      "Sie können diesem Nutzer nicht folgen, ihm nicht antworten und ihn nicht zitieren.",
     followBlockedByYou:
       "Sie haben diesen Nutzer blockiert. Heben Sie die Blockierung auf, um ihm zu folgen.",
     followConflict:
@@ -603,7 +603,7 @@ export const de = {
     followingCount_one: "{{count}} gefolgt",
     followingCount_other: "{{count}} gefolgt",
     blockedByThem:
-      "Sie können diesem Nutzer nicht folgen, ihm nicht antworten und ihn nicht zitieren",
+      "Sie können diesem Nutzer nicht folgen, ihm nicht antworten und ihn nicht zitieren.",
     blockedByYou:
       "Sie haben diesen Nutzer blockiert. Heben Sie die Blockierung auf, um ihm zu folgen.",
     unmuteDialog: {

@@ -573,8 +573,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `following`. A `202` follow shows "Follow pending". "Follow pending" has the
   secondary text "Your follow completes when @x's region answers." on the
   profile and in the Following list. The relationship state reads again every
-  5 seconds for the first minute, every 30 seconds for the next four minutes,
-  then no more. A muted user's profile shows a "Muted" tag next to the follow
+  5 seconds for the first minute after the follow became pending, every 30
+  seconds for the next four minutes, then no more. Each new pending follow
+  starts its own minute. A muted user's profile shows a "Muted" tag next to the follow
   control. Follow on a muted user opens a dialog that says Follow also
   unmutes.
 - **PST-UI-012** When `blocked_by_them` is true, the profile shows "You can't
