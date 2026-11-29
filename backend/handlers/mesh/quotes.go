@@ -132,13 +132,6 @@ func writeEmbeds(
 		postsspec.MeshReadEmbedsResponse{Results: results})
 }
 
-func unavailableEmbed(item postsspec.MeshEmbedReference) postsspec.MeshEmbedResult {
-	return postsspec.MeshEmbedResult{
-		Status:       postsspec.MeshEmbedUnavailable,
-		TargetPostID: item.TargetPostID, QuotePostID: item.QuotePostID,
-	}
-}
-
 // RelayReadEmbeds answers a local hub-api that reads embed targets. It groups
 // the items by the home tenant of each owner and reads each remote tenant in
 // parallel (PST-RD-001). An owner or a region that does not answer makes only
