@@ -375,27 +375,32 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `updated_at`, set by a trigger on every change.
 - **PST-REL-015** The daily `reap-hub-relationships` job removes what a
   tenant keeps about another user's follow and block state once a pair has
-  been idle for 30 days (the life of a follow command): copies with
-  `follow_state` `none` or `rejected` and `blocked_by_remote` false are
-  deleted, unless an outbox event `hub-follow-ended` for the pair is
-  undelivered and not failed, or a `hub-follow-set` operation for the pair is
-  pending or expired less than a day ago (an attempt that began before the
-  expiry may still answer); relationship rows with `is_follower` and `is_blocked` false lose
-  `remote_handle` and `remote_tenant_id` and keep their DID, `follower_seq`,
-  and `version`. The job never deletes a relationship row. The other tenant
-  keeps event watermarks that are never pruned: the `hub-follow-ended`
-  watermark for `follower_seq` and the `hub-relationship-changed` watermark
-  for `version`. A new row would restart both counters, and the watermarks
-  would drop the next unfollow or block as superseded. An outbox event never
-  expires, so a copy deleted before its `hub-follow-ended` event arrives
-  would restart `follow_seq`: a new follow with the same sequence would
-  show `following` while the late event ends it at the authority. Once no such
-  event or operation is open, the restart is safe, because the
-  `hub-timeline-post-added` watermark is keyed by post, not by the copy. It
-  changes at most 1,000 rows of one table in each commit and audits each
-  commit. A reaped copy sends `follow_seq` 1 and gets `following` false with
-  the authority's `follower_seq`, which Settle stores (PST-FOL-006); the next
-  attempt follows.
+  been idle for 30 days. That is the life of a follow command.
+  - The job deletes a copy with `follow_state` `none` or `rejected` and
+    `blocked_by_remote` false.
+  - The job keeps the copy while an outbox event `hub-follow-ended` for the
+    pair is undelivered and not failed.
+  - The job keeps the copy while a `hub-follow-set` operation for the pair is
+    pending, or expired less than a day ago. An attempt that began before
+    the expiry may still answer.
+  - The job clears `remote_handle` and `remote_tenant_id` of a relationship
+    row with `is_follower` and `is_blocked` false. The row keeps its DID,
+    `follower_seq`, and `version`. The job never deletes a relationship row.
+  - The other tenant keeps two event watermarks that are never pruned:
+    `hub-follow-ended` for `follower_seq`, and `hub-relationship-changed`
+    for `version`. A new row would restart both counters. The watermarks
+    would then drop the next unfollow or block as superseded.
+  - An outbox event never expires. A copy deleted before its
+    `hub-follow-ended` event arrives would restart `follow_seq`. A new
+    follow with the same sequence would show `following`, and the late event
+    would end it at the authority. The two keep rules above prevent this.
+  - Once no such event or operation is open, a restart is safe. The
+    `hub-timeline-post-added` watermark is keyed by post, not by the copy.
+  - The job changes at most 1,000 rows of one table in each commit and
+    audits each commit.
+  - A reaped copy sends `follow_seq` 1 and gets `following` false with the
+    authority's `follower_seq`. Settle stores it (PST-FOL-006). The next
+    attempt follows.
 
 ## Follows
 

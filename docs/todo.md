@@ -105,6 +105,9 @@ Each item: what is not done, and what must be decided first.
   deferred.
 - Follows: no follow notifications, follow requests, private accounts, or
   following Orgs.
+- Follows: the Hub portal shows no notice when polling finds that a pending
+  follow ended without the user acting. Causes are expiry, a stale answer, and
+  a failure that is not a refusal. Show a notice in each case.
 - Account deletion must remove the user's relationship rows and copies,
   follow log entries, and Timeline entries, and the posts and replies of the
   user, in every tenant that holds them. It must also handle what keys on the
