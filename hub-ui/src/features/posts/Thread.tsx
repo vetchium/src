@@ -17,6 +17,7 @@ import { isBody, MaxBodyLength, type Post } from "typespec/hub/posts/posts";
 import type { Reply } from "typespec/hub/posts/replies";
 import type { ProfileCard } from "typespec/hub/profile/cards";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
+import { DotList } from "../../components/common/DotList";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
 import { OperationStillPendingError } from "../applications/actions";
 import {
@@ -36,8 +37,10 @@ interface ThreadContext {
   /** The handle of the signed-in user. */
   viewer: string | undefined;
   isPostOwner: boolean;
-  /** False when the post is locked or its reply policy is `nobody`. */
+  /** False for everyone but the post owner when replies are off (PST-UI-009). */
   canReply: boolean;
+  /** The post owner blocked the viewer: no replying, no editing (PST-UI-012). */
+  blockedByOwner: boolean;
   /** The reply a link names; the thread scrolls to it and highlights it. */
   focusID: string | undefined;
   /** The parent of the focused reply, or `null` when it is top-level. */
@@ -123,8 +126,19 @@ function ReplyComposer({
 /** The reply composer under the post, hidden when replies are closed. */
 function PostReplyComposer({ ctx }: { ctx: ThreadContext }) {
   const { t } = useTranslation();
+  if (ctx.blockedByOwner) {
+    return (
+      <Typography.Text type="secondary">
+        {t("follows.blockedByThem")}
+      </Typography.Text>
+    );
+  }
   if (!ctx.canReply) {
-    return <Alert type="info" showIcon title={t("posts.thread.closed")} />;
+    return (
+      <Typography.Text type="secondary">
+        {t("posts.repliesClosed")}
+      </Typography.Text>
+    );
   }
   return <ReplyComposer ctx={ctx} />;
 }
@@ -188,12 +202,15 @@ function ReplyActions({
   reply,
   ctx,
   top,
+  parentBlocked,
   onEdit,
   onReply,
 }: {
   reply: Reply;
   ctx: ThreadContext;
   top: boolean;
+  /** The author of the reply above this sub-reply blocked the viewer. */
+  parentBlocked: boolean;
   onEdit: () => void;
   onReply: () => void;
 }) {
@@ -204,12 +221,29 @@ function ReplyActions({
   const own = ctx.viewer !== undefined && ctx.viewer === reply.author_handle;
   const placeholder = reply.state === "placeholder";
   // Edit controls show only inside the 30-minute window (PST-UI-005).
-  const canEdit = own && !placeholder && insideEditWindow(reply.created_at);
+  const editable = own && !placeholder && insideEditWindow(reply.created_at);
+  // A block freezes the blocked user's replies on the owner's post and below
+  // the blocker's replies (PST-REL-003, PST-UI-012).
+  const frozen = ctx.blockedByOwner || parentBlocked;
+  const canEdit = editable && !frozen;
   const canHide = ctx.isPostOwner && reply.state === "live";
   const canUnhide = ctx.isPostOwner && reply.state === "hidden";
-  const canReplyTo = top && ctx.canReply && reply.state === "live";
+  const replyBlocked = ctx.blockedByOwner || reply.blocked_by_author;
+  const canReplyTo =
+    top && ctx.canReply && reply.state === "live" && !replyBlocked;
+  // The line above the thread already says the post owner blocked the viewer;
+  // a reply says it only for its own author's block (PST-UI-012).
+  const refused =
+    !ctx.blockedByOwner &&
+    ((top && ctx.canReply && reply.state === "live" && replyBlocked) ||
+      (editable && frozen));
   return (
     <Flex vertical gap="small">
+      {refused ? (
+        <Typography.Text type="secondary">
+          {t("follows.blockedByThem")}
+        </Typography.Text>
+      ) : null}
       <Space wrap size="small">
         {canReplyTo ? (
           <Button size="small" onClick={onReply}>
@@ -286,11 +320,13 @@ function ReplyItem({
   card,
   ctx,
   top,
+  parentBlocked,
 }: {
   reply: Reply;
   card: ProfileCard | undefined;
   ctx: ThreadContext;
   top: boolean;
+  parentBlocked: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const [editing, setEditing] = useState(false);
@@ -336,7 +372,7 @@ function ReplyItem({
               </Typography.Text>
             ) : (
               <>
-                <Space size="small" wrap separator={<span>·</span>}>
+                <DotList>
                   <Link to={`/u/${reply.author_handle}`}>
                     {card ? (
                       <Typography.Text strong>
@@ -356,7 +392,7 @@ function ReplyItem({
                         : t("posts.thread.hidden")}
                     </Tag>
                   ) : null}
-                </Space>
+                </DotList>
                 {editing ? (
                   <EditReplyForm
                     reply={reply}
@@ -380,6 +416,7 @@ function ReplyItem({
                 reply={reply}
                 ctx={ctx}
                 top={top}
+                parentBlocked={parentBlocked}
                 onEdit={() => setEditing(true)}
                 onReply={() => setComposing(true)}
               />
@@ -413,7 +450,11 @@ function ReplyItem({
             ) : null}
             {top && expanded ? (
               <div style={{ paddingInlineStart: 16 }}>
-                <ReplyList ctx={ctx} parent={reply.reply_id} />
+                <ReplyList
+                  ctx={ctx}
+                  parent={reply.reply_id}
+                  parentBlocked={reply.blocked_by_author}
+                />
               </div>
             ) : null}
           </Flex>
@@ -434,7 +475,15 @@ function startOf(ctx: ThreadContext, parent: string | undefined) {
 }
 
 /** One list of replies with Load more. */
-function ReplyList({ ctx, parent }: { ctx: ThreadContext; parent?: string }) {
+function ReplyList({
+  ctx,
+  parent,
+  parentBlocked = false,
+}: {
+  ctx: ThreadContext;
+  parent?: string;
+  parentBlocked?: boolean;
+}) {
   const { t } = useTranslation();
   const query = useRepliesQuery(
     ctx.owner,
@@ -467,6 +516,7 @@ function ReplyList({ ctx, parent }: { ctx: ThreadContext; parent?: string }) {
           card={cards.data?.get(reply.author_handle)}
           ctx={ctx}
           top={parent === undefined}
+          parentBlocked={parentBlocked}
         />
       ))}
       {hasNextPage ? (
@@ -505,7 +555,10 @@ export function Thread({
     postID: post.post_id,
     viewer,
     isPostOwner: viewer !== undefined && viewer === post.owner.handle,
-    canReply: !post.locked && post.reply_policy === "everyone",
+    blockedByOwner: post.blocked_by_owner,
+    canReply:
+      post.allow_replies ||
+      (viewer !== undefined && viewer === post.owner.handle),
     focusID,
     focusParent,
   };

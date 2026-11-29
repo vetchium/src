@@ -118,15 +118,25 @@ Openings vary arrangement, remote eligibility, employment type, salary,
 experience, and education, so every Opening search filter and the ideal-job
 match sort return results in every region.
 
-Silver Hub users also have timeline posts: an open post, a post that takes no
-replies, and a locked post. The seed adds replies in the same region and
+Silver Hub users also have timeline posts: an open post with one tag, a post
+with three tags, and an untagged post. The first Silver user's second post
+takes no replies, and the same user closes the third to replies after one
+reply. The seed adds replies in the same region and
 across two regions, a hidden reply, quotes of a post and of a published
-Opening, one block, and one mute.
+Opening, one block, and one mute. Free users and Silver authors follow each
+other's posts, and two users follow a Silver author of the next region, so
+every seeded user's Timeline shows followed posts. The fan-out job delivers
+posts written after a follow within a minute.
 
-The workers job `reap-hub-pending-replies` deletes stale pending replies.
+The workers job `reap-hub-pending-replies` deletes stale pending replies,
+and `reap-hub-pending-follows` ends follows pending for 30 days.
 `clean-removed-hub-posts` cleans the rows of removed posts. `purge-hub-posts`
-deletes every post more than five years after creation. Each job has a timer
-in the region's `config.json`.
+deletes every post more than five years after creation. `fan-out-hub-posts`
+sends each new post and quote to its author's followers' Timelines, and
+`trim-hub-timelines` deletes Timeline entries older than 90 days.
+`reap-hub-relationships` removes the follow and block rows and copies of idle
+pairs after 30 days. Each job has
+a timer in the region's `config.json`.
 
 Every seeded address ends in `.test`, such as `admin@sgp.test`,
 `wei.tan@sgp.test`, and `agent1@age1.sgp.test`. Hub signup accepts addresses at `<region>.test`; `sgp` also accepts

@@ -19,6 +19,7 @@ import {
   chooseRegion,
   expect,
   type HubTestUser,
+  searchAndChooseOption,
   test,
 } from "../lib/region-ui.ts";
 
@@ -66,7 +67,7 @@ async function upgrade(user: HubTestUser, s: Session): Promise<void> {
 async function createPost(
   s: Session,
   body: string,
-  extra: { reply_policy?: "everyone" | "nobody" } = {},
+  extra: { allow_replies?: boolean } = {},
 ): Promise<Post> {
   return expectPost(await s.posts.create({ body, ...extra }, s), 201);
 }
@@ -298,7 +299,24 @@ test("remove asks for a confirmation, cancel keeps the post, confirm removes it"
   await expect(page.getByText("Post not found")).toBeVisible();
 });
 
-test("the owner saves the reply policy and the lock", async ({
+/** Picks catalog tags in the composer's or the dialog's "Tags" select. */
+async function pickTags(page: Page, names: string[]): Promise<void> {
+  const select = page.getByRole("combobox", { name: "Tags" });
+  for (const name of names) {
+    await searchAndChooseOption(page, select, name);
+  }
+}
+
+/** The open tag list covers the controls below it: close it and wait until
+ * it is gone, so a click on them never lands on an option. */
+async function closeTagList(page: Page): Promise<void> {
+  await page.getByRole("combobox", { name: "Tags" }).press("Escape");
+  await expect(
+    page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden)"),
+  ).toHaveCount(0);
+}
+
+test("a Silver owner composes a post with two tags and replies off from Timeline, and the post page shows them (PST-UI-006, PST-TAG-005)", async ({
   page,
   request,
   hubUser,
@@ -306,41 +324,135 @@ test("the owner saves the reply policy and the lock", async ({
   const me = await hubUser("sgp");
   const s = await session(request, me);
   await upgrade(me, s);
-  const post = await createPost(s, `Policy ${randomUUID()}`);
+  await signIn(page, me);
+  await page.getByRole("menuitem", { name: /Timeline$/ }).click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
+
+  const words = `Tagged ${randomUUID()}`;
+  await page.getByLabel("Write a post").fill(words);
+  await pickTags(page, ["Go", "Rust"]);
+  await closeTagList(page);
+  // The composer has a switch, no policy selects.
+  await expect(page.getByLabel("Who can reply")).toHaveCount(0);
+  await expect(page.getByLabel("Who can quote")).toHaveCount(0);
+  const allow = page.getByRole("switch", { name: "Allow replies" });
+  await expect(allow).toBeChecked();
+  await allow.click();
+  await page.getByRole("button", { name: "Post", exact: true }).click();
+  const card = page.locator(".ant-card").filter({ hasText: words });
+  await expect(card).toBeVisible();
+  // The composer resets: no tags, replies on.
+  await expect(page.getByLabel("Write a post")).toHaveValue("");
+  await expect(allow).toBeChecked();
+
+  const listed = await s.posts.list({ owner: me.handle }, s.token);
+  const [post] = ((await listed.json()) as { posts: Post[] }).posts;
+  expect(post).toMatchObject({
+    tags: ["golang", "rust"],
+    allow_replies: false,
+  });
+
+  await card.getByRole("link", { name: /now|second|minute|ago/ }).click();
+  const tags = page.getByRole("list", { name: "Tags of this post" });
+  await expect(tags.getByText("Go", { exact: true })).toBeVisible();
+  await expect(tags.getByText("Rust", { exact: true })).toBeVisible();
+  // A tag is not a link.
+  await expect(tags.getByRole("link")).toHaveCount(0);
+  await expect(
+    page.getByRole("switch", { name: "Allow replies" }),
+  ).not.toBeChecked();
+});
+
+test("the tag picker holds at most 3 tags (PST-TAG-001)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await hubUser("sgp");
+  const s = await session(request, me);
+  await upgrade(me, s);
+  await signIn(page, me);
+  await openPostsTab(page, me.handle);
+
+  await pickTags(page, ["Go", "Rust", "Python"]);
+  // The list stays open with every other tag out of reach.
+  await expect(
+    page
+      .locator(".ant-select-dropdown:visible")
+      .getByTitle("Accounting", { exact: true }),
+  ).toHaveClass(/ant-select-item-option-disabled/);
+});
+
+test("the owner edits the tags with the words inside the window, and the page shows the change (PST-UI-005)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await hubUser("sgp");
+  const s = await session(request, me);
+  await upgrade(me, s);
+  const post = await expectPost(
+    await s.posts.create(
+      { body: `Retag ${randomUUID()}`, tags: ["golang"] },
+      s,
+    ),
+    201,
+  );
   await signIn(page, me);
   await page.goto(postURL(me.handle, post));
+  const tags = page.getByRole("list", { name: "Tags of this post" });
+  await expect(tags.getByText("Go", { exact: true })).toBeVisible();
 
-  // The select keeps a hidden copy of each option, so the keyboard picks it.
-  await page.getByLabel("Who can reply").focus();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
-  await expect(page.getByLabel("Who can reply")).toHaveAttribute(
-    "aria-expanded",
-    "false",
-  );
-  await page.getByRole("switch", { name: "Lock the post" }).click();
-  await expect(page.getByText("Unsaved changes")).toBeVisible();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Your changes were saved.")).toBeVisible();
-  await expect(page.getByText("locked", { exact: true })).toBeVisible();
-  // A saved form has nothing to save again.
-  await expect(
-    page.getByRole("button", { name: "Save", exact: true }),
-  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit" }).click();
+  // Backspace removes the last tag, Go; then add Rust.
+  await page.getByRole("combobox", { name: "Tags" }).press("Backspace");
+  await pickTags(page, ["Rust"]);
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(tags.getByText("Rust", { exact: true })).toBeVisible();
+  await expect(tags.getByText("Go", { exact: true })).toHaveCount(0);
 
   const read = await expectPost(
     await s.posts.get({ owner: me.handle, post_id: post.post_id }, s.token),
     200,
   );
-  expect(read).toMatchObject({
-    reply_policy: "nobody",
-    quote_policy: "everyone",
-    locked: true,
-  });
+  expect(read).toMatchObject({ tags: ["rust"], revision: 2 });
 });
 
-test("the post page has a heading and shows Save only after a policy change", async ({
+test("the owner turns replies off and on with a switch that saves at once", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await hubUser("sgp");
+  const s = await session(request, me);
+  await upgrade(me, s);
+  const post = await createPost(s, `Switch ${randomUUID()}`);
+  await signIn(page, me);
+  await page.goto(postURL(me.handle, post));
+
+  const allow = page.getByRole("switch", { name: "Allow replies" });
+  await expect(allow).toBeChecked();
+  await allow.click();
+  await expect(page.getByText("Replies are off")).toBeVisible();
+  await expect(allow).not.toBeChecked();
+  // The owner still sees the composer.
+  await expect(page.locator("#reply-body-post")).toBeVisible();
+  let read = await expectPost(
+    await s.posts.get({ owner: me.handle, post_id: post.post_id }, s.token),
+    200,
+  );
+  expect(read).toMatchObject({ allow_replies: false });
+
+  await allow.click();
+  await expect(page.getByText("Replies are on")).toBeVisible();
+  read = await expectPost(
+    await s.posts.get({ owner: me.handle, post_id: post.post_id }, s.token),
+    200,
+  );
+  expect(read).toMatchObject({ allow_replies: true });
+});
+
+test("the post page has a heading and no Save button for the replies switch", async ({
   page,
   request,
   hubUser,
@@ -355,31 +467,13 @@ test("the post page has a heading and shows Save only after a policy change", as
   await expect(
     page.getByRole("heading", { level: 1, name: "Post by Heading Owner" }),
   ).toBeVisible();
-  const save = page.getByRole("button", { name: "Save", exact: true });
-  const discard = page.getByRole("button", { name: "Discard changes" });
-  const lock = page.getByRole("switch", { name: "Lock the post" });
-  await expect(save).toHaveCount(0);
-  await expect(discard).toHaveCount(0);
+  await expect(
+    page.getByRole("switch", { name: "Allow replies" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save", exact: true }),
+  ).toHaveCount(0);
   await expect(page.getByText("Unsaved changes")).toHaveCount(0);
-
-  await lock.click();
-  await expect(lock).toBeChecked();
-  await expect(save).toBeVisible();
-  await expect(page.getByText("Unsaved changes")).toBeVisible();
-  await discard.click();
-  await expect(lock).not.toBeChecked();
-  await expect(save).toHaveCount(0);
-  await expect(page.getByText("Unsaved changes")).toHaveCount(0);
-
-  // Toggling back to the saved value leaves nothing to save.
-  await lock.click();
-  await lock.click();
-  await expect(save).toHaveCount(0);
-  const read = await expectPost(
-    await s.posts.get({ owner: me.handle, post_id: post.post_id }, s.token),
-    200,
-  );
-  expect(read.locked).toBe(false);
 });
 
 test("a top-level post of an owner below Silver has no Edit button", async ({

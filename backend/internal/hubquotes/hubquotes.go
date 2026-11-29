@@ -39,9 +39,8 @@ func RegisterEvents(registry *events.Registry) {
 
 func isNoRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
 
-// applyQuoted records one quote under the target (PST-QTE-005). A policy or a
-// block that refuses the quote now stores the row as detached, so the quote
-// never shows and never counts.
+// applyQuoted records one quote under the target (PST-QTE-005). A target that
+// is gone or whose owner now blocks the quoter records nothing.
 func applyQuoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	var payload federationspec.HubPostQuotedPayload
 	if err := hubreplies.DecodeEvent(event, &payload); err != nil {
@@ -56,7 +55,7 @@ func applyQuoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		return err
 	}
 	q := sqlc.New(tx)
-	// The post lock comes first, as in a detach (PST-QTE-008).
+	// The post lock comes first (PST-QTE-013).
 	target, err := q.LockHubPostForQuote(ctx, string(payload.TargetPostID))
 	if isNoRows(err) {
 		return nil
@@ -74,17 +73,18 @@ func applyQuoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	if err != nil {
 		return fmt.Errorf("read quoter block: %w", err)
 	}
-	detached := blocked ||
-		target.QuotePolicy != sqlc.VetchiumHubPostPolicyEveryone
+	if blocked {
+		return nil
+	}
 	inserted, err := q.InsertHubPostQuote(ctx, sqlc.InsertHubPostQuoteParams{
 		TargetPostID: string(payload.TargetPostID), QuoterHubUserDid: quoter,
 		QuoterHandle: string(payload.QuoterHandle), QuoterTenantID: event.SourceTenantID,
-		QuotePostID: string(payload.QuotePostID), Detached: detached,
+		QuotePostID: string(payload.QuotePostID),
 	})
 	if err != nil {
 		return fmt.Errorf("insert quote: %w", err)
 	}
-	if inserted == 1 && !detached {
+	if inserted == 1 {
 		if _, err := q.IncrementHubPostQuoteCount(
 			ctx, string(payload.TargetPostID)); err != nil {
 			return fmt.Errorf("increment quote count: %w", err)
@@ -93,8 +93,8 @@ func applyQuoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	return nil
 }
 
-// applyUnquoted deletes the quote row and reduces the count only for a quote
-// that was not detached (PST-QTE-006). A row of another quoter stays.
+// applyUnquoted deletes the quote row and reduces the count when a row was
+// deleted (PST-QTE-006). A row of another quoter stays.
 func applyUnquoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	var payload federationspec.HubPostUnquotedPayload
 	if err := hubreplies.DecodeEvent(event, &payload); err != nil {
@@ -109,7 +109,7 @@ func applyUnquoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		return err
 	}
 	q := sqlc.New(tx)
-	// The post lock comes first, as in a detach (PST-QTE-008).
+	// The post lock comes first (PST-QTE-013).
 	target, err := q.LockHubPostForQuote(ctx, string(payload.TargetPostID))
 	if isNoRows(err) || (err == nil &&
 		target.AuthorHubUserDid != event.Destination.DID) {
@@ -132,13 +132,10 @@ func applyUnquoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		TargetPostID: string(payload.TargetPostID),
 		QuotePostID:  string(payload.QuotePostID),
 	})
-	if isNoRows(err) {
-		return nil
-	}
 	if err != nil {
 		return fmt.Errorf("delete quote: %w", err)
 	}
-	if !deleted.Valid {
+	if deleted == 1 {
 		if _, err := q.DecrementHubPostQuoteCount(
 			ctx, string(payload.TargetPostID)); err != nil {
 			return fmt.Errorf("decrement quote count: %w", err)

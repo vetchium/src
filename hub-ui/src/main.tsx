@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { App } from "./app/App";
 import { AppProviders } from "./app/AppProviders";
+import { ScrollToTop } from "./components/common/ScrollToTop";
 import "./i18n";
 import "./styles.css";
 
@@ -20,6 +21,7 @@ const router = createBrowserRouter([
     path: "*",
     element: (
       <AppProviders>
+        <ScrollToTop />
         <App />
       </AppProviders>
     ),

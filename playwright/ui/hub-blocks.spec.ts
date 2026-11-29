@@ -52,7 +52,7 @@ test("the profile menu blocks after a confirmation and then offers Unblock", asy
   const dialog = page.getByRole("dialog", {
     name: `Block @${other.handle}?`,
   });
-  await expect(dialog).toContainText("Nobody is told about the block.");
+  await expect(dialog).toContainText("The block ends follows both ways.");
   await dialog.getByRole("button", { name: "Block" }).click();
   await expect(page.getByText(`You blocked @${other.handle}.`)).toBeVisible();
 
@@ -89,7 +89,7 @@ test("cancelling the block confirmation blocks nobody", async ({
 
   const { api, token } = await apiFor(request, me);
   const response = await api.state({ user: other.handle }, token);
-  expect(await response.json()).toEqual({ blocked: false, muted: false });
+  expect(await response.json()).toMatchObject({ blocked: false, muted: false });
   await menuButton(page).click();
   await expect(
     page.getByRole("menuitem", { name: "Block", exact: true }),
@@ -156,7 +156,7 @@ test("a user in another region blocks and mutes across regions", async ({
 
   const { api, token } = await apiFor(request, me);
   const response = await api.state({ user: other.handle }, token);
-  expect(await response.json()).toEqual({ blocked: true, muted: true });
+  expect(await response.json()).toMatchObject({ blocked: true, muted: true });
 });
 
 test("the blocks page shows empty states for a new user", async ({
@@ -220,7 +220,7 @@ test("the blocks page lists both kinds, loads more, and undoes each", async ({
   await expect(page.getByText(`You unmuted @${muted.handle}.`)).toBeVisible();
   await expect(page.getByText("You have not muted anyone.")).toBeVisible();
   const state = await api.state({ user: first.handle }, token);
-  expect(await state.json()).toEqual({ blocked: false, muted: false });
+  expect(await state.json()).toMatchObject({ blocked: false, muted: false });
 });
 
 test("a failed Unblock shows the error and keeps the row", async ({
@@ -254,7 +254,7 @@ test("a failed Unblock shows the error and keeps the row", async ({
     page.getByRole("link", { name: `@${other.handle}` }),
   ).toBeVisible();
   const state = await api.state({ user: other.handle }, token);
-  expect(await state.json()).toEqual({ blocked: true, muted: false });
+  expect(await state.json()).toMatchObject({ blocked: true, muted: false });
 });
 
 test("the blocks page needs a session", async ({ page }) => {
@@ -263,4 +263,37 @@ test("the blocks page needs a session", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Blocks and mutes" }),
   ).toHaveCount(0);
+});
+
+test("the blocks page keeps each row's action inside a 390px screen", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await hubUser("sgp");
+  const other = await hubUser("sgp");
+  const { api, token } = await apiFor(request, me);
+  expect((await api.block({ user: other.handle }, token)).status()).toBe(204);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, me);
+  await page.goto(`${HUB_PORTAL}/settings/blocks`);
+  const row = page.locator(".ant-list-item").first();
+  await expect(row.getByRole("link")).toHaveText(`@${other.handle}`);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+  // The action never overlaps the handle: it sits beside it or below it.
+  const link = await row.getByRole("link").boundingBox();
+  const action = await row
+    .getByRole("button", { name: `Unblock @${other.handle}` })
+    .boundingBox();
+  expect(link).not.toBeNull();
+  expect(action).not.toBeNull();
+  const apart =
+    (action?.x ?? 0) >= (link?.x ?? 0) + (link?.width ?? 0) ||
+    (action?.y ?? 0) >= (link?.y ?? 0) + (link?.height ?? 0);
+  expect(apart).toBe(true);
+  expect((action?.x ?? 0) + (action?.width ?? 0)).toBeLessThanOrEqual(390);
 });

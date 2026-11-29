@@ -50,6 +50,10 @@ model Reply {
   revision: int32;
   edited: boolean;
   created_at: utcDateTime;
+
+  /** The reply's author blocked the viewer, from the viewer's relationship
+   * copy (PST-THR-010). */
+  blocked_by_author: boolean;
 }
 
 /** Replies below a top-level reply only; a reply to a sub-reply is refused. */
@@ -219,7 +223,8 @@ interface ReplyOperations {
     | PostErrors
     | Vetchium.Problem.HubReplyNotFoundErrorResponse
     | Vetchium.Problem.HubPostEditClosedErrorResponse
-    | Vetchium.Problem.HubPostConflictErrorResponse;
+    | Vetchium.Problem.HubPostConflictErrorResponse
+    | Vetchium.Problem.HubPostReplyRefusedErrorResponse;
 
   /** Clears the words of the caller's own reply and marks it removed. */
   @route("/remove-reply")

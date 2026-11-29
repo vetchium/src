@@ -2,7 +2,6 @@ package posts
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -17,7 +16,6 @@ import (
 	coordinatorproblem "github.com/vetchium/src/typespec/problem/global-coordinator"
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
-	"backend/handlers/hub/blocks"
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
@@ -52,6 +50,15 @@ type quoteTarget struct {
 	ownerDID pgtype.UUID
 }
 
+// ownTargetRefusal refuses a quote of the quoter's own post before any mesh
+// call (PST-QTE-002).
+func ownTargetRefusal(owner, quoter pgtype.UUID) problem.Body {
+	if owner == quoter {
+		return hubproblem.HubPostQuoteOwnPostError
+	}
+	return nil
+}
+
 // readTimelineTarget reads the post to quote from its owner's tenant
 // (PST-QTE-003). It returns the problem to write, or an error that is not a
 // declared problem.
@@ -65,6 +72,9 @@ func readTimelineTarget(
 	)
 	if details != nil {
 		return quoteTarget{}, details, nil
+	}
+	if refusal := ownTargetRefusal(target.did, quoter); refusal != nil {
+		return quoteTarget{}, refusal, nil
 	}
 	var post postsspec.Post
 	if target.local {
@@ -212,14 +222,19 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil || refused != nil {
 					return handlerauth.Result[postsspec.Post]{}, refused, err
 				}
+				if refusal, err := unknownTags(ctx, q, request.Tags); err != nil {
+					return handlerauth.Result[postsspec.Post]{}, nil, err
+				} else if refusal != nil {
+					return handlerauth.Failure[postsspec.Post](refusal)
+				}
 				id, err := postid.New()
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
 				inserted, err := q.InsertHubQuotePost(ctx, sqlc.InsertHubQuotePostParams{
 					PostID: id, Body: dbvalue.Text(request.Body),
-					ReplyPolicy: replyPolicy(request.ReplyPolicy),
-					QuotePolicy: quotePolicy(request.QuotePolicy),
+					AllowReplies: allowReplies(request.AllowReplies),
+					TagOids:      tagOIDs(request.Tags),
 					QuoteTargetType: sqlc.NullVetchiumHubQuoteTargetType{
 						VetchiumHubQuoteTargetType: target.targetType, Valid: true,
 					},
@@ -254,6 +269,10 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
+				if err := addOwnEntry(ctx, s, q, identity.UserDID,
+					string(quoterHandle), post); err != nil {
+					return handlerauth.Result[postsspec.Post]{}, nil, err
+				}
 				// The owner's tenant records the quote only after the event
 				// arrives, so the embed comes from the read that allowed it.
 				post.Embed = target.embed
@@ -261,104 +280,6 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 					Status: http.StatusCreated, Body: post,
 				}, nil, nil
 			})
-	}
-}
-
-// DetachQuote lets the owner of the target post detach a quote
-// (PST-QTE-008). A repeat changes nothing.
-func DetachQuote(s *hubruntime.Server) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var request postsspec.DetachQuoteRequest
-		if !apiserver.Decode(s, w, r, &request) {
-			return
-		}
-		ctx := r.Context()
-		identity, _ := middleware.HubIdentityFromContext(ctx)
-		resolved, failure := blocks.Lookup(ctx, s, request.Quoter)
-		switch failure {
-		case blocks.NotFound:
-			s.Problem(ctx, w, hubproblem.HubPostNotFoundError)
-			return
-		case blocks.Unavailable:
-			s.Problem(ctx, w, hubproblem.HubPostUnavailableError)
-			return
-		}
-		quoter, err := dbvalue.ParseUUID(string(resolved.HubUserDID))
-		if err != nil {
-			s.InternalError(ctx, w, "parse quoter", err)
-			return
-		}
-		tx, err := s.DB.Begin(ctx)
-		if err != nil {
-			s.InternalError(ctx, w, "begin quote detach", err)
-			return
-		}
-		defer func() { _ = tx.Rollback(ctx) }()
-		q := sqlc.New(tx)
-		target, err := q.GetHubPostForReply(ctx, string(request.PostID))
-		if errors.Is(err, pgx.ErrNoRows) ||
-			(err == nil && (target.AuthorHubUserDid != identity.UserDID ||
-				target.State != sqlc.VetchiumHubPostStateLive)) {
-			s.Problem(ctx, w, hubproblem.HubPostNotFoundError)
-			return
-		}
-		if err != nil {
-			s.InternalError(ctx, w, "lock quote target", err)
-			return
-		}
-		quote, err := q.GetHubPostQuote(ctx, sqlc.GetHubPostQuoteParams{
-			TargetPostID: string(request.PostID),
-			QuotePostID:  string(request.QuotePostID),
-		})
-		if errors.Is(err, pgx.ErrNoRows) ||
-			(err == nil && quote.QuoterHubUserDid != quoter) {
-			s.Problem(ctx, w, hubproblem.HubPostNotFoundError)
-			return
-		}
-		if err != nil {
-			s.InternalError(ctx, w, "read quote", err)
-			return
-		}
-		changed, err := q.DetachHubPostQuote(ctx, sqlc.DetachHubPostQuoteParams{
-			TargetPostID: string(request.PostID),
-			QuotePostID:  string(request.QuotePostID),
-		})
-		if err != nil {
-			s.InternalError(ctx, w, "detach quote", err)
-			return
-		}
-		if changed == 1 {
-			if _, err := q.DecrementHubPostQuoteCount(
-				ctx, string(request.PostID)); err != nil {
-				s.InternalError(ctx, w, "reduce quote count", err)
-				return
-			}
-			payload, err := json.Marshal(map[string]any{
-				"schema_version": 1, "post_id": string(request.PostID),
-				"quote_post_id": string(request.QuotePostID),
-			})
-			if err != nil {
-				s.InternalError(ctx, w, "encode audit payload", err)
-				return
-			}
-			if err := q.InsertHubPostAuditEvent(ctx,
-				sqlc.InsertHubPostAuditEventParams{
-					TenantID: s.TenantID, Action: "hub.post.quote-detached",
-					EntityType: "hub_post", EntityID: string(request.PostID),
-					ActorType:         "hub_user",
-					ActorID:           dbvalue.FormatUUID(identity.UserDID),
-					SubjectHubUserDid: identity.UserDID, Source: "hub-api",
-					Payload: payload,
-				}); err != nil {
-				s.InternalError(ctx, w, "write audit event", err)
-				return
-			}
-		}
-		if err := tx.Commit(ctx); err != nil {
-			s.InternalError(ctx, w, "commit quote detach", err)
-			return
-		}
-		s.Empty(ctx, w, http.StatusNoContent)
 	}
 }
 
@@ -458,10 +379,12 @@ func groupQuoteRefs(
 	return groups
 }
 
-// regionRead is one region's answer to a get-many.
+// regionRead is one region's answer to a get-many. unavailable is true when
+// the relay could not read some owner, so the region's answer is partial.
 type regionRead struct {
-	found    map[postsspec.PostID]postsspec.Post
-	notHomed []postsspec.MeshPostReference
+	found       map[postsspec.PostID]postsspec.Post
+	notHomed    []postsspec.MeshPostReference
+	unavailable bool
 }
 
 func readRegion(
@@ -484,14 +407,16 @@ func readRegion(
 			read.found[result.PostID] = result.Post.Post
 		case postsspec.MeshPostNotHomed:
 			read.notHomed = append(read.notHomed, refs[index])
+		case postsspec.MeshPostUnavailable:
+			read.unavailable = true
 		}
 	}
 	return read, nil
 }
 
 // readQuotePosts reads the quote posts from the home tenant of each quoter in
-// parallel (PST-QTE-012). A region that did not answer sets partial and its
-// quotes stay out. A quoter that moved is read once more at the new tenant.
+// parallel (PST-QTE-012). A region that did not answer, or an owner the relay
+// could not read, sets partial and its quotes stay out. A quoter that moved is read once more at the new tenant.
 func readQuotePosts(
 	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID,
 	refs []postsspec.MeshQuoteReference,
@@ -517,6 +442,7 @@ func readQuotePosts(
 		for id, post := range answer.Value.found {
 			posts[id] = post
 		}
+		partial = partial || answer.Value.unavailable
 		moved = append(moved, answer.Value.notHomed...)
 	}
 	if len(moved) == 0 {
@@ -559,7 +485,7 @@ func readQuotePosts(
 			posts[id] = post
 		}
 		// A quoter that is not homed twice stays unread.
-		if len(answer.Value.notHomed) > 0 {
+		if len(answer.Value.notHomed) > 0 || answer.Value.unavailable {
 			partial = true
 		}
 	}

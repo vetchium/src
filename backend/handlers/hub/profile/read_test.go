@@ -274,7 +274,7 @@ func TestReadSuccessReturnsOnlyPermittedFields(t *testing.T) {
 	permitted := map[string]bool{
 		"display_name": true, "handle": true, "profile_alias": true,
 		"resident_country": true, "profile_picture_url": true,
-		"biography": true, "websites": true, "work_experiences": true,
+		"biography": true, "follower_range": true, "websites": true, "work_experiences": true,
 		"certifications": true, "language_abilities": true,
 		"educational_qualifications": true,
 	}

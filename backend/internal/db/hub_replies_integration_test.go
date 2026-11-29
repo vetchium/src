@@ -37,13 +37,15 @@ func (h *repliesHarness) pending(author, owner pgtype.UUID, postID, parent strin
 	}
 	id := h.newID()
 	p := pgtype.Text{}
+	var parentAuthor pgtype.UUID
 	if parent != "" {
 		p = pgtype.Text{String: parent, Valid: true}
+		parentAuthor = owner
 	}
 	if err := h.q.InsertPendingHubReplyText(h.ctx, sqlc.InsertPendingHubReplyTextParams{
 		ReplyID: id, AuthorHubUserDid: author, PostOwnerHubUserDid: owner,
 		PostOwnerHandle: "owner", PostOwnerTenantID: "tenant-a", PostID: postID,
-		ParentReplyID: p, OperationID: op, Body: pgtype.Text{String: "hello", Valid: true},
+		ParentReplyID: p, ParentAuthorHubUserDid: parentAuthor, OperationID: op, Body: pgtype.Text{String: "hello", Valid: true},
 	}); err != nil {
 		h.t.Fatal(err)
 	}
@@ -491,5 +493,37 @@ func TestHubPostCleanupAuthorKeyset(t *testing.T) {
 	}
 	if got, _ := h.q.ListRemovedHubPostsForCleanup(h.ctx, 10); len(got) != 0 {
 		t.Fatalf("cleanup list after done = %d", len(got))
+	}
+}
+
+func TestHubReplyTextKeepsTheParentAuthorWithTheParent(t *testing.T) {
+	h := newRepliesHarness(t)
+	author, owner := h.user("replier"), h.user("owner")
+	h.setPlan(owner, "hub-silver-tier")
+	postID, _ := h.create(owner, "post")
+	topID, _ := h.pending(author, owner, postID, "")
+	_, _ = h.pending(author, owner, postID, topID)
+
+	var stored pgtype.UUID
+	if err := h.tx.QueryRow(h.ctx,
+		`SELECT parent_author_hub_user_did FROM vetchium.hub_reply_texts
+         WHERE parent_reply_id = $1`, topID).Scan(&stored); err != nil || stored != owner {
+		t.Fatalf("parent author = %v, %v", stored, err)
+	}
+	// A parent without its author, or an author without a parent, is refused.
+	for name, query := range map[string]string{
+		"parent only": `UPDATE vetchium.hub_reply_texts SET parent_author_hub_user_did = NULL
+            WHERE parent_reply_id = $1`,
+		"author only": `UPDATE vetchium.hub_reply_texts SET parent_author_hub_user_did = post_owner_hub_user_did
+            WHERE reply_id = $1`,
+	} {
+		sp, err := h.tx.Begin(h.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sp.Exec(h.ctx, query, topID); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+		_ = sp.Rollback(h.ctx)
 	}
 }

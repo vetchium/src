@@ -82,9 +82,22 @@ export interface ListMutedUsersResponse {
   next_pagination_key?: PaginationKey;
 }
 
-export interface BlockState {
+export const relationshipFollows = ["none", "pending", "following"] as const;
+
+/** A refused follow reads as `none`. */
+export type RelationshipFollow = (typeof relationshipFollows)[number];
+
+export function isRelationshipFollow(
+  value: unknown,
+): value is RelationshipFollow {
+  return (relationshipFollows as readonly unknown[]).includes(value);
+}
+
+export interface RelationshipState {
+  follow: RelationshipFollow;
   blocked: boolean;
   muted: boolean;
+  blocked_by_them: boolean;
 }
 
 export interface CheckBlockRequest {

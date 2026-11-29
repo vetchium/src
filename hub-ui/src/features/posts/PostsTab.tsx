@@ -1,36 +1,10 @@
-import { Alert, Button, Flex, Space, Typography } from "antd";
+import { Alert, Button, Flex, Typography } from "antd";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
-import { planIncludes, SilverTier } from "typespec/hub/subscriptions/plans";
 import type { HubHandle } from "typespec/hub/types";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
-import { useMySubscriptionQuery } from "../subscriptions/queries";
+import { OwnerComposer } from "./OwnerComposer";
 import { PostCard } from "./PostCard";
-import { PostComposer } from "./PostComposer";
 import { usePostsQuery } from "./queries";
-
-function OwnerComposer() {
-  const { t } = useTranslation();
-  const subscription = useMySubscriptionQuery();
-  if (subscription.isPending) return null;
-  if (subscription.isError) return <APIErrorAlert error={subscription.error} />;
-  if (planIncludes(subscription.data.plan_oid, SilverTier)) {
-    return <PostComposer />;
-  }
-  return (
-    <Alert
-      type="info"
-      showIcon
-      title={t("posts.upgrade.title")}
-      description={
-        <Space orientation="vertical">
-          {t("posts.upgrade.description")}
-          <Link to="/plan">{t("posts.upgrade.link")}</Link>
-        </Space>
-      }
-    />
-  );
-}
 
 /** The Posts tab of a profile (PST-POS-011, PST-BLK-005). */
 export function PostsTab({

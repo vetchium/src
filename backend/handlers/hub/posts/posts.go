@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"backend/internal/handlerauth"
 	hubruntime "backend/internal/hub"
 	hubauthn "backend/internal/hub/auth"
+	"backend/internal/hubfollows"
 	"backend/internal/hubquotes"
 	"backend/internal/middleware"
 	"backend/internal/postid"
@@ -111,18 +113,50 @@ func planRequired() problem.Body {
 	return hubproblem.PlanRequiredError(subscriptionspec.SilverTier)
 }
 
-func replyPolicy(value *postsspec.ReplyPolicy) sqlc.VetchiumHubPostPolicy {
-	if value == nil {
-		return sqlc.VetchiumHubPostPolicy(postsspec.ReplyEveryone)
-	}
-	return sqlc.VetchiumHubPostPolicy(*value)
+// allowReplies is the stored value for an optional request field; absent
+// means true (PST-POS-004).
+func allowReplies(value *bool) bool {
+	return value == nil || *value
 }
 
-func quotePolicy(value *postsspec.QuotePolicy) sqlc.VetchiumHubPostPolicy {
-	if value == nil {
-		return sqlc.VetchiumHubPostPolicy(postsspec.QuoteEveryone)
+// tagOIDs is the stored tag array; NULL when there are none (PST-TAG-004).
+func tagOIDs(tags []common.OpeningTagOID) []string {
+	if len(tags) == 0 {
+		return nil
 	}
-	return sqlc.VetchiumHubPostPolicy(*value)
+	oids := make([]string, len(tags))
+	for index, tag := range tags {
+		oids[index] = string(tag)
+	}
+	return oids
+}
+
+// tagRefusal turns the catalog misses of a write into the refusal, or nil
+// when every tag is in the catalog (PST-TAG-003).
+func tagRefusal(unknown []string) problem.Body {
+	if len(unknown) == 0 {
+		return nil
+	}
+	oids := make([]common.OpeningTagOID, len(unknown))
+	for index, oid := range unknown {
+		oids[index] = common.OpeningTagOID(oid)
+	}
+	return hubproblem.HubPostTagUnknownError(oids)
+}
+
+// unknownTags reads the tags the Opening catalog lacks and answers the
+// refusal for them. A write without tags reads nothing.
+func unknownTags(
+	ctx context.Context, q sqlc.Querier, tags []common.OpeningTagOID,
+) (problem.Body, error) {
+	if len(tags) == 0 {
+		return nil, nil
+	}
+	unknown, err := q.UnknownOpeningTags(ctx, tagOIDs(tags))
+	if err != nil {
+		return nil, fmt.Errorf("read unknown post tags: %w", err)
+	}
+	return tagRefusal(unknown), nil
 }
 
 // ownPost reads one live post of the caller after a write.
@@ -208,6 +242,17 @@ func createdPost(
 	return found[0], nil
 }
 
+// addOwnEntry puts a new post or quote on its author's own Timeline in the
+// post's transaction (PST-TL-002).
+func addOwnEntry(
+	ctx context.Context, s *hubruntime.Server, q *sqlc.Queries,
+	did pgtype.UUID, handle string, post postsspec.Post,
+) error {
+	return hubfollows.AddTimelinePost(ctx, q, did, hubfollows.User{
+		DID: did, Handle: handle, TenantID: s.TenantID,
+	}, string(post.PostID), post.CreatedAt)
+}
+
 // Create writes a top-level post. A repeat of the Idempotency-Key answers
 // the first answer and writes nothing (PST-POS-001).
 func Create(s *hubruntime.Server) http.HandlerFunc {
@@ -222,6 +267,11 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
+		_, authorHandle, err := viewerFields(ctx, s, identity.UserDID)
+		if err != nil {
+			s.InternalError(ctx, w, "read author", err)
+			return
+		}
 		handlerauth.RunIdempotent(
 			s, w, r, "hub:posts:create", dbvalue.FormatUUID(identity.UserDID),
 			key, request, s.CurrentTime().Add(replayWindow),
@@ -232,14 +282,19 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil || refused != nil {
 					return handlerauth.Result[postsspec.Post]{}, refused, err
 				}
+				if refusal, err := unknownTags(ctx, q, request.Tags); err != nil {
+					return handlerauth.Result[postsspec.Post]{}, nil, err
+				} else if refusal != nil {
+					return handlerauth.Failure[postsspec.Post](refusal)
+				}
 				id, err := postid.New()
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
 				inserted, err := q.InsertHubPost(ctx, sqlc.InsertHubPostParams{
 					PostID: id, Body: dbvalue.Text(request.Body),
-					ReplyPolicy:      replyPolicy(request.ReplyPolicy),
-					QuotePolicy:      quotePolicy(request.QuotePolicy),
+					AllowReplies:     allowReplies(request.AllowReplies),
+					TagOids:          tagOIDs(request.Tags),
 					AuthorHubUserDid: identity.UserDID,
 					EntitledPlanOids: entitledPlans(),
 					TenantID:         s.TenantID,
@@ -253,6 +308,10 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				}
 				post, err := createdPost(ctx, s, q, identity.UserDID, id)
 				if err != nil {
+					return handlerauth.Result[postsspec.Post]{}, nil, err
+				}
+				if err := addOwnEntry(ctx, s, q, identity.UserDID,
+					string(authorHandle), post); err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
 				return handlerauth.Result[postsspec.Post]{
@@ -290,10 +349,20 @@ func Edit(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
+		refusal, err := unknownTags(ctx, s.Queries, request.Tags)
+		if err != nil {
+			s.InternalError(ctx, w, "check post tags", err)
+			return
+		}
+		if refusal != nil {
+			s.Problem(ctx, w, refusal)
+			return
+		}
 		row, err := s.Queries.EditHubPost(ctx, sqlc.EditHubPostParams{
 			PostID: string(request.PostID), AuthorHubUserDid: identity.UserDID,
 			Revision: request.Revision, EntitledPlanOids: entitledPlans(),
-			Body: dbvalue.Text(request.Body), TenantID: s.TenantID,
+			Body: dbvalue.Text(request.Body), TagOids: tagOIDs(request.Tags),
+			TenantID: s.TenantID,
 		})
 		if err != nil {
 			s.InternalError(ctx, w, "edit post", err)
@@ -383,25 +452,23 @@ func Remove(s *hubruntime.Server) http.HandlerFunc {
 	}
 }
 
-func SetPolicies(s *hubruntime.Server) http.HandlerFunc {
+func SetReplies(s *hubruntime.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var request postsspec.SetPostPoliciesRequest
+		var request postsspec.SetPostRepliesRequest
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		row, err := s.Queries.SetHubPostPolicies(
-			ctx, sqlc.SetHubPostPoliciesParams{
-				ReplyPolicy:      sqlc.VetchiumHubPostPolicy(request.ReplyPolicy),
-				QuotePolicy:      sqlc.VetchiumHubPostPolicy(request.QuotePolicy),
-				Locked:           request.Locked,
+		row, err := s.Queries.SetHubPostAllowReplies(
+			ctx, sqlc.SetHubPostAllowRepliesParams{
+				AllowReplies:     request.AllowReplies,
 				PostID:           string(request.PostID),
 				AuthorHubUserDid: identity.UserDID, TenantID: s.TenantID,
 			},
 		)
 		if err != nil {
-			s.InternalError(ctx, w, "set post policies", err)
+			s.InternalError(ctx, w, "set post replies", err)
 			return
 		}
 		if row.UpdatedRows == 0 {

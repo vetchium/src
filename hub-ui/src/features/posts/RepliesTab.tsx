@@ -1,9 +1,10 @@
-import { Alert, App, Button, Card, Flex, Space, Tag, Typography } from "antd";
+import { Alert, App, Button, Card, Flex, Tag, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { AuthorReply } from "typespec/hub/posts/replies";
 import type { HubHandle } from "typespec/hub/types";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
+import { DotList } from "../../components/common/DotList";
 import { useAuthorRepliesQuery, useRemoveReplyMutation } from "./queries";
 import { relativeTime } from "./time";
 
@@ -30,7 +31,7 @@ function AuthorReplyCard({
   return (
     <Card size="small">
       <Flex vertical gap="small">
-        <Space size="small" wrap separator={<span>·</span>}>
+        <DotList>
           {removed ? (
             <Typography.Text type="secondary">{context}</Typography.Text>
           ) : (
@@ -43,7 +44,7 @@ function AuthorReplyCard({
           <time dateTime={reply.created_at}>{when}</time>
           {reply.edited ? <Tag>{t("posts.edited")}</Tag> : null}
           {removed ? <Tag>{t("posts.thread.postRemoved")}</Tag> : null}
-        </Space>
+        </DotList>
         {reply.body === undefined ? null : (
           <Typography.Paragraph
             style={{

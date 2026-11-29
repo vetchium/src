@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vetchium/src/typespec/common"
 	"github.com/vetchium/src/typespec/hub/blocks"
+	"github.com/vetchium/src/typespec/hub/follows"
 	"github.com/vetchium/src/typespec/hub/posts"
 	hubprofile "github.com/vetchium/src/typespec/hub/profile"
 	hubsubscriptions "github.com/vetchium/src/typespec/hub/subscriptions"
@@ -20,12 +22,20 @@ import (
 	"backend/internal/service"
 )
 
-// Posts a seeded Silver user writes. The first gets the pinned shapes: an open
-// post, a post that takes no replies, and a post the author locks.
+// Posts a seeded Silver user writes. The first user's second post takes no
+// replies from the start, and the third is locked after one reply.
 var seedPostBodies = [3]string{
 	"Three weeks into a new role. The first lesson: ask for the written history of a decision before you question it.",
 	"A reminder for hiring managers: a clear Opening saves every candidate an hour of guessing.",
 	"What helped you most in your first year at a new employer? Short answers are welcome.",
+}
+
+// seedPostTags are catalog tags for the posts of each seeded Silver user by
+// position: one tag, three tags, and none.
+var seedPostTags = [3][]common.OpeningTagOID{
+	{"project-management"},
+	{"product-management", "ui-ux-design", "customer-support"},
+	nil,
 }
 
 const (
@@ -141,12 +151,12 @@ func (s *postSeeder) seed(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, remote, err := s.loadUsers(ctx, next)
+	remoteSilver, remote, err := s.loadUsers(ctx, next)
 	if err != nil {
 		return err
 	}
-	if len(silver) < 3 || len(free) < 4 || len(remote) < 2 {
-		return fmt.Errorf("tenant %s needs 3 Silver and 4 Free users, and %s 2 Free users", s.tenant, next)
+	if len(silver) < 3 || len(free) < 4 || len(remote) < 2 || len(remoteSilver) < 1 {
+		return fmt.Errorf("tenant %s needs 3 Silver and 4 Free users, and %s 1 Silver and 2 Free users", s.tenant, next)
 	}
 	var existing posts.ListPostsResponse
 	if err := s.hubPost(ctx, silver[0].seededApplicant, "posts/list", posts.ListPostsRequest{
@@ -162,10 +172,10 @@ func (s *postSeeder) seed(ctx context.Context) error {
 	written := make([][]posts.Post, len(silver))
 	for index, author := range silver {
 		for number, body := range seedPostBodies {
-			request := posts.CreatePostRequest{Body: body}
+			request := posts.CreatePostRequest{Body: body, Tags: seedPostTags[number]}
 			if index == 0 && number == 1 {
-				nobody := posts.ReplyNobody
-				request.ReplyPolicy = &nobody
+				closed := false
+				request.AllowReplies = &closed
 			}
 			var post posts.Post
 			if err := s.hubPostWithKey(ctx, author.seededApplicant, "posts/create", request, http.StatusCreated, &post); err != nil {
@@ -205,9 +215,8 @@ func (s *postSeeder) seed(ctx context.Context) error {
 	if _, err := s.reply(ctx, free[0], silver[0], locked, nil, seedReplyBody); err != nil {
 		return err
 	}
-	everyone, quoteEveryone := posts.ReplyEveryone, posts.QuoteEveryone
-	if err := s.hubPost(ctx, silver[0].seededApplicant, "posts/set-policies", posts.SetPostPoliciesRequest{
-		PostID: locked.PostID, ReplyPolicy: everyone, QuotePolicy: quoteEveryone, Locked: true,
+	if err := s.hubPost(ctx, silver[0].seededApplicant, "posts/set-replies", posts.SetPostRepliesRequest{
+		PostID: locked.PostID, AllowReplies: false,
 	}, http.StatusOK, nil); err != nil {
 		return fmt.Errorf("lock post: %w", err)
 	}
@@ -245,6 +254,23 @@ func (s *postSeeder) seed(ctx context.Context) error {
 			Target: quote.target, Body: quote.body,
 		}, http.StatusCreated, nil); err != nil {
 			return fmt.Errorf("quote as %s: %w", quote.author.email, err)
+		}
+	}
+
+	// Follows come after the posts, so each backfill delivers them at once:
+	// the Free users and the other Silver authors follow the first two Silver
+	// authors, and two users follow a Silver author of the next region, whose
+	// posts reach their Timelines through the fan-out job.
+	for _, follow := range []struct{ follower, target postSeedUser }{
+		{free[0], silver[0]}, {free[0], silver[1]}, {free[0], remoteSilver[0]},
+		{free[1], silver[0]}, {free[2], silver[1]}, {free[3], silver[1]},
+		{silver[0], silver[1]}, {silver[0], silver[2]},
+		{silver[1], silver[0]}, {silver[1], remoteSilver[0]}, {silver[2], silver[0]},
+	} {
+		if err := s.hubPostWithKey(ctx, follow.follower.seededApplicant, "follows/follow", follows.FollowUserRequest{
+			User: hubprofile.ProfileAddress(follow.target.handle),
+		}, http.StatusNoContent, nil); err != nil {
+			return fmt.Errorf("follow as %s: %w", follow.follower.email, err)
 		}
 	}
 

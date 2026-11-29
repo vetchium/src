@@ -264,6 +264,15 @@ export const en = {
     postReplyRefused: "You cannot reply here.",
     postQuoteRefused: "You cannot quote this post.",
     replyNotFound: "This reply was not found.",
+    followRefused: "You can't follow, reply to, or quote this user.",
+    followBlockedByYou: "You blocked this user. Unblock them to follow.",
+    followConflict: "Your follow changed while this request ran. Try again.",
+    followLimitFollowing:
+      "You follow 5,000 users, the most allowed. Unfollow someone to follow a new user.",
+    followLimitDaily:
+      "You followed 200 users in the last 24 hours, the most allowed. Try again later.",
+    followUnavailable:
+      "The region of this user did not answer. Try again later.",
   },
   profile: {
     documentTitle: "My profile | Vetchium",
@@ -514,17 +523,17 @@ export const en = {
     documentTitle: "Blocks and mutes | Vetchium",
     title: "Blocks and mutes",
     description:
-      "Manage the users you blocked or muted. Nobody is told about either.",
+      "Manage the users you blocked or muted. A blocked user is told; nobody is told about a mute.",
     blockedTitle: "Blocked users",
     blockedHelp:
-      "Blocked users cannot reply to your posts, reply below your replies, or quote your posts. They can still read your posts.",
+      "Blocked users cannot follow you, reply to your posts, reply below your replies, or quote your posts. A block ends follows both ways. They can still read your posts.",
     blockedEmpty: "You have not blocked anyone.",
     blockedUndoLabel: "Unblock",
     blockedUndo: "Unblock @{{handle}}",
     blockedUndoDone: "You unblocked @{{handle}}.",
     mutedTitle: "Muted users",
     mutedHelp:
-      "You do not see replies and quotes from muted users in threads and quote lists.",
+      "You do not see replies and quotes from muted users in threads and quote lists. A mute also ends your follow.",
     mutedEmpty: "You have not muted anyone.",
     mutedUndoLabel: "Unmute",
     mutedUndo: "Unmute @{{handle}}",
@@ -538,19 +547,64 @@ export const en = {
       unmute: "Unmute",
       confirmTitle: "Block @{{handle}}?",
       confirmContent:
-        "This user cannot reply to your posts or quote them. Nobody is told about the block.",
+        "This user cannot follow you, reply to your posts, or quote them. The block ends follows both ways. The user sees that you blocked them.",
       blocked: "You blocked @{{handle}}.",
       unblocked: "You unblocked @{{handle}}.",
+      muteConfirmTitle: "Mute @{{handle}}?",
+      muteConfirmContent:
+        "A mute ends your follow, or your pending follow, and hides their replies and quotes.",
       muted: "You muted @{{handle}}.",
       unmuted: "You unmuted @{{handle}}.",
+    },
+  },
+  follows: {
+    follow: "Follow",
+    unfollow: "Unfollow",
+    pending: "Follow pending",
+    pendingHelp: "Your follow completes when @{{handle}}'s region answers.",
+    muted: "Muted",
+    followDone: "You follow @{{handle}}.",
+    followPendingDone:
+      "Follow pending. @{{handle}}'s region has not answered yet.",
+    unfollowDone: "You no longer follow @{{handle}}.",
+    followingCount_one: "{{count}} following",
+    followingCount_other: "{{count}} following",
+    blockedByThem: "You can't follow, reply to, or quote this user.",
+    blockedByYou: "You blocked this user. Unblock to follow.",
+    unmuteDialog: {
+      title: "Follow @{{handle}} and unmute?",
+      content: "You muted this user. Following them also unmutes them.",
+      confirm: "Follow and unmute",
+    },
+    range: {
+      none: "No followers",
+      from1: "1–9 followers",
+      from10: "10–99 followers",
+      from100: "100–999 followers",
+      from1000: "1,000–9,999 followers",
+      from10000: "10,000–99,999 followers",
+      from100000: "100,000+ followers",
+    },
+    page: {
+      title: "Following",
+      documentTitle: "Following | Vetchium",
+      description:
+        "The people whose posts you see on your Timeline. Only you see this list.",
+      empty:
+        "You don't follow anyone yet. Open a profile from a post or reply and choose Follow.",
+      unfollowLabel: "Unfollow @{{handle}}",
     },
   },
   timeline: {
     title: "Timeline",
     documentTitle: "Timeline | Vetchium",
-    description:
-      "Your posts, newest first. Other Hub users see them on your profile.",
+    description: "Your posts and the posts of people you follow, newest first.",
     replies: "See your replies",
+    loading: "Loading your Timeline",
+    empty: {
+      title: "Follow people to see their posts here",
+      composer: "Write your first post above.",
+    },
   },
   posts: {
     title: "Post",
@@ -558,13 +612,23 @@ export const en = {
     documentTitle: "Post by {{name}} | Vetchium",
     pictureAlt: "Profile picture of {{name}}",
     edited: "edited",
-    locked: "locked",
     replyCount_one: "{{count}} reply",
     replyCount_other: "{{count}} replies",
     quoteCount_one: "{{count}} quote",
     quoteCount_other: "{{count}} quotes",
-    replyPolicy: "Who can reply",
-    quotePolicy: "Who can quote",
+    tags: {
+      label: "Tags",
+      optional: "Optional. Up to {{max}} tags.",
+      placeholder: "Add tags",
+      unavailable: "Tags could not be loaded",
+      aria: "Tags of this post",
+    },
+    allowReplies: {
+      label: "Allow replies",
+      on: "Replies are on",
+      off: "Replies are off",
+    },
+    repliesClosed: "The author turned off replies",
     loading: "Loading posts",
     empty: "No posts yet.",
     more: "Load more",
@@ -576,19 +640,8 @@ export const en = {
     },
     upgrade: {
       title: "Posting needs the Silver plan",
-      description: "Upgrade to Silver to write posts on your profile.",
+      description: "Upgrade to Silver to write posts.",
       link: "View plans",
-    },
-    policy: {
-      everyone: "Everyone",
-      nobody: "Nobody",
-      title: "Replies, quotes, and lock",
-      help: "A change affects only new replies and quotes.",
-      lock: "Lock the post",
-      save: "Save",
-      saved: "Your changes were saved.",
-      unsaved: "Unsaved changes",
-      discard: "Discard changes",
     },
     edit: {
       button: "Edit",
@@ -623,11 +676,6 @@ export const en = {
       documentTitle: "Quotes of a post by {{name}} | Vetchium",
       empty: "No quotes yet.",
       partial: "Some items are not available now. Try again later.",
-      detach: "Detach",
-      detachTitle: "Detach this quote?",
-      detachContent:
-        "The quote leaves this list and no longer counts. The quote post stays on its author's profile.",
-      detached: "The quote was detached.",
     },
     thread: {
       loading: "Loading replies",
@@ -637,7 +685,6 @@ export const en = {
       composerLabel: "Write a reply",
       submit: "Reply",
       reply: "Reply",
-      closed: "Replies to this post are closed.",
       editLabel: "Edit your reply",
       removeTitle: "Remove this reply?",
       removeContent: "The words are deleted. You cannot undo this.",

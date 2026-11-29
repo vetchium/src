@@ -3,8 +3,11 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Post } from "typespec/hub/posts/posts";
+import { DotList } from "../../components/common/DotList";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
+import { useMyInfoQuery } from "../profile/queries";
 import { PostEmbed } from "./PostEmbed";
+import { PostTags } from "./PostTags";
 import { QuoteButton } from "./QuoteComposer";
 import { relativeTime } from "./time";
 
@@ -28,6 +31,12 @@ export function PostCard({
 }) {
   const { t, i18n } = useTranslation();
   const when = relativeTime(i18n.language, post.created_at);
+  const { data: me } = useMyInfoQuery();
+  // Quote another user's post unless its owner blocked the viewer (PST-UI-010).
+  const canQuote =
+    me !== undefined &&
+    me.handle !== post.owner.handle &&
+    !post.blocked_by_owner;
   return (
     <Card size="small">
       <Flex gap="middle" align="start">
@@ -38,7 +47,7 @@ export function PostCard({
           alt={t("posts.pictureAlt", { name: post.owner.display_name })}
         />
         <Flex vertical gap="small" style={{ flex: 1, minWidth: 0 }}>
-          <Space size="small" wrap separator={<span>·</span>}>
+          <DotList>
             <Link to={`/u/${post.owner.handle}`}>
               <Typography.Text strong>
                 {post.owner.display_name}
@@ -55,8 +64,7 @@ export function PostCard({
               <time dateTime={post.created_at}>{when}</time>
             )}
             {post.edited ? <Tag>{t("posts.edited")}</Tag> : null}
-            {post.locked ? <Tag>{t("posts.locked")}</Tag> : null}
-          </Space>
+          </DotList>
           <Typography.Paragraph
             style={{
               marginBottom: 0,
@@ -66,6 +74,7 @@ export function PostCard({
           >
             {post.body}
           </Typography.Paragraph>
+          <PostTags tags={post.tags} />
           {showEmbed && post.kind === "quote" ? (
             <PostEmbed embed={post.embed} />
           ) : null}
@@ -79,10 +88,16 @@ export function PostCard({
                 {t("posts.replyCount", { count: post.reply_count })}
               </Typography.Text>
             )}
-            <Link to={`${postPath(post)}/quotes`}>
-              {t("posts.quoteCount", { count: post.quote_count })}
-            </Link>
-            {post.quote_policy !== "nobody" ? (
+            {post.quote_count > 0 ? (
+              <Link to={`${postPath(post)}/quotes`}>
+                {t("posts.quoteCount", { count: post.quote_count })}
+              </Link>
+            ) : (
+              <Typography.Text type="secondary">
+                {t("posts.quoteCount", { count: post.quote_count })}
+              </Typography.Text>
+            )}
+            {canQuote ? (
               <QuoteButton
                 title={t("posts.quote.title")}
                 target={{

@@ -288,27 +288,22 @@ func TestRegisterRefusalsFollowTheDocumentedOrderIntegration(t *testing.T) {
 		t.Fatalf("unknown post: %s", got)
 	}
 	removed := f.newPost(owner, `state = 'removed', body = NULL, removed_at = now(),
-        locked_at = now()`)
+        allow_replies = false`)
 	if got := problemOf(t, register(removed, "")); got != "hub-post-not-found" {
-		t.Fatalf("removed and locked post: %s", got)
+		t.Fatalf("removed post with replies closed: %s", got)
 	}
 	elsewhere := f.newPost(f.newUser(), "")
 	if got := problemOf(t, register(elsewhere, "")); got != "hub-post-not-found" {
 		t.Fatalf("post of another owner: %s", got)
 	}
-	// A locked post, or a `nobody` policy, closes replies before the block
-	// check runs.
-	f.exec(`INSERT INTO vetchium.hub_user_blocks (blocker_hub_user_did, blocked_hub_user_did,
-            blocked_handle, blocked_tenant_id)
-        VALUES ($1, $2, 'replier', 'sgp')`, owner, replier)
-	locked := f.newPost(owner, `locked_at = now()`)
-	if got := problemOf(t, register(locked, "")); got != "hub-post-replies-closed" {
-		t.Fatalf("locked post: %s", got)
-	}
-	nobody := f.newPost(owner, `reply_policy = 'nobody'`)
-	response := register(nobody, "")
+	// A post with replies closed refuses before the block check runs.
+	f.exec(`INSERT INTO vetchium.hub_relationships (local_hub_user_did, remote_hub_user_did,
+            remote_handle, remote_tenant_id, is_blocked, blocked_at)
+        VALUES ($1, $2, 'replier', 'sgp', true, now())`, owner, replier)
+	closed := f.newPost(owner, `allow_replies = false`)
+	response := register(closed, "")
 	if got := problemOf(t, response); got != "hub-post-replies-closed" || response.Status != 409 {
-		t.Fatalf("nobody policy: %s %d", got, response.Status)
+		t.Fatalf("replies closed: %s %d", got, response.Status)
 	}
 	open := f.newPost(owner, "")
 	response = register(open, "")
@@ -319,7 +314,7 @@ func TestRegisterRefusalsFollowTheDocumentedOrderIntegration(t *testing.T) {
 	if got := problemOf(t, register(open, f.newID())); got != "hub-post-reply-refused" {
 		t.Fatalf("blocked replier with a parent: %s", got)
 	}
-	f.exec(`DELETE FROM vetchium.hub_user_blocks WHERE blocker_hub_user_did = $1`, owner)
+	f.exec(`DELETE FROM vetchium.hub_relationships WHERE local_hub_user_did = $1`, owner)
 
 	// Parent checks.
 	if got := problemOf(t, register(open, f.newID())); got != "hub-reply-not-found" {
@@ -512,9 +507,9 @@ func TestPrepareSettlesLiveOnSuccessAndReplayRunsItOnceIntegration(t *testing.T)
 func TestSettleDiscardsAPendingReplyOnRejectionIntegration(t *testing.T) {
 	f := newFixture(t)
 	owner, replier := f.newUser(), f.newUser()
-	f.exec(`INSERT INTO vetchium.hub_user_blocks (blocker_hub_user_did, blocked_hub_user_did,
-            blocked_handle, blocked_tenant_id)
-        VALUES ($1, $2, 'replier', 'sgp')`, owner, replier)
+	f.exec(`INSERT INTO vetchium.hub_relationships (local_hub_user_did, remote_hub_user_did,
+            remote_handle, remote_tenant_id, is_blocked, blocked_at)
+        VALUES ($1, $2, 'replier', 'sgp', true, now())`, owner, replier)
 	post := f.newPost(owner, "")
 	reply := f.newID()
 
@@ -789,5 +784,33 @@ func TestPostRemovedMarksOnlyPendingAndLiveRepliesIntegration(t *testing.T) {
 	}
 	if got := f.textState(bystander); got != "live:false" {
 		t.Fatalf("other author's reply = %s", got)
+	}
+}
+
+func TestRepliesOffRefuseOthersButNotTheOwnerIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner, replier := f.newUser(), f.newUser()
+	open := f.newPost(owner, "")
+	topID := f.newID()
+	if response := f.register(owner, f.payload(open, topID, "", replier)); response.Status != 200 {
+		t.Fatalf("top-level reply while open: %d %s", response.Status, response.Body)
+	}
+	f.exec(`UPDATE vetchium.hub_posts SET allow_replies = false WHERE post_id = $1`, open)
+
+	// Others are refused, top-level and sub-reply.
+	for name, parent := range map[string]string{"top-level": "", "sub-reply": topID} {
+		response := f.register(owner, f.payload(open, f.newID(), parent, replier))
+		if got := problemOf(t, response); got != "hub-post-replies-closed" || response.Status != 409 {
+			t.Fatalf("%s while closed: %s %d", name, got, response.Status)
+		}
+	}
+	// The owner still replies, top-level and sub-reply (PST-RPL-003).
+	for name, parent := range map[string]string{"top-level": "", "sub-reply": topID} {
+		if response := f.register(owner, f.payload(open, f.newID(), parent, owner)); response.Status != 200 {
+			t.Fatalf("owner %s while closed: %d %s", name, response.Status, response.Body)
+		}
+	}
+	if got := f.counts(open); got != "3" {
+		t.Fatalf("reply count = %s, want 3", got)
 	}
 }

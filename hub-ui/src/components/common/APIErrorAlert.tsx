@@ -1,4 +1,7 @@
+import { APIError } from "@vetchium/portal-ui/api";
 import { APIErrorAlert as SharedAPIErrorAlert } from "@vetchium/portal-ui/errors";
+import { Alert } from "antd";
+import { useTranslation } from "react-i18next";
 import {
   IdempotencyKeyConflictError,
   RateLimitExceededError,
@@ -35,6 +38,13 @@ import {
   EmailChangeInProgressError,
   EmailChangeUnavailableError,
 } from "typespec/problem/hub/email";
+import {
+  HubFollowBlockedByYouError,
+  HubFollowConflictError,
+  HubFollowRefusedError,
+  HubFollowUnavailableError,
+  isHubFollowLimitReachedProblem,
+} from "typespec/problem/hub/follows";
 import {
   OpeningNotFoundError,
   OrgNotFoundError,
@@ -134,9 +144,30 @@ export const problemKeys: Record<string, string> = {
   [HubPostReplyRefusedError.type]: "errors.postReplyRefused",
   [HubPostQuoteRefusedError.type]: "errors.postQuoteRefused",
   [HubReplyNotFoundError.type]: "errors.replyNotFound",
+  [HubFollowRefusedError.type]: "errors.followRefused",
+  [HubFollowBlockedByYouError.type]: "errors.followBlockedByYou",
+  [HubFollowConflictError.type]: "errors.followConflict",
+  [HubFollowUnavailableError.type]: "errors.followUnavailable",
 };
 
 export function APIErrorAlert({ error }: { error: unknown }) {
+  const { t } = useTranslation();
+  const problem = error instanceof APIError ? error.problem : undefined;
+  // The follow limit names which limit the user reached, so the message gives
+  // the figure (PST-FOL-004).
+  if (isHubFollowLimitReachedProblem(problem)) {
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title={t(
+          problem.limit === "following"
+            ? "errors.followLimitFollowing"
+            : "errors.followLimitDaily",
+        )}
+      />
+    );
+  }
   return (
     <SharedAPIErrorAlert
       error={error}

@@ -413,8 +413,12 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "expireChatRequestsTimer": "1m",
     "refreshHubApplicationsTimer": "1m",
     "reapHubPendingRepliesTimer": "1m",
+    "reapHubPendingFollowsTimer": "1m",
     "cleanRemovedHubPostsTimer": "1m",
     "purgeHubPostsTimer": "1m",
+    "fanOutHubPostsTimer": "1m",
+    "trimHubTimelinesTimer": "1m",
+    "reapHubRelationshipsTimer": "1m",
     "reconcileHubSignupTimer": "1m",
     "reconcileHubEmailChangeTimer": "1m",
     "driveFederationCommandsTimer": "1m",
@@ -640,7 +644,9 @@ func TestLoadFileRequiresPositiveApplicationTimers(t *testing.T) {
 	for _, key := range []string{
 		"retainApplicationsTimer", "retainOrgContactsTimer", "expireChatRequestsTimer",
 		"refreshHubApplicationsTimer", "reapHubPendingRepliesTimer",
+		"reapHubPendingFollowsTimer",
 		"cleanRemovedHubPostsTimer", "purgeHubPostsTimer",
+		"fanOutHubPostsTimer", "trimHubTimelinesTimer", "reapHubRelationshipsTimer",
 	} {
 		passwordFile := filepath.Join(t.TempDir(), "password")
 		path := writeConfig(t, passwordFile, "")
@@ -853,8 +859,12 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "expireChatRequestsTimer": "1m",
     "refreshHubApplicationsTimer": "1m",
     "reapHubPendingRepliesTimer": "1m",
+    "reapHubPendingFollowsTimer": "1m",
     "cleanRemovedHubPostsTimer": "1m",
     "purgeHubPostsTimer": "1m",
+    "fanOutHubPostsTimer": "1m",
+    "trimHubTimelinesTimer": "1m",
+    "reapHubRelationshipsTimer": "1m",
     "reconcileHubSignupTimer": "1m",
     "reconcileHubEmailChangeTimer": "1m",
     "driveFederationCommandsTimer": "1m",

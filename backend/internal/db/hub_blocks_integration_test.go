@@ -195,8 +195,12 @@ func TestHubUserBlockListKeyset(t *testing.T) {
 	for i, handle := range []string{"blk-x4", "blk-y4", "blk-z4"} {
 		o := h.user(handle)
 		h.block(a, o, handle)
-		h.stamp("hub_user_blocks", "blocker_hub_user_did", "blocked_hub_user_did",
-			a, o, base.Add(time.Duration(i)*time.Minute))
+		if _, err := h.tx.Exec(h.ctx, `UPDATE vetchium.hub_relationships
+            SET blocked_at = $3 WHERE local_hub_user_did = $1
+            AND remote_hub_user_did = $2`, a, o,
+			base.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// Limit 2 plus the extra row that tells the caller more remain.
 	first, err := h.q.ListHubUserBlocks(h.ctx, sqlc.ListHubUserBlocksParams{
@@ -271,7 +275,7 @@ func TestHubUserDeleteCascadesBlocksAndMutes(t *testing.T) {
 	if _, err := h.tx.Exec(h.ctx, `DELETE FROM vetchium.hub_users WHERE hub_user_did = $1`, b); err != nil {
 		t.Fatal(err)
 	}
-	if h.count("hub_user_blocks") < 1 || h.count("hub_user_mutes") < 1 {
+	if h.count("hub_relationships") < 1 || h.count("hub_user_mutes") < 1 {
 		t.Fatal("deleting the blocked user removed the blocker's rows")
 	}
 	if _, err := h.tx.Exec(h.ctx, `DELETE FROM vetchium.hub_users WHERE hub_user_did = $1`, a); err != nil {
@@ -279,11 +283,56 @@ func TestHubUserDeleteCascadesBlocksAndMutes(t *testing.T) {
 	}
 	var n int
 	if err := h.tx.QueryRow(h.ctx, `SELECT
-        (SELECT count(*) FROM vetchium.hub_user_blocks WHERE blocker_hub_user_did = $1) +
+        (SELECT count(*) FROM vetchium.hub_relationships WHERE local_hub_user_did = $1) +
         (SELECT count(*) FROM vetchium.hub_user_mutes WHERE muter_hub_user_did = $1)`, a).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
 		t.Fatalf("rows left after deleting the Hub user: %d", n)
+	}
+}
+
+func TestHubUserBlockClearsFollowAndUnblockRestoresNone(t *testing.T) {
+	h := newBlocksHarness(t)
+	a, b := h.user("blk-a8"), h.user("blk-b8")
+	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_relationships
+        (local_hub_user_did, remote_hub_user_did, remote_handle,
+         remote_tenant_id, is_follower, followed_at, follower_seq)
+        VALUES ($1, $2, 'blk-b8', 'tenant-a', true, now(), 4)`, a, b); err != nil {
+		t.Fatal(err)
+	}
+	row, err := h.q.InsertHubUserBlock(h.ctx, sqlc.InsertHubUserBlockParams{
+		BlockerHubUserDid: a, BlockedHubUserDid: b, BlockedHandle: "blk-b8",
+		BlockedTenantID: "tenant-a", TenantID: "tenant-a"})
+	if err != nil || row.InsertedRows != 1 || !row.WasFollower || row.Version != 2 {
+		t.Fatalf("block = %+v, %v", row, err)
+	}
+	var follower, blocked bool
+	var seq int64
+	read := func() {
+		if err := h.tx.QueryRow(h.ctx, `SELECT is_follower, is_blocked, follower_seq
+            FROM vetchium.hub_relationships
+            WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+			a, b).Scan(&follower, &blocked, &seq); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read()
+	if follower || !blocked || seq != 4 {
+		t.Fatalf("after block: follower=%v blocked=%v seq=%d", follower, blocked, seq)
+	}
+	del, err := h.q.DeleteHubUserBlock(h.ctx, sqlc.DeleteHubUserBlockParams{
+		BlockerHubUserDid: a, BlockedHubUserDid: b, TenantID: "tenant-a"})
+	if err != nil || del.DeletedRows != 1 || del.Version != 3 {
+		t.Fatalf("unblock = %+v, %v", del, err)
+	}
+	read()
+	if follower || blocked {
+		t.Fatalf("after unblock: follower=%v blocked=%v", follower, blocked)
+	}
+	exists, err := h.q.HubUserBlockExists(h.ctx, sqlc.HubUserBlockExistsParams{
+		BlockerHubUserDid: a, BlockedHubUserDid: b})
+	if err != nil || exists {
+		t.Fatalf("block exists after unblock = %v, %v", exists, err)
 	}
 }

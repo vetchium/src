@@ -72,6 +72,11 @@ type Request struct {
 	Prepare PrepareFunc
 }
 
+// ErrNothingToSend is what a Prepare hook returns when the state it locked
+// already holds the result the command would produce. Send then stores no
+// operation and sends no command, and answers StateSucceeded with no response.
+var ErrNothingToSend = errors.New("federation command has nothing to send")
+
 type State int
 
 const (
@@ -237,6 +242,9 @@ func (s *Sender) Send(ctx context.Context, request Request) (Outcome, error) {
 	}
 	if request.Prepare != nil {
 		details, err := request.Prepare(ctx, tx, operationID)
+		if errors.Is(err, ErrNothingToSend) {
+			return Outcome{State: StateSucceeded}, nil
+		}
 		if err != nil {
 			return Outcome{}, fmt.Errorf("prepare federation operation: %w", err)
 		}

@@ -16,7 +16,8 @@ import {
 
 export const maxGetMany = 50;
 
-export interface MeshPost extends Post {
+/** The viewer's hub-api adds `blocked_by_owner` (PST-REL-008). */
+export interface MeshPost extends Omit<Post, "blocked_by_owner"> {
   owner_hub_user_did: HubUserDID;
 }
 
@@ -95,16 +96,26 @@ export interface MeshPostNotHomed {
   post_id: PostID;
 }
 
+/** The relay could not read the owner's region in time. Only the posts of
+ * that owner are unavailable. Peer tenants never answer this status. */
+export interface MeshPostUnavailable {
+  status: "unavailable";
+  owner_hub_user_did: HubUserDID;
+  post_id: PostID;
+}
+
 export type MeshPostResult =
   | MeshPostFound
   | MeshPostNotFound
-  | MeshPostNotHomed;
+  | MeshPostNotHomed
+  | MeshPostUnavailable;
 
 export interface MeshGetManyPostsResponse {
   results: MeshPostResult[];
 }
 
-export interface MeshReply extends Reply {
+/** The viewer's hub-api adds `blocked_by_author` (PST-THR-010). */
+export interface MeshReply extends Omit<Reply, "blocked_by_author"> {
   author_hub_user_did: HubUserDID;
 }
 

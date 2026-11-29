@@ -1,3 +1,4 @@
+import type { OpeningTagOID } from "../../common/opening_tags.ts";
 import type { Details } from "../details.ts";
 
 export const HubPostNotFoundError: Readonly<Details> = {
@@ -55,6 +56,22 @@ export const HubPostQuoteRefusedError: Readonly<Details> = {
   status: 403,
   detail: "You cannot quote this post",
 };
+
+export const HubPostQuoteOwnPostError: Readonly<Details> = {
+  type: "vetchium-problem-details/hub-post-quote-own-post",
+  title: "You can't quote your own post",
+  status: 422,
+  detail: "Quote a post that someone else wrote",
+};
+
+export const HubPostTagUnknownErrorType =
+  "vetchium-problem-details/hub-post-tag-unknown";
+
+export interface HubPostTagUnknownDetails extends Details {
+  type: typeof HubPostTagUnknownErrorType;
+  /** Each unknown OID once. */
+  unknown_tags: OpeningTagOID[];
+}
 
 export const HubReplyNotFoundError: Readonly<Details> = {
   type: "vetchium-problem-details/hub-reply-not-found",

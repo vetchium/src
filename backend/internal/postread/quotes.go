@@ -36,17 +36,12 @@ func (r Reader) liveTarget(
 
 // QuoteTarget reads the post a viewer wants to quote, if its owner allows it
 // (PST-QTE-003). It returns ErrPostNotFound for a post that is not live or
-// not the owner's, and ErrQuoteRefused when the policy is `nobody` or the
-// owner blocked the viewer.
+// not the owner's, and ErrQuoteRefused when the owner blocked the viewer.
 func (r Reader) QuoteTarget(
 	ctx context.Context, owner pgtype.UUID, id string, viewer pgtype.UUID,
 ) (postsspec.Post, error) {
-	target, err := r.liveTarget(ctx, owner, id)
-	if err != nil {
+	if _, err := r.liveTarget(ctx, owner, id); err != nil {
 		return postsspec.Post{}, err
-	}
-	if target.QuotePolicy != sqlc.VetchiumHubPostPolicyEveryone {
-		return postsspec.Post{}, ErrQuoteRefused
 	}
 	blocked, err := r.Queries.HubUserBlockExists(ctx, sqlc.HubUserBlockExistsParams{
 		BlockerHubUserDid: owner, BlockedHubUserDid: viewer,
@@ -140,11 +135,10 @@ func (r Reader) Embeds(
 			// The hub-post-quoted event has not arrived yet. Apply the
 			// checks the receiver applies (PST-QTE-005), so a fresh quote
 			// does not show as unavailable.
-			if target.QuotePolicy != postsspec.QuoteEveryone ||
-				blocked[pair{refs[index].Owner, quoters[index]}] {
+			if blocked[pair{refs[index].Owner, quoters[index]}] {
 				continue
 			}
-		case quote.DetachedAt.Valid || quote.QuoterHubUserDid != quoters[index]:
+		case quote.QuoterHubUserDid != quoters[index]:
 			continue
 		}
 		results[index].Status = postsspec.MeshEmbedPost

@@ -27,6 +27,7 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	hubruntime "backend/internal/hub"
+	"backend/internal/hubfollows"
 	"backend/internal/middleware"
 )
 
@@ -147,38 +148,87 @@ func permanentHandle(
 	return string(outcome.Profile.Handle), true
 }
 
-// change is the shared shape of block, unblock, mute, and unmute: decode,
-// resolve, run one statement that changes the row and its audit event, and
-// answer 204.
+// Resolve finds the user an address names for another feature (follows). It
+// writes the problem and returns false when it cannot.
+func Resolve(
+	s *hubruntime.Server, w http.ResponseWriter, r *http.Request,
+	address profilespec.ProfileAddress,
+) (hubfollows.User, bool) {
+	other, ok := resolve(s, w, r, address)
+	return hubfollows.User{
+		DID: other.did, Handle: other.handle, TenantID: other.tenantID,
+	}, ok
+}
+
+// OwnHandle reads the permanent handle of the signed-in user.
+func OwnHandle(
+	ctx context.Context, s *hubruntime.Server, did pgtype.UUID,
+) (string, error) {
+	return s.Queries.GetHubProfileViewer(ctx, did)
+}
+
+// inTx runs one change in one transaction, so a block or mute and the follow
+// it ends commit together.
+func inTx(
+	ctx context.Context, s *hubruntime.Server,
+	run func(*sqlc.Queries) error,
+) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := run(sqlc.New(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// change is the shared shape of block and mute: decode, resolve, run the
+// change and its audit and follow effects in one transaction, and answer 204.
 func change(
 	s *hubruntime.Server,
-	run func(context.Context, pgtype.UUID, target) error,
+	run func(context.Context, *sqlc.Queries, hubfollows.User, target) error,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request blocksspec.BlockUserRequest
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		identity, _ := middleware.HubIdentityFromContext(r.Context())
+		ctx := r.Context()
+		identity, _ := middleware.HubIdentityFromContext(ctx)
 		other, ok := resolve(s, w, r, request.User)
 		if !ok {
 			return
 		}
-		if err := run(r.Context(), identity.UserDID, other); err != nil {
-			s.InternalError(r.Context(), w, "change Hub user block", err)
+		handle, err := OwnHandle(ctx, s, identity.UserDID)
+		if err != nil {
+			s.InternalError(ctx, w, "read own handle", err)
 			return
 		}
-		s.Empty(r.Context(), w, http.StatusNoContent)
+		me := hubfollows.User{
+			DID: identity.UserDID, Handle: handle, TenantID: s.TenantID,
+		}
+		if err := inTx(ctx, s, func(q *sqlc.Queries) error {
+			return run(ctx, q, me, other)
+		}); err != nil {
+			s.InternalError(ctx, w, "change Hub user block", err)
+			return
+		}
+		s.Empty(ctx, w, http.StatusNoContent)
 	}
 }
 
+func (t target) user() hubfollows.User {
+	return hubfollows.User{DID: t.did, Handle: t.handle, TenantID: t.tenantID}
+}
+
+// Block blocks a user and ends the follows between the two (PST-REL-005).
 func Block(s *hubruntime.Server) http.HandlerFunc {
-	return change(s, func(ctx context.Context, me pgtype.UUID, t target) error {
-		_, err := s.Queries.InsertHubUserBlock(ctx, sqlc.InsertHubUserBlockParams{
-			BlockerHubUserDid: me, BlockedHubUserDid: t.did,
-			BlockedHandle: t.handle, BlockedTenantID: t.tenantID,
-			TenantID: s.TenantID,
-		})
+	return change(s, func(
+		ctx context.Context, q *sqlc.Queries, me hubfollows.User, t target,
+	) error {
+		_, err := hubfollows.Block(ctx, q, s.TenantID, "", me, t.user())
 		return err
 	})
 }
@@ -194,22 +244,19 @@ func Unblock(s *hubruntime.Server) http.HandlerFunc {
 				BlockerHubUserDid: me, BlockedHandle: handle,
 			})
 		},
-		func(ctx context.Context, me, other pgtype.UUID) error {
-			_, err := s.Queries.DeleteHubUserBlock(ctx, sqlc.DeleteHubUserBlockParams{
-				BlockerHubUserDid: me, BlockedHubUserDid: other,
-				TenantID: s.TenantID,
-			})
+		func(ctx context.Context, q *sqlc.Queries, me hubfollows.User, other pgtype.UUID) error {
+			_, err := hubfollows.Unblock(ctx, q, s.TenantID, "", me,
+				hubfollows.User{DID: other})
 			return err
 		})
 }
 
+// Mute mutes a user and ends the muter's follow (PST-REL-012).
 func Mute(s *hubruntime.Server) http.HandlerFunc {
-	return change(s, func(ctx context.Context, me pgtype.UUID, t target) error {
-		_, err := s.Queries.InsertHubUserMute(ctx, sqlc.InsertHubUserMuteParams{
-			MuterHubUserDid: me, MutedHubUserDid: t.did,
-			MutedHandle: t.handle, MutedTenantID: t.tenantID,
-			TenantID: s.TenantID,
-		})
+	return change(s, func(
+		ctx context.Context, q *sqlc.Queries, me hubfollows.User, t target,
+	) error {
+		_, err := hubfollows.Mute(ctx, q, s.TenantID, "", me, t.user())
 		return err
 	})
 }
@@ -221,9 +268,9 @@ func Unmute(s *hubruntime.Server) http.HandlerFunc {
 				MuterHubUserDid: me, MutedHandle: handle,
 			})
 		},
-		func(ctx context.Context, me, other pgtype.UUID) error {
-			_, err := s.Queries.DeleteHubUserMute(ctx, sqlc.DeleteHubUserMuteParams{
-				MuterHubUserDid: me, MutedHubUserDid: other,
+		func(ctx context.Context, q *sqlc.Queries, me hubfollows.User, other pgtype.UUID) error {
+			_, err := q.DeleteHubUserMute(ctx, sqlc.DeleteHubUserMuteParams{
+				MuterHubUserDid: me.DID, MutedHubUserDid: other,
 				TenantID: s.TenantID,
 			})
 			return err
@@ -235,7 +282,7 @@ func Unmute(s *hubruntime.Server) http.HandlerFunc {
 func removal(
 	s *hubruntime.Server,
 	find func(context.Context, pgtype.UUID, string) (pgtype.UUID, error),
-	run func(context.Context, pgtype.UUID, pgtype.UUID) error,
+	run func(context.Context, *sqlc.Queries, hubfollows.User, pgtype.UUID) error,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request blocksspec.BlockUserRequest
@@ -256,7 +303,17 @@ func removal(
 			s.InternalError(ctx, w, "read Hub user block", err)
 			return
 		}
-		if err := run(ctx, identity.UserDID, other); err != nil {
+		handle, err := OwnHandle(ctx, s, identity.UserDID)
+		if err != nil {
+			s.InternalError(ctx, w, "read own handle", err)
+			return
+		}
+		me := hubfollows.User{
+			DID: identity.UserDID, Handle: handle, TenantID: s.TenantID,
+		}
+		if err := inTx(ctx, s, func(q *sqlc.Queries) error {
+			return run(ctx, q, me, other)
+		}); err != nil {
 			s.InternalError(ctx, w, "change Hub user block", err)
 			return
 		}
@@ -264,51 +321,76 @@ func removal(
 	}
 }
 
-// State tells whether the caller blocked and muted one user.
+// State tells the caller's relationship with one user from the caller's own
+// tenant: the follow copy, the block, the mute, and whether the other user
+// blocked the caller (PST-REL-009). A refused follow reads as none.
 func State(s *hubruntime.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request blocksspec.BlockUserRequest
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		identity, _ := middleware.HubIdentityFromContext(r.Context())
+		ctx := r.Context()
+		identity, _ := middleware.HubIdentityFromContext(ctx)
 		other, ok := resolve(s, w, r, request.User)
 		if !ok {
 			return
 		}
 		blocked, err := s.Queries.HubUserBlockExists(
-			r.Context(), sqlc.HubUserBlockExistsParams{
+			ctx, sqlc.HubUserBlockExistsParams{
 				BlockerHubUserDid: identity.UserDID, BlockedHubUserDid: other.did,
 			},
 		)
 		if err != nil {
-			s.InternalError(r.Context(), w, "read block state", err)
+			s.InternalError(ctx, w, "read block state", err)
 			return
 		}
 		muted, err := s.Queries.HubUserMuteExists(
-			r.Context(), sqlc.HubUserMuteExistsParams{
+			ctx, sqlc.HubUserMuteExistsParams{
 				MuterHubUserDid: identity.UserDID, MutedHubUserDid: other.did,
 			},
 		)
 		if err != nil {
-			s.InternalError(r.Context(), w, "read mute state", err)
+			s.InternalError(ctx, w, "read mute state", err)
 			return
 		}
+		state := blocksspec.RelationshipState{
+			Follow: blocksspec.FollowNone, Blocked: blocked, Muted: muted,
+		}
+		copyRow, err := s.Queries.GetHubRelationshipCopy(
+			ctx, sqlc.GetHubRelationshipCopyParams{
+				LocalHubUserDid: identity.UserDID, RemoteHubUserDid: other.did,
+			},
+		)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			s.InternalError(ctx, w, "read relationship copy", err)
+			return
+		default:
+			state.BlockedByThem = copyRow.BlockedByRemote
+			switch copyRow.FollowState {
+			case sqlc.VetchiumHubFollowStatePending:
+				state.Follow = blocksspec.FollowPending
+			case sqlc.VetchiumHubFollowStateFollowing:
+				state.Follow = blocksspec.FollowFollowing
+			}
+		}
 		w.Header().Set("Cache-Control", "no-store")
-		s.JSON(r.Context(), w, http.StatusOK,
-			blocksspec.BlockState{Blocked: blocked, Muted: muted})
+		s.JSON(ctx, w, http.StatusOK, state)
 	}
 }
 
-// cursor positions a page; the signature binds it to one user and list.
-type cursor struct {
+// Cursor positions a page; the signature binds it to one user and list.
+type Cursor struct {
 	HubUser string    `json:"hub_user"`
 	At      time.Time `json:"at"`
 	Other   string    `json:"other"`
 }
 
-func sign(
-	s *hubruntime.Server, purpose string, c cursor,
+// SignCursor binds a page position to one user and list.
+func SignCursor(
+	s *hubruntime.Server, purpose string, c Cursor,
 ) (common.PaginationKey, error) {
 	payload, err := json.Marshal(c)
 	if err != nil {
@@ -321,23 +403,23 @@ func sign(
 func verify(
 	s *hubruntime.Server, purpose string, key common.PaginationKey,
 	hubUser string,
-) (cursor, pgtype.UUID, bool) {
+) (Cursor, pgtype.UUID, bool) {
 	payload, valid := credentials.VerifySignedValue(
 		s.CredentialSubkey("pagination"), purpose, string(key))
-	var c cursor
+	var c Cursor
 	if !valid || json.Unmarshal(payload, &c) != nil || c.HubUser != hubUser {
-		return cursor{}, pgtype.UUID{}, false
+		return Cursor{}, pgtype.UUID{}, false
 	}
 	other, err := dbvalue.ParseUUID(c.Other)
 	if err != nil {
-		return cursor{}, pgtype.UUID{}, false
+		return Cursor{}, pgtype.UUID{}, false
 	}
 	return c, other, true
 }
 
-// page decodes the cursor of a list request. It writes the problem and
+// DecodeCursor decodes the cursor of a list request. It writes the problem and
 // returns false for a key this user did not get from this list.
-func page(
+func DecodeCursor(
 	s *hubruntime.Server, w http.ResponseWriter, r *http.Request,
 	purpose string, key *common.PaginationKey, hubUser string,
 ) (pgtype.Timestamptz, pgtype.UUID, bool) {
@@ -360,7 +442,7 @@ func ListBlocks(s *hubruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		hubUser := dbvalue.FormatUUID(identity.UserDID)
-		before, beforeDID, ok := page(
+		before, beforeDID, ok := DecodeCursor(
 			s, w, r, blocksPurpose, request.PaginationKey, hubUser)
 		if !ok {
 			return
@@ -383,7 +465,7 @@ func ListBlocks(s *hubruntime.Server) http.HandlerFunc {
 		for index, row := range rows {
 			if index == limit {
 				last := rows[index-1]
-				key, err := sign(s, blocksPurpose, cursor{
+				key, err := SignCursor(s, blocksPurpose, Cursor{
 					HubUser: hubUser, At: last.CreatedAt.Time.UTC(),
 					Other: dbvalue.FormatUUID(last.BlockedHubUserDid),
 				})
@@ -412,7 +494,7 @@ func ListMutes(s *hubruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		hubUser := dbvalue.FormatUUID(identity.UserDID)
-		before, beforeDID, ok := page(
+		before, beforeDID, ok := DecodeCursor(
 			s, w, r, mutesPurpose, request.PaginationKey, hubUser)
 		if !ok {
 			return
@@ -435,7 +517,7 @@ func ListMutes(s *hubruntime.Server) http.HandlerFunc {
 		for index, row := range rows {
 			if index == limit {
 				last := rows[index-1]
-				key, err := sign(s, mutesPurpose, cursor{
+				key, err := SignCursor(s, mutesPurpose, Cursor{
 					HubUser: hubUser, At: last.CreatedAt.Time.UTC(),
 					Other: dbvalue.FormatUUID(last.MutedHubUserDid),
 				})

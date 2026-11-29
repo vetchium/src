@@ -10,6 +10,7 @@ import (
 	"backend/internal/federation/commands"
 	"backend/internal/hubapply"
 	"backend/internal/hubconsent"
+	"backend/internal/hubfollows"
 	"backend/internal/hubinterview"
 	"backend/internal/huboffer"
 	"backend/internal/hubreplies"
@@ -28,5 +29,6 @@ func Registry() *commands.Registry {
 	providerwork.Register(registry)
 	agencyconversations.Register(registry)
 	hubreplies.Register(registry)
+	hubfollows.Register(registry)
 	return registry
 }

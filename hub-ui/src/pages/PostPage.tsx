@@ -9,9 +9,7 @@ import {
   Form,
   Input,
   Skeleton,
-  Space,
   Switch,
-  Tag,
   Typography,
 } from "antd";
 import { useState } from "react";
@@ -22,8 +20,6 @@ import {
   isPostID,
   MaxBodyLength,
   type Post,
-  type QuotePolicy,
-  type ReplyPolicy,
 } from "typespec/hub/posts/posts";
 import { isProfileAddress } from "typespec/hub/profile/public";
 import { planIncludes, SilverTier } from "typespec/hub/subscriptions/plans";
@@ -32,12 +28,12 @@ import { isProblem } from "../api/client";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { NoIndex } from "../components/common/NoIndex";
 import { PostCard } from "../features/posts/PostCard";
-import { PolicySelect } from "../features/posts/PostComposer";
+import { PostTagsField } from "../features/posts/PostTagsField";
 import {
   useEditPostMutation,
   usePostQuery,
   useRemovePostMutation,
-  useSetPostPoliciesMutation,
+  useSetPostRepliesMutation,
 } from "../features/posts/queries";
 import { Thread } from "../features/posts/Thread";
 import { insideEditWindow } from "../features/posts/time";
@@ -48,14 +44,20 @@ function EditForm({ post, onDone }: { post: Post; onDone: () => void }) {
   const { t } = useTranslation();
   const edit = useEditPostMutation();
   const [body, setBody] = useState(post.body);
+  const [tags, setTags] = useState<string[]>(post.tags ?? []);
   const size = [...body].length;
-  useUnsavedChangesGuard(body !== post.body);
+  const savedTags = post.tags ?? [];
+  useUnsavedChangesGuard(
+    body !== post.body ||
+      tags.length !== savedTags.length ||
+      tags.some((tag, index) => tag !== savedTags[index]),
+  );
   return (
     <Form
       layout="vertical"
       onFinish={() =>
         edit.mutate(
-          { post_id: post.post_id, body, revision: post.revision },
+          { post_id: post.post_id, body, revision: post.revision, tags },
           { onSuccess: onDone },
         )
       }
@@ -76,6 +78,12 @@ function EditForm({ post, onDone }: { post: Post; onDone: () => void }) {
         <Typography.Text type={size > MaxBodyLength ? "danger" : "secondary"}>
           {t("posts.composer.counter", { count: size, max: MaxBodyLength })}
         </Typography.Text>
+        <PostTagsField
+          id="post-edit-tags"
+          value={tags}
+          onChange={setTags}
+          disabled={edit.isPending}
+        />
         <Flex gap="small">
           <Button
             type="primary"
@@ -93,88 +101,40 @@ function EditForm({ post, onDone }: { post: Post; onDone: () => void }) {
   );
 }
 
-function PolicyForm({ post }: { post: Post }) {
+/** Saves at once and says what happened (PST-UI-009). */
+function AllowRepliesControl({ post }: { post: Post }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
-  const save = useSetPostPoliciesMutation();
-  const [replyPolicy, setReplyPolicy] = useState<ReplyPolicy>(
-    post.reply_policy,
-  );
-  const [quotePolicy, setQuotePolicy] = useState<QuotePolicy>(
-    post.quote_policy,
-  );
-  const [locked, setLocked] = useState(post.locked);
-  const dirty =
-    replyPolicy !== post.reply_policy ||
-    quotePolicy !== post.quote_policy ||
-    locked !== post.locked;
-  useUnsavedChangesGuard(dirty);
+  const save = useSetPostRepliesMutation();
   return (
-    <Card size="small" title={t("posts.policy.title")}>
-      <Form
-        layout="vertical"
-        // The form remounts when the saved policy reaches the post, so a
-        // mutate-level callback would be dropped; the promise still resolves.
-        onFinish={() =>
-          void save
-            .mutateAsync({
-              post_id: post.post_id,
-              reply_policy: replyPolicy,
-              quote_policy: quotePolicy,
-              locked,
-            })
-            .then(() => void message.success(t("posts.policy.saved")))
-            .catch(() => undefined)
-        }
-      >
-        <Flex vertical gap="small">
-          <Typography.Text type="secondary">
-            {t("posts.policy.help")}
-          </Typography.Text>
-          <Flex gap="middle" wrap align="end">
-            <PolicySelect
-              id="policy-reply"
-              label={t("posts.replyPolicy")}
-              value={replyPolicy}
-              onChange={(value) => setReplyPolicy(value)}
-            />
-            <PolicySelect
-              id="policy-quote"
-              label={t("posts.quotePolicy")}
-              value={quotePolicy}
-              onChange={(value) => setQuotePolicy(value)}
-            />
-            <Form.Item
-              label={t("posts.policy.lock")}
-              htmlFor="policy-lock"
-              style={{ marginBottom: 0 }}
-            >
-              <Switch id="policy-lock" checked={locked} onChange={setLocked} />
-            </Form.Item>
-          </Flex>
-          {dirty ? (
-            <Space wrap>
-              <Tag color="warning">{t("posts.policy.unsaved")}</Tag>
-              <Button type="primary" htmlType="submit" loading={save.isPending}>
-                {t("posts.policy.save")}
-              </Button>
-              <Button
-                disabled={save.isPending}
-                onClick={() => {
-                  setReplyPolicy(post.reply_policy);
-                  setQuotePolicy(post.quote_policy);
-                  setLocked(post.locked);
-                  save.reset();
-                }}
-              >
-                {t("posts.policy.discard")}
-              </Button>
-            </Space>
-          ) : null}
-          <APIErrorAlert error={save.error} />
-        </Flex>
-      </Form>
-    </Card>
+    <Flex vertical gap="small">
+      <Flex align="center" gap="small">
+        <label htmlFor="post-allow-replies">
+          {t("posts.allowReplies.label")}
+        </label>
+        <Switch
+          id="post-allow-replies"
+          checked={post.allow_replies}
+          loading={save.isPending}
+          onChange={(allow) =>
+            save.mutate(
+              { post_id: post.post_id, allow_replies: allow },
+              {
+                onSuccess: () =>
+                  void message.success(
+                    t(
+                      allow
+                        ? "posts.allowReplies.on"
+                        : "posts.allowReplies.off",
+                    ),
+                  ),
+              },
+            )
+          }
+        />
+      </Flex>
+      <APIErrorAlert error={save.error} />
+    </Flex>
   );
 }
 
@@ -228,10 +188,7 @@ function OwnerControls({ post }: { post: Post }) {
         </Flex>
       )}
       <APIErrorAlert error={remove.error} />
-      <PolicyForm
-        key={`${post.reply_policy}-${post.quote_policy}-${post.locked}`}
-        post={post}
-      />
+      <AllowRepliesControl post={post} />
     </Flex>
   );
 }

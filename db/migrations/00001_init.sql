@@ -126,6 +126,8 @@ CREATE TABLE vetchium.hub_users (
             char_length(ideal_job) BETWEEN 1 AND 2000
         )
     ),
+    -- Maintained with hub_relationships.is_follower (PST-FOL-010).
+    follower_count integer NOT NULL DEFAULT 0 CHECK (follower_count >= 0),
     totp_secret_ciphertext bytea,
     totp_enabled boolean NOT NULL DEFAULT false,
     totp_last_timestep bigint,
@@ -685,6 +687,12 @@ CREATE TABLE vetchium.federation_outbox (
 
 CREATE INDEX federation_outbox_due_idx
     ON vetchium.federation_outbox (next_attempt_at, created_at, event_id)
+    WHERE delivered_at IS NULL AND failed_at IS NULL;
+
+-- The reap-hub-relationships job asks whether an event for a pair is still
+-- undelivered (PST-REL-015).
+CREATE INDEX federation_outbox_undelivered_aggregate_idx
+    ON vetchium.federation_outbox (kind, destination_principal_did, aggregate_id)
     WHERE delivered_at IS NULL AND failed_at IS NULL;
 
 -- One receipt per event ever received, so a redelivery is a no-op.
@@ -4011,20 +4019,133 @@ CREATE TABLE vetchium.hub_chat_request_sends (
 CREATE INDEX hub_chat_request_sends_day_idx
     ON vetchium.hub_chat_request_sends (hub_user_did, created_on);
 
--- One-way blocks and mutes between Hub users (agent-guides/posts.md).
-CREATE TABLE vetchium.hub_user_blocks (
-    blocker_hub_user_did uuid NOT NULL
+-- One-way blocks, follows, and mutes between Hub users (agent-guides/posts.md).
+CREATE TYPE vetchium.hub_follow_state AS ENUM
+    ('none', 'pending', 'following', 'rejected');
+
+-- The authority for one pair (PST-REL-001): the remote user follows the local
+-- user, and the local user blocks the remote user.
+CREATE TABLE vetchium.hub_relationships (
+    local_hub_user_did uuid NOT NULL
         REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
-    blocked_hub_user_did uuid NOT NULL,
-    blocked_handle text NOT NULL,
+    remote_hub_user_did uuid NOT NULL,
+    remote_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
-    blocked_tenant_id text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (blocker_hub_user_did, blocked_hub_user_did),
-    CHECK (blocker_hub_user_did <> blocked_hub_user_did)
+    remote_tenant_id text NOT NULL,
+    is_follower boolean NOT NULL DEFAULT false,
+    followed_at timestamptz,
+    -- The highest follow_seq applied from the remote follower.
+    follower_seq bigint NOT NULL DEFAULT 0,
+    is_blocked boolean NOT NULL DEFAULT false,
+    blocked_at timestamptz,
+    -- Versions hub-relationship-changed (PST-REL-006). The other tenant keeps
+    -- a watermark for it, and one for follower_seq, so the reaper scrubs a
+    -- row and never deletes it.
+    version bigint NOT NULL DEFAULT 1,
+    -- Set by a trigger on every change; the reaper reads it (PST-REL-015).
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (local_hub_user_did, remote_hub_user_did),
+    CHECK (local_hub_user_did <> remote_hub_user_did),
+    CHECK (is_follower = (followed_at IS NOT NULL)),
+    CHECK (is_blocked = (blocked_at IS NOT NULL)),
+    CHECK (NOT (is_follower AND is_blocked))
 );
-CREATE INDEX hub_user_blocks_list_idx ON vetchium.hub_user_blocks
-    (blocker_hub_user_did, created_at DESC, blocked_hub_user_did);
+CREATE INDEX hub_relationships_blocks_idx ON vetchium.hub_relationships
+    (local_hub_user_did, blocked_at DESC, remote_hub_user_did)
+    WHERE is_blocked;
+CREATE INDEX hub_relationships_followers_idx ON vetchium.hub_relationships
+    (local_hub_user_did, remote_hub_user_did) WHERE is_follower;
+-- The reap-hub-relationships scan (PST-REL-015).
+CREATE INDEX hub_relationships_idle_idx ON vetchium.hub_relationships
+    (updated_at) WHERE NOT is_follower AND NOT is_blocked
+        AND remote_handle <> '';
+
+-- +goose StatementBegin
+CREATE FUNCTION vetchium.touch_hub_relationship()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    NEW.updated_at := now();
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER hub_relationships_touch
+BEFORE UPDATE ON vetchium.hub_relationships
+FOR EACH ROW EXECUTE FUNCTION vetchium.touch_hub_relationship();
+
+-- The local user's own view of one pair, for screens (PST-REL-008).
+CREATE TABLE vetchium.hub_relationship_copies (
+    local_hub_user_did uuid NOT NULL
+        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    remote_hub_user_did uuid NOT NULL,
+    remote_handle text NOT NULL,
+    remote_tenant_id text NOT NULL,
+    follow_state vetchium.hub_follow_state NOT NULL DEFAULT 'none',
+    follow_seq bigint NOT NULL DEFAULT 0,
+    followed_at timestamptz,
+    blocked_by_remote boolean NOT NULL DEFAULT false,
+    -- Set by a trigger on every change; the reaper reads it (PST-REL-015).
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (local_hub_user_did, remote_hub_user_did),
+    CHECK (local_hub_user_did <> remote_hub_user_did),
+    CHECK ((follow_state IN ('pending', 'following'))
+        = (followed_at IS NOT NULL))
+);
+CREATE INDEX hub_relationship_copies_following_idx
+    ON vetchium.hub_relationship_copies
+    (local_hub_user_did, followed_at DESC, remote_hub_user_did)
+    WHERE follow_state IN ('pending', 'following');
+-- Unfollow and block lookups by the stored handle (PST-REL-008, PST-REL-010).
+CREATE INDEX hub_relationship_copies_handle_idx
+    ON vetchium.hub_relationship_copies (local_hub_user_did, remote_handle);
+-- The reap-hub-pending-follows scan (PST-FOL-014).
+CREATE INDEX hub_relationship_copies_pending_idx
+    ON vetchium.hub_relationship_copies (followed_at)
+    WHERE follow_state = 'pending';
+-- The reap-hub-relationships scan (PST-REL-015).
+CREATE INDEX hub_relationship_copies_idle_idx
+    ON vetchium.hub_relationship_copies (updated_at)
+    WHERE follow_state IN ('none', 'rejected') AND NOT blocked_by_remote;
+CREATE TRIGGER hub_relationship_copies_touch
+BEFORE UPDATE ON vetchium.hub_relationship_copies
+FOR EACH ROW EXECUTE FUNCTION vetchium.touch_hub_relationship();
+
+-- One row per follow the user sent, for the daily limit (PST-FOL-004).
+CREATE TABLE vetchium.hub_follow_log (
+    follow_log_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    hub_user_did uuid NOT NULL
+        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    followed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX hub_follow_log_user_idx ON vetchium.hub_follow_log
+    (hub_user_did, followed_at);
+CREATE INDEX hub_follow_log_age_idx ON vetchium.hub_follow_log
+    (followed_at);
+
+-- The reader's Timeline: one reference to a post for each followed author and
+-- the reader's own posts (PST-TL-001). The words stay in the author's tenant.
+CREATE TABLE vetchium.hub_timeline_entries (
+    reader_hub_user_did uuid NOT NULL
+        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    author_hub_user_did uuid NOT NULL,
+    author_handle text NOT NULL,
+    -- Routing hint only (federation.md); never authoritative.
+    author_tenant_id text NOT NULL,
+    post_id text COLLATE "C" NOT NULL
+        CHECK (post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
+    post_created_at timestamptz NOT NULL,
+    PRIMARY KEY (reader_hub_user_did, post_id)
+);
+CREATE INDEX hub_timeline_entries_list_idx
+    ON vetchium.hub_timeline_entries
+    (reader_hub_user_did, post_created_at DESC, post_id DESC);
+CREATE INDEX hub_timeline_entries_author_idx
+    ON vetchium.hub_timeline_entries
+    (reader_hub_user_did, author_hub_user_did);
+CREATE INDEX hub_timeline_entries_age_idx
+    ON vetchium.hub_timeline_entries (post_created_at);
 
 CREATE TABLE vetchium.hub_user_mutes (
     muter_hub_user_did uuid NOT NULL
@@ -4043,7 +4164,6 @@ CREATE INDEX hub_user_mutes_list_idx ON vetchium.hub_user_mutes
 -- Hub timeline posts (agent-guides/posts.md, Posts). The author's home tenant
 -- holds the words; removal clears them and keeps the row.
 CREATE TYPE vetchium.hub_post_kind AS ENUM ('post', 'quote');
-CREATE TYPE vetchium.hub_post_policy AS ENUM ('everyone', 'nobody');
 CREATE TYPE vetchium.hub_post_state AS ENUM ('live', 'removed', 'taken_down');
 CREATE TYPE vetchium.hub_quote_target_type AS ENUM ('timeline_post', 'opening');
 
@@ -4054,9 +4174,9 @@ CREATE TABLE vetchium.hub_posts (
         REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
     kind vetchium.hub_post_kind NOT NULL,
     body text,
-    reply_policy vetchium.hub_post_policy NOT NULL DEFAULT 'everyone',
-    quote_policy vetchium.hub_post_policy NOT NULL DEFAULT 'everyone',
-    locked_at timestamptz,
+    allow_replies boolean NOT NULL DEFAULT true,
+    -- 0 to 3 Opening catalog tags, NULL when none (PST-TAG-004).
+    tag_oids text[],
     reply_count integer NOT NULL DEFAULT 0 CHECK (reply_count >= 0),
     quote_count integer NOT NULL DEFAULT 0 CHECK (quote_count >= 0),
     state vetchium.hub_post_state NOT NULL DEFAULT 'live',
@@ -4070,6 +4190,12 @@ CREATE TABLE vetchium.hub_posts (
     -- The last reply author whose hub-post-removed event a cleanup commit
     -- enqueued; the next commit resumes after it.
     cleanup_author_cursor uuid,
+    -- Set when fan-out to followers finished; NULL while it is pending
+    -- (PST-TL-003).
+    fanout_done_at timestamptz,
+    -- The last follower DID whose hub-timeline-post-added event a fan-out
+    -- commit enqueued; the next commit resumes after it.
+    fanout_cursor uuid,
     -- The quote target reference (PST-OWN-004, PST-QTE-002). The address is a
     -- handle or an Org domain; the tenant is a routing hint only
     -- (federation.md). The target ID is a post ID or an Opening number.
@@ -4096,6 +4222,13 @@ CREATE TABLE vetchium.hub_posts (
                 AND quote_target_id IS NULL
         END
     ),
+    CONSTRAINT hub_posts_tags_check CHECK (
+        tag_oids IS NULL OR (cardinality(tag_oids) BETWEEN 1 AND 3
+            AND array_position(tag_oids, NULL) IS NULL
+            AND vetchium.array_is_distinct(tag_oids)
+            AND array_to_string(tag_oids, ',')
+                ~ '^[a-z0-9]+(-[a-z0-9]+)*(,[a-z0-9]+(-[a-z0-9]+)*)*$')
+    ),
     -- A live body holds 1 to 512 code points with no surrounding whitespace
     -- (PST-GEN-003); a removed body is NULL (PST-POS-007).
     CHECK (
@@ -4108,6 +4241,9 @@ CREATE TABLE vetchium.hub_posts (
         END
     )
 );
+CREATE TRIGGER hub_posts_check_tag_oids
+BEFORE INSERT OR UPDATE OF tag_oids ON vetchium.hub_posts
+FOR EACH ROW EXECUTE FUNCTION vetchium.check_opening_tag_oids();
 CREATE INDEX hub_posts_author_live_idx ON vetchium.hub_posts
     (author_hub_user_did, created_at DESC, post_id DESC)
     WHERE state = 'live';
@@ -4118,12 +4254,17 @@ CREATE INDEX hub_posts_created_idx ON vetchium.hub_posts (created_at, post_id);
 -- The post cleanup scan (PST-RPL-013).
 CREATE INDEX hub_posts_cleanup_idx ON vetchium.hub_posts (removed_at, post_id)
     WHERE state <> 'live' AND cleanup_done_at IS NULL;
+-- The fan-out scan (PST-TL-003).
+CREATE INDEX hub_posts_fanout_idx ON vetchium.hub_posts (created_at, post_id)
+    WHERE fanout_done_at IS NULL;
 
 CREATE TABLE vetchium.hub_post_revisions (
     post_id text COLLATE "C" NOT NULL
         REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
     revision integer NOT NULL,
     body text NOT NULL,
+    -- The tags of this revision (PST-POS-006).
+    tag_oids text[],
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (post_id, revision)
 );
@@ -4140,14 +4281,10 @@ CREATE TABLE vetchium.hub_post_quotes (
     quote_post_id text COLLATE "C" NOT NULL
         CHECK (quote_post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     created_at timestamptz NOT NULL DEFAULT now(),
-    -- Set when the owner detached the quote, or when a policy or block
-    -- refused it on arrival (PST-QTE-005, PST-QTE-008).
-    detached_at timestamptz,
     PRIMARY KEY (target_post_id, quote_post_id)
 );
 CREATE INDEX hub_post_quotes_list_idx ON vetchium.hub_post_quotes
-    (target_post_id, created_at DESC, quote_post_id DESC)
-    WHERE detached_at IS NULL;
+    (target_post_id, created_at DESC, quote_post_id DESC);
 
 -- Hub post replies (agent-guides/posts.md, Replies). The reply author's tenant
 -- holds the words; the post owner's tenant holds the structure and a copy.
@@ -4171,6 +4308,8 @@ CREATE TABLE vetchium.hub_reply_texts (
         CHECK (post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     parent_reply_id text COLLATE "C"
         CHECK (parent_reply_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
+    -- The parent reply's author, for an edit's block check (PST-RPL-016).
+    parent_author_hub_user_did uuid,
     -- Set only while the reply is pending (PST-RPL-006, PST-RPL-008).
     operation_id uuid,
     body text,
@@ -4181,6 +4320,7 @@ CREATE TABLE vetchium.hub_reply_texts (
     edited_at timestamptz,
     removed_at timestamptz,
     CHECK ((state = 'pending') = (operation_id IS NOT NULL)),
+    CHECK ((parent_reply_id IS NULL) = (parent_author_hub_user_did IS NULL)),
     -- Words hold 1 to 512 code points with no surrounding whitespace
     -- (PST-GEN-003); removal clears them (PST-RPL-011).
     CHECK (
@@ -4386,10 +4526,13 @@ DROP TABLE IF EXISTS vetchium.hub_post_revisions;
 DROP TABLE IF EXISTS vetchium.hub_posts;
 DROP TYPE IF EXISTS vetchium.hub_quote_target_type;
 DROP TYPE IF EXISTS vetchium.hub_post_state;
-DROP TYPE IF EXISTS vetchium.hub_post_policy;
 DROP TYPE IF EXISTS vetchium.hub_post_kind;
 DROP TABLE IF EXISTS vetchium.hub_user_mutes;
-DROP TABLE IF EXISTS vetchium.hub_user_blocks;
+DROP TABLE IF EXISTS vetchium.hub_timeline_entries;
+DROP TABLE IF EXISTS vetchium.hub_follow_log;
+DROP TABLE IF EXISTS vetchium.hub_relationship_copies;
+DROP TABLE IF EXISTS vetchium.hub_relationships;
+DROP TYPE IF EXISTS vetchium.hub_follow_state;
 DROP TABLE IF EXISTS vetchium.hub_chat_request_sends;
 DROP TABLE IF EXISTS vetchium.hub_chat_request_creations;
 DROP TABLE IF EXISTS vetchium.hub_message_notices;
@@ -4578,4 +4721,5 @@ DROP DOMAIN IF EXISTS vetchium.profile_domain;
 DROP FUNCTION IF EXISTS vetchium.enforce_hub_profile_entry_limit();
 DROP FUNCTION IF EXISTS vetchium.array_is_distinct(text[]);
 DROP FUNCTION IF EXISTS vetchium.require_audit();
+DROP FUNCTION IF EXISTS vetchium.touch_hub_relationship();
 DROP FUNCTION IF EXISTS vetchium.mark_transaction_audited();

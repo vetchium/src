@@ -170,6 +170,23 @@ export interface EducationalQualification {
   end_month?: ProfileMonth;
 }
 
+export const followerRanges = [
+  "none",
+  "1-9",
+  "10-99",
+  "100-999",
+  "1000-9999",
+  "10000-99999",
+  "100000+",
+] as const;
+
+/** A range of the follower count, never the number (PST-FOL-011). */
+export type FollowerRange = (typeof followerRanges)[number];
+
+export function isFollowerRange(value: unknown): value is FollowerRange {
+  return (followerRanges as readonly unknown[]).includes(value);
+}
+
 export interface PublicProfile {
   display_name: DisplayName;
   handle: HubHandle;
@@ -177,6 +194,7 @@ export interface PublicProfile {
   resident_country: CountryCode;
   profile_picture_url?: string;
   biography?: ProfileLongText;
+  follower_range: FollowerRange;
   websites: Website[];
   work_experiences: WorkExperience[];
   certifications: Certification[];

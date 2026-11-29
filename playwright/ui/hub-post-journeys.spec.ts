@@ -150,7 +150,9 @@ test("a Silver user posts from the sidebar Timeline and opens the post", async (
   await openTimeline(page);
   await expect(page).toHaveTitle("Timeline | Vetchium");
   await expectSelected(page, "Timeline");
-  await expect(page.getByText("No posts yet.")).toBeVisible();
+  await expect(
+    page.getByText("Follow people to see their posts here"),
+  ).toBeVisible();
 
   const words = `Timeline post ${randomUUID()}`;
   await page.getByLabel("Write a post").fill(words);
@@ -180,6 +182,34 @@ test("a Silver user posts from the sidebar Timeline and opens the post", async (
   );
   await expect(page.getByText(words)).toBeVisible();
   await expectSelected(page, "Timeline");
+});
+
+test("a Silver user reaches a post's Allow replies switch from Home through the sidebar Timeline (PST-UI-009)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  await upgrade(me);
+  const words = `Switch journey ${randomUUID()}`;
+  const post = await createPost(me, words);
+  await signIn(page, me.user);
+  await openTimeline(page);
+
+  const card = page.locator(".ant-card").filter({ hasText: words });
+  await card.getByRole("link", { name: /now|second|minute|ago/ }).click();
+  const allow = page.getByRole("switch", { name: "Allow replies" });
+  await expect(allow).toBeChecked();
+  await allow.click();
+  await expect(page.getByText("Replies are off")).toBeVisible();
+  const read = await expectPost(
+    await me.posts.get(
+      { owner: me.user.handle, post_id: post.post_id },
+      me.token,
+    ),
+    200,
+  );
+  expect(read.allow_replies).toBe(false);
 });
 
 test("a free-tier user opens Timeline and follows the upgrade prompt to Plan", async ({
@@ -267,6 +297,24 @@ test("a post owner reaches a replier from the thread, blocks them, and finds the
   await expect(
     page.getByRole("link", { name: `@${replier.user.handle}` }),
   ).toBeVisible();
+});
+
+test("Home reaches the Following list through Timeline and its following count (PST-UI-008)", async ({
+  page,
+  hubUser,
+}) => {
+  await signIn(page, await hubUser("sgp"));
+  await openTimeline(page);
+
+  await page.getByRole("link", { name: "0 following" }).click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/following`);
+  await expect(
+    page.getByRole("heading", { name: "Following", level: 1 }),
+  ).toBeVisible();
+  await expectSelected(page, "Timeline");
+  await expect(page.getByText("You don't follow anyone yet")).toBeVisible();
+  await page.getByRole("link", { name: "Timeline", exact: true }).click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
 });
 
 test("the quote count on a Timeline post opens its quotes", async ({

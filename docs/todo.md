@@ -42,7 +42,10 @@ Each item: what is not done, and what must be decided first.
   `check_opening_tag_oids` trigger is reached by no test, because the write
   statement refuses an unknown OID first (OPN-TAG-009).
 - Flaky Playwright specs under full-suite load. Each passes on a one-worker
-  rerun: `ui/orgs-opening-editor.spec.ts` (lines 240 and 966),
+  rerun, except `ui/orgs-opening-editor.spec.ts:966`: it failed 1 of 5
+  one-worker runs. `leave.click()` timed out after a `history.back()` that
+  raised no prompt, which looks like a race in the Orgs leave guard. The other
+  specs: `ui/orgs-opening-editor.spec.ts:240`,
   `ui/orgs-typed-pickers.spec.ts:125`,
   `api/orgs-application-transitions.spec.ts:917` (409 version conflict),
   `ui/hub-applications.spec.ts:419`, and `ui/hub-region-links.spec.ts:45`.
@@ -87,15 +90,43 @@ Each item: what is not done, and what must be decided first.
   `BrowserRouter`. The Preferences ideal-job editor shows "Unsaved changes"
   but does not block leaving. Decide whether hub-ui moves to a data router or
   the guard moves to `portal-ui`.
-- Timeline posts, not built: follows, the home feed, and the `following`
-  reply and quote policy; communities, tags, votes, moderators, and rank;
+- Timeline fan-out sends one event per follower (`fan-out-hub-posts`, 1,000
+  events a commit). For large accounts, consider a gRPC stream or a shared
+  firehose so a followed user's tenant does not enqueue millions of events
+  (PST-TL-009).
+- Timeline posts, not built: communities, votes, moderators, and rank;
   reactions, media in posts, mentions, and notifications; Admin takedown,
-  reports, and appeals (the schema keeps `taken_down`); cleanup of posts and
-  replies on account deletion; direct messages, Org timeline posts, and
-  public post pages; reading old post revisions.
-- Hub post discovery: a Hub user reaches another user's posts only through
-  a reply, a quote, or the blocks list. A user with no interactions finds
-  nobody. Follows and the home feed close this gap.
+  reports, and appeals (the schema keeps `taken_down`); direct messages, Org
+  timeline posts, and public post pages; reading old post revisions; replies
+  and reposts without words in the Timeline.
+- Hub post discovery: follows and the Timeline feed exist, but a Hub user
+  still finds a user to follow only through a reply, a quote, a profile
+  address, or the blocks list. User search and follow suggestions are
+  deferred.
+- Follows: no follow notifications, follow requests, private accounts, or
+  following Orgs.
+- Follows: the Hub portal shows no notice when polling finds that a pending
+  follow ended without the user acting. Causes are expiry, a stale answer, and
+  a failure that is not a refusal. Show a notice in each case.
+- Account deletion must remove the user's relationship rows and copies,
+  follow log entries, and Timeline entries, and the posts and replies of the
+  user, in every tenant that holds them. It must also handle what keys on the
+  user's DID in every tenant:
+  - `federation_event_watermarks` and `federation_inbox` receipts for the
+    user's follow, relationship, and post events;
+  - `federation_operations` and `federation_outbox` payloads that hold the
+    user's handle, such as `hub-follow-set` and
+    `hub-relationship-changed`;
+  - the scrubbed relationship rows that the reaper keeps for `follower_seq`
+    and `version`.
+  Delete the watermarks, receipts, and scrubbed rows only after the DID is
+  retired, because a late event or command for a live DID needs them.
+- `hub-timeline-post-added` watermarks, one for each follower and post, are
+  never pruned and grow with followers times posts. The federation retention
+  item above covers their pruning; the post and reader counts make it a first
+  candidate.
+- Tags on posts have no tag pages and no Timeline or post filters by tag;
+  tags come only from the catalog.
 
 ## Orgs
 

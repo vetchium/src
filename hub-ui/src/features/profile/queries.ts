@@ -14,9 +14,11 @@ export function useMyInfoQuery(enabled = true) {
   });
 }
 
+export const publicProfileQueryKey = ["hub", "profile"] as const;
+
 export function usePublicProfileQuery(address: string, enabled = true) {
   return useQuery({
-    queryKey: ["hub", "profile", address],
+    queryKey: [...publicProfileQueryKey, address],
     queryFn: () => hubAPI.readProfile({ address }),
     retry: false,
     enabled,

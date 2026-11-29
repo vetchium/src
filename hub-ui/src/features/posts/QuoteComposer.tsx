@@ -2,15 +2,11 @@ import { App, Button, Flex, Form, Input, Modal, Typography } from "antd";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import {
-  isBody,
-  MaxBodyLength,
-  type QuotePolicy,
-  type ReplyPolicy,
-} from "typespec/hub/posts/posts";
+import { isBody, MaxBodyLength } from "typespec/hub/posts/posts";
 import type { QuoteTarget } from "typespec/hub/posts/quotes";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
-import { PolicySelect } from "./PostComposer";
+import { AllowRepliesSwitch } from "./PostComposer";
+import { PostTagsField } from "./PostTagsField";
 import { useCreateQuoteMutation } from "./queries";
 
 function QuoteForm({
@@ -27,16 +23,16 @@ function QuoteForm({
   const navigate = useNavigate();
   const create = useCreateQuoteMutation();
   const [body, setBody] = useState("");
-  const [replyPolicy, setReplyPolicy] = useState<ReplyPolicy>("everyone");
-  const [quotePolicy, setQuotePolicy] = useState<QuotePolicy>("everyone");
+  const [tags, setTags] = useState<string[]>([]);
+  const [allowReplies, setAllowReplies] = useState(true);
   const size = [...body].length;
   const submit = () =>
     create.mutate(
       {
         target,
         body,
-        reply_policy: replyPolicy,
-        quote_policy: quotePolicy,
+        allow_replies: allowReplies,
+        tags,
       },
       {
         onSuccess: (post) => {
@@ -69,19 +65,17 @@ function QuoteForm({
         >
           {t("posts.composer.counter", { count: size, max: MaxBodyLength })}
         </Typography.Text>
+        <PostTagsField
+          id="quote-tags"
+          value={tags}
+          onChange={setTags}
+          disabled={create.isPending}
+        />
         <Flex gap="middle" wrap align="end">
-          <PolicySelect
-            id="quote-reply-policy"
-            label={t("posts.replyPolicy")}
-            value={replyPolicy}
-            onChange={(value) => setReplyPolicy(value)}
-            disabled={create.isPending}
-          />
-          <PolicySelect
-            id="quote-quote-policy"
-            label={t("posts.quotePolicy")}
-            value={quotePolicy}
-            onChange={(value) => setQuotePolicy(value)}
+          <AllowRepliesSwitch
+            id="quote-allow-replies"
+            checked={allowReplies}
+            onChange={setAllowReplies}
             disabled={create.isPending}
           />
         </Flex>

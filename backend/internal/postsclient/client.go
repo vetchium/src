@@ -293,7 +293,8 @@ func validGetMany(
 			if result.Post == nil || result.Post.PostID != result.PostID {
 				return false
 			}
-		case postsspec.MeshPostNotFound, postsspec.MeshPostNotHomed:
+		case postsspec.MeshPostNotFound, postsspec.MeshPostNotHomed,
+			postsspec.MeshPostUnavailable:
 			if result.Post != nil {
 				return false
 			}

@@ -10,9 +10,12 @@ import (
 const MaxGetMany = 50
 
 // MeshPost is a post as the owner's tenant serves it to another tenant.
+// The nil BlockedByOwner shadows the embedded field, so the mesh never
+// carries it: the viewer's hub-api adds it (PST-REL-008).
 type MeshPost struct {
 	Post
 	OwnerHubUserDID hub.HubUserDID `json:"owner_hub_user_did"`
+	BlockedByOwner  *struct{}      `json:"blocked_by_owner,omitempty"`
 }
 
 // MeshListPostsRequest carries the viewer fields from the local Hub API
@@ -90,6 +93,9 @@ const (
 	MeshPostFound    MeshPostStatus = "found"
 	MeshPostNotFound MeshPostStatus = "not-found"
 	MeshPostNotHomed MeshPostStatus = "not-homed"
+	// MeshPostUnavailable is answered only by the relay, for an owner whose
+	// region it could not read in time.
+	MeshPostUnavailable MeshPostStatus = "unavailable"
 )
 
 // MeshPostResult is one get-many result. Post is set only when Status is
@@ -107,9 +113,12 @@ type MeshGetManyPostsResponse struct {
 
 // MeshReply is a reply as the post owner's tenant serves it. The author DID
 // lets the viewer's tenant filter muted authors (PST-THR-005).
+// The nil BlockedByAuthor shadows the embedded field, so the mesh never
+// carries it (PST-THR-010).
 type MeshReply struct {
 	Reply
 	AuthorHubUserDID hub.HubUserDID `json:"author_hub_user_did"`
+	BlockedByAuthor  *struct{}      `json:"blocked_by_author,omitempty"`
 }
 
 func validViewer(did hub.HubUserDID, handle hub.HubHandle) []string {

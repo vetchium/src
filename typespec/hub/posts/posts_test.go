@@ -1,6 +1,7 @@
 package posts
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -60,7 +61,7 @@ func TestCreatePostRequest(t *testing.T) {
 	original := request
 	copyRequest := request
 	copyRequest.Normalize()
-	if request != original {
+	if !reflect.DeepEqual(request, original) {
 		t.Fatal("normalizing a copy changed the original")
 	}
 	if copyRequest.Body != "line one\nline two" || len(copyRequest.Validate()) != 0 {
@@ -77,15 +78,47 @@ func TestCreatePostRequest(t *testing.T) {
 	if got := padded.Validate(); len(got) != 0 {
 		t.Fatalf("padded body: %v", got)
 	}
-	nobody, bad := ReplyNobody, ReplyPolicy("some")
-	quote := QuotePolicy("some")
-	if got := (CreatePostRequest{Body: "a", ReplyPolicy: &nobody}).Validate(); len(got) != 0 {
-		t.Fatalf("valid policy refused: %v", got)
+	closed := false
+	if got := (CreatePostRequest{Body: "a", AllowReplies: &closed}).Validate(); len(got) != 0 {
+		t.Fatalf("allow_replies refused: %v", got)
 	}
-	got := CreatePostRequest{Body: "a", ReplyPolicy: &bad, QuotePolicy: &quote}.Validate()
-	if !reflect.DeepEqual(got, []string{"reply_policy", "quote_policy"}) {
-		t.Fatalf("policies: %v", got)
+	if got := (CreatePostRequest{Body: "a"}).Validate(); len(got) != 0 {
+		t.Fatalf("allow_replies is optional: %v", got)
 	}
+}
+
+func tagCases(t *testing.T, validate func([]common.OpeningTagOID) []string) {
+	t.Helper()
+	for _, tags := range [][]common.OpeningTagOID{
+		nil, {}, {"golang"}, {"golang", "rust", "artificial-intelligence"},
+	} {
+		if got := validate(tags); len(got) != 0 {
+			t.Errorf("tags %v refused: %v", tags, got)
+		}
+	}
+	for name, test := range map[string]struct {
+		tags []common.OpeningTagOID
+		want []string
+	}{
+		"four":      {[]common.OpeningTagOID{"a1", "b1", "c1", "d1"}, []string{"tags"}},
+		"repeat":    {[]common.OpeningTagOID{"golang", "rust", "golang"}, []string{"tags.2"}},
+		"malformed": {[]common.OpeningTagOID{"golang", "Not Valid"}, []string{"tags.1"}},
+		"short":     {[]common.OpeningTagOID{"x"}, []string{"tags.0"}},
+	} {
+		if got := validate(test.tags); !reflect.DeepEqual(got, test.want) {
+			t.Errorf("%s: %v, want %v", name, got, test.want)
+		}
+	}
+}
+
+func TestPostTags(t *testing.T) {
+	t.Parallel()
+	tagCases(t, func(tags []common.OpeningTagOID) []string {
+		return CreatePostRequest{Body: "a", Tags: tags}.Validate()
+	})
+	tagCases(t, func(tags []common.OpeningTagOID) []string {
+		return EditPostRequest{PostID: validID, Body: "a", Revision: 1, Tags: tags}.Validate()
+	})
 }
 
 func TestEditPostRequest(t *testing.T) {
@@ -94,7 +127,7 @@ func TestEditPostRequest(t *testing.T) {
 	original := request
 	copyRequest := request
 	copyRequest.Normalize()
-	if request != original || copyRequest.Body != "new" {
+	if !reflect.DeepEqual(request, original) || copyRequest.Body != "new" {
 		t.Fatalf("normalize: %#v %#v", request, copyRequest)
 	}
 	if got := copyRequest.Validate(); len(got) != 0 {
@@ -106,7 +139,7 @@ func TestEditPostRequest(t *testing.T) {
 	}
 }
 
-func TestRemoveAndPoliciesRequests(t *testing.T) {
+func TestRemoveAndSetRepliesRequests(t *testing.T) {
 	t.Parallel()
 	if got := (RemovePostRequest{PostID: validID}).Validate(); len(got) != 0 {
 		t.Fatalf("remove: %v", got)
@@ -114,13 +147,12 @@ func TestRemoveAndPoliciesRequests(t *testing.T) {
 	if got := (RemovePostRequest{}).Validate(); !reflect.DeepEqual(got, []string{"post_id"}) {
 		t.Fatalf("remove: %v", got)
 	}
-	ok := SetPostPoliciesRequest{PostID: validID, ReplyPolicy: ReplyNobody, QuotePolicy: QuoteEveryone}
+	ok := SetPostRepliesRequest{PostID: validID, AllowReplies: false}
 	if got := ok.Validate(); len(got) != 0 {
-		t.Fatalf("policies: %v", got)
+		t.Fatalf("set-replies: %v", got)
 	}
-	bad := SetPostPoliciesRequest{}
-	if got := bad.Validate(); !reflect.DeepEqual(got, []string{"post_id", "reply_policy", "quote_policy"}) {
-		t.Fatalf("policies: %v", got)
+	if got := (SetPostRepliesRequest{}).Validate(); !reflect.DeepEqual(got, []string{"post_id"}) {
+		t.Fatalf("set-replies: %v", got)
 	}
 }
 
@@ -195,5 +227,27 @@ func TestMeshRequests(t *testing.T) {
 	many.Posts = []MeshPostReference{{OwnerHubUserDID: did, PostID: "x"}}
 	if got := many.Validate(); !reflect.DeepEqual(got, []string{"posts"}) {
 		t.Fatalf("bad reference: %v", got)
+	}
+}
+
+func TestMeshPostsOmitBlockState(t *testing.T) {
+	t.Parallel()
+	post, err := json.Marshal(MeshPost{Post: Post{BlockedByOwner: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(post), "blocked_by_owner") {
+		t.Errorf("mesh post carries blocked_by_owner: %s", post)
+	}
+	reply, err := json.Marshal(MeshReply{Reply: Reply{BlockedByAuthor: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(reply), "blocked_by_author") {
+		t.Errorf("mesh reply carries blocked_by_author: %s", reply)
+	}
+	plain, err := json.Marshal(Post{BlockedByOwner: true})
+	if err != nil || !strings.Contains(string(plain), `"blocked_by_owner":true`) {
+		t.Errorf("post lacks blocked_by_owner: %s %v", plain, err)
 	}
 }

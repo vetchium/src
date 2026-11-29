@@ -5,7 +5,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	postsspec "github.com/vetchium/src/typespec/hub/posts"
+	"github.com/vetchium/src/typespec/common"
 	subscriptionspec "github.com/vetchium/src/typespec/hub/subscriptions"
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
@@ -80,17 +80,25 @@ func TestEditProblemOrder(t *testing.T) {
 	}
 }
 
-func TestPolicyDefaultsToEveryone(t *testing.T) {
+func TestAllowRepliesDefaultsToTrue(t *testing.T) {
 	t.Parallel()
-	if got := replyPolicy(nil); got != sqlc.VetchiumHubPostPolicyEveryone {
-		t.Errorf("reply policy default = %q", got)
+	if !allowReplies(nil) {
+		t.Error("allow_replies default is false")
 	}
-	if got := quotePolicy(nil); got != sqlc.VetchiumHubPostPolicyEveryone {
-		t.Errorf("quote policy default = %q", got)
+	closed, open := false, true
+	if allowReplies(&closed) || !allowReplies(&open) {
+		t.Error("allow_replies ignores the request")
 	}
-	nobody := postsspec.ReplyNobody
-	if got := replyPolicy(&nobody); got != sqlc.VetchiumHubPostPolicyNobody {
-		t.Errorf("reply policy = %q", got)
+}
+
+func TestTagOIDsStoreNullWhenNone(t *testing.T) {
+	t.Parallel()
+	if tagOIDs(nil) != nil || tagOIDs([]common.OpeningTagOID{}) != nil {
+		t.Error("no tags must store NULL")
+	}
+	got := tagOIDs([]common.OpeningTagOID{"golang", "rust"})
+	if len(got) != 2 || got[0] != "golang" || got[1] != "rust" {
+		t.Errorf("tagOIDs = %v", got)
 	}
 }
 
@@ -104,5 +112,21 @@ func TestEntitledPlansStartAtSilver(t *testing.T) {
 		if plan == "hub-free-tier" {
 			t.Errorf("free plan entitled: %v", plans)
 		}
+	}
+}
+
+func TestTagRefusalListsEachUnknownTag(t *testing.T) {
+	t.Parallel()
+	if tagRefusal(nil) != nil {
+		t.Fatal("no unknown tags refused")
+	}
+	refusal := tagRefusal([]string{"no-such-tag", "other-tag"})
+	if refusal == nil || refusal.ProblemDetails().Type != hubproblem.HubPostTagUnknownError(nil).Type ||
+		refusal.ProblemDetails().Status != 422 {
+		t.Fatalf("refusal = %v", refusal)
+	}
+	details, ok := refusal.(hubproblem.HubPostTagUnknownDetails)
+	if !ok || len(details.UnknownTags) != 2 || details.UnknownTags[0] != "no-such-tag" {
+		t.Fatalf("details = %#v", refusal)
 	}
 }

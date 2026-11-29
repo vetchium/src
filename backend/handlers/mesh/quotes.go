@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -131,13 +132,6 @@ func writeEmbeds(
 		postsspec.MeshReadEmbedsResponse{Results: results})
 }
 
-func unavailableEmbed(item postsspec.MeshEmbedReference) postsspec.MeshEmbedResult {
-	return postsspec.MeshEmbedResult{
-		Status:       postsspec.MeshEmbedUnavailable,
-		TargetPostID: item.TargetPostID, QuotePostID: item.QuotePostID,
-	}
-}
-
 // RelayReadEmbeds answers a local hub-api that reads embed targets. It groups
 // the items by the home tenant of each owner and reads each remote tenant in
 // parallel (PST-RD-001). An owner or a region that does not answer makes only
@@ -154,38 +148,40 @@ func RelayReadEmbeds(s *meshapi.Server) http.HandlerFunc {
 		if !relayViewer(s, w, r, request.ViewerHubUserDID, request.ViewerHandle) {
 			return
 		}
-		results := make([]postsspec.MeshEmbedResult, len(request.Items))
-		owners := make([]hubspec.HubUserDID, len(request.Items))
-		for index, item := range request.Items {
-			owners[index] = item.OwnerHubUserDID
+		started := time.Now()
+		ctx, cancel := context.WithTimeout(r.Context(), getManyBudget)
+		defer cancel()
+		// This tenant reads the embeds of its own users from its own database,
+		// so a directory outage leaves them readable. An item it cannot read
+		// is unavailable, or belongs to another tenant: only those need the
+		// directory.
+		results, err := postReader(s).Embeds(ctx, request.Items)
+		if err != nil {
+			s.InternalError(ctx, w, "read embeds", err)
+			return
 		}
-		homes := resolveHomes(r.Context(), s, owners)
-		groups := map[directoryspec.TenantID][]int{}
-		for index, item := range request.Items {
-			results[index] = unavailableEmbed(item)
-			found := homes[item.OwnerHubUserDID]
-			if found.Err != nil || found.Value.missing {
-				continue
+		strangers := []int{}
+		for index, result := range results {
+			if result.Status == postsspec.MeshEmbedUnavailable {
+				strangers = append(strangers, index)
 			}
-			groups[found.Value.tenant] = append(groups[found.Value.tenant], index)
 		}
+		owners := make([]hubspec.HubUserDID, len(strangers))
+		for position, index := range strangers {
+			owners[position] = request.Items[index].OwnerHubUserDID
+		}
+		homes := resolveHomes(ctx, s, owners, resolveDeadline)
 		remote := map[directoryspec.TenantID][]int{}
-		for tenant, indexes := range groups {
-			if string(tenant) != s.TenantID {
-				remote[tenant] = indexes
+		for _, index := range strangers {
+			found := homes[request.Items[index].OwnerHubUserDID]
+			if found.Err != nil || found.Value.missing ||
+				string(found.Value.tenant) == s.TenantID {
 				continue
 			}
-			local, err := postReader(s).Embeds(
-				r.Context(), pickEmbeds(request.Items, indexes))
-			if err != nil {
-				s.InternalError(r.Context(), w, "read embeds", err)
-				return
-			}
-			for position, index := range indexes {
-				results[index] = local[position]
-			}
+			remote[found.Value.tenant] = append(remote[found.Value.tenant], index)
 		}
-		answers := fanout.Do(r.Context(), remote, func(
+		peerDeadline := max(getManyBudget-time.Since(started), time.Millisecond)
+		answers := fanout.Do(ctx, remote, func(
 			ctx context.Context, tenant directoryspec.TenantID, indexes []int,
 		) ([]postsspec.MeshEmbedResult, error) {
 			outcome, err := s.Posts.PeerReadEmbeds(ctx, tenant,
@@ -201,7 +197,7 @@ func RelayReadEmbeds(s *meshapi.Server) http.HandlerFunc {
 				return nil, errors.New(outcome.Problem.Type)
 			}
 			return outcome.Value.Results, nil
-		}, fanout.DefaultDeadline)
+		}, peerDeadline)
 		for tenant, indexes := range remote {
 			answer := answers[tenant]
 			if answer.Err != nil {

@@ -1,6 +1,7 @@
 import "@typespec/http";
 
 import "../../common/authentication.tsp";
+import "../../common/opening_tags.tsp";
 import "../../common/pagination.tsp";
 import "../../orgs/types.tsp";
 import "../../problem/common.tsp";
@@ -56,7 +57,7 @@ model PostEmbedOpening {
   opening: EmbeddedOpening;
 }
 
-/** The target is detached, removed, missing, or not published. The portal
+/** The target is removed, missing, or not published. The portal
  * shows "This post is not available" (PST-QTE-009). */
 model PostEmbedUnavailable {
   state: "unavailable";
@@ -69,11 +70,11 @@ model CreateQuoteRequest {
   target: QuoteTarget;
   body: PostBody;
 
-  /** Default `everyone`. */
-  reply_policy?: ReplyPolicy;
+  /** Default true. */
+  allow_replies?: boolean;
 
-  /** Default `everyone`. */
-  quote_policy?: QuotePolicy;
+  @maxItems(3)
+  tags?: Vetchium.OpeningTagOID[];
 }
 
 model ListQuotesRequest {
@@ -95,12 +96,6 @@ model ListQuotesResponse {
   partial: boolean;
 
   next_pagination_key?: Vetchium.PaginationKey;
-}
-
-model DetachQuoteRequest {
-  post_id: PostID;
-  quoter: Vetchium.Hub.Profile.ProfileAddress;
-  quote_post_id: PostID;
 }
 
 @route("/api/hub/posts")
@@ -138,7 +133,9 @@ interface QuoteOperations {
     | Vetchium.Problem.HubPostQuoteRefusedErrorResponse
     | Vetchium.Problem.HubOpeningNotFoundErrorResponse
     | Vetchium.Problem.HubPostUnavailableErrorResponse
-    | Vetchium.Problem.HubPostLimitReachedErrorResponse;
+    | Vetchium.Problem.HubPostLimitReachedErrorResponse
+    | Vetchium.Problem.HubPostQuoteOwnPostErrorResponse
+    | Vetchium.Problem.HubPostTagUnknownErrorResponse;
 
   @route("/list-quotes")
   @post
@@ -151,16 +148,6 @@ interface QuoteOperations {
       }
     | PostErrors
     | Vetchium.Problem.InvalidPaginationKeyErrorResponse
-    | Vetchium.Problem.HubPostNotFoundErrorResponse
-    | Vetchium.Problem.HubPostUnavailableErrorResponse;
-
-  /** The target post owner detaches a quote (PST-QTE-008). */
-  @route("/detach-quote")
-  @post
-  @useAuth(BearerAuth)
-  detachQuote(@body request: DetachQuoteRequest):
-    | NoContent
-    | PostErrors
     | Vetchium.Problem.HubPostNotFoundErrorResponse
     | Vetchium.Problem.HubPostUnavailableErrorResponse;
 }

@@ -19,13 +19,15 @@ export interface OpeningTagSelectProps {
   notFoundContent?: ReactNode;
   /** Set when the catalog could not be read; shown above any options. */
   unavailable?: string;
+  /** The most tags the pick holds; defaults to an Opening's limit. */
+  maxCount?: number;
   id?: string;
   "aria-label"?: string;
   disabled?: boolean;
 }
 
 /**
- * A searchable pick of at most five tags. A deprecated tag is offered only
+ * A searchable pick of at most `maxCount` tags (five by default). A deprecated tag is offered only
  * while the value already holds it (OPN-TAG-008).
  */
 export function OpeningTagSelect({
@@ -36,6 +38,7 @@ export function OpeningTagSelect({
   placeholder,
   notFoundContent,
   unavailable,
+  maxCount = maxOpeningTags,
   id,
   "aria-label": ariaLabel,
   disabled,
@@ -54,7 +57,7 @@ export function OpeningTagSelect({
       id={id}
       aria-label={ariaLabel}
       mode="multiple"
-      maxCount={maxOpeningTags}
+      maxCount={maxCount}
       value={selected}
       onChange={(next) => onChange?.(next)}
       options={[...offered, ...unknown]}

@@ -6,12 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/vetchium/src/typespec/common"
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	hubspec "github.com/vetchium/src/typespec/hub"
 	openingsspec "github.com/vetchium/src/typespec/hub/openings"
 	postsspec "github.com/vetchium/src/typespec/hub/posts"
 	profilespec "github.com/vetchium/src/typespec/hub/profile"
+	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 )
 
 const (
@@ -162,5 +165,19 @@ func TestSummarizeKeepsOnlyAPublishedOpening(t *testing.T) {
 	bare.Opening.Content = nil
 	if _, ok := summarize(bare); ok {
 		t.Fatal("an Opening without content was embedded")
+	}
+}
+
+func TestOwnTargetRefusal(t *testing.T) {
+	t.Parallel()
+	one := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	two := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+	refusal := ownTargetRefusal(one, one)
+	if refusal == nil || refusal.ProblemDetails().Type != hubproblem.HubPostQuoteOwnPostError.Type ||
+		refusal.ProblemDetails().Status != 422 {
+		t.Fatalf("own post: %v", refusal)
+	}
+	if ownTargetRefusal(one, two) != nil {
+		t.Fatal("another user's post refused")
 	}
 }

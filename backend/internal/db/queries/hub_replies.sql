@@ -33,14 +33,14 @@ WHERE r.author_hub_user_did = sqlc.arg(author_hub_user_did)
 INSERT INTO vetchium.hub_reply_texts (
     reply_id, author_hub_user_did, post_owner_hub_user_did,
     post_owner_handle, post_owner_tenant_id, post_id, parent_reply_id,
-    operation_id, body, state
+    parent_author_hub_user_did, operation_id, body, state
 )
 VALUES (
     sqlc.arg(reply_id), sqlc.arg(author_hub_user_did),
     sqlc.arg(post_owner_hub_user_did), sqlc.arg(post_owner_handle),
     sqlc.arg(post_owner_tenant_id), sqlc.arg(post_id),
-    sqlc.narg(parent_reply_id), sqlc.arg(operation_id), sqlc.arg(body),
-    'pending'
+    sqlc.narg(parent_reply_id), sqlc.narg(parent_author_hub_user_did),
+    sqlc.arg(operation_id), sqlc.arg(body), 'pending'
 );
 
 -- Settles one pending reply (PST-RPL-008). Zero rows means the row is gone or
@@ -59,8 +59,8 @@ WHERE r.operation_id = sqlc.arg(operation_id)
 -- Everything the edit, remove, and Replies tab handlers need to route one
 -- reply of this author. window_open uses the database clock, as the edit does.
 -- name: GetHubReplyText :one
-SELECT r.reply_id, r.post_id, r.parent_reply_id, r.post_owner_hub_user_did,
-    r.post_owner_handle, r.post_owner_tenant_id, r.body, r.state,
+SELECT r.reply_id, r.post_id, r.parent_reply_id, r.parent_author_hub_user_did,
+    r.post_owner_hub_user_did, r.post_owner_handle, r.post_owner_tenant_id, r.body, r.state,
     r.revision, r.version, r.created_at, r.edited_at,
     (r.created_at > now() - interval '30 minutes') AS window_open
 FROM vetchium.hub_reply_texts AS r
@@ -230,8 +230,8 @@ ORDER BY deleted.reply_id;
 
 -- Locks the post for one reply command (PST-RPL-003, PST-RPL-007).
 -- name: GetHubPostForReply :one
-SELECT p.post_id, p.author_hub_user_did, p.state, p.locked_at,
-    p.reply_policy, p.reply_count
+SELECT p.post_id, p.author_hub_user_did, p.state, p.allow_replies,
+    p.reply_count
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
 FOR UPDATE;

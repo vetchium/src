@@ -17,15 +17,27 @@ FROM vetchium.hub_posts AS p
 WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.created_at > sqlc.arg(since)::timestamptz;
 
+-- The OIDs in the argument that the Opening tag catalog lacks, each once, in
+-- input order (PST-TAG-003).
+-- name: UnknownOpeningTags :many
+SELECT t.tag_oid::text AS tag_oid
+FROM unnest(sqlc.arg(tag_oids)::text[]) WITH ORDINALITY AS t (tag_oid, position)
+WHERE NOT EXISTS (
+    SELECT 1 FROM vetchium.opening_tags AS o WHERE o.tag_oid = t.tag_oid
+)
+GROUP BY t.tag_oid
+ORDER BY min(t.position);
+
 -- Creates a top-level post (PST-POS-001). Zero inserted rows means the plan
--- refused: the plan gate sits in the statement, not in the caller.
+-- refused: the plan gate sits in the statement, not in the caller. A NULL
+-- tag_oids stores no tags.
 -- name: InsertHubPost :one
 WITH inserted AS (
     INSERT INTO vetchium.hub_posts (
-        post_id, author_hub_user_did, kind, body, reply_policy, quote_policy
+        post_id, author_hub_user_did, kind, body, allow_replies, tag_oids
     )
     SELECT sqlc.arg(post_id), u.hub_user_did, 'post', sqlc.arg(body),
-        sqlc.arg(reply_policy), sqlc.arg(quote_policy)
+        sqlc.arg(allow_replies), sqlc.narg(tag_oids)::text[]
     FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(author_hub_user_did)
       AND u.hub_user_state = 'active'
@@ -48,11 +60,12 @@ SELECT (SELECT count(*) FROM inserted)::bigint AS inserted_rows,
     (SELECT count(*) FROM audit)::bigint AS audit_rows;
 
 -- Edits a live post inside its 30-minute window (PST-POS-006). It keeps the
--- old body as a revision in the same statement. Zero updated rows means a
+-- old body and tags as a revision in the same statement. A NULL tag_oids
+-- clears the tags. Zero updated rows means a
 -- condition failed; GetHubPostEditState tells which one.
 -- name: EditHubPost :one
 WITH target AS (
-    SELECT p.post_id, p.author_hub_user_did, p.body, p.revision
+    SELECT p.post_id, p.author_hub_user_did, p.body, p.tag_oids, p.revision
     FROM vetchium.hub_posts AS p
     WHERE p.post_id = sqlc.arg(post_id)
       AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
@@ -69,12 +82,14 @@ WITH target AS (
         )
     FOR UPDATE
 ), kept AS (
-    INSERT INTO vetchium.hub_post_revisions (post_id, revision, body)
-    SELECT target.post_id, target.revision, target.body FROM target
+    INSERT INTO vetchium.hub_post_revisions (post_id, revision, body, tag_oids)
+    SELECT target.post_id, target.revision, target.body, target.tag_oids
+    FROM target
     RETURNING post_id
 ), updated AS (
     UPDATE vetchium.hub_posts AS p
-    SET body = sqlc.arg(body), revision = p.revision + 1,
+    SET body = sqlc.arg(body), tag_oids = sqlc.narg(tag_oids)::text[],
+        revision = p.revision + 1,
         version = p.version + 1, edited_at = now()
     FROM target
     WHERE p.post_id = target.post_id
@@ -146,35 +161,26 @@ SELECT (SELECT count(*) FROM removed)::bigint AS removed_rows,
     COALESCE((SELECT max(removed.version) FROM removed), 0)::bigint
         AS version;
 
--- Changes the policies and the lock of a live post (PST-POS-005). A post that
--- stays locked keeps its first lock time.
--- name: SetHubPostPolicies :one
+-- Changes allow_replies of a live post (PST-POS-005).
+-- name: SetHubPostAllowReplies :one
 WITH updated AS (
     UPDATE vetchium.hub_posts AS p
-    SET reply_policy = sqlc.arg(reply_policy),
-        quote_policy = sqlc.arg(quote_policy),
-        locked_at = CASE
-            WHEN sqlc.arg(locked)::boolean THEN COALESCE(p.locked_at, now())
-        END,
-        version = p.version + 1
+    SET allow_replies = sqlc.arg(allow_replies), version = p.version + 1
     WHERE p.post_id = sqlc.arg(post_id)
       AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
       AND p.state = 'live'
-    RETURNING p.post_id, p.author_hub_user_did, p.reply_policy,
-        p.quote_policy, p.locked_at, p.version
+    RETURNING p.post_id, p.author_hub_user_did, p.allow_replies, p.version
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
         subject_hub_user_did, source, idempotency_key, payload
     )
-    SELECT sqlc.arg(tenant_id), 'hub.post.policies-changed', 'hub_post',
+    SELECT sqlc.arg(tenant_id), 'hub.post.replies-set', 'hub_post',
         updated.post_id, 'hub_user', updated.author_hub_user_did::text,
         updated.author_hub_user_did, 'hub-api',
         sqlc.narg(idempotency_key)::text,
         jsonb_build_object('schema_version', 1,
-            'reply_policy', updated.reply_policy,
-            'quote_policy', updated.quote_policy,
-            'locked', updated.locked_at IS NOT NULL)
+            'allow_replies', updated.allow_replies)
     FROM updated
     RETURNING audit_event_id
 )
@@ -182,8 +188,8 @@ SELECT (SELECT count(*) FROM updated)::bigint AS updated_rows,
     (SELECT count(*) FROM audit)::bigint AS audit_rows;
 
 -- name: ListHubPostsByAuthor :many
-SELECT p.post_id, p.kind, p.body, p.reply_policy, p.quote_policy,
-    p.locked_at, p.reply_count, p.quote_count, p.revision, p.version,
+SELECT p.post_id, p.kind, p.body, p.allow_replies, p.tag_oids,
+    p.reply_count, p.quote_count, p.revision, p.version,
     p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
     p.quote_owner_tenant_id, p.quote_target_id
@@ -201,8 +207,8 @@ ORDER BY p.created_at DESC, p.post_id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- name: GetHubPostsByIDs :many
-SELECT p.post_id, p.kind, p.body, p.reply_policy, p.quote_policy,
-    p.locked_at, p.reply_count, p.quote_count, p.revision, p.version,
+SELECT p.post_id, p.kind, p.body, p.allow_replies, p.tag_oids,
+    p.reply_count, p.quote_count, p.revision, p.version,
     p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
     p.quote_owner_tenant_id, p.quote_target_id
@@ -242,8 +248,8 @@ WHERE u.handle = ANY(sqlc.arg(handles)::text[])
 -- Live posts by ID of any author this tenant holds, for batched reads
 -- (PST-QTE-009). The caller matches each post to the owner it asked about.
 -- name: GetHubLivePostsByIDs :many
-SELECT p.post_id, p.author_hub_user_did, p.kind, p.body, p.reply_policy,
-    p.quote_policy, p.locked_at, p.reply_count, p.quote_count, p.revision,
+SELECT p.post_id, p.author_hub_user_did, p.kind, p.body, p.allow_replies,
+    p.tag_oids, p.reply_count, p.quote_count, p.revision,
     p.version, p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
     p.quote_owner_tenant_id, p.quote_target_id

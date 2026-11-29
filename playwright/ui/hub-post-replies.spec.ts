@@ -200,7 +200,7 @@ test("a reply and a sub-reply appear, and a sub-reply has no Reply button", asyn
   ).toHaveCount(0);
 });
 
-test("a locked post and a nobody policy hide the composer", async ({
+test("with replies off another user sees the notice and no composer (PST-UI-009)", async ({
   page,
   request,
   hubUser,
@@ -212,31 +212,47 @@ test("a locked post and a nobody policy hide the composer", async ({
   await page.goto(postURL(ownerUser, post));
   await expect(page.locator("#reply-body-post")).toBeVisible();
 
-  for (const [reply_policy, locked] of [
-    ["everyone", true],
-    ["nobody", false],
-  ] as const) {
-    await expectPost(
-      await owner.posts.setPolicies(
-        {
-          post_id: post.post_id,
-          reply_policy,
-          quote_policy: "everyone",
-          locked,
-        },
-        owner.token,
-      ),
-      200,
-    );
-    await page.reload();
-    await expect(
-      page.getByText("Replies to this post are closed."),
-    ).toBeVisible();
-    await expect(page.locator("#reply-body-post")).toHaveCount(0);
-  }
+  await expectPost(
+    await owner.posts.setReplies(
+      { post_id: post.post_id, allow_replies: false },
+      owner.token,
+    ),
+    200,
+  );
+  await page.reload();
+  await expect(page.getByText("The author turned off replies")).toBeVisible();
+  await expect(page.locator("#reply-body-post")).toHaveCount(0);
 });
 
-test("a replier the owner blocked sees the refusal", async ({
+test("with replies off the owner still sees the composer and replies (PST-UI-009)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const ownerUser = await hubUser("sgp");
+  const { owner, post } = await ownerWithPost(request, ownerUser);
+  await expectPost(
+    await owner.posts.setReplies(
+      { post_id: post.post_id, allow_replies: false },
+      owner.token,
+    ),
+    200,
+  );
+  await signIn(page, ownerUser);
+  await page.goto(postURL(ownerUser, post));
+  await expect(page.getByText("The author turned off replies")).toHaveCount(0);
+
+  const words = `Owner reply ${randomUUID()}`;
+  await page.locator("#reply-body-post").fill(words);
+  await composer(page, "post").getByRole("button", { name: "Reply" }).click();
+  await expect(page.getByText(words, { exact: true })).toBeVisible();
+  // The owner's tenant registers the reply after the page shows it.
+  await expect
+    .poll(async () => (await threadOf(owner, owner, post))[0]?.body)
+    .toBe(words);
+});
+
+test("a replier the owner blocked is told on the post page and sees no composer (PST-UI-012)", async ({
   page,
   request,
   hubUser,
@@ -252,11 +268,15 @@ test("a replier the owner blocked sees the refusal", async ({
   await signIn(page, replierUser);
   await page.goto(postURL(ownerUser, post));
 
-  const words = `Blocked ${randomUUID()}`;
-  await page.locator("#reply-body-post").fill(words);
-  await composer(page, "post").getByRole("button", { name: "Reply" }).click();
-  await expect(page.getByText("You cannot reply here.")).toBeVisible();
-  await expect(page.getByText(words, { exact: true })).toHaveCount(1);
+  // The block reaches the replier's tenant by event, so the page may need a
+  // moment to learn of it.
+  const told = page.getByText("You can't follow, reply to, or quote this user");
+  await expect(async () => {
+    await page.reload();
+    await expect(told).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(page.locator("#reply-body-post")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Quote" })).toHaveCount(0);
   expect(
     await threadOf(await session(request, replierUser), owner, post),
   ).toEqual([]);

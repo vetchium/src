@@ -41,6 +41,9 @@ type Reply struct {
 	Revision      int32            `json:"revision"`
 	Edited        bool             `json:"edited"`
 	CreatedAt     time.Time        `json:"created_at"`
+	// BlockedByAuthor comes from the viewer's relationship copy
+	// (PST-THR-010).
+	BlockedByAuthor bool `json:"blocked_by_author"`
 }
 
 func normalizeAddress(owner profile.ProfileAddress) profile.ProfileAddress {

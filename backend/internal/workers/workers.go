@@ -72,6 +72,7 @@ type Worker struct {
 	contactRetentionDB                *pgxpool.Pool
 	chatRequestExpiryDB               *pgxpool.Pool
 	hubPostDB                         *pgxpool.Pool
+	fanOutBudget                      time.Duration
 	orgQueries                        orgEmailQueries
 	orgs                              *orgJobs
 	orgAI                             *orgAIJobs
@@ -123,6 +124,7 @@ func New(
 		contactRetentionDB:                db,
 		chatRequestExpiryDB:               db,
 		hubPostDB:                         db,
+		fanOutBudget:                      fanOutBudget(config.FanOutHubPostsTimer),
 		orgQueries:                        queries,
 	}
 	w.jobs = []periodicJob{
@@ -187,6 +189,11 @@ func New(
 			run:      w.reapHubPendingReplies,
 		},
 		{
+			name:     "reap-hub-pending-follows",
+			interval: config.ReapHubPendingFollowsTimer,
+			run:      w.reapHubPendingFollows,
+		},
+		{
 			name:     "clean-removed-hub-posts",
 			interval: config.CleanRemovedHubPostsTimer,
 			run:      w.cleanRemovedHubPosts,
@@ -195,6 +202,21 @@ func New(
 			name:     "purge-hub-posts",
 			interval: config.PurgeHubPostsTimer,
 			run:      w.purgeHubPosts,
+		},
+		{
+			name:     "fan-out-hub-posts",
+			interval: config.FanOutHubPostsTimer,
+			run:      w.fanOutHubPosts,
+		},
+		{
+			name:     "trim-hub-timelines",
+			interval: config.TrimHubTimelinesTimer,
+			run:      w.trimHubTimelines,
+		},
+		{
+			name:     "reap-hub-relationships",
+			interval: config.ReapHubRelationshipsTimer,
+			run:      w.reapHubRelationships,
 		},
 	}
 	if hubEmailDelivery != nil {

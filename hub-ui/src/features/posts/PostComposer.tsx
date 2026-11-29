@@ -1,42 +1,35 @@
-import { Button, Flex, Form, Input, Select, Typography } from "antd";
+import { Button, Flex, Form, Input, Switch, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  isBody,
-  MaxBodyLength,
-  type QuotePolicy,
-  type ReplyPolicy,
-} from "typespec/hub/posts/posts";
+import { isBody, MaxBodyLength } from "typespec/hub/posts/posts";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
+import { PostTagsField } from "./PostTagsField";
 import { useCreatePostMutation } from "./queries";
 
-export function PolicySelect({
-  value,
-  onChange,
-  label,
-  disabled,
+/** The switch of a composer and the quote dialog (PST-UI-006). */
+export function AllowRepliesSwitch({
   id,
+  checked,
+  onChange,
+  disabled,
 }: {
-  value: ReplyPolicy | QuotePolicy;
-  onChange: (value: ReplyPolicy | QuotePolicy) => void;
-  label: string;
-  disabled?: boolean;
-  /** Links the label to the select for assistive technology and tests. */
   id: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  disabled?: boolean;
 }) {
   const { t } = useTranslation();
   return (
-    <Form.Item label={label} htmlFor={id} style={{ marginBottom: 0 }}>
-      <Select
+    <Form.Item
+      label={t("posts.allowReplies.label")}
+      htmlFor={id}
+      style={{ marginBottom: 0 }}
+    >
+      <Switch
         id={id}
-        value={value}
-        disabled={disabled}
+        checked={checked}
         onChange={onChange}
-        style={{ minWidth: 160 }}
-        options={[
-          { value: "everyone", label: t("posts.policy.everyone") },
-          { value: "nobody", label: t("posts.policy.nobody") },
-        ]}
+        disabled={disabled}
       />
     </Form.Item>
   );
@@ -47,14 +40,20 @@ export function PostComposer() {
   const { t } = useTranslation();
   const create = useCreatePostMutation();
   const [body, setBody] = useState("");
-  const [replyPolicy, setReplyPolicy] = useState<ReplyPolicy>("everyone");
-  const [quotePolicy, setQuotePolicy] = useState<QuotePolicy>("everyone");
+  const [tags, setTags] = useState<string[]>([]);
+  const [allowReplies, setAllowReplies] = useState(true);
   const size = [...body].length;
   const valid = isBody(body.trim());
   const submit = () =>
     create.mutate(
-      { body, reply_policy: replyPolicy, quote_policy: quotePolicy },
-      { onSuccess: () => setBody("") },
+      { body, allow_replies: allowReplies, tags },
+      {
+        onSuccess: () => {
+          setBody("");
+          setTags([]);
+          setAllowReplies(true);
+        },
+      },
     );
   return (
     <Form layout="vertical" onFinish={submit}>
@@ -78,19 +77,17 @@ export function PostComposer() {
         >
           {t("posts.composer.counter", { count: size, max: MaxBodyLength })}
         </Typography.Text>
+        <PostTagsField
+          id="post-tags"
+          value={tags}
+          onChange={setTags}
+          disabled={create.isPending}
+        />
         <Flex gap="middle" wrap align="end">
-          <PolicySelect
-            id="post-reply-policy"
-            label={t("posts.replyPolicy")}
-            value={replyPolicy}
-            onChange={(value) => setReplyPolicy(value)}
-            disabled={create.isPending}
-          />
-          <PolicySelect
-            id="post-quote-policy"
-            label={t("posts.quotePolicy")}
-            value={quotePolicy}
-            onChange={(value) => setQuotePolicy(value)}
+          <AllowRepliesSwitch
+            id="post-allow-replies"
+            checked={allowReplies}
+            onChange={setAllowReplies}
             disabled={create.isPending}
           />
           <Button

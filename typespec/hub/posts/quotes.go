@@ -63,30 +63,32 @@ type EmbeddedOpening struct {
 // EmbeddedPost is a Post without its own embed (PST-QTE-010). A quote inside
 // an embed keeps only its QuoteTarget.
 type EmbeddedPost struct {
-	PostID      PostID       `json:"post_id"`
-	Owner       PostOwner    `json:"owner"`
-	Kind        PostKind     `json:"kind"`
-	Body        string       `json:"body"`
-	ReplyPolicy ReplyPolicy  `json:"reply_policy"`
-	QuotePolicy QuotePolicy  `json:"quote_policy"`
-	Locked      bool         `json:"locked"`
-	ReplyCount  int32        `json:"reply_count"`
-	QuoteCount  int32        `json:"quote_count"`
-	Revision    int32        `json:"revision"`
-	Edited      bool         `json:"edited"`
-	CreatedAt   time.Time    `json:"created_at"`
-	EditedAt    *time.Time   `json:"edited_at,omitempty"`
-	QuoteTarget *QuoteTarget `json:"quote_target,omitempty"`
+	PostID       PostID                 `json:"post_id"`
+	Owner        PostOwner              `json:"owner"`
+	Kind         PostKind               `json:"kind"`
+	Body         string                 `json:"body"`
+	AllowReplies bool                   `json:"allow_replies"`
+	Tags         []common.OpeningTagOID `json:"tags,omitempty"`
+	ReplyCount   int32                  `json:"reply_count"`
+	QuoteCount   int32                  `json:"quote_count"`
+	Revision     int32                  `json:"revision"`
+	Edited       bool                   `json:"edited"`
+	CreatedAt    time.Time              `json:"created_at"`
+	EditedAt     *time.Time             `json:"edited_at,omitempty"`
+	// BlockedByOwner comes from the viewer's relationship copy (PST-REL-008).
+	BlockedByOwner bool         `json:"blocked_by_owner"`
+	QuoteTarget    *QuoteTarget `json:"quote_target,omitempty"`
 }
 
 // Embedded returns the post as an embed shows it, without its embed.
 func (p Post) Embedded() EmbeddedPost {
 	return EmbeddedPost{
 		PostID: p.PostID, Owner: p.Owner, Kind: p.Kind, Body: p.Body,
-		ReplyPolicy: p.ReplyPolicy, QuotePolicy: p.QuotePolicy,
-		Locked: p.Locked, ReplyCount: p.ReplyCount, QuoteCount: p.QuoteCount,
+		AllowReplies: p.AllowReplies, Tags: p.Tags,
+		ReplyCount: p.ReplyCount, QuoteCount: p.QuoteCount,
 		Revision: p.Revision, Edited: p.Edited, CreatedAt: p.CreatedAt,
-		EditedAt: p.EditedAt, QuoteTarget: p.QuoteTarget,
+		EditedAt: p.EditedAt, BlockedByOwner: p.BlockedByOwner,
+		QuoteTarget: p.QuoteTarget,
 	}
 }
 
@@ -120,10 +122,10 @@ func (e PostEmbed) Valid() bool {
 }
 
 type CreateQuoteRequest struct {
-	Target      QuoteTarget  `json:"target"`
-	Body        string       `json:"body"`
-	ReplyPolicy *ReplyPolicy `json:"reply_policy,omitempty"`
-	QuotePolicy *QuotePolicy `json:"quote_policy,omitempty"`
+	Target       QuoteTarget            `json:"target"`
+	Body         string                 `json:"body"`
+	AllowReplies *bool                  `json:"allow_replies,omitempty"`
+	Tags         []common.OpeningTagOID `json:"tags,omitempty"`
 }
 
 func (r *CreateQuoteRequest) Normalize() {
@@ -139,13 +141,7 @@ func (r CreateQuoteRequest) Validate() []string {
 	if !IsBody(r.Body) {
 		fields = append(fields, "body")
 	}
-	if r.ReplyPolicy != nil && !IsReplyPolicy(*r.ReplyPolicy) {
-		fields = append(fields, "reply_policy")
-	}
-	if r.QuotePolicy != nil && !IsQuotePolicy(*r.QuotePolicy) {
-		fields = append(fields, "quote_policy")
-	}
-	return fields
+	return append(fields, ValidTags(r.Tags)...)
 }
 
 type ListQuotesRequest struct {
@@ -179,30 +175,6 @@ type ListQuotesResponse struct {
 	// Partial is set when a region did not answer (PST-QTE-012).
 	Partial           bool                  `json:"partial"`
 	NextPaginationKey *common.PaginationKey `json:"next_pagination_key,omitempty"`
-}
-
-type DetachQuoteRequest struct {
-	PostID      PostID                 `json:"post_id"`
-	Quoter      profile.ProfileAddress `json:"quoter"`
-	QuotePostID PostID                 `json:"quote_post_id"`
-}
-
-func (r *DetachQuoteRequest) Normalize() {
-	r.Quoter = normalizeAddress(r.Quoter)
-}
-
-func (r DetachQuoteRequest) Validate() []string {
-	fields := []string{}
-	if !IsPostID(r.PostID) {
-		fields = append(fields, "post_id")
-	}
-	if !profile.IsProfileAddress(r.Quoter) {
-		fields = append(fields, "quoter")
-	}
-	if !IsPostID(r.QuotePostID) {
-		fields = append(fields, "quote_post_id")
-	}
-	return fields
 }
 
 // MeshReadQuoteTargetRequest asks the owner's tenant whether the viewer, the

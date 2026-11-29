@@ -51,13 +51,18 @@ import type {
 } from "typespec/hub/auth/totp";
 import type { AuthenticatedSessionResponse } from "typespec/hub/auth/types";
 import type {
-  BlockState,
   BlockUserRequest,
   ListBlockedUsersRequest,
   ListBlockedUsersResponse,
   ListMutedUsersRequest,
   ListMutedUsersResponse,
+  RelationshipState,
 } from "typespec/hub/blocks/blocks";
+import type {
+  FollowUserRequest,
+  ListFollowingRequest,
+  ListFollowingResponse,
+} from "typespec/hub/follows/follows";
 import type {
   AwaitingConversationCounts,
   DeleteMessageRequest,
@@ -101,11 +106,10 @@ import type {
   ListPostsResponse,
   Post,
   RemovePostRequest,
-  SetPostPoliciesRequest,
+  SetPostRepliesRequest,
 } from "typespec/hub/posts/posts";
 import type {
   CreateQuoteRequest,
-  DetachQuoteRequest,
   ListQuotesRequest,
   ListQuotesResponse,
 } from "typespec/hub/posts/quotes";
@@ -122,6 +126,10 @@ import type {
   Reply,
   ReplyRequest,
 } from "typespec/hub/posts/replies";
+import type {
+  ListTimelineRequest,
+  ListTimelineResponse,
+} from "typespec/hub/posts/timeline";
 import type { AliasState, SetAliasRequest } from "typespec/hub/profile/alias";
 import type {
   ReadCardsRequest,
@@ -475,8 +483,19 @@ export const hubAPI = {
     apiRequest<void>(`${base}/blocks/unblock`, { body }),
   listBlockedUsers: (body: ListBlockedUsersRequest) =>
     apiRequest<ListBlockedUsersResponse>(`${base}/blocks/list`, { body }),
-  blockState: (body: BlockUserRequest) =>
-    apiRequest<BlockState>(`${base}/blocks/state`, { body }),
+  relationshipState: (body: BlockUserRequest) =>
+    apiRequest<RelationshipState>(`${base}/relationships/state`, { body }),
+  // A 202 means the followed user's tenant has not answered yet; the follow
+  // reads as pending until it does.
+  followUser: (body: FollowUserRequest, idempotencyKey: IdempotencyKey) =>
+    apiRequest<PendingOperation | undefined>(`${base}/follows/follow`, {
+      body,
+      idempotencyKey,
+    }),
+  unfollowUser: (body: FollowUserRequest) =>
+    apiRequest<void>(`${base}/follows/unfollow`, { body }),
+  listFollowing: (body: ListFollowingRequest) =>
+    apiRequest<ListFollowingResponse>(`${base}/follows/list`, { body }),
   muteUser: (body: BlockUserRequest) =>
     apiRequest<void>(`${base}/mutes/mute`, { body }),
   unmuteUser: (body: BlockUserRequest) =>
@@ -489,10 +508,12 @@ export const hubAPI = {
     apiRequest<Post>(`${base}/posts/edit`, { body }),
   removePost: (body: RemovePostRequest) =>
     apiRequest<void>(`${base}/posts/remove`, { body }),
-  setPostPolicies: (body: SetPostPoliciesRequest) =>
-    apiRequest<Post>(`${base}/posts/set-policies`, { body }),
+  setPostReplies: (body: SetPostRepliesRequest) =>
+    apiRequest<Post>(`${base}/posts/set-replies`, { body }),
   listPosts: (body: ListPostsRequest) =>
     apiRequest<ListPostsResponse>(`${base}/posts/list`, { body }),
+  listTimeline: (body: ListTimelineRequest) =>
+    apiRequest<ListTimelineResponse>(`${base}/timeline/list`, { body }),
   getPost: (body: GetPostRequest) =>
     apiRequest<Post>(`${base}/posts/get`, { body }),
   // A 202 means the post owner's tenant has not answered yet; replay the
@@ -522,8 +543,6 @@ export const hubAPI = {
     apiRequest<Post>(`${base}/posts/create-quote`, { body, idempotencyKey }),
   listQuotes: (body: ListQuotesRequest) =>
     apiRequest<ListQuotesResponse>(`${base}/posts/list-quotes`, { body }),
-  detachQuote: (body: DetachQuoteRequest) =>
-    apiRequest<void>(`${base}/posts/detach-quote`, { body }),
   readCards: (body: ReadCardsRequest) =>
     apiRequest<ReadCardsResponse>(`${base}/profile/read-cards`, { body }),
   listProfessionalEmails: (body: ListProfessionalEmailsRequest) =>

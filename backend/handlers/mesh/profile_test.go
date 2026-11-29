@@ -122,3 +122,38 @@ func TestResolvedAliasMustMatchEffectiveHomeProfile(t *testing.T) {
 		t.Fatal("stale directory handle was accepted")
 	}
 }
+
+func TestFollowerRangeBoundaries(t *testing.T) {
+	t.Parallel()
+	for count, want := range map[int32]profilespec.FollowerRange{
+		0: profilespec.FollowerRangeNone, 1: profilespec.FollowerRange1,
+		9: profilespec.FollowerRange1, 10: profilespec.FollowerRange10,
+		99: profilespec.FollowerRange10, 100: profilespec.FollowerRange100,
+		999: profilespec.FollowerRange100, 1000: profilespec.FollowerRange1000,
+		9999: profilespec.FollowerRange1000, 10000: profilespec.FollowerRange10000,
+		99999: profilespec.FollowerRange10000, 100000: profilespec.FollowerRange100000,
+		1 << 30: profilespec.FollowerRange100000,
+	} {
+		if got := FollowerRange(count); got != want {
+			t.Errorf("FollowerRange(%d) = %q, want %q", count, got, want)
+		}
+	}
+}
+
+func TestPublicProfileCarriesTheFollowerRange(t *testing.T) {
+	t.Parallel()
+	row := sqlc.GetHubPublicProfileRow{
+		DisplayName: "Ada", Handle: "abcde000-123456789ab", ResidentCountry: "SG",
+		FollowerCount: 42, Websites: []byte(`[]`), WorkExperiences: []byte(`[]`),
+		Certifications: []byte(`[]`), LanguageAbilities: []byte(`[]`),
+		EducationalQualifications: []byte(`[]`),
+	}
+	profile, err := publicProfileFromRow(context.Background(), row, nil)
+	if err != nil || profile.FollowerRange != profilespec.FollowerRange10 {
+		t.Fatalf("range = %q, %v", profile.FollowerRange, err)
+	}
+	encoded, err := json.Marshal(profile)
+	if err != nil || strings.Contains(string(encoded), "42") {
+		t.Fatalf("the count leaked: %s, %v", encoded, err)
+	}
+}

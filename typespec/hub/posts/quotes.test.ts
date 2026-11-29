@@ -10,11 +10,9 @@ import {
   isQuoteTarget,
   isQuoteTargetType,
   normalizeCreateQuoteRequest,
-  normalizeDetachQuoteRequest,
   normalizeListQuotesRequest,
   type QuoteTarget,
   validateCreateQuoteRequest,
-  validateDetachQuoteRequest,
   validateListQuotesRequest,
 } from "./quotes.ts";
 
@@ -76,10 +74,9 @@ test("create quote requests trim a copy and check body and target", () => {
     validateCreateQuoteRequest({
       target: { type: "reply" } as never,
       body: "",
-      reply_policy: "x" as never,
-      quote_policy: "x" as never,
+      tags: ["golang", "golang"],
     }),
-    ["target", "body", "reply_policy", "quote_policy"],
+    ["target", "body", "tags.1"],
   );
   const body = (text: string) =>
     validateCreateQuoteRequest({ target: opening, body: text });
@@ -88,7 +85,7 @@ test("create quote requests trim a copy and check body and target", () => {
   assert.deepEqual(body("a\u0000"), ["body"]);
 });
 
-test("list and detach quote requests bound the fields", () => {
+test("list quote requests bound the fields", () => {
   const request = { owner: `  ${handle}  `, post_id: id };
   const normalized = normalizeListQuotesRequest(request);
   assert.equal(request.owner, `  ${handle}  `);
@@ -113,21 +110,20 @@ test("list and detach quote requests bound the fields", () => {
     }),
     ["owner", "post_id", "pagination_key"],
   );
+});
 
-  const detach = normalizeDetachQuoteRequest({
-    post_id: id,
-    quoter: `  ${handle}  `,
-    quote_post_id: id,
-  });
-  assert.deepEqual(validateDetachQuoteRequest(detach), []);
-  assert.deepEqual(
-    validateDetachQuoteRequest({
-      post_id: "x",
-      quoter: "BAD address",
-      quote_post_id: "x",
-    }),
-    ["post_id", "quoter", "quote_post_id"],
-  );
+test("quote tags allow 0 to 3 distinct catalog OIDs", () => {
+  const check = (tags?: string[]) =>
+    validateCreateQuoteRequest({
+      target: timeline,
+      body: "a",
+      ...(tags ? { tags } : {}),
+    });
+  assert.deepEqual(check(), []);
+  assert.deepEqual(check(["golang", "rust", "artificial-intelligence"]), []);
+  assert.deepEqual(check(["a1", "b1", "c1", "d1"]), ["tags"]);
+  assert.deepEqual(check(["golang", "golang"]), ["tags.1"]);
+  assert.deepEqual(check(["Bad"]), ["tags.0"]);
 });
 
 test("mesh quote requests validate identities and item counts", () => {

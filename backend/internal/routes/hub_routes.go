@@ -6,6 +6,7 @@ import (
 	hubapplications "backend/handlers/hub/applications"
 	hubauth "backend/handlers/hub/auth"
 	hubblocks "backend/handlers/hub/blocks"
+	hubfollows "backend/handlers/hub/follows"
 	hubmessages "backend/handlers/hub/messages"
 	hubopenings "backend/handlers/hub/openings"
 	huboperations "backend/handlers/hub/operations"
@@ -85,14 +86,17 @@ func RegisterHubRoutes(mux *http.ServeMux, s *hubruntime.Server) {
 		"POST /api/hub/blocks/block":              hubblocks.Block(s),
 		"POST /api/hub/blocks/unblock":            hubblocks.Unblock(s),
 		"POST /api/hub/blocks/list":               hubblocks.ListBlocks(s),
-		"POST /api/hub/blocks/state":              hubblocks.State(s),
+		"POST /api/hub/relationships/state":       hubblocks.State(s),
+		"POST /api/hub/follows/follow":            hubfollows.Follow(s),
+		"POST /api/hub/follows/unfollow":          hubfollows.Unfollow(s),
+		"POST /api/hub/follows/list":              hubfollows.List(s),
 		"POST /api/hub/mutes/mute":                hubblocks.Mute(s),
 		"POST /api/hub/mutes/unmute":              hubblocks.Unmute(s),
 		"POST /api/hub/mutes/list":                hubblocks.ListMutes(s),
 		"POST /api/hub/posts/create":              hubposts.Create(s),
 		"POST /api/hub/posts/edit":                hubposts.Edit(s),
 		"POST /api/hub/posts/remove":              hubposts.Remove(s),
-		"POST /api/hub/posts/set-policies":        hubposts.SetPolicies(s),
+		"POST /api/hub/posts/set-replies":         hubposts.SetReplies(s),
 		"POST /api/hub/posts/list":                hubposts.List(s),
 		"POST /api/hub/posts/get":                 hubposts.Get(s),
 		"POST /api/hub/posts/reply":               hubposts.Reply(s),
@@ -105,7 +109,7 @@ func RegisterHubRoutes(mux *http.ServeMux, s *hubruntime.Server) {
 		"POST /api/hub/posts/list-author-replies": hubposts.ListAuthorReplies(s),
 		"POST /api/hub/posts/create-quote":        hubposts.CreateQuote(s),
 		"POST /api/hub/posts/list-quotes":         hubposts.ListQuotes(s),
-		"POST /api/hub/posts/detach-quote":        hubposts.DetachQuote(s),
+		"POST /api/hub/timeline/list":             hubposts.ListTimeline(s),
 		"POST /api/hub/profile/read-cards":        hubprofile.ReadCards(s),
 	} {
 		mux.Handle(path, hubAuth(handler))

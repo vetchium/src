@@ -190,8 +190,8 @@ dev-seed-applications: sqlc
 	done
 
 # Gives each tenant's Hub users timeline posts, threads across two regions,
-# quotes of a post and of a published Opening, one block, and one mute. It
-# needs dev-seed-hub-profiles and dev-seed-orgs.
+# quotes of a post and of a published Opening, follows, one block, and one
+# mute. It needs dev-seed-hub-profiles and dev-seed-orgs.
 dev-seed-posts: sqlc
 	@for t in sgp usa1 deu ind1; do \
 		echo "==> posts $$t"; \

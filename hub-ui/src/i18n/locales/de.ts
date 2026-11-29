@@ -31,7 +31,7 @@ export const de = {
     settings: "Einstellungen",
     security: "Konto & Sicherheit",
     preferences: "Präferenzen",
-    blocks: "Blockierte und stummgeschaltete Nutzer",
+    blocks: "Blockiert und stumm",
     workEmails: "Berufliche E-Mails",
   },
   theme: {
@@ -285,6 +285,18 @@ export const de = {
     postReplyRefused: "Sie können hier nicht antworten.",
     postQuoteRefused: "Sie können diesen Beitrag nicht zitieren.",
     replyNotFound: "Diese Antwort wurde nicht gefunden.",
+    followRefused:
+      "Sie können diesem Nutzer nicht folgen, ihm nicht antworten und ihn nicht zitieren.",
+    followBlockedByYou:
+      "Sie haben diesen Nutzer blockiert. Heben Sie die Blockierung auf, um ihm zu folgen.",
+    followConflict:
+      "Ihr Folgen hat sich während dieser Anfrage geändert. Versuchen Sie es erneut.",
+    followLimitFollowing:
+      "Sie folgen 5.000 Nutzern, dem Maximum. Beenden Sie ein Folgen, um einem neuen Nutzer zu folgen.",
+    followLimitDaily:
+      "Sie sind in den letzten 24 Stunden 200 Nutzern gefolgt, dem Maximum. Versuchen Sie es später erneut.",
+    followUnavailable:
+      "Die Region dieses Nutzers hat nicht geantwortet. Versuchen Sie es später erneut.",
   },
   profile: {
     documentTitle: "Mein Profil | Vetchium",
@@ -543,17 +555,17 @@ export const de = {
     documentTitle: "Blockierte und stummgeschaltete Nutzer | Vetchium",
     title: "Blockierte und stummgeschaltete Nutzer",
     description:
-      "Verwalten Sie Nutzer, die Sie blockiert oder stummgeschaltet haben. Niemand wird darüber informiert.",
+      "Verwalten Sie Nutzer, die Sie blockiert oder stummgeschaltet haben. Ein blockierter Nutzer erfährt es; über eine Stummschaltung wird niemand informiert.",
     blockedTitle: "Blockierte Nutzer",
     blockedHelp:
-      "Blockierte Nutzer können weder auf Ihre Beiträge antworten noch unter Ihren Antworten antworten oder Ihre Beiträge zitieren. Sie können Ihre Beiträge weiterhin lesen.",
+      "Blockierte Nutzer können Ihnen nicht folgen, weder auf Ihre Beiträge antworten noch unter Ihren Antworten antworten oder Ihre Beiträge zitieren. Eine Blockierung beendet das Folgen in beide Richtungen. Sie können Ihre Beiträge weiterhin lesen.",
     blockedEmpty: "Sie haben niemanden blockiert.",
     blockedUndoLabel: "Blockierung aufheben",
     blockedUndo: "Blockierung von @{{handle}} aufheben",
     blockedUndoDone: "Sie haben die Blockierung von @{{handle}} aufgehoben.",
     mutedTitle: "Stummgeschaltete Nutzer",
     mutedHelp:
-      "Antworten und Zitate stummgeschalteter Nutzer sehen Sie nicht in Diskussionen und Zitatlisten.",
+      "Antworten und Zitate stummgeschalteter Nutzer sehen Sie nicht in Diskussionen und Zitatlisten. Eine Stummschaltung beendet auch Ihr Folgen.",
     mutedEmpty: "Sie haben niemanden stummgeschaltet.",
     mutedUndoLabel: "Stummschaltung aufheben",
     mutedUndo: "Stummschaltung von @{{handle}} aufheben",
@@ -567,19 +579,69 @@ export const de = {
       unmute: "Stummschaltung aufheben",
       confirmTitle: "@{{handle}} blockieren?",
       confirmContent:
-        "Dieser Nutzer kann weder auf Ihre Beiträge antworten noch sie zitieren. Niemand wird über die Blockierung informiert.",
+        "Dieser Nutzer kann Ihnen nicht folgen, weder auf Ihre Beiträge antworten noch sie zitieren. Die Blockierung beendet das Folgen in beide Richtungen. Der Nutzer sieht, dass Sie ihn blockiert haben.",
       blocked: "Sie haben @{{handle}} blockiert.",
       unblocked: "Sie haben die Blockierung von @{{handle}} aufgehoben.",
+      muteConfirmTitle: "@{{handle}} stummschalten?",
+      muteConfirmContent:
+        "Die Stummschaltung beendet Ihr Folgen oder Ihre offene Folgeanfrage und blendet seine Antworten und Zitate aus.",
       muted: "Sie haben @{{handle}} stummgeschaltet.",
       unmuted: "Sie haben die Stummschaltung von @{{handle}} aufgehoben.",
+    },
+  },
+  follows: {
+    follow: "Folgen",
+    unfollow: "Nicht mehr folgen",
+    pending: "Folgen ausstehend",
+    pendingHelp:
+      "Ihr Folgen wird abgeschlossen, sobald die Region von @{{handle}} antwortet.",
+    muted: "Stummgeschaltet",
+    followDone: "Sie folgen @{{handle}}.",
+    followPendingDone:
+      "Folgen ausstehend. Die Region von @{{handle}} hat noch nicht geantwortet.",
+    unfollowDone: "Sie folgen @{{handle}} nicht mehr.",
+    followingCount_one: "{{count}} gefolgt",
+    followingCount_other: "{{count}} gefolgt",
+    blockedByThem:
+      "Sie können diesem Nutzer nicht folgen, ihm nicht antworten und ihn nicht zitieren.",
+    blockedByYou:
+      "Sie haben diesen Nutzer blockiert. Heben Sie die Blockierung auf, um ihm zu folgen.",
+    unmuteDialog: {
+      title: "@{{handle}} folgen und Stummschaltung aufheben?",
+      content:
+        "Sie haben diesen Nutzer stummgeschaltet. Wenn Sie ihm folgen, wird die Stummschaltung aufgehoben.",
+      confirm: "Folgen und Stummschaltung aufheben",
+    },
+    range: {
+      none: "Keine Follower",
+      from1: "1–9 Follower",
+      from10: "10–99 Follower",
+      from100: "100–999 Follower",
+      from1000: "1.000–9.999 Follower",
+      from10000: "10.000–99.999 Follower",
+      from100000: "100.000+ Follower",
+    },
+    page: {
+      title: "Gefolgt",
+      documentTitle: "Gefolgt | Vetchium",
+      description:
+        "Die Personen, deren Beiträge Sie in Ihrer Timeline sehen. Nur Sie sehen diese Liste.",
+      empty:
+        "Sie folgen noch niemandem. Öffnen Sie ein Profil über einen Beitrag oder eine Antwort und wählen Sie Folgen.",
+      unfollowLabel: "@{{handle}} nicht mehr folgen",
     },
   },
   timeline: {
     title: "Timeline",
     documentTitle: "Timeline | Vetchium",
     description:
-      "Ihre Beiträge, die neuesten zuerst. Andere Hub-Nutzer sehen sie in Ihrem Profil.",
+      "Ihre Beiträge und die Beiträge der Personen, denen Sie folgen, die neuesten zuerst.",
     replies: "Ihre Antworten ansehen",
+    loading: "Ihre Timeline wird geladen",
+    empty: {
+      title: "Folgen Sie Personen, um ihre Beiträge hier zu sehen",
+      composer: "Schreiben Sie oben Ihren ersten Beitrag.",
+    },
   },
   posts: {
     title: "Beitrag",
@@ -587,13 +649,23 @@ export const de = {
     documentTitle: "Beitrag von {{name}} | Vetchium",
     pictureAlt: "Profilbild von {{name}}",
     edited: "bearbeitet",
-    locked: "gesperrt",
     replyCount_one: "{{count}} Antwort",
     replyCount_other: "{{count}} Antworten",
     quoteCount_one: "{{count}} Zitat",
     quoteCount_other: "{{count}} Zitate",
-    replyPolicy: "Wer antworten darf",
-    quotePolicy: "Wer zitieren darf",
+    tags: {
+      label: "Schlagwörter",
+      optional: "Optional. Bis zu {{max}} Schlagwörter.",
+      placeholder: "Schlagwörter hinzufügen",
+      unavailable: "Die Schlagwörter konnten nicht geladen werden",
+      aria: "Schlagwörter dieses Beitrags",
+    },
+    allowReplies: {
+      label: "Antworten erlauben",
+      on: "Antworten sind eingeschaltet",
+      off: "Antworten sind ausgeschaltet",
+    },
+    repliesClosed: "Der Autor hat Antworten ausgeschaltet",
     loading: "Beiträge werden geladen",
     empty: "Noch keine Beiträge.",
     more: "Mehr laden",
@@ -605,20 +677,8 @@ export const de = {
     },
     upgrade: {
       title: "Beiträge erfordern den Silver-Tarif",
-      description:
-        "Wechseln Sie zu Silver, um Beiträge auf Ihrem Profil zu schreiben.",
+      description: "Wechseln Sie zu Silver, um Beiträge zu schreiben.",
       link: "Tarife ansehen",
-    },
-    policy: {
-      everyone: "Alle",
-      nobody: "Niemand",
-      title: "Antworten, Zitate und Sperre",
-      help: "Eine Änderung gilt nur für neue Antworten und Zitate.",
-      lock: "Beitrag sperren",
-      save: "Speichern",
-      saved: "Ihre Änderungen wurden gespeichert.",
-      unsaved: "Nicht gespeicherte Änderungen",
-      discard: "Änderungen verwerfen",
     },
     edit: {
       button: "Bearbeiten",
@@ -641,9 +701,9 @@ export const de = {
       button: "Zitieren",
       title: "Diesen Beitrag zitieren",
       openingTitle: "Diese Stelle zitieren",
-      label: "Deine Worte",
+      label: "Ihre Worte",
       submit: "Zitat veröffentlichen",
-      done: "Dein Zitat wurde veröffentlicht.",
+      done: "Ihr Zitat wurde veröffentlicht.",
     },
     embed: {
       label: "Zitiertes Element",
@@ -655,12 +715,7 @@ export const de = {
       documentTitle: "Zitate eines Beitrags von {{name}} | Vetchium",
       empty: "Noch keine Zitate.",
       partial:
-        "Einige Elemente sind jetzt nicht verfügbar. Versuche es später erneut.",
-      detach: "Lösen",
-      detachTitle: "Dieses Zitat lösen?",
-      detachContent:
-        "Das Zitat verlässt diese Liste und zählt nicht mehr. Der Zitat-Beitrag bleibt im Profil des Autors.",
-      detached: "Das Zitat wurde gelöst.",
+        "Einige Elemente sind jetzt nicht verfügbar. Versuchen Sie es später erneut.",
     },
     thread: {
       loading: "Antworten werden geladen",
@@ -670,7 +725,6 @@ export const de = {
       composerLabel: "Antwort schreiben",
       submit: "Antworten",
       reply: "Antworten",
-      closed: "Antworten auf diesen Beitrag sind geschlossen.",
       editLabel: "Antwort bearbeiten",
       removeTitle: "Diese Antwort entfernen?",
       removeContent:

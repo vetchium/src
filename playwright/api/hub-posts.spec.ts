@@ -20,6 +20,8 @@ import {
   HubPostEditClosedError,
   HubPostLimitReachedError,
   HubPostNotFoundError,
+  type HubPostTagUnknownDetails,
+  HubPostTagUnknownErrorType,
 } from "typespec/problem/hub/posts";
 import {
   ProfileNotFoundError,
@@ -27,9 +29,11 @@ import {
 } from "typespec/problem/hub/profile";
 import { PlanRequiredErrorType } from "typespec/problem/hub/subscriptions";
 import {
+  cleanupGlobalHubPrincipal,
   hubAuditEventsForActor,
   insertHubPosts,
   moveHubPostCreatedAtBack,
+  seedGlobalHubPrincipal,
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { HubAPI } from "../lib/hub-api.ts";
@@ -49,7 +53,7 @@ const allOperations: PostOperation[] = [
   "/posts/create",
   "/posts/edit",
   "/posts/remove",
-  "/posts/set-policies",
+  "/posts/set-replies",
   "/posts/list",
   "/posts/get",
 ];
@@ -86,9 +90,7 @@ test("create makes a post on Silver, trims the body, keeps inner whitespace, and
     expect(first).toMatchObject({
       kind: "post",
       body: "Hello\n\n  world",
-      reply_policy: "everyone",
-      quote_policy: "everyone",
-      locked: false,
+      allow_replies: true,
       reply_count: 0,
       quote_count: 0,
       revision: 1,
@@ -99,16 +101,10 @@ test("create makes a post on Silver, trims the body, keeps inner whitespace, and
     expect(first.edited_at).toBeUndefined();
 
     const second = await expectPost(
-      await api.create(
-        { body: "Closed", reply_policy: "nobody", quote_policy: "nobody" },
-        author,
-      ),
+      await api.create({ body: "Closed", allow_replies: false }, author),
       201,
     );
-    expect(second).toMatchObject({
-      reply_policy: "nobody",
-      quote_policy: "nobody",
-    });
+    expect(second).toMatchObject({ allow_replies: false });
 
     const events = hubAuditEventsForActor(author.did, "hub.post.created");
     expect(events).toHaveLength(2);
@@ -156,7 +152,7 @@ test("create accepts 512 multi-byte code points and refuses 513, empty, blank, a
   }
 });
 
-test("create refuses invalid policies, malformed JSON, and a missing or bad session", async ({
+test("create refuses invalid allow_replies and tags, malformed JSON, and a missing or bad session", async ({
   request,
 }) => {
   const cast = new Cast(request);
@@ -164,9 +160,9 @@ test("create refuses invalid policies, malformed JSON, and a missing or bad sess
   try {
     const author = await cast.silver("sgp");
     for (const body of [
-      { body: "x", reply_policy: "friends" },
-      { body: "x", quote_policy: "" },
-      { reply_policy: "everyone" },
+      { body: "x", allow_replies: "friends" },
+      { body: "x", tags: "golang" },
+      { allow_replies: true },
       { body: 7 },
     ]) {
       const response = await api.raw("/posts/create", body, author.token);
@@ -232,6 +228,138 @@ test("create returns 429 hub-post-limit-reached after 100 posts in 24 hours and 
       await api.list({ owner: author.handle, limit: 1 }, author.token),
     );
     expect(page.posts[0]?.body).toBe("The hundredth");
+  } finally {
+    cast.cleanup();
+  }
+});
+
+test("create and edit carry 0 to 3 tags, refuse 4, a repeat, and a malformed OID, and edit changes words and tags together (PST-TAG-001, PST-TAG-002, PST-POS-006)", async ({
+  request,
+}) => {
+  const cast = new Cast(request);
+  const api = new HubPostsAPI(new HubAPI(request, "sgp"));
+  try {
+    const author = await cast.silver("sgp");
+    const plain = await created(api, author, "No tags");
+    expect(plain.tags).toBeUndefined();
+    const one = await expectPost(
+      await api.create({ body: "One", tags: ["golang"] }, author),
+      201,
+    );
+    expect(one.tags).toEqual(["golang"]);
+    const three = await expectPost(
+      await api.create(
+        { body: "Three", tags: ["golang", "rust", "python"] },
+        author,
+      ),
+      201,
+    );
+    expect(three.tags).toEqual(["golang", "rust", "python"]);
+    const read = await expectPost(
+      await api.get(
+        { owner: author.handle, post_id: three.post_id },
+        author.token,
+      ),
+      200,
+    );
+    expect(read.tags).toEqual(["golang", "rust", "python"]);
+
+    for (const [tags, field] of [
+      [["golang", "rust", "python", "java"], "tags"],
+      [["golang", "golang"], "tags.1"],
+      [["Not Valid"], "tags.0"],
+    ] as const) {
+      const response = await api.create(
+        { body: "Bad", tags: [...tags] },
+        author,
+      );
+      await expectProblem(response, 400, ValidationFailedError.type);
+      expect(
+        ((await response.json()) as { fields: string[] }).fields,
+      ).toContain(field);
+    }
+
+    // An edit inside the window changes the words and the tags together; an
+    // edit without tags clears them.
+    const edited = await expectPost(
+      await api.edit(
+        {
+          post_id: one.post_id,
+          body: "One, edited",
+          revision: 1,
+          tags: ["rust"],
+        },
+        author.token,
+      ),
+      200,
+    );
+    expect(edited).toMatchObject({
+      body: "One, edited",
+      tags: ["rust"],
+      revision: 2,
+      edited: true,
+    });
+    const cleared = await expectPost(
+      await api.edit(
+        { post_id: one.post_id, body: "One, again", revision: 2 },
+        author.token,
+      ),
+      200,
+    );
+    expect(cleared.tags).toBeUndefined();
+    const refused = await api.edit(
+      {
+        post_id: one.post_id,
+        body: "Too many",
+        revision: 3,
+        tags: ["a1", "b1", "c1", "d1"],
+      },
+      author.token,
+    );
+    await expectProblem(refused, 400, ValidationFailedError.type);
+  } finally {
+    cast.cleanup();
+  }
+});
+
+test("create and edit refuse an unknown tag with hub-post-tag-unknown and write nothing (PST-TAG-003)", async ({
+  request,
+}) => {
+  const cast = new Cast(request);
+  const api = new HubPostsAPI(new HubAPI(request, "sgp"));
+  try {
+    const author = await cast.silver("sgp");
+    const first = `unknown-${randomUUID().slice(0, 8)}`;
+    const second = `missing-${randomUUID().slice(0, 8)}`;
+    const response = await api.create(
+      { body: "Unknown", tags: ["golang", first, second] },
+      author,
+    );
+    await expectProblem(response, 422, HubPostTagUnknownErrorType);
+    const details = (await response.json()) as HubPostTagUnknownDetails;
+    expect(details.unknown_tags).toEqual([first, second]);
+    const listed = await expectList(
+      await api.list({ owner: author.handle }, author.token),
+    );
+    expect(listed.posts).toHaveLength(0);
+
+    const post = await created(api, author, "Valid");
+    const editRefused = await api.edit(
+      { post_id: post.post_id, body: "Edited", revision: 1, tags: [first] },
+      author.token,
+    );
+    await expectProblem(editRefused, 422, HubPostTagUnknownErrorType);
+    expect(
+      ((await editRefused.json()) as HubPostTagUnknownDetails).unknown_tags,
+    ).toEqual([first]);
+    const read = await expectPost(
+      await api.get(
+        { owner: author.handle, post_id: post.post_id },
+        author.token,
+      ),
+      200,
+    );
+    expect(read).toMatchObject({ body: "Valid", revision: 1 });
   } finally {
     cast.cleanup();
   }
@@ -386,7 +514,7 @@ test("edit with a stale revision returns hub-post-conflict and keeps the body", 
   }
 });
 
-test("edit after the 30-minute window returns hub-post-edit-closed, while policies and removal still work", async ({
+test("edit after the 30-minute window returns hub-post-edit-closed, while set-replies and removal still work", async ({
   request,
 }) => {
   const cast = new Cast(request);
@@ -408,13 +536,8 @@ test("edit after the 30-minute window returns hub-post-edit-closed, while polici
       200,
     );
     expect(read).toMatchObject({ body: "Aging post", revision: 1 });
-    const policies = await api.setPolicies(
-      {
-        post_id: post.post_id,
-        reply_policy: "nobody",
-        quote_policy: "everyone",
-        locked: false,
-      },
+    const policies = await api.setReplies(
+      { post_id: post.post_id, allow_replies: false },
       author.token,
     );
     expect(policies.status(), await policies.text()).toBe(200);
@@ -423,7 +546,7 @@ test("edit after the 30-minute window returns hub-post-edit-closed, while polici
   }
 });
 
-test("edit, remove, set-policies, and get of another user's post return hub-post-not-found and change nothing", async ({
+test("edit, remove, set-replies, and get of another user's post return hub-post-not-found and change nothing", async ({
   request,
 }) => {
   const cast = new Cast(request);
@@ -438,13 +561,8 @@ test("edit, remove, set-policies, and get of another user's post return hub-post
         stranger.token,
       ),
       await api.remove({ post_id: post.post_id }, stranger.token),
-      await api.setPolicies(
-        {
-          post_id: post.post_id,
-          reply_policy: "nobody",
-          quote_policy: "nobody",
-          locked: true,
-        },
+      await api.setReplies(
+        { post_id: post.post_id, allow_replies: false },
         stranger.token,
       ),
       await api.edit(
@@ -452,13 +570,8 @@ test("edit, remove, set-policies, and get of another user's post return hub-post
         author.token,
       ),
       await api.remove({ post_id: missingPostID }, author.token),
-      await api.setPolicies(
-        {
-          post_id: missingPostID,
-          reply_policy: "nobody",
-          quote_policy: "nobody",
-          locked: true,
-        },
+      await api.setReplies(
+        { post_id: missingPostID, allow_replies: false },
         author.token,
       ),
     ];
@@ -484,15 +597,14 @@ test("edit, remove, set-policies, and get of another user's post return hub-post
     expect(read).toMatchObject({
       body: "Mine",
       revision: 1,
-      reply_policy: "everyone",
-      locked: false,
+      allow_replies: true,
     });
   } finally {
     cast.cleanup();
   }
 });
 
-test("a downgrade below Silver freezes edits with hub-plan-required, while set-policies and remove still work", async ({
+test("a downgrade below Silver freezes edits with hub-plan-required, while set-replies and remove still work", async ({
   request,
 }) => {
   const cast = new Cast(request);
@@ -513,22 +625,15 @@ test("a downgrade below Silver freezes edits with hub-plan-required, while set-p
       required_plan_oid: "hub-silver-tier",
     });
     const policies = await expectPost(
-      await api.setPolicies(
-        {
-          post_id: frozen.post_id,
-          reply_policy: "nobody",
-          quote_policy: "nobody",
-          locked: true,
-        },
+      await api.setReplies(
+        { post_id: frozen.post_id, allow_replies: false },
         author.token,
       ),
       200,
     );
     expect(policies).toMatchObject({
       body: "Frozen soon",
-      reply_policy: "nobody",
-      quote_policy: "nobody",
-      locked: true,
+      allow_replies: false,
     });
     const remove = await api.remove({ post_id: removed.post_id }, author.token);
     expect(remove.status(), await remove.text()).toBe(204);
@@ -593,7 +698,7 @@ test("remove clears the post, answers hub-post-not-found on get and repeat, drop
   }
 });
 
-test("set-policies changes both policies and the lock, audits, and refuses invalid values", async ({
+test("set-replies changes allow_replies, audits, and refuses invalid values", async ({
   request,
 }) => {
   const cast = new Cast(request);
@@ -602,84 +707,51 @@ test("set-policies changes both policies and the lock, audits, and refuses inval
     const author = await cast.silver("sgp");
     const post = await created(api, author, "Policy post");
     const changed = await expectPost(
-      await api.setPolicies(
-        {
-          post_id: post.post_id,
-          reply_policy: "nobody",
-          quote_policy: "nobody",
-          locked: true,
-        },
+      await api.setReplies(
+        { post_id: post.post_id, allow_replies: false },
         author.token,
       ),
       200,
     );
     expect(changed).toMatchObject({
-      reply_policy: "nobody",
-      quote_policy: "nobody",
-      locked: true,
+      allow_replies: false,
       revision: 1,
       edited: false,
     });
     const reopened = await expectPost(
-      await api.setPolicies(
-        {
-          post_id: post.post_id,
-          reply_policy: "everyone",
-          quote_policy: "everyone",
-          locked: false,
-        },
+      await api.setReplies(
+        { post_id: post.post_id, allow_replies: true },
         author.token,
       ),
       200,
     );
-    expect(reopened.locked).toBe(false);
-    const events = hubAuditEventsForActor(
-      author.did,
-      "hub.post.policies-changed",
-    );
+    expect(reopened.allow_replies).toBe(true);
+    const events = hubAuditEventsForActor(author.did, "hub.post.replies-set");
     expect(events).toHaveLength(2);
-    expect(events.map((event) => event.payload).sort(byLocked)).toEqual([
-      {
-        schema_version: 1,
-        reply_policy: "everyone",
-        quote_policy: "everyone",
-        locked: false,
-      },
-      {
-        schema_version: 1,
-        reply_policy: "nobody",
-        quote_policy: "nobody",
-        locked: true,
-      },
-    ]);
-    for (const body of [
-      {
-        post_id: "short",
-        reply_policy: "nobody",
-        quote_policy: "nobody",
-        locked: false,
-      },
-      {
-        post_id: post.post_id,
-        reply_policy: "x",
-        quote_policy: "nobody",
-        locked: false,
-      },
-      {
-        post_id: post.post_id,
-        reply_policy: "nobody",
-        quote_policy: "x",
-        locked: false,
-      },
-    ]) {
+    expect(events.map((event) => event.payload)).toEqual(
+      expect.arrayContaining([
+        { schema_version: 1, allow_replies: false },
+        { schema_version: 1, allow_replies: true },
+      ]),
+    );
+    for (const body of [{ post_id: "short", allow_replies: false }]) {
       await expectProblem(
-        await api.raw("/posts/set-policies", body, author.token),
+        await api.raw("/posts/set-replies", body, author.token),
         400,
         ValidationFailedError.type,
       );
     }
     await expectProblem(
-      await api.rawJSON("/posts/set-policies", "{", author.token),
+      await api.raw(
+        "/posts/set-replies",
+        { post_id: post.post_id, allow_replies: "x" },
+        author.token,
+      ),
+      400,
+      InvalidJSONError.type,
+    );
+    await expectProblem(
+      await api.rawJSON("/posts/set-replies", "{", author.token),
       400,
       InvalidJSONError.type,
     );
@@ -687,13 +759,6 @@ test("set-policies changes both policies and the lock, audits, and refuses inval
     cast.cleanup();
   }
 });
-
-function byLocked(
-  a: Record<string, unknown>,
-  b: Record<string, unknown>,
-): number {
-  return Number(a.locked) - Number(b.locked);
-}
 
 test("edit, remove, and get refuse invalid IDs, revisions, owners, and malformed JSON", async ({
   request,
@@ -1220,6 +1285,51 @@ test("mesh post reads reject malformed JSON, invalid fields, bad pagination keys
     );
     expect(relayBadKey.status, JSON.stringify(relayBadKey.body)).toBe(400);
   } finally {
+    cast.cleanup();
+  }
+});
+
+// A region that cannot answer leaves only its own posts out (PST-RD-002):
+// sgp's relay reads the readable post from sgp and answers `unavailable` for
+// the owner homed in ind1, whose coordinator link is broken in CI.
+test("mesh get-many answers per item when one owner's region is unavailable", async ({
+  request,
+  apiCoverage,
+}) => {
+  const cast = new Cast(request);
+  const remote = new HubPostsAPI(new HubAPI(request, "sgp"));
+  // Signup cannot finish in ind1, so a directory entry homed there stands in
+  // for its user.
+  const unreachableDID = randomHubUserDID();
+  const unreachableAlias = `e2e-${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+  try {
+    seedGlobalHubPrincipal(unreachableDID, "ind1", unreachableAlias);
+    const author = await cast.silver("sgp", "Readable Poster");
+    const viewer = await cast.user("sgp", "Relay Viewer");
+    const post = await created(remote, author, "still readable");
+    const response = meshRelayRequest(
+      "sgp",
+      "/mesh/posts/get-many",
+      {
+        viewer_hub_user_did: viewer.did,
+        viewer_handle: viewer.handle,
+        posts: [
+          { owner_hub_user_did: unreachableDID, post_id: missingPostID },
+          { owner_hub_user_did: author.did, post_id: post.post_id },
+        ],
+      } satisfies MeshGetManyPostsRequest,
+      apiCoverage,
+    );
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    const results = (response.body as MeshGetManyPostsResponse).results;
+    expect(results.map((result) => result.status)).toEqual([
+      "unavailable",
+      "found",
+    ]);
+    expect(results[0]).not.toHaveProperty("post");
+    expect(results[1]).toMatchObject({ post: { body: "still readable" } });
+  } finally {
+    cleanupGlobalHubPrincipal(unreachableDID, unreachableAlias);
     cast.cleanup();
   }
 });

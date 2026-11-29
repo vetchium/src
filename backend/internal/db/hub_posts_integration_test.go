@@ -48,8 +48,7 @@ func (h *postsHarness) create(author pgtype.UUID, body string) (string, int64) {
 	}
 	row, err := h.q.InsertHubPost(h.ctx, sqlc.InsertHubPostParams{
 		PostID: id, AuthorHubUserDid: author, Body: pgtype.Text{String: body, Valid: true},
-		ReplyPolicy:      sqlc.VetchiumHubPostPolicyEveryone,
-		QuotePolicy:      sqlc.VetchiumHubPostPolicyEveryone,
+		AllowReplies:     true,
 		EntitledPlanOids: silverPlans, TenantID: "tenant-a",
 	})
 	if err != nil {
@@ -61,11 +60,12 @@ func (h *postsHarness) create(author pgtype.UUID, body string) (string, int64) {
 	return id, row.InsertedRows
 }
 
-func (h *postsHarness) edit(author pgtype.UUID, id string, revision int32, body string) sqlc.EditHubPostRow {
+func (h *postsHarness) edit(author pgtype.UUID, id string, revision int32, body string, tags ...string) sqlc.EditHubPostRow {
 	h.t.Helper()
 	row, err := h.q.EditHubPost(h.ctx, sqlc.EditHubPostParams{
 		PostID: id, AuthorHubUserDid: author, Revision: revision,
 		EntitledPlanOids: silverPlans, Body: pgtype.Text{String: body, Valid: true},
+		TagOids:  tags,
 		TenantID: "tenant-a",
 	})
 	if err != nil {
@@ -224,49 +224,160 @@ func TestHubPostRemoveClearsBodyAndRevisions(t *testing.T) {
 	}
 }
 
-func TestHubPostPolicies(t *testing.T) {
+func TestHubPostSetAllowReplies(t *testing.T) {
 	h := newPostsHarness(t)
-	u := h.user("post-policy")
+	u := h.user("post-replies")
 	h.setPlan(u, "hub-silver-tier")
-	id, _ := h.create(u, "policy")
-	set := func(reply sqlc.VetchiumHubPostPolicy, locked bool) sqlc.SetHubPostPoliciesRow {
-		row, err := h.q.SetHubPostPolicies(h.ctx, sqlc.SetHubPostPoliciesParams{
-			ReplyPolicy: reply, QuotePolicy: sqlc.VetchiumHubPostPolicyNobody,
-			Locked: locked, PostID: id, AuthorHubUserDid: u, TenantID: "tenant-a"})
+	id, _ := h.create(u, "replies")
+	state := func() (bool, int64) {
+		var allowed bool
+		var version int64
+		if err := h.tx.QueryRow(h.ctx,
+			`SELECT allow_replies, version FROM vetchium.hub_posts WHERE post_id = $1`, id).
+			Scan(&allowed, &version); err != nil {
+			t.Fatal(err)
+		}
+		return allowed, version
+	}
+	if allowed, version := state(); !allowed || version != 1 {
+		t.Fatalf("new post = %v %d", allowed, version)
+	}
+	set := func(allow bool) sqlc.SetHubPostAllowRepliesRow {
+		row, err := h.q.SetHubPostAllowReplies(h.ctx, sqlc.SetHubPostAllowRepliesParams{
+			AllowReplies: allow, PostID: id, AuthorHubUserDid: u, TenantID: "tenant-a"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return row
 	}
-	lockedAt := func() pgtype.Timestamptz {
-		var ts pgtype.Timestamptz
-		if err := h.tx.QueryRow(h.ctx,
-			`SELECT locked_at FROM vetchium.hub_posts WHERE post_id = $1`, id).Scan(&ts); err != nil {
+	if row := set(false); row.UpdatedRows != 1 || row.AuditRows != 1 {
+		t.Fatalf("close = %+v", row)
+	}
+	if allowed, version := state(); allowed || version != 2 {
+		t.Fatalf("closed post = %v %d", allowed, version)
+	}
+	if row := set(true); row.UpdatedRows != 1 {
+		t.Fatalf("open = %+v", row)
+	}
+	if allowed, version := state(); !allowed || version != 3 {
+		t.Fatalf("opened post = %v %d", allowed, version)
+	}
+	other := h.user("post-replies-other")
+	row, err := h.q.SetHubPostAllowReplies(h.ctx, sqlc.SetHubPostAllowRepliesParams{
+		AllowReplies: false, PostID: id, AuthorHubUserDid: other, TenantID: "tenant-a"})
+	if err != nil || row.UpdatedRows != 0 {
+		t.Fatalf("another user's change = %+v, %v", row, err)
+	}
+}
+
+func (h *postsHarness) createTagged(author pgtype.UUID, tags []string) error {
+	h.t.Helper()
+	id, err := postid.New()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	sp, err := h.tx.Begin(h.ctx)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer func() { _ = sp.Rollback(h.ctx) }()
+	_, err = sqlc.New(sp).InsertHubPost(h.ctx, sqlc.InsertHubPostParams{
+		PostID: id, AuthorHubUserDid: author, Body: pgtype.Text{String: "tagged", Valid: true},
+		AllowReplies: true, TagOids: tags, EntitledPlanOids: silverPlans, TenantID: "tenant-a",
+	})
+	if err != nil {
+		return err
+	}
+	return sp.Commit(h.ctx)
+}
+
+func TestHubPostTags(t *testing.T) {
+	h := newPostsHarness(t)
+	u := h.user("post-tags")
+	h.setPlan(u, "hub-silver-tier")
+	for _, oid := range []string{"golang", "rust", "python", "java"} {
+		if _, err := h.tx.Exec(h.ctx,
+			`INSERT INTO vetchium.opening_tags (tag_oid, display_name) VALUES ($1, $1) ON CONFLICT DO NOTHING`, oid); err != nil {
 			t.Fatal(err)
 		}
-		return ts
 	}
-	if row := set(sqlc.VetchiumHubPostPolicyNobody, true); row.UpdatedRows != 1 || row.AuditRows != 1 {
-		t.Fatalf("set = %+v", row)
+	for name, tags := range map[string][]string{
+		"none": nil, "one": {"golang"}, "three": {"golang", "rust", "python"},
+	} {
+		if err := h.createTagged(u, tags); err != nil {
+			t.Errorf("%s refused: %v", name, err)
+		}
 	}
-	first := lockedAt()
-	if !first.Valid {
-		t.Fatal("locked_at not set")
+	for name, tags := range map[string][]string{
+		"four":    {"golang", "rust", "python", "java"},
+		"repeat":  {"golang", "golang"},
+		"format":  {"Not Valid"},
+		"empty":   {},
+		"unknown": {"no-such-tag-oid"},
+	} {
+		if tags != nil && len(tags) == 0 {
+			// An empty array is stored as NULL by the handler, never as {}.
+			if err := h.createTagged(u, tags); err == nil {
+				t.Errorf("%s accepted", name)
+			}
+			continue
+		}
+		if err := h.createTagged(u, tags); err == nil {
+			t.Errorf("%s accepted", name)
+		}
 	}
-	// The statement shares one transaction clock, so a changed lock time would
-	// still compare equal; push the stored time back to prove it is kept.
-	past := first.Time.Add(-time.Hour)
+}
+
+func TestUnknownOpeningTags(t *testing.T) {
+	h := newPostsHarness(t)
 	if _, err := h.tx.Exec(h.ctx,
-		`UPDATE vetchium.hub_posts SET locked_at = $2 WHERE post_id = $1`, id, past); err != nil {
+		`INSERT INTO vetchium.opening_tags (tag_oid, display_name) VALUES ('golang', 'Go') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
-	set(sqlc.VetchiumHubPostPolicyEveryone, true)
-	if got := lockedAt(); !got.Time.Equal(past) {
-		t.Fatalf("locked_at changed to %v, want %v", got.Time, past)
+	got, err := h.q.UnknownOpeningTags(h.ctx, []string{"zeta-tag", "golang", "alpha-tag", "zeta-tag"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	set(sqlc.VetchiumHubPostPolicyEveryone, false)
-	if lockedAt().Valid {
-		t.Fatal("locked_at kept after unlock")
+	if len(got) != 2 || got[0] != "zeta-tag" || got[1] != "alpha-tag" {
+		t.Fatalf("unknown = %v, want [zeta-tag alpha-tag]", got)
+	}
+}
+
+func TestHubPostEditKeepsTagsInRevision(t *testing.T) {
+	h := newPostsHarness(t)
+	u := h.user("post-edit-tags")
+	h.setPlan(u, "hub-silver-tier")
+	for _, oid := range []string{"golang", "rust"} {
+		if _, err := h.tx.Exec(h.ctx,
+			`INSERT INTO vetchium.opening_tags (tag_oid, display_name) VALUES ($1, $1) ON CONFLICT DO NOTHING`, oid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, _ := h.create(u, "first")
+	if row := h.edit(u, id, 1, "second", "golang"); row.UpdatedRows != 1 {
+		t.Fatalf("edit = %+v", row)
+	}
+	if row := h.edit(u, id, 2, "third", "rust"); row.UpdatedRows != 1 {
+		t.Fatalf("edit = %+v", row)
+	}
+	if row := h.edit(u, id, 3, "fourth"); row.UpdatedRows != 1 {
+		t.Fatalf("clearing edit = %+v", row)
+	}
+	var revisionOne, revisionTwo, revisionThree, current []string
+	for revision, into := range map[int]*[]string{1: &revisionOne, 2: &revisionTwo, 3: &revisionThree} {
+		if err := h.tx.QueryRow(h.ctx,
+			`SELECT tag_oids FROM vetchium.hub_post_revisions WHERE post_id = $1 AND revision = $2`,
+			id, revision).Scan(into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.tx.QueryRow(h.ctx,
+		`SELECT tag_oids FROM vetchium.hub_posts WHERE post_id = $1`, id).Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	if revisionOne != nil || len(revisionTwo) != 1 || revisionTwo[0] != "golang" ||
+		len(revisionThree) != 1 || revisionThree[0] != "rust" || current != nil {
+		t.Fatalf("tags: r1=%v r2=%v r3=%v now=%v", revisionOne, revisionTwo, revisionThree, current)
 	}
 }
 

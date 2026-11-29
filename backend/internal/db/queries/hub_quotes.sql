@@ -14,12 +14,12 @@
 -- name: InsertHubQuotePost :one
 WITH inserted AS (
     INSERT INTO vetchium.hub_posts (
-        post_id, author_hub_user_did, kind, body, reply_policy, quote_policy,
+        post_id, author_hub_user_did, kind, body, allow_replies, tag_oids,
         quote_target_type, quote_owner_principal_type, quote_owner_did,
         quote_owner_address, quote_owner_tenant_id, quote_target_id
     )
     SELECT sqlc.arg(post_id), u.hub_user_did, 'quote', sqlc.arg(body),
-        sqlc.arg(reply_policy), sqlc.arg(quote_policy),
+        sqlc.arg(allow_replies), sqlc.narg(tag_oids)::text[],
         sqlc.arg(quote_target_type), sqlc.arg(quote_owner_principal_type)::text,
         sqlc.arg(quote_owner_did), sqlc.arg(quote_owner_address)::text,
         sqlc.arg(quote_owner_tenant_id)::text, sqlc.arg(quote_target_id)::text
@@ -60,42 +60,37 @@ FOR UPDATE;
 -- Target owner side
 -- ---------------------------------------------------------------------------
 
--- The state, the policy, and the author of a target post (PST-QTE-003).
+-- The state and the author of a target post (PST-QTE-003).
 -- name: GetHubPostForQuote :one
-SELECT p.post_id, p.author_hub_user_did, p.state, p.quote_policy,
-    p.quote_count
+SELECT p.post_id, p.author_hub_user_did, p.state, p.quote_count
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id);
 
 -- Locks a target post for a quote event (PST-QTE-005, PST-QTE-006). The
--- receivers lock the post before the quote row, as a detach does, so the two
--- never deadlock.
+-- receivers lock the post before the quote row.
 -- name: LockHubPostForQuote :one
-SELECT p.post_id, p.author_hub_user_did, p.state, p.quote_policy,
-    p.quote_count
+SELECT p.post_id, p.author_hub_user_did, p.state, p.quote_count
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
 FOR UPDATE;
 
 -- The quote rows of quote posts, for embed reads (PST-QTE-009).
 -- name: GetHubPostQuotesByQuoteIDs :many
-SELECT q.target_post_id, q.quoter_hub_user_did, q.quote_post_id,
-    q.detached_at
+SELECT q.target_post_id, q.quoter_hub_user_did, q.quote_post_id
 FROM vetchium.hub_post_quotes AS q
 WHERE q.quote_post_id = ANY(sqlc.arg(quote_post_ids)::text[]);
 
 -- A redelivered event inserts nothing; zero rows tells the caller to skip the
--- count change. A set detached flag stores the row as detached (PST-QTE-005).
+-- count change.
 -- name: InsertHubPostQuote :execrows
 INSERT INTO vetchium.hub_post_quotes (
     target_post_id, quoter_hub_user_did, quoter_handle, quoter_tenant_id,
-    quote_post_id, detached_at
+    quote_post_id
 )
 VALUES (
     sqlc.arg(target_post_id), sqlc.arg(quoter_hub_user_did),
     sqlc.arg(quoter_handle), sqlc.arg(quoter_tenant_id),
-    sqlc.arg(quote_post_id),
-    CASE WHEN sqlc.arg(detached)::boolean THEN now() END
+    sqlc.arg(quote_post_id)
 )
 ON CONFLICT (target_post_id, quote_post_id) DO NOTHING;
 
@@ -104,44 +99,32 @@ UPDATE vetchium.hub_posts AS p
 SET quote_count = p.quote_count + 1
 WHERE p.post_id = sqlc.arg(post_id);
 
--- The receiver of hub-post-unquoted (PST-QTE-006). It returns the old
--- detached_at so the caller reduces the count only for an attached quote. No
--- row means the quote was never recorded.
--- name: DeleteHubPostQuote :one
+-- The receiver of hub-post-unquoted (PST-QTE-006). Zero rows means the quote
+-- was never recorded, so the caller reduces no count.
+-- name: DeleteHubPostQuote :execrows
 DELETE FROM vetchium.hub_post_quotes AS q
 WHERE q.target_post_id = sqlc.arg(target_post_id)
-  AND q.quote_post_id = sqlc.arg(quote_post_id)
-RETURNING q.detached_at;
+  AND q.quote_post_id = sqlc.arg(quote_post_id);
 
 -- name: DecrementHubPostQuoteCount :execrows
 UPDATE vetchium.hub_posts AS p
 SET quote_count = GREATEST(p.quote_count - 1, 0)
 WHERE p.post_id = sqlc.arg(post_id);
 
--- The owner detaches one quote (PST-QTE-008). Zero rows means the quote is
--- missing or already detached; the caller then reduces no count.
--- name: DetachHubPostQuote :execrows
-UPDATE vetchium.hub_post_quotes AS q
-SET detached_at = now()
-WHERE q.target_post_id = sqlc.arg(target_post_id)
-  AND q.quote_post_id = sqlc.arg(quote_post_id)
-  AND q.detached_at IS NULL;
-
 -- name: GetHubPostQuote :one
 SELECT q.target_post_id, q.quoter_hub_user_did, q.quoter_handle,
-    q.quoter_tenant_id, q.quote_post_id, q.created_at, q.detached_at
+    q.quoter_tenant_id, q.quote_post_id, q.created_at
 FROM vetchium.hub_post_quotes AS q
 WHERE q.target_post_id = sqlc.arg(target_post_id)
   AND q.quote_post_id = sqlc.arg(quote_post_id);
 
--- One page of the quote list (PST-QTE-012). Detached rows stay out. The
--- caller asks for one row more than the page size.
+-- One page of the quote list (PST-QTE-012). The caller asks for one row more
+-- than the page size.
 -- name: ListHubPostQuotes :many
 SELECT q.quoter_hub_user_did, q.quoter_handle, q.quoter_tenant_id,
     q.quote_post_id, q.created_at
 FROM vetchium.hub_post_quotes AS q
 WHERE q.target_post_id = sqlc.arg(target_post_id)
-  AND q.detached_at IS NULL
   AND (
         sqlc.narg(before_created_at)::timestamptz IS NULL
         OR (q.created_at, q.quote_post_id) < (

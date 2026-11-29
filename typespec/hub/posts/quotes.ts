@@ -1,3 +1,4 @@
+import type { OpeningTagOID } from "../../common/opening_tags.ts";
 import type { PaginationKey } from "../../common/pagination.ts";
 import {
   isOrgDomain,
@@ -14,13 +15,10 @@ import {
   type EmbeddedPost,
   isBody,
   isPostID,
-  isQuotePolicy,
-  isReplyPolicy,
   type Post,
   type PostID,
-  type QuotePolicy,
-  type ReplyPolicy,
   validatePage,
+  validateTags,
 } from "./posts.ts";
 
 export type QuoteTargetType = "timeline_post" | "opening";
@@ -92,8 +90,9 @@ export type PostEmbed =
 export interface CreateQuoteRequest {
   target: QuoteTarget;
   body: string;
-  reply_policy?: ReplyPolicy;
-  quote_policy?: QuotePolicy;
+  /** Default true. */
+  allow_replies?: boolean;
+  tags?: OpeningTagOID[];
 }
 
 export function normalizeCreateQuoteRequest(
@@ -112,16 +111,7 @@ export function validateCreateQuoteRequest(
   const fields: string[] = [];
   if (!isQuoteTarget(request.target)) fields.push("target");
   if (!isBody(request.body)) fields.push("body");
-  if (
-    request.reply_policy !== undefined &&
-    !isReplyPolicy(request.reply_policy)
-  )
-    fields.push("reply_policy");
-  if (
-    request.quote_policy !== undefined &&
-    !isQuotePolicy(request.quote_policy)
-  )
-    fields.push("quote_policy");
+  fields.push(...validateTags(request.tags));
   return fields;
 }
 
@@ -152,26 +142,4 @@ export interface ListQuotesResponse {
   /** A region did not answer, so the page can miss quotes. */
   partial: boolean;
   next_pagination_key?: PaginationKey;
-}
-
-export interface DetachQuoteRequest {
-  post_id: PostID;
-  quoter: ProfileAddress;
-  quote_post_id: PostID;
-}
-
-export function normalizeDetachQuoteRequest(
-  request: DetachQuoteRequest,
-): DetachQuoteRequest {
-  return { ...request, quoter: request.quoter.trim() };
-}
-
-export function validateDetachQuoteRequest(
-  request: DetachQuoteRequest,
-): string[] {
-  const fields: string[] = [];
-  if (!isPostID(request.post_id)) fields.push("post_id");
-  if (!isProfileAddress(request.quoter)) fields.push("quoter");
-  if (!isPostID(request.quote_post_id)) fields.push("quote_post_id");
-  return fields;
 }

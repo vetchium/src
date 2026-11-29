@@ -1,84 +1,112 @@
--- One-way blocks and mutes between Hub users (agent-guides/posts.md, Blocks
--- and mutes). The blocker's or muter's tenant holds them. A write that runs
+-- One-way blocks and mutes between Hub users (agent-guides/posts.md,
+-- Relationships, blocks, and mutes). The blocker's or muter's tenant holds
+-- them; a block is a flag on hub_relationships. A write that runs
 -- alone carries its audit event; the audit never holds words.
 
+-- A block is a flag on the pair's relationship row (PST-REL-001). The caller
+-- holds the row lock (LockHubRelationship) so the follower flag it reports is
+-- the one the block clears. A block that changes nothing reports zero rows.
 -- name: InsertHubUserBlock :one
-WITH inserted AS (
-    INSERT INTO vetchium.hub_user_blocks (
-        blocker_hub_user_did, blocked_hub_user_did, blocked_handle,
-        blocked_tenant_id
+WITH prev AS (
+    SELECT r.is_follower
+    FROM vetchium.hub_relationships AS r
+    WHERE r.local_hub_user_did = sqlc.arg(blocker_hub_user_did)
+      AND r.remote_hub_user_did = sqlc.arg(blocked_hub_user_did)
+), changed AS (
+    INSERT INTO vetchium.hub_relationships AS r (
+        local_hub_user_did, remote_hub_user_did, remote_handle,
+        remote_tenant_id, is_blocked, blocked_at
     )
     VALUES (
         sqlc.arg(blocker_hub_user_did), sqlc.arg(blocked_hub_user_did),
-        sqlc.arg(blocked_handle), sqlc.arg(blocked_tenant_id)
+        sqlc.arg(blocked_handle), sqlc.arg(blocked_tenant_id), true, now()
     )
-    ON CONFLICT (blocker_hub_user_did, blocked_hub_user_did) DO NOTHING
-    RETURNING blocker_hub_user_did, blocked_hub_user_did
+    ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO UPDATE
+    SET is_blocked = true,
+        blocked_at = now(),
+        is_follower = false,
+        followed_at = NULL,
+        remote_handle = excluded.remote_handle,
+        remote_tenant_id = excluded.remote_tenant_id,
+        version = r.version + 1
+    WHERE NOT r.is_blocked
+    RETURNING r.local_hub_user_did, r.remote_hub_user_did, r.version
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
         subject_hub_user_did, source, idempotency_key, payload
     )
     SELECT sqlc.arg(tenant_id), 'hub.block.created', 'hub_user_block',
-        inserted.blocked_hub_user_did::text, 'hub_user',
-        inserted.blocker_hub_user_did::text, inserted.blocker_hub_user_did,
+        changed.remote_hub_user_did::text, 'hub_user',
+        changed.local_hub_user_did::text, changed.local_hub_user_did,
         'hub-api', sqlc.narg(idempotency_key)::text,
         jsonb_build_object('schema_version', 1)
-    FROM inserted
+    FROM changed
     RETURNING audit_event_id
 )
-SELECT (SELECT count(*) FROM inserted)::bigint AS inserted_rows,
-    (SELECT count(*) FROM audit)::bigint AS audit_rows;
+SELECT (SELECT count(*) FROM changed)::bigint AS inserted_rows,
+    (SELECT count(*) FROM audit)::bigint AS audit_rows,
+    COALESCE((SELECT bool_or(prev.is_follower) FROM prev), false)::boolean
+        AS was_follower,
+    COALESCE((SELECT max(changed.version) FROM changed), 0)::bigint AS version;
 
 -- name: DeleteHubUserBlock :one
-WITH deleted AS (
-    DELETE FROM vetchium.hub_user_blocks AS r
-    WHERE r.blocker_hub_user_did = sqlc.arg(blocker_hub_user_did)
-      AND r.blocked_hub_user_did = sqlc.arg(blocked_hub_user_did)
-    RETURNING r.blocker_hub_user_did, r.blocked_hub_user_did
+WITH changed AS (
+    UPDATE vetchium.hub_relationships AS r
+    SET is_blocked = false, blocked_at = NULL, version = r.version + 1
+    WHERE r.local_hub_user_did = sqlc.arg(blocker_hub_user_did)
+      AND r.remote_hub_user_did = sqlc.arg(blocked_hub_user_did)
+      AND r.is_blocked
+    RETURNING r.local_hub_user_did, r.remote_hub_user_did, r.version
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
         subject_hub_user_did, source, idempotency_key, payload
     )
     SELECT sqlc.arg(tenant_id), 'hub.block.deleted', 'hub_user_block',
-        deleted.blocked_hub_user_did::text, 'hub_user',
-        deleted.blocker_hub_user_did::text, deleted.blocker_hub_user_did,
+        changed.remote_hub_user_did::text, 'hub_user',
+        changed.local_hub_user_did::text, changed.local_hub_user_did,
         'hub-api', sqlc.narg(idempotency_key)::text,
         jsonb_build_object('schema_version', 1)
-    FROM deleted
+    FROM changed
     RETURNING audit_event_id
 )
-SELECT (SELECT count(*) FROM deleted)::bigint AS deleted_rows,
-    (SELECT count(*) FROM audit)::bigint AS audit_rows;
+SELECT (SELECT count(*) FROM changed)::bigint AS deleted_rows,
+    (SELECT count(*) FROM audit)::bigint AS audit_rows,
+    COALESCE((SELECT max(changed.version) FROM changed), 0)::bigint AS version;
 
 -- name: ListHubUserBlocks :many
-SELECT r.blocked_hub_user_did, r.blocked_handle, r.blocked_tenant_id,
-    r.created_at
-FROM vetchium.hub_user_blocks AS r
-WHERE r.blocker_hub_user_did = sqlc.arg(blocker_hub_user_did)
+SELECT r.remote_hub_user_did AS blocked_hub_user_did,
+    r.remote_handle AS blocked_handle,
+    r.remote_tenant_id AS blocked_tenant_id,
+    r.blocked_at AS created_at
+FROM vetchium.hub_relationships AS r
+WHERE r.local_hub_user_did = sqlc.arg(blocker_hub_user_did)
+  AND r.is_blocked
   AND (
         sqlc.narg(before_created_at)::timestamptz IS NULL
-        OR (r.created_at, r.blocked_hub_user_did) < (
+        OR (r.blocked_at, r.remote_hub_user_did) < (
             sqlc.narg(before_created_at)::timestamptz,
             sqlc.narg(before_blocked_hub_user_did)::uuid
         )
     )
-ORDER BY r.created_at DESC, r.blocked_hub_user_did DESC
+ORDER BY r.blocked_at DESC, r.remote_hub_user_did DESC
 LIMIT sqlc.arg(page_limit);
 
 -- name: HubUserBlockExists :one
 SELECT EXISTS (
-    SELECT 1 FROM vetchium.hub_user_blocks AS r
-    WHERE r.blocker_hub_user_did = sqlc.arg(blocker_hub_user_did)
-      AND r.blocked_hub_user_did = sqlc.arg(blocked_hub_user_did)
+    SELECT 1 FROM vetchium.hub_relationships AS r
+    WHERE r.local_hub_user_did = sqlc.arg(blocker_hub_user_did)
+      AND r.remote_hub_user_did = sqlc.arg(blocked_hub_user_did)
+      AND r.is_blocked
 ) AS block_exists;
 
 -- name: HubUserBlockedAny :many
-SELECT r.blocked_hub_user_did
-FROM vetchium.hub_user_blocks AS r
-WHERE r.blocker_hub_user_did = sqlc.arg(blocker_hub_user_did)
-  AND r.blocked_hub_user_did = ANY(sqlc.arg(candidate_dids)::uuid[]);
+SELECT r.remote_hub_user_did AS blocked_hub_user_did
+FROM vetchium.hub_relationships AS r
+WHERE r.local_hub_user_did = sqlc.arg(blocker_hub_user_did)
+  AND r.is_blocked
+  AND r.remote_hub_user_did = ANY(sqlc.arg(candidate_dids)::uuid[]);
 
 -- name: InsertHubUserMute :one
 WITH inserted AS (
@@ -161,18 +189,21 @@ WHERE r.muter_hub_user_did = sqlc.arg(muter_hub_user_did)
 -- The blocks among the given blockers and blocked users, for embed reads
 -- (PST-QTE-009). The caller matches the pairs it asked about.
 -- name: HubUserBlockPairs :many
-SELECT r.blocker_hub_user_did, r.blocked_hub_user_did
-FROM vetchium.hub_user_blocks AS r
-WHERE r.blocker_hub_user_did = ANY(sqlc.arg(blocker_dids)::uuid[])
-  AND r.blocked_hub_user_did = ANY(sqlc.arg(blocked_dids)::uuid[]);
+SELECT r.local_hub_user_did AS blocker_hub_user_did,
+    r.remote_hub_user_did AS blocked_hub_user_did
+FROM vetchium.hub_relationships AS r
+WHERE r.local_hub_user_did = ANY(sqlc.arg(blocker_dids)::uuid[])
+  AND r.is_blocked
+  AND r.remote_hub_user_did = ANY(sqlc.arg(blocked_dids)::uuid[]);
 
 -- Finds a blocked user by the permanent handle the block stored, so an unblock
 -- needs no directory (PST-BLK-006).
 -- name: GetHubUserBlockByHandle :one
-SELECT r.blocked_hub_user_did
-FROM vetchium.hub_user_blocks AS r
-WHERE r.blocker_hub_user_did = sqlc.arg(blocker_hub_user_did)
-  AND r.blocked_handle = sqlc.arg(blocked_handle);
+SELECT r.remote_hub_user_did AS blocked_hub_user_did
+FROM vetchium.hub_relationships AS r
+WHERE r.local_hub_user_did = sqlc.arg(blocker_hub_user_did)
+  AND r.is_blocked
+  AND r.remote_handle = sqlc.arg(blocked_handle);
 
 -- name: GetHubUserMuteByHandle :one
 SELECT r.muted_hub_user_did

@@ -86,8 +86,12 @@ type Workers struct {
 	ExpireChatRequestsTimer      time.Duration
 	RefreshHubApplicationsTimer  time.Duration
 	ReapHubPendingRepliesTimer   time.Duration
+	ReapHubPendingFollowsTimer   time.Duration
 	CleanRemovedHubPostsTimer    time.Duration
 	PurgeHubPostsTimer           time.Duration
+	FanOutHubPostsTimer          time.Duration
+	TrimHubTimelinesTimer        time.Duration
+	ReapHubRelationshipsTimer    time.Duration
 	ReconcileHubSignupTimer      time.Duration
 	ReconcileHubEmailChangeTimer time.Duration
 	DriveFederationCommandsTimer time.Duration
@@ -289,8 +293,12 @@ type fileWorkers struct {
 	ExpireChatRequestsTimer      string `json:"expireChatRequestsTimer"`
 	RefreshHubApplicationsTimer  string `json:"refreshHubApplicationsTimer"`
 	ReapHubPendingRepliesTimer   string `json:"reapHubPendingRepliesTimer"`
+	ReapHubPendingFollowsTimer   string `json:"reapHubPendingFollowsTimer"`
 	CleanRemovedHubPostsTimer    string `json:"cleanRemovedHubPostsTimer"`
 	PurgeHubPostsTimer           string `json:"purgeHubPostsTimer"`
+	FanOutHubPostsTimer          string `json:"fanOutHubPostsTimer"`
+	TrimHubTimelinesTimer        string `json:"trimHubTimelinesTimer"`
+	ReapHubRelationshipsTimer    string `json:"reapHubRelationshipsTimer"`
 	ReconcileHubSignupTimer      string `json:"reconcileHubSignupTimer"`
 	ReconcileHubEmailChangeTimer string `json:"reconcileHubEmailChangeTimer"`
 	DriveFederationCommandsTimer string `json:"driveFederationCommandsTimer"`
@@ -719,6 +727,13 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
+	reapHubPendingFollowsTimer, err := positiveDuration(
+		"workers.reapHubPendingFollowsTimer",
+		raw.Workers.ReapHubPendingFollowsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
 	cleanRemovedHubPostsTimer, err := positiveDuration(
 		"workers.cleanRemovedHubPostsTimer",
 		raw.Workers.CleanRemovedHubPostsTimer,
@@ -728,6 +743,24 @@ func LoadFile(path string) (Config, error) {
 	}
 	purgeHubPostsTimer, err := positiveDuration(
 		"workers.purgeHubPostsTimer", raw.Workers.PurgeHubPostsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	fanOutHubPostsTimer, err := positiveDuration(
+		"workers.fanOutHubPostsTimer", raw.Workers.FanOutHubPostsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	trimHubTimelinesTimer, err := positiveDuration(
+		"workers.trimHubTimelinesTimer", raw.Workers.TrimHubTimelinesTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	reapHubRelationshipsTimer, err := positiveDuration(
+		"workers.reapHubRelationshipsTimer", raw.Workers.ReapHubRelationshipsTimer,
 	)
 	if err != nil {
 		return Config{}, configError(path, err)
@@ -837,8 +870,12 @@ func LoadFile(path string) (Config, error) {
 			ExpireChatRequestsTimer:      expireChatRequestsTimer,
 			RefreshHubApplicationsTimer:  refreshHubApplicationsTimer,
 			ReapHubPendingRepliesTimer:   reapHubPendingRepliesTimer,
+			ReapHubPendingFollowsTimer:   reapHubPendingFollowsTimer,
 			CleanRemovedHubPostsTimer:    cleanRemovedHubPostsTimer,
 			PurgeHubPostsTimer:           purgeHubPostsTimer,
+			FanOutHubPostsTimer:          fanOutHubPostsTimer,
+			TrimHubTimelinesTimer:        trimHubTimelinesTimer,
+			ReapHubRelationshipsTimer:    reapHubRelationshipsTimer,
 			ReconcileHubSignupTimer:      reconcileHubSignupTimer,
 			ReconcileHubEmailChangeTimer: reconcileHubEmailChangeTimer,
 			DriveFederationCommandsTimer: driveFederationCommandsTimer,

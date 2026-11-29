@@ -1,3 +1,4 @@
+import "../../common/opening_tags.tsp";
 import "../details.tsp";
 
 namespace Vetchium.Problem;
@@ -83,6 +84,31 @@ alias HubPostQuoteRefusedErrorResponse = Response<
   403,
   typeof HubPostQuoteRefusedError
 >;
+
+const HubPostQuoteOwnPostError = #{
+  type: "vetchium-problem-details/hub-post-quote-own-post",
+  title: "You can't quote your own post",
+  status: 422,
+  detail: "Quote a post that someone else wrote",
+};
+alias HubPostQuoteOwnPostErrorResponse = Response<
+  422,
+  typeof HubPostQuoteOwnPostError
+>;
+
+model HubPostTagUnknownDetails {
+  type: "vetchium-problem-details/hub-post-tag-unknown";
+  title: "Hub post tag unknown";
+  status: 422;
+  detail: "A post tag is not in the catalog";
+
+  /** Each unknown OID once. */
+  @minItems(1)
+  unknown_tags: Vetchium.OpeningTagOID[];
+
+  instance?: string;
+}
+alias HubPostTagUnknownErrorResponse = Response<422, HubPostTagUnknownDetails>;
 
 const HubReplyNotFoundError = #{
   type: "vetchium-problem-details/hub-reply-not-found",

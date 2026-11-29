@@ -1,0 +1,172 @@
+package posts
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/vetchium/src/typespec/common"
+	directoryspec "github.com/vetchium/src/typespec/directory"
+	hubspec "github.com/vetchium/src/typespec/hub"
+	postsspec "github.com/vetchium/src/typespec/hub/posts"
+	"github.com/vetchium/src/typespec/problem"
+
+	"backend/internal/apiserver"
+	"backend/internal/db/sqlc"
+	"backend/internal/dbvalue"
+	hubruntime "backend/internal/hub"
+	"backend/internal/middleware"
+)
+
+const timelinePurpose = "hub:timeline:list"
+
+// timelinePosition is the keyset position of the last entry a page read
+// (PST-TL-006).
+type timelinePosition struct {
+	At     time.Time `json:"at"`
+	PostID string    `json:"post_id"`
+}
+
+// decodeTimelineKey verifies a key the caller got from this list and returns
+// its position. It is false for a key another user or list signed.
+func decodeTimelineKey(
+	s *hubruntime.Server, viewer pgtype.UUID, key common.PaginationKey,
+) (timelinePosition, bool) {
+	inner, ok := verifyKey(s, timelinePurpose, dbvalue.FormatUUID(viewer), key)
+	if !ok {
+		return timelinePosition{}, false
+	}
+	var position timelinePosition
+	if json.Unmarshal([]byte(inner), &position) != nil || position.At.IsZero() ||
+		!postsspec.IsPostID(postsspec.PostID(position.PostID)) {
+		return timelinePosition{}, false
+	}
+	return position, true
+}
+
+func encodeTimelineKey(
+	s *hubruntime.Server, viewer pgtype.UUID, last sqlc.ListHubTimelineEntriesRow,
+) (common.PaginationKey, error) {
+	payload, err := json.Marshal(timelinePosition{
+		At: last.PostCreatedAt.Time.UTC(), PostID: last.PostID,
+	})
+	if err != nil {
+		return "", err
+	}
+	return signKey(s, timelinePurpose, dbvalue.FormatUUID(viewer),
+		common.PaginationKey(payload))
+}
+
+// timelineRefs names the posts of one page of entries as references to the
+// home tenant of each author. The tenant is a routing hint; get-many answers
+// `not-homed` when it is stale.
+func timelineRefs(rows []sqlc.ListHubTimelineEntriesRow) []postsspec.MeshQuoteReference {
+	refs := make([]postsspec.MeshQuoteReference, len(rows))
+	for index, row := range rows {
+		refs[index] = postsspec.MeshQuoteReference{
+			QuoterHubUserDID: hubspec.HubUserDID(dbvalue.FormatUUID(row.AuthorHubUserDid)),
+			QuoterHandle:     hubspec.HubHandle(row.AuthorHandle),
+			QuoterTenantID:   directoryspec.TenantID(row.AuthorTenantID),
+			QuotePostID:      postsspec.PostID(row.PostID),
+			CreatedAt:        row.PostCreatedAt.Time,
+		}
+	}
+	return refs
+}
+
+// readTimelinePosts reads the posts of rows from each author's tenant and
+// returns those that answered, in entry order. A removed post, and a post in
+// a region that did not answer, stay out with no notice (PST-TL-006).
+func readTimelinePosts(
+	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID,
+	rows []sqlc.ListHubTimelineEntriesRow,
+) ([]postsspec.Post, error) {
+	posts := []postsspec.Post{}
+	if len(rows) == 0 {
+		return posts, nil
+	}
+	refs := timelineRefs(rows)
+	// The same fan-out reads quote posts (PST-QTE-012); a Timeline entry is
+	// a reference to a post of its author the same way.
+	found, _, err := readQuotePosts(ctx, s, viewer, refs)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]userLocation{}
+	for _, ref := range refs {
+		post, ok := found[ref.QuotePostID]
+		if !ok {
+			continue
+		}
+		posts = append(posts, post)
+		known[string(ref.QuoterHandle)] = userLocation{
+			did: ref.QuoterHubUserDID, tenant: ref.QuoterTenantID,
+		}
+	}
+	if len(posts) == 0 {
+		return posts, nil
+	}
+	if err := attachEmbeds(ctx, s, viewer, posts, known); err != nil {
+		return nil, err
+	}
+	return posts, nil
+}
+
+// ListTimeline lists the reader's own posts and quotes and those of the users
+// the reader follows, newest first (PST-TL-001). The reader's tenant holds the
+// entries; each author's tenant holds the words. A page can be short, so the
+// next key comes from the last entry read, not the last post returned.
+func ListTimeline(s *hubruntime.Server) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request postsspec.ListTimelineRequest
+		if !apiserver.Decode(s, w, r, &request) {
+			return
+		}
+		ctx := r.Context()
+		identity, _ := middleware.HubIdentityFromContext(ctx)
+		params := sqlc.ListHubTimelineEntriesParams{
+			ReaderHubUserDid: identity.UserDID,
+		}
+		if request.PaginationKey != nil {
+			position, valid := decodeTimelineKey(s, identity.UserDID, *request.PaginationKey)
+			if !valid {
+				s.Problem(ctx, w, problem.InvalidPaginationKeyError)
+				return
+			}
+			params.BeforeCreatedAt = dbvalue.Timestamp(position.At)
+			params.BeforePostID = dbvalue.Text(position.PostID)
+		}
+		limit := int(request.EffectiveLimit())
+		params.PageLimit = int32(limit + 1)
+		rows, err := s.Queries.ListHubTimelineEntries(ctx, params)
+		if err != nil {
+			s.InternalError(ctx, w, "list timeline entries", err)
+			return
+		}
+		response := postsspec.ListTimelineResponse{}
+		if len(rows) > limit {
+			rows = rows[:limit]
+			key, err := encodeTimelineKey(s, identity.UserDID, rows[limit-1])
+			if err != nil {
+				s.InternalError(ctx, w, "sign timeline key", err)
+				return
+			}
+			response.NextPaginationKey = &key
+		}
+		response.Posts, err = readTimelinePosts(ctx, s, identity.UserDID, rows)
+		if err != nil {
+			s.InternalError(ctx, w, "read timeline posts", err)
+			return
+		}
+		response.FollowingCount, err = s.Queries.CountHubFollowing(ctx, identity.UserDID)
+		if err != nil {
+			s.InternalError(ctx, w, "count following", err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		s.JSON(ctx, w, http.StatusOK, response)
+	}
+}

@@ -60,10 +60,21 @@ model ListMutedUsersResponse {
   next_pagination_key?: Vetchium.PaginationKey;
 }
 
-/** Whether the caller blocked and muted one user. */
-model BlockState {
+enum RelationshipFollow {
+  None: "none",
+  Pending: "pending",
+  Following: "following",
+}
+
+/**
+ * The caller's relationship with one other user, read from the caller's own
+ * tenant (PST-REL-009). A refused follow reads as `none`.
+ */
+model RelationshipState {
+  follow: RelationshipFollow;
   blocked: boolean;
   muted: boolean;
+  blocked_by_them: boolean;
 }
 
 alias BlockErrors =
@@ -110,7 +121,11 @@ interface BlockOperations {
         @body body: ListBlockedUsersResponse;
       }
     | ListBlockErrors;
+}
 
+@route("/api/hub/relationships")
+@tag("Hub relationships")
+interface RelationshipOperations {
   @route("/state")
   @post
   @useAuth(BearerAuth)
@@ -118,7 +133,7 @@ interface BlockOperations {
     | {
         @statusCode status_code: 200;
         @header("Cache-Control") cache_control: "no-store";
-        @body body: BlockState;
+        @body body: RelationshipState;
       }
     | UserBlockErrors;
 }
