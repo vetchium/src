@@ -479,7 +479,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
   could not resolve or whose region did not answer, within 1.8 seconds so
   hub-api's 2-second deadline still holds. Callers treat it like an
   unreachable region: the Timeline leaves the post out; the quote list sets
-  `partial`.
+  `partial`. The relay reads the posts and embeds of users its own tenant
+  homes from its own database first, and asks the directory only about the
+  other owners, so a directory outage leaves the reader's own posts and those
+  of same-region authors readable.
 - **PST-RD-003** Every mesh read carries the viewer's DID and handle. The
   serving tenant verifies that the calling tenant homes the viewer
   (`federation.md`, "Reads and privacy").

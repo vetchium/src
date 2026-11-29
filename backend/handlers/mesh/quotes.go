@@ -158,36 +158,34 @@ func RelayReadEmbeds(s *meshapi.Server) http.HandlerFunc {
 		started := time.Now()
 		ctx, cancel := context.WithTimeout(r.Context(), getManyBudget)
 		defer cancel()
-		results := make([]postsspec.MeshEmbedResult, len(request.Items))
-		owners := make([]hubspec.HubUserDID, len(request.Items))
-		for index, item := range request.Items {
-			owners[index] = item.OwnerHubUserDID
+		// This tenant reads the embeds of its own users from its own database,
+		// so a directory outage leaves them readable. An item it cannot read
+		// is unavailable, or belongs to another tenant: only those need the
+		// directory.
+		results, err := postReader(s).Embeds(ctx, request.Items)
+		if err != nil {
+			s.InternalError(ctx, w, "read embeds", err)
+			return
+		}
+		strangers := []int{}
+		for index, result := range results {
+			if result.Status == postsspec.MeshEmbedUnavailable {
+				strangers = append(strangers, index)
+			}
+		}
+		owners := make([]hubspec.HubUserDID, len(strangers))
+		for position, index := range strangers {
+			owners[position] = request.Items[index].OwnerHubUserDID
 		}
 		homes := resolveHomes(ctx, s, owners, resolveDeadline)
-		groups := map[directoryspec.TenantID][]int{}
-		for index, item := range request.Items {
-			results[index] = unavailableEmbed(item)
-			found := homes[item.OwnerHubUserDID]
-			if found.Err != nil || found.Value.missing {
-				continue
-			}
-			groups[found.Value.tenant] = append(groups[found.Value.tenant], index)
-		}
 		remote := map[directoryspec.TenantID][]int{}
-		for tenant, indexes := range groups {
-			if string(tenant) != s.TenantID {
-				remote[tenant] = indexes
+		for _, index := range strangers {
+			found := homes[request.Items[index].OwnerHubUserDID]
+			if found.Err != nil || found.Value.missing ||
+				string(found.Value.tenant) == s.TenantID {
 				continue
 			}
-			local, err := postReader(s).Embeds(
-				ctx, pickEmbeds(request.Items, indexes))
-			if err != nil {
-				s.InternalError(ctx, w, "read embeds", err)
-				return
-			}
-			for position, index := range indexes {
-				results[index] = local[position]
-			}
+			remote[found.Value.tenant] = append(remote[found.Value.tenant], index)
 		}
 		peerDeadline := max(getManyBudget-time.Since(started), time.Millisecond)
 		answers := fanout.Do(ctx, remote, func(

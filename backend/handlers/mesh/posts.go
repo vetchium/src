@@ -320,14 +320,29 @@ func RelayGetManyPosts(s *meshapi.Server) http.HandlerFunc {
 		started := time.Now()
 		ctx, cancel := context.WithTimeout(r.Context(), getManyBudget)
 		defer cancel()
-		owners := make([]hubspec.HubUserDID, len(request.Posts))
-		for index, reference := range request.Posts {
-			owners[index] = reference.OwnerHubUserDID
+		// This tenant answers for its own users from its own database, so a
+		// directory outage leaves their posts readable (federation.md, local
+		// authoritative reads). Only the owners it does not home need the
+		// directory.
+		results, err := serveGetMany(ctx, s, request.Posts)
+		if err != nil {
+			s.InternalError(ctx, w, "get posts", err)
+			return
+		}
+		strangers := []int{}
+		for index, result := range results {
+			if result.Status == postsspec.MeshPostNotHomed {
+				strangers = append(strangers, index)
+			}
+		}
+		owners := make([]hubspec.HubUserDID, len(strangers))
+		for position, index := range strangers {
+			owners[position] = request.Posts[index].OwnerHubUserDID
 		}
 		homes := resolveHomes(ctx, s, owners, resolveDeadline)
-		results := make([]postsspec.MeshPostResult, len(request.Posts))
 		groups := map[directoryspec.TenantID][]int{}
-		for index, reference := range request.Posts {
+		for _, index := range strangers {
+			reference := request.Posts[index]
 			found := homes[reference.OwnerHubUserDID]
 			switch {
 			case found.Err != nil:
@@ -339,31 +354,15 @@ func RelayGetManyPosts(s *meshapi.Server) http.HandlerFunc {
 					OwnerHubUserDID: reference.OwnerHubUserDID,
 					PostID:          reference.PostID,
 				}
-			default:
+			case string(found.Value.tenant) != s.TenantID:
 				groups[found.Value.tenant] = append(
 					groups[found.Value.tenant], index)
-			}
-		}
-		remote := map[directoryspec.TenantID][]int{}
-		for tenant, indexes := range groups {
-			if string(tenant) != s.TenantID {
-				remote[tenant] = indexes
-				continue
-			}
-			references := pick(request.Posts, indexes)
-			local, err := serveGetMany(ctx, s, references)
-			if err != nil {
-				s.InternalError(ctx, w, "get posts", err)
-				return
-			}
-			for position, index := range indexes {
-				results[index] = local[position]
 			}
 		}
 		// Zero or less would mean the default deadline, so an exhausted
 		// budget still gets the shortest positive one.
 		peerDeadline := max(getManyBudget-time.Since(started), time.Millisecond)
-		answers := fanout.Do(ctx, remote, func(
+		answers := fanout.Do(ctx, groups, func(
 			ctx context.Context, tenant directoryspec.TenantID, indexes []int,
 		) ([]postsspec.MeshPostResult, error) {
 			outcome, err := s.Posts.PeerGetMany(ctx, tenant,
@@ -380,7 +379,7 @@ func RelayGetManyPosts(s *meshapi.Server) http.HandlerFunc {
 			}
 			return outcome.Results.Results, nil
 		}, peerDeadline)
-		for tenant, indexes := range remote {
+		for tenant, indexes := range groups {
 			answer := answers[tenant]
 			for position, index := range indexes {
 				if answer.Err != nil {
