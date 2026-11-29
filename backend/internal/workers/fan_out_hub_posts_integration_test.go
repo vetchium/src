@@ -215,3 +215,43 @@ func TestFanOutHubPostsRunKeepsCommittingWithinItsBudgetIntegration(t *testing.T
 		t.Fatalf("done = %s", got)
 	}
 }
+
+// One account's backlog of pending posts must not hold back the newer posts
+// of other authors: each commit claims the newest pending posts too
+// (PST-TL-003).
+func TestFanOutHubPostsBacklogDoesNotStarveNewerPostsIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	f.clearFanOutAudit()
+	t.Cleanup(f.clearFanOutAudit)
+	large := f.newUser()
+	f.addFollowers(large, 3000)
+	posts := []string{}
+	for range hubFanOutOldestPosts + hubFanOutNewestPosts + 20 {
+		posts = append(posts, f.newPost(large, false))
+	}
+	small := f.newUser()
+	f.addFollowers(small, 3)
+	newer := f.newPost(small, false)
+	posts = append(posts, newer)
+	t.Cleanup(func() {
+		f.exec(`DELETE FROM vetchium.federation_outbox WHERE aggregate_id = ANY($1)`, posts)
+	})
+
+	if found, err := f.worker().fanOutHubPostPage(f.ctx); err != nil || !found {
+		t.Fatalf("commit = %v, %v", found, err)
+	}
+	if got := f.fanOutEvents(newer); got != "3" {
+		t.Fatalf("newer post events after one commit = %s, want 3", got)
+	}
+	if got := f.fanOutDone(newer); got != "true" {
+		t.Fatalf("newer post done = %s", got)
+	}
+	// The oldest backlog posts advance too, so none waits for ever.
+	if got := f.fanOutEvents(posts[0]); got == "0" {
+		t.Fatal("the oldest post got no share of the commit")
+	}
+	// Posts in the middle of the backlog wait for a later commit.
+	if got := f.fanOutEvents(posts[hubFanOutOldestPosts+5]); got != "0" {
+		t.Fatalf("a middle post events = %s, want 0", got)
+	}
+}

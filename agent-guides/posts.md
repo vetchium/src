@@ -466,8 +466,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-TL-003** A new live post or quote sets `fanout_done_at` `NULL`. The
   `fan-out-hub-posts` job runs every minute and keeps committing while posts
   are pending and its time budget (3/4 of the timer) lasts. Each commit claims
-  the oldest 100 pending posts with `SKIP LOCKED`, shares at most 1,000 events
-  among them in equal parts (a post that needs fewer leaves its share to the
+  with `SKIP LOCKED` the oldest 50 pending posts and the newest 50 of the
+  rest, so one account's backlog cannot hold back the newer posts of other
+  authors. It shares at most 1,000 events among them in equal parts (a post that needs fewer leaves its share to the
   others), pages each author's relationship rows with `is_follower` by remote
   DID after `fanout_cursor`, records each cursor, and audits each post. A page
   under its share sets `fanout_done_at`. A post that is no longer live sets

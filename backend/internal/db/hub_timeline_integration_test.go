@@ -250,7 +250,8 @@ func TestHubPostFanOutQueues(t *testing.T) {
 	h.backdate(second, time.Minute)
 
 	mine := func() []sqlc.ListHubPostsToFanOutRow {
-		rows, err := h.q.ListHubPostsToFanOut(h.ctx, 1000)
+		rows, err := h.q.ListHubPostsToFanOut(h.ctx,
+			sqlc.ListHubPostsToFanOutParams{OldestLimit: 1000, NewestLimit: 1000})
 		if err != nil {
 			t.Fatal(err)
 		}

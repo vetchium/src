@@ -16,10 +16,13 @@ const (
 	// hubFanOutEventsPerCommit bounds the events one commit enqueues
 	// (PST-TL-003).
 	hubFanOutEventsPerCommit = 1000
-	// hubFanOutPostsPerCommit bounds the posts one commit claims. Each gets
-	// an equal share of the events, so a few small posts finish in one
-	// commit and a large account cannot hold them up.
-	hubFanOutPostsPerCommit = 100
+	// hubFanOutOldestPosts and hubFanOutNewestPosts bound the posts one
+	// commit claims: the oldest pending posts, so none waits forever, and the
+	// newest pending posts, so one account's backlog cannot hold back the
+	// posts of other authors. Each post gets an equal share of the events, so
+	// a few small posts finish in one commit.
+	hubFanOutOldestPosts = 50
+	hubFanOutNewestPosts = 50
 	// hubFanOutDefaultBudget is the time one run keeps committing when the
 	// worker has no configured budget; a run stays below its timer tick.
 	hubFanOutDefaultBudget = 45 * time.Second
@@ -34,8 +37,8 @@ func fanOutBudget(timer time.Duration) time.Duration {
 // fanOutHubPosts sends hub-timeline-post-added for each new live post or
 // quote to the author's followers (PST-TL-003). It keeps committing while
 // posts are pending and its time budget lasts, and always makes one commit.
-// Each commit shares at most 1,000 events among the oldest pending posts, so a
-// crash resumes at each post's cursor.
+// Each commit shares at most 1,000 events among the oldest and the newest
+// pending posts, so a crash resumes at each post's cursor.
 func (w *Worker) fanOutHubPosts(ctx context.Context) error {
 	budget := w.fanOutBudget
 	if budget <= 0 {
@@ -62,8 +65,8 @@ type fanOutProgress struct {
 	done      bool
 }
 
-// fanOutHubPostPage runs one commit for the oldest pending posts and reports
-// whether there were any. The posts are claimed under the commit, so two
+// fanOutHubPostPage runs one commit for the oldest and the newest pending
+// posts and reports whether there were any. The posts are claimed under the commit, so two
 // workers never enqueue the same page.
 //
 // The commit splits its 1,000 events evenly among the posts. A post that
@@ -76,7 +79,9 @@ func (w *Worker) fanOutHubPostPage(ctx context.Context) (bool, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
-	posts, err := q.ListHubPostsToFanOut(ctx, hubFanOutPostsPerCommit)
+	posts, err := q.ListHubPostsToFanOut(ctx, sqlc.ListHubPostsToFanOutParams{
+		OldestLimit: hubFanOutOldestPosts, NewestLimit: hubFanOutNewestPosts,
+	})
 	if err != nil {
 		return false, err
 	}

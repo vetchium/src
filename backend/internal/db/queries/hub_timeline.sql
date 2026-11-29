@@ -88,16 +88,36 @@ WHERE l.follow_log_id IN (
     FOR UPDATE SKIP LOCKED
 );
 
--- Posts whose fan-out is pending, oldest first (PST-TL-003). The lock keeps
--- two workers off one post.
+-- Posts whose fan-out is pending (PST-TL-003): the oldest oldest_limit, then
+-- the newest newest_limit of the rest, so a backlog of one account's posts
+-- never holds back the newer posts of other authors. The lock keeps two
+-- workers off one post.
 -- name: ListHubPostsToFanOut :many
+WITH oldest AS (
+    SELECT o.post_id
+    FROM vetchium.hub_posts AS o
+    WHERE o.fanout_done_at IS NULL
+    ORDER BY o.created_at, o.post_id
+    LIMIT sqlc.arg(oldest_limit)::int
+), newest AS (
+    SELECT n.post_id
+    FROM vetchium.hub_posts AS n
+    WHERE n.fanout_done_at IS NULL
+      AND n.post_id NOT IN (SELECT oldest.post_id FROM oldest)
+    ORDER BY n.created_at DESC, n.post_id DESC
+    LIMIT sqlc.arg(newest_limit)::int
+)
 SELECT p.post_id, p.author_hub_user_did, u.handle AS author_handle, p.state,
     p.version, p.created_at, p.fanout_cursor
 FROM vetchium.hub_posts AS p
 JOIN vetchium.hub_users AS u ON u.hub_user_did = p.author_hub_user_did
 WHERE p.fanout_done_at IS NULL
+  AND p.post_id IN (
+      SELECT oldest.post_id FROM oldest
+      UNION ALL
+      SELECT newest.post_id FROM newest
+  )
 ORDER BY p.created_at, p.post_id
-LIMIT sqlc.arg(page_limit)
 FOR UPDATE OF p SKIP LOCKED;
 
 -- The author's followers after the cursor, by DID (PST-TL-003).
