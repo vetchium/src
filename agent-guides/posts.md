@@ -309,6 +309,13 @@ mesh reads, commands, events, workers, and Hub portal screens.
   handle and a routing hint. The key is (local DID, remote DID).
 - **PST-REL-002** Every change to a relationship row locks that row first, so
   a follow and a block for the same pair serialize in A's tenant.
+  Every change a user starts (follow, unfollow, block, unblock, mute) first
+  takes an advisory lock for that user, key `hub-follow:` plus the DID, before
+  any row lock. It never locks the user's `hub_users` row: a follow in the
+  same tenant updates the followee's `follower_count`, so two users who follow
+  each other would deadlock on those rows. The lock also serializes one
+  user's follow caps (PST-FOL-004) and orders the copy and relationship row
+  locks of a follow and a block of that user.
 - **PST-REL-003** A block is one-way. When A blocks B, B cannot follow A,
   reply to A's posts, reply below A's replies, edit existing replies on A's
   posts or below A's replies, or quote A's posts. B still reads A's posts and

@@ -16,6 +16,17 @@ VALUES (
 )
 ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO NOTHING;
 
+-- Reads, without a lock, whether the user is active. A follow takes the
+-- per-user advisory lock instead of the user's row, because the row is also
+-- the followee's follower_count that another user's follow updates.
+-- name: HubUserIsActive :one
+SELECT EXISTS (
+    SELECT 1
+    FROM vetchium.hub_users AS u
+    WHERE u.hub_user_did = sqlc.arg(hub_user_did)
+      AND u.hub_user_state = 'active'
+)::boolean AS is_active;
+
 -- Locks the pair's relationship row (PST-REL-002); no row when none exists.
 -- name: LockHubRelationship :one
 SELECT r.local_hub_user_did, r.remote_hub_user_did, r.remote_handle,

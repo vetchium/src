@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1630,5 +1632,141 @@ func TestLateBlockEventKeepsAFollowAcceptedAfterTheUnblockIntegration(t *testing
 				t.Fatalf("copy = %s, want the follow to stay", copyState)
 			}
 		})
+	}
+}
+
+// runTogether starts every task after all of them are ready, so their
+// transactions overlap, and returns each task's error.
+func runTogether(tasks []func() error) []error {
+	errs := make([]error, len(tasks))
+	ready := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, task := range tasks {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-ready
+			errs[i] = task()
+		}()
+	}
+	close(ready)
+	wg.Wait()
+	return errs
+}
+
+// Users of one tenant follow each other at once. Each follow locks its
+// follower and, through the in-process authority, updates the followee's
+// follower count, so a row lock on the follower deadlocks a crossed pair or
+// a cycle (PST-FOL-004).
+func TestSameTenantFollowsThatCrossOrCycleDoNotDeadlockIntegration(t *testing.T) {
+	f := newFixture(t)
+	type pair struct{ follower, followee User }
+	var follows []pair
+	for range 40 {
+		a, b := f.newUser(), f.newUser()
+		follows = append(follows, pair{a, b}, pair{b, a})
+	}
+	for range 10 {
+		a, b, c := f.newUser(), f.newUser(), f.newUser()
+		follows = append(follows, pair{a, b}, pair{b, c}, pair{c, a})
+	}
+	tasks := make([]func() error, len(follows))
+	for i, follow := range follows {
+		tasks[i] = func() error {
+			outcome, err := f.send(follow.follower, follow.followee, 1, time.Now())
+			if err == nil && outcome.State != commands.StateSucceeded {
+				err = fmt.Errorf("outcome = %+v", outcome)
+			}
+			return err
+		}
+	}
+	for i, err := range runTogether(tasks) {
+		if err != nil {
+			t.Errorf("follow %d: %v", i, err)
+		}
+	}
+	for _, follow := range follows {
+		if got := f.authorityState(follow.followee, follow.follower); !strings.HasPrefix(got, "true:1:false:") {
+			t.Errorf("authority = %s", got)
+		}
+		if got := f.copyState(follow.follower, follow.followee); got != "following:1:false" {
+			t.Errorf("copy = %s", got)
+		}
+	}
+	for _, user := range f.users {
+		if got := f.scalar(`SELECT follower_count::text FROM vetchium.hub_users
+            WHERE hub_user_did = $1`, user); got != "1" {
+			t.Errorf("follower count = %s", got)
+		}
+	}
+}
+
+// errTx runs run in one transaction, as a handler does, and returns its
+// error; the task helpers of the concurrent tests cannot call t.Fatal.
+func (f *fixture) errTx(run func(q *sqlc.Queries) error) error {
+	tx, err := f.app.Begin(f.ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(f.ctx) }()
+	if err := run(sqlc.New(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(f.ctx)
+}
+
+// Follows, unfollows, blocks, unblocks, and mutes between the same two users
+// run together. A follow locks the follower's copy and then the followee's
+// relationship row; a block locks the relationship row and then the copy.
+// Without one lock per acting user, two follows and two blocks of a pair wait
+// for each other in a ring.
+func TestSameTenantFollowsBlocksAndMutesOfAPairDoNotDeadlockIntegration(t *testing.T) {
+	f := newFixture(t)
+	for round := range 3 {
+		var tasks []func() error
+		for range 15 {
+			a, b := f.newUser(), f.newUser()
+			follow := func(follower, followee User) func() error {
+				return func() error {
+					_, err := f.send(follower, followee, f.copySeq(follower, followee)+1, time.Now())
+					return err
+				}
+			}
+			change := func(run func(*sqlc.Queries, User, User) error, actor, other User) func() error {
+				return func() error {
+					return f.errTx(func(q *sqlc.Queries) error { return run(q, actor, other) })
+				}
+			}
+			block := func(q *sqlc.Queries, actor, other User) error {
+				_, err := Block(f.ctx, q, "sgp", "", actor, other)
+				return err
+			}
+			unblock := func(q *sqlc.Queries, actor, other User) error {
+				_, err := Unblock(f.ctx, q, "sgp", "", actor, other)
+				return err
+			}
+			mute := func(q *sqlc.Queries, actor, other User) error {
+				_, err := Mute(f.ctx, q, "sgp", "", actor, other)
+				return err
+			}
+			unfollow := func(q *sqlc.Queries, actor, other User) error {
+				_, err := Unfollow(f.ctx, q, "sgp", actor.DID, other.DID)
+				return err
+			}
+			// Both users already follow each other, so every block and
+			// unfollow has rows to lock.
+			f.follow(a, b)
+			f.follow(b, a)
+			tasks = append(tasks,
+				follow(a, b), follow(b, a),
+				change(block, a, b), change(block, b, a),
+				change(mute, a, b), change(unblock, a, b),
+				change(unblock, b, a), change(unfollow, b, a))
+		}
+		for i, err := range runTogether(tasks) {
+			if err != nil {
+				t.Errorf("round %d task %d: %v", round, i, err)
+			}
+		}
 	}
 }

@@ -202,6 +202,21 @@ func Follower(command commands.Command) (commands.Principal, bool) {
 	return commands.Principal{Type: directoryspec.PrincipalHubUser, DID: did}, true
 }
 
+// lockUser serializes the relationship changes one user starts: follows,
+// unfollows, blocks, unblocks, and mutes. Each takes the lock before any row
+// lock, so two of one user's changes never hold the copy and the relationship
+// row in opposite orders. A follow takes the copy first and the followee's
+// relationship row second; a block takes them the other way round. The lock
+// is advisory because a follow in the same tenant updates the followee's
+// hub_users row (follower_count), and a row lock on the follower would make
+// two users who follow each other wait for each other's row.
+func lockUser(ctx context.Context, q *sqlc.Queries, did pgtype.UUID) error {
+	if err := q.LockIdempotency(ctx, "hub-follow:"+dbvalue.FormatUUID(did)); err != nil {
+		return fmt.Errorf("lock user relationship changes: %w", err)
+	}
+	return nil
+}
+
 // Payload is the replayable hub-follow-set payload for follower following
 // followee with follow_seq seq.
 func Payload(follower, followee User, seq int64) federationspec.HubFollowSetPayload {
@@ -226,8 +241,15 @@ func Prepare(
 	) (*problem.Details, error) {
 		q := sqlc.New(tx)
 		// One user's follows serialize here, so the caps and the insert agree.
-		if _, err := q.LockHubUserForPosting(ctx, follower.DID); err != nil {
-			return nil, fmt.Errorf("lock follower: %w", err)
+		if err := lockUser(ctx, q, follower.DID); err != nil {
+			return nil, err
+		}
+		active, err := q.HubUserIsActive(ctx, follower.DID)
+		if err != nil {
+			return nil, fmt.Errorf("read follower state: %w", err)
+		}
+		if !active {
+			return nil, errors.New("follower is not active")
 		}
 		if err := q.EnsureHubRelationshipCopy(ctx, sqlc.EnsureHubRelationshipCopyParams{
 			LocalHubUserDid: follower.DID, RemoteHubUserDid: followee.DID,
@@ -490,6 +512,9 @@ func settle(
 func Unfollow(
 	ctx context.Context, q *sqlc.Queries, tenantID string, follower, followee pgtype.UUID,
 ) (bool, error) {
+	if err := lockUser(ctx, q, follower); err != nil {
+		return false, err
+	}
 	row, err := q.LockHubRelationshipCopy(ctx, sqlc.LockHubRelationshipCopyParams{
 		LocalHubUserDid: follower, RemoteHubUserDid: followee,
 	})
@@ -610,6 +635,9 @@ func Block(
 	ctx context.Context, q *sqlc.Queries, tenantID, idempotencyKey string,
 	blocker, blocked User,
 ) (bool, error) {
+	if err := lockUser(ctx, q, blocker.DID); err != nil {
+		return false, err
+	}
 	if err := q.EnsureHubRelationship(ctx, sqlc.EnsureHubRelationshipParams{
 		LocalHubUserDid: blocker.DID, RemoteHubUserDid: blocked.DID,
 		RemoteHandle: blocked.Handle, RemoteTenantID: blocked.TenantID,
@@ -661,6 +689,9 @@ func Unblock(
 	ctx context.Context, q *sqlc.Queries, tenantID, idempotencyKey string,
 	blocker, blocked User,
 ) (bool, error) {
+	if err := lockUser(ctx, q, blocker.DID); err != nil {
+		return false, err
+	}
 	locked, err := q.LockHubRelationship(ctx, sqlc.LockHubRelationshipParams{
 		LocalHubUserDid: blocker.DID, RemoteHubUserDid: blocked.DID,
 	})
@@ -694,6 +725,9 @@ func Mute(
 	ctx context.Context, q *sqlc.Queries, tenantID, idempotencyKey string,
 	muter, muted User,
 ) (bool, error) {
+	if err := lockUser(ctx, q, muter.DID); err != nil {
+		return false, err
+	}
 	var key pgtype.Text
 	if idempotencyKey != "" {
 		key = dbvalue.Text(idempotencyKey)
