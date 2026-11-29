@@ -437,11 +437,14 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-TL-002** `create` and `create-quote` insert the author's own Timeline
   entry in the post's transaction.
 - **PST-TL-003** A new live post or quote sets `fanout_done_at` `NULL`. The
-  `fan-out-hub-posts` job, every minute, pages the author's relationship rows
-  with `is_follower` by remote DID after `fanout_cursor`. Each commit
-  enqueues `hub-timeline-post-added` to at most 1,000 followers, records the
-  cursor, and audits. A page under 1,000 sets `fanout_done_at`. A post that is
-  no longer live sets `fanout_done_at` without enqueuing.
+  `fan-out-hub-posts` job runs every minute and keeps committing while posts
+  are pending and its time budget (3/4 of the timer) lasts. Each commit claims
+  the oldest 100 pending posts with `SKIP LOCKED`, shares at most 1,000 events
+  among them in equal parts (a post that needs fewer leaves its share to the
+  others), pages each author's relationship rows with `is_follower` by remote
+  DID after `fanout_cursor`, records each cursor, and audits each post. A page
+  under its share sets `fanout_done_at`. A post that is no longer live sets
+  `fanout_done_at` without enqueuing.
 - **PST-TL-004** `hub-timeline-post-added` carries the author's DID, handle,
   and tenant, the post ID, and `post_created_at`. It uses aggregate type
   `hub_post`, the post ID, and the post's `version`. Its origin is the

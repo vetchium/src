@@ -88,7 +88,7 @@ Each item: what is not done, and what must be decided first.
   but does not block leaving. Decide whether hub-ui moves to a data router or
   the guard moves to `portal-ui`.
 - Timeline fan-out sends one event per follower (`fan-out-hub-posts`, 1,000
-  followers a commit). For large accounts, consider a gRPC stream or a shared
+  events a commit). For large accounts, consider a gRPC stream or a shared
   firehose so a followed user's tenant does not enqueue millions of events
   (PST-TL-009).
 - Timeline posts, not built: communities, votes, moderators, and rank;

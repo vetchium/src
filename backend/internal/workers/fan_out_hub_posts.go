@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -12,34 +13,62 @@ import (
 )
 
 const (
-	// hubFanOutFollowersPerCommit bounds the events one commit enqueues
+	// hubFanOutEventsPerCommit bounds the events one commit enqueues
 	// (PST-TL-003).
-	hubFanOutFollowersPerCommit = 1000
-	// hubFanOutCommitsPerRun bounds one run, so a large account does not
-	// hold the job past its next tick.
-	hubFanOutCommitsPerRun = 200
+	hubFanOutEventsPerCommit = 1000
+	// hubFanOutPostsPerCommit bounds the posts one commit claims. Each gets
+	// an equal share of the events, so a few small posts finish in one
+	// commit and a large account cannot hold them up.
+	hubFanOutPostsPerCommit = 100
+	// hubFanOutDefaultBudget is the time one run keeps committing when the
+	// worker has no configured budget; a run stays below its timer tick.
+	hubFanOutDefaultBudget = 45 * time.Second
 )
 
+// fanOutBudget is the time one run may spend before its next tick: three
+// quarters of the timer, so a run never overlaps the next one.
+func fanOutBudget(timer time.Duration) time.Duration {
+	return timer * 3 / 4
+}
+
 // fanOutHubPosts sends hub-timeline-post-added for each new live post or
-// quote to the author's followers (PST-TL-003). Each commit handles one post
-// and at most 1,000 followers after the post's cursor, so a crash resumes at
-// the next page.
+// quote to the author's followers (PST-TL-003). It keeps committing while
+// posts are pending and its time budget lasts, and always makes one commit.
+// Each commit shares at most 1,000 events among the oldest pending posts, so a
+// crash resumes at each post's cursor.
 func (w *Worker) fanOutHubPosts(ctx context.Context) error {
-	for range hubFanOutCommitsPerRun {
+	budget := w.fanOutBudget
+	if budget <= 0 {
+		budget = hubFanOutDefaultBudget
+	}
+	deadline := time.Now().Add(budget)
+	for {
 		found, err := w.fanOutHubPostPage(ctx)
 		if err != nil {
 			return fmt.Errorf("fan out Hub post: %w", err)
 		}
-		if !found {
+		if !found || !time.Now().Before(deadline) {
 			return nil
 		}
 	}
-	return nil
 }
 
-// fanOutHubPostPage runs one commit for the oldest pending post and reports
-// whether there was one. The post is claimed under the commit, so two
+// fanOutProgress is one claimed post and the followers chosen for it in the
+// current commit.
+type fanOutProgress struct {
+	post      sqlc.ListHubPostsToFanOutRow
+	cursor    pgtype.UUID
+	followers []pgtype.UUID
+	done      bool
+}
+
+// fanOutHubPostPage runs one commit for the oldest pending posts and reports
+// whether there were any. The posts are claimed under the commit, so two
 // workers never enqueue the same page.
+//
+// The commit splits its 1,000 events evenly among the posts. A post that
+// needs fewer leaves its share to the others, so a large post gets the rest of
+// the commit and never starves a newer small post.
 func (w *Worker) fanOutHubPostPage(ctx context.Context) (bool, error) {
 	tx, err := w.hubPostDB.Begin(ctx)
 	if err != nil {
@@ -47,62 +76,97 @@ func (w *Worker) fanOutHubPostPage(ctx context.Context) (bool, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
-	posts, err := q.ListHubPostsToFanOut(ctx, 1)
+	posts, err := q.ListHubPostsToFanOut(ctx, hubFanOutPostsPerCommit)
 	if err != nil {
 		return false, err
 	}
 	if len(posts) == 0 {
 		return false, nil
 	}
-	post := posts[0]
-	var followers []sqlc.ListHubFollowersAfterRow
-	if post.State == sqlc.VetchiumHubPostStateLive {
-		followers, err = q.ListHubFollowersAfter(ctx, sqlc.ListHubFollowersAfterParams{
-			LocalHubUserDid: post.AuthorHubUserDid, AfterHubUserDid: post.FanoutCursor,
-			PageLimit: hubFanOutFollowersPerCommit,
-		})
-		if err != nil {
+	work := make([]*fanOutProgress, len(posts))
+	active := []*fanOutProgress{}
+	for index, post := range posts {
+		work[index] = &fanOutProgress{post: post, cursor: post.FanoutCursor}
+		if post.State == sqlc.VetchiumHubPostStateLive {
+			active = append(active, work[index])
+		} else {
+			work[index].done = true
+		}
+	}
+	remaining := hubFanOutEventsPerCommit
+	for remaining > 0 && len(active) > 0 {
+		active = active[:min(len(active), remaining)]
+		quota := remaining / len(active)
+		still := active[:0]
+		for _, item := range active {
+			followers, err := q.ListHubFollowersAfter(ctx, sqlc.ListHubFollowersAfterParams{
+				LocalHubUserDid: item.post.AuthorHubUserDid,
+				AfterHubUserDid: item.cursor, PageLimit: int32(quota),
+			})
+			if err != nil {
+				return false, err
+			}
+			for _, follower := range followers {
+				item.followers = append(item.followers, follower.RemoteHubUserDid)
+			}
+			if len(followers) > 0 {
+				item.cursor = followers[len(followers)-1].RemoteHubUserDid
+			}
+			remaining -= len(followers)
+			if len(followers) < quota {
+				item.done = true
+			} else {
+				still = append(still, item)
+			}
+		}
+		active = still
+	}
+	for _, item := range work {
+		if err := w.commitFanOutPost(ctx, q, item); err != nil {
 			return false, err
 		}
 	}
-	if len(followers) > 0 {
-		dids := make([]pgtype.UUID, len(followers))
-		for index, follower := range followers {
-			dids[index] = follower.RemoteHubUserDid
-		}
+	return true, tx.Commit(ctx)
+}
+
+func (w *Worker) commitFanOutPost(
+	ctx context.Context, q *sqlc.Queries, item *fanOutProgress,
+) error {
+	post := item.post
+	if len(item.followers) == 0 && !item.done {
+		// The commit had no share left for this post.
+		return nil
+	}
+	if len(item.followers) > 0 {
 		if err := hubfollows.EnqueueTimelinePost(ctx, q, hubfollows.TimelinePost{
 			PostID: post.PostID, Version: post.Version, CreatedAt: post.CreatedAt.Time,
 			Author: hubfollows.User{
 				DID: post.AuthorHubUserDid, Handle: post.AuthorHandle, TenantID: w.tenantID,
 			},
-		}, dids); err != nil {
-			return false, err
+		}, item.followers); err != nil {
+			return err
 		}
 		if err := q.SetHubPostFanoutCursor(ctx, sqlc.SetHubPostFanoutCursorParams{
-			PostID: post.PostID, FanoutCursor: dids[len(dids)-1],
+			PostID: post.PostID, FanoutCursor: item.cursor,
 		}); err != nil {
-			return false, err
+			return err
 		}
 	}
-	done := len(followers) < hubFanOutFollowersPerCommit
-	if done {
+	if item.done {
 		if err := q.MarkHubPostFanoutDone(ctx, post.PostID); err != nil {
-			return false, err
+			return err
 		}
 	}
 	payload, err := json.Marshal(map[string]any{
-		"schema_version": 1, "count": len(followers), "done": done,
+		"schema_version": 1, "count": len(item.followers), "done": item.done,
 	})
 	if err != nil {
-		return false, err
+		return err
 	}
-	if err := q.InsertHubPostAuditEvent(ctx, sqlc.InsertHubPostAuditEventParams{
+	return q.InsertHubPostAuditEvent(ctx, sqlc.InsertHubPostAuditEventParams{
 		TenantID: w.tenantID, Action: "hub.post.fanned-out",
 		EntityType: "hub_post", EntityID: post.PostID, ActorType: "worker",
 		ActorID: "workers", SubjectHubUserDid: post.AuthorHubUserDid,
 		Source: "workers", Payload: payload,
-	}); err != nil {
-		return false, err
-	}
-	return true, tx.Commit(ctx)
+	})
 }
