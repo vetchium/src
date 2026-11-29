@@ -305,8 +305,9 @@ WHERE r.local_hub_user_did = doomed.local_hub_user_did
 -- at 0, so a new follow can reuse a sequence that a late hub-follow-ended
 -- event then ends. A copy therefore stays while an event of that kind for the
 -- pair is undelivered (an outbox event never expires) or a hub-follow-set
--- operation for the pair is pending. The operation test repeats what the
--- 30-day operation life implies, so the two 30-day limits need not agree.
+-- operation for the pair is pending. An operation counts for a day after it
+-- expires: an attempt that began before the expiry may still answer, and a
+-- late settle must not meet a new follow that reuses its sequence.
 -- name: DeleteIdleHubRelationshipCopies :execrows
 WITH doomed AS (
     SELECT c.local_hub_user_did, c.remote_hub_user_did
@@ -327,7 +328,8 @@ WITH doomed AS (
           WHERE p.kind = 'hub-follow-set'
             AND p.aggregate_id = c.local_hub_user_did::text
             AND p.authority_principal_did = c.remote_hub_user_did
-            AND p.state = 'pending' AND p.expires_at > now()
+            AND p.state = 'pending'
+            AND p.expires_at > now() - interval '1 day'
       )
     ORDER BY c.updated_at
     LIMIT sqlc.arg(batch)::int

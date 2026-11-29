@@ -379,7 +379,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `follow_state` `none` or `rejected` and `blocked_by_remote` false are
   deleted, unless an outbox event `hub-follow-ended` for the pair is
   undelivered and not failed, or a `hub-follow-set` operation for the pair is
-  pending and not expired; relationship rows with `is_follower` and `is_blocked` false lose
+  pending or expired less than a day ago (an attempt that began before the
+  expiry may still answer); relationship rows with `is_follower` and `is_blocked` false lose
   `remote_handle` and `remote_tenant_id` and keep their DID, `follower_seq`,
   and `version`. The job never deletes a relationship row. The other tenant
   keeps event watermarks that are never pruned: the `hub-follow-ended`

@@ -1861,11 +1861,21 @@ func TestReaperKeepsACopyWhileAFollowOperationIsPendingIntegration(t *testing.T)
 	if got := f.copyState(follower, followee); got != "none:2:false" {
 		t.Fatalf("copy with a pending operation = %s", got)
 	}
-	f.exec(`UPDATE vetchium.federation_operations
-        SET expires_at = now() - interval '1 day'
-        WHERE owner_principal_id = $1::text`, dbvalue.FormatUUID(follower.DID))
+	// An attempt that began before the expiry may still answer.
+	expire := func(ago string) {
+		f.exec(`UPDATE vetchium.federation_operations
+            SET expires_at = now() - $2::interval
+            WHERE owner_principal_id = $1::text`,
+			dbvalue.FormatUUID(follower.DID), ago)
+	}
+	expire("1 hour")
+	f.reap(follower, followee)
+	if got := f.copyState(follower, followee); got != "none:2:false" {
+		t.Fatalf("copy just after the operation expired = %s", got)
+	}
+	expire("2 days")
 	f.reap(follower, followee)
 	if got := f.copyState(follower, followee); got != "gone" {
-		t.Fatalf("copy after the operation expired = %s", got)
+		t.Fatalf("copy long after the operation expired = %s", got)
 	}
 }
