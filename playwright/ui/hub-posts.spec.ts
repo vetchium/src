@@ -307,6 +307,15 @@ async function pickTags(page: Page, names: string[]): Promise<void> {
   }
 }
 
+/** The open tag list covers the controls below it: close it and wait until
+ * it is gone, so a click on them never lands on an option. */
+async function closeTagList(page: Page): Promise<void> {
+  await page.getByRole("combobox", { name: "Tags" }).press("Escape");
+  await expect(
+    page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden)"),
+  ).toHaveCount(0);
+}
+
 test("a Silver owner composes a post with two tags and replies off from Timeline, and the post page shows them (PST-UI-006, PST-TAG-005)", async ({
   page,
   request,
@@ -322,8 +331,7 @@ test("a Silver owner composes a post with two tags and replies off from Timeline
   const words = `Tagged ${randomUUID()}`;
   await page.getByLabel("Write a post").fill(words);
   await pickTags(page, ["Go", "Rust"]);
-  // Focusing the words closes the open tag list, which covers the switch.
-  await page.getByLabel("Write a post").focus();
+  await closeTagList(page);
   // The composer has a switch, no policy selects.
   await expect(page.getByLabel("Who can reply")).toHaveCount(0);
   await expect(page.getByLabel("Who can quote")).toHaveCount(0);
