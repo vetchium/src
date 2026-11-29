@@ -564,3 +564,67 @@ test("the profile header and the Following list fit a 390px screen", async ({
   expect(row).not.toBeNull();
   expect((row?.x ?? 0) + (row?.width ?? 0)).toBeLessThanOrEqual(390);
 });
+
+test("a follow refused for a problem names it, and the profile stays when its region does not answer", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  const other = await session(request, await hubUser("sgp"));
+  await signIn(page, me.user);
+  let sent = false;
+  await page.route("**/api/hub/follows/follow", (route) => {
+    sent = true;
+    return route.fulfill({
+      status: 503,
+      contentType: "application/problem+json",
+      body: JSON.stringify({
+        type: "vetchium-problem-details/hub-follow-unavailable",
+        title: "Follow unavailable",
+        status: 503,
+        detail: "The region of this user did not answer. Try again later",
+      }),
+    });
+  });
+  // The failed follow refreshes the profile, and that read fails too.
+  await page.route("**/api/hub/profile/read", (route) =>
+    sent
+      ? route.fulfill({
+          status: 503,
+          contentType: "application/problem+json",
+          body: JSON.stringify({
+            type: "vetchium-problem-details/profile-unavailable",
+            title: "Profile unavailable",
+            status: 503,
+            detail: "The region of this profile did not answer",
+          }),
+        })
+      : route.fallback(),
+  );
+  await openProfile(page, other.user);
+
+  await followButton(page).click();
+  await expect(
+    page.getByText("The region of this user did not answer. Try again later."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: other.user.displayName }),
+  ).toBeVisible();
+  await expect(followButton(page)).toBeVisible();
+});
+
+test("Following offers the way to follow someone when it is empty", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  await signIn(page, me.user);
+  await page.goto(`${HUB_PORTAL}/following`);
+  await expect(
+    page.getByText(
+      "You don't follow anyone yet. Open a profile from a post or reply and choose Follow.",
+    ),
+  ).toBeVisible();
+});

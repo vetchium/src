@@ -264,3 +264,36 @@ test("the blocks page needs a session", async ({ page }) => {
     page.getByRole("heading", { name: "Blocks and mutes" }),
   ).toHaveCount(0);
 });
+
+test("the blocks page keeps each row's action inside a 390px screen", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await hubUser("sgp");
+  const other = await hubUser("sgp");
+  const { api, token } = await apiFor(request, me);
+  expect((await api.block({ user: other.handle }, token)).status()).toBe(204);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, me);
+  await page.goto(`${HUB_PORTAL}/settings/blocks`);
+  const row = page.locator(".ant-list-item").first();
+  await expect(row.getByRole("link")).toHaveText(`@${other.handle}`);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+  // The action never overlaps the handle: it sits beside it or below it.
+  const link = await row.getByRole("link").boundingBox();
+  const action = await row
+    .getByRole("button", { name: `Unblock @${other.handle}` })
+    .boundingBox();
+  expect(link).not.toBeNull();
+  expect(action).not.toBeNull();
+  const apart =
+    (action?.x ?? 0) >= (link?.x ?? 0) + (link?.width ?? 0) ||
+    (action?.y ?? 0) >= (link?.y ?? 0) + (link?.height ?? 0);
+  expect(apart).toBe(true);
+  expect((action?.x ?? 0) + (action?.width ?? 0)).toBeLessThanOrEqual(390);
+});
