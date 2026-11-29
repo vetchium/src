@@ -41,9 +41,30 @@ const HubFollowLimitReachedError = #{
   status: 429,
   detail: "You follow the most users allowed, or followed too many today",
 };
+
+/** Which follow limit the caller reached (PST-FOL-004). */
+enum HubFollowLimit {
+  /** 5,000 users followed, pending or not. */
+  following,
+
+  /** 200 follows in the last 24 hours. */
+  daily,
+}
+
+model HubFollowLimitReachedDetails {
+  type: "vetchium-problem-details/hub-follow-limit-reached";
+  title: "Follow limit reached";
+  status: 429;
+  detail: "You follow the most users allowed, or followed too many today";
+
+  /** The limit the request ran into. */
+  limit: HubFollowLimit;
+
+  instance?: string;
+}
 alias HubFollowLimitReachedErrorResponse = Response<
   429,
-  typeof HubFollowLimitReachedError
+  HubFollowLimitReachedDetails
 >;
 
 const HubFollowUnavailableError = #{

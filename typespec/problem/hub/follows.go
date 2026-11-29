@@ -30,6 +30,29 @@ var HubFollowLimitReachedError = problem.Details{
 	Detail: "You follow the most users allowed, or followed too many today",
 }
 
+// HubFollowLimit names which follow limit the caller reached (PST-FOL-004).
+type HubFollowLimit string
+
+const (
+	// HubFollowLimitFollowing is 5,000 users followed, pending or not.
+	HubFollowLimitFollowing HubFollowLimit = "following"
+	// HubFollowLimitDaily is 200 follows in the last 24 hours.
+	HubFollowLimitDaily HubFollowLimit = "daily"
+)
+
+// HubFollowLimitReachedDetails is the Go companion of TypeSpec's
+// HubFollowLimitReachedDetails: Details plus the limit reached.
+type HubFollowLimitReachedDetails struct {
+	problem.Details
+	Limit HubFollowLimit `json:"limit"`
+}
+
+func HubFollowLimitReachedProblem(limit HubFollowLimit) HubFollowLimitReachedDetails {
+	return HubFollowLimitReachedDetails{
+		Details: HubFollowLimitReachedError, Limit: limit,
+	}
+}
+
 var HubFollowUnavailableError = problem.Details{
 	Type:   "vetchium-problem-details/hub-follow-unavailable",
 	Title:  "Follow unavailable",

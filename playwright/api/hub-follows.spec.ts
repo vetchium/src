@@ -595,27 +595,23 @@ test("follow answers 429 hub-follow-limit-reached at 200 follows a day and at 5,
     const w = await world(cast, request, scenarios[0]!);
     const other = await cast.user("sgp", "Another User");
     insertHubFollowLog(w.b.did, w.b.tenant, 200);
-    await expectProblem(
-      await w.from.follows.follow(
-        { user: w.a.handle },
-        w.b.token,
-        cast.key(w.b),
-      ),
-      429,
-      HubFollowLimitReachedError.type,
+    const daily = await w.from.follows.follow(
+      { user: w.a.handle },
+      w.b.token,
+      cast.key(w.b),
     );
+    await expectProblem(daily, 429, HubFollowLimitReachedError.type);
+    expect((await daily.json()).limit).toBe("daily");
     expect((await stateOf(w.from, w.b, w.a)).follow).toBe("none");
 
     insertHubFollowingCopies(other.did, other.tenant, 5000);
-    await expectProblem(
-      await w.from.follows.follow(
-        { user: w.a.handle },
-        other.token,
-        cast.key(other),
-      ),
-      429,
-      HubFollowLimitReachedError.type,
+    const capped = await w.from.follows.follow(
+      { user: w.a.handle },
+      other.token,
+      cast.key(other),
     );
+    await expectProblem(capped, 429, HubFollowLimitReachedError.type);
+    expect((await capped.json()).limit).toBe("following");
     expect((await stateOf(w.from, other, w.a)).follow).toBe("none");
     expect(await rangeOf(w.from, w.b, w.a)).toBe("none");
   } finally {

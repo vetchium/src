@@ -28,6 +28,26 @@ export const HubFollowLimitReachedError: Readonly<Details> = {
   detail: "You follow the most users allowed, or followed too many today",
 };
 
+/** The follow limit the caller reached (PST-FOL-004). */
+export type HubFollowLimit = "following" | "daily";
+
+export interface HubFollowLimitReachedDetails extends Details {
+  type: "vetchium-problem-details/hub-follow-limit-reached";
+  limit: HubFollowLimit;
+}
+
+export function isHubFollowLimitReachedProblem(
+  value: unknown,
+): value is HubFollowLimitReachedDetails {
+  const limit = (value as { limit?: unknown } | null)?.limit;
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { type?: unknown }).type === HubFollowLimitReachedError.type &&
+    (limit === "following" || limit === "daily")
+  );
+}
+
 export const HubFollowUnavailableError: Readonly<Details> = {
   type: "vetchium-problem-details/hub-follow-unavailable",
   title: "Follow unavailable",

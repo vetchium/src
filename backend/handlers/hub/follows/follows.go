@@ -91,6 +91,20 @@ func writeOutcome(
 	}
 }
 
+// limitProblem names which follow limit a refused Prepare reached: the cap of
+// users followed, or the 24-hour count (PST-FOL-004). Both can hold; the cap
+// is named first. The counts are read again here because Prepare refused in a
+// transaction that stored nothing.
+func limitProblem(
+	ctx context.Context, s *hubruntime.Server, follower pgtype.UUID,
+) problem.Body {
+	following, err := s.Queries.CountHubFollowing(ctx, follower)
+	if err != nil || following < hubfollows.MaxFollowing {
+		return hubproblem.HubFollowLimitReachedProblem(hubproblem.HubFollowLimitDaily)
+	}
+	return hubproblem.HubFollowLimitReachedProblem(hubproblem.HubFollowLimitFollowing)
+}
+
 func isConflict(body []byte) bool {
 	var details problem.Details
 	return json.Unmarshal(body, &details) == nil &&
@@ -232,6 +246,12 @@ func Follow(s *hubruntime.Server) http.HandlerFunc {
 		}
 		if err != nil {
 			s.InternalError(ctx, w, "send hub-follow-set", err)
+			return
+		}
+		if outcome.State == commands.StateFailed &&
+			rejection(outcome.Response.Body).ProblemDetails().Type ==
+				hubproblem.HubFollowLimitReachedError.Type {
+			s.Problem(ctx, w, limitProblem(ctx, s, follower.DID))
 			return
 		}
 		writeOutcome(s, w, r, outcome)

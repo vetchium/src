@@ -1,6 +1,7 @@
 package follows
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
 	"backend/internal/apiserver"
+	"backend/internal/db/sqlc"
 	"backend/internal/federation/commands"
 	hubruntime "backend/internal/hub"
 	"backend/internal/hubfollows"
@@ -204,6 +206,37 @@ func TestSendRepeatsAConflictOnlyUpToTheLimit(t *testing.T) {
 			return first, nil
 		}); err != nil || attempts != 1 {
 			t.Errorf("%s was sent %d times (%v)", name, attempts, err)
+		}
+	}
+}
+
+type countingQueries struct {
+	sqlc.Querier
+	following int32
+}
+
+func (q countingQueries) CountHubFollowing(context.Context, pgtype.UUID) (int32, error) {
+	return q.following, nil
+}
+
+func TestTheLimitProblemNamesTheLimitReached(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		following int32
+		want      hubproblem.HubFollowLimit
+	}{
+		"5,000 followed":       {hubfollows.MaxFollowing, hubproblem.HubFollowLimitFollowing},
+		"above the cap":        {hubfollows.MaxFollowing + 1, hubproblem.HubFollowLimitFollowing},
+		"200 follows in a day": {hubfollows.MaxFollowing - 1, hubproblem.HubFollowLimitDaily},
+		"none followed":        {0, hubproblem.HubFollowLimitDaily},
+	} {
+		s := &hubruntime.Server{Queries: countingQueries{following: tc.following}}
+		got := limitProblem(context.Background(), s, pgtype.UUID{})
+		details, ok := got.(hubproblem.HubFollowLimitReachedDetails)
+		if !ok || details.Limit != tc.want ||
+			details.Type != hubproblem.HubFollowLimitReachedError.Type ||
+			details.Status != http.StatusTooManyRequests {
+			t.Errorf("%s: %+v, want limit %s", name, got, tc.want)
 		}
 	}
 }

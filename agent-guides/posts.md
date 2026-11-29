@@ -398,9 +398,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
   blocks the followed user (`hub-follow-blocked-by-you`, `409`); refuses at
   5,000 copies in `pending` or `following`, or at 200 rows in
   `hub_follow_log` in the rolling 24 hours (`hub-follow-limit-reached`,
-  `429`); deletes a mute of the followed user; sets the copy to `pending`
-  with the new `follow_seq`; inserts a `hub_follow_log` row; audits. Only
-  follows count toward the 200.
+  `429`, with the member `limit` set to `following` or `daily`); deletes a
+  mute of the followed user; sets the copy to `pending` with the new
+  `follow_seq`; inserts a `hub_follow_log` row; audits. Only follows count
+  toward the 200.
 - **PST-FOL-005** The authority handler locks the relationship row. A
   `follow_seq` at or below `follower_seq` answers success without a change.
   A row with `is_blocked` rejects with `hub-follow-refused` (`403`).
