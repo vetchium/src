@@ -47,10 +47,40 @@ function UserSection({
           rowKey={(user) => user.handle}
           locale={{ emptyText: t(`blocks.${kind}Empty`) }}
           renderItem={(user) => (
-            <List.Item
-              actions={[
+            <List.Item>
+              {/* The action wraps below a long handle instead of squeezing it
+                  at phone width and in long locales. */}
+              <Flex
+                wrap
+                gap="small"
+                align="center"
+                justify="space-between"
+                className="full-width"
+              >
+                <Flex gap="middle" align="center" style={{ minWidth: 0 }}>
+                  {cards?.get(user.handle) !== undefined ? (
+                    <ProfileAvatar
+                      size={40}
+                      displayName={cards.get(user.handle)?.display_name ?? ""}
+                      src={cards.get(user.handle)?.picture_url}
+                    />
+                  ) : null}
+                  <Flex vertical style={{ minWidth: 0 }}>
+                    <Link
+                      to={`/u/${user.handle}`}
+                      style={{ overflowWrap: "anywhere" }}
+                    >
+                      @{user.handle}
+                    </Link>
+                    <Typography.Text
+                      type="secondary"
+                      style={{ overflowWrap: "anywhere" }}
+                    >
+                      {cards?.get(user.handle)?.display_name}
+                    </Typography.Text>
+                  </Flex>
+                </Flex>
                 <Button
-                  key="undo"
                   size="small"
                   loading={undo.isPending && undo.variables === user.handle}
                   disabled={undo.isPending}
@@ -65,22 +95,8 @@ function UserSection({
                   }
                 >
                   {t(`blocks.${kind}UndoLabel`)}
-                </Button>,
-              ]}
-            >
-              <List.Item.Meta
-                avatar={
-                  cards?.get(user.handle) !== undefined ? (
-                    <ProfileAvatar
-                      size={40}
-                      displayName={cards.get(user.handle)?.display_name ?? ""}
-                      src={cards.get(user.handle)?.picture_url}
-                    />
-                  ) : undefined
-                }
-                title={<Link to={`/u/${user.handle}`}>@{user.handle}</Link>}
-                description={cards?.get(user.handle)?.display_name}
-              />
+                </Button>
+              </Flex>
             </List.Item>
           )}
           loadMore={

@@ -264,6 +264,13 @@ export const en = {
     postReplyRefused: "You cannot reply here.",
     postQuoteRefused: "You cannot quote this post.",
     replyNotFound: "This reply was not found.",
+    followRefused: "This user does not accept your follow.",
+    followBlockedByYou: "You blocked this user. Unblock them to follow.",
+    followConflict: "Your follow changed while this request ran. Try again.",
+    followLimitReached:
+      "You follow the most users allowed, or followed too many users today. Unfollow someone or try again tomorrow.",
+    followUnavailable:
+      "The region of this user did not answer. Try again later.",
   },
   profile: {
     documentTitle: "My profile | Vetchium",
@@ -524,7 +531,7 @@ export const en = {
     blockedUndoDone: "You unblocked @{{handle}}.",
     mutedTitle: "Muted users",
     mutedHelp:
-      "You do not see replies and quotes from muted users in threads and quote lists.",
+      "You do not see replies and quotes from muted users in threads and quote lists. A mute also ends your follow.",
     mutedEmpty: "You have not muted anyone.",
     mutedUndoLabel: "Unmute",
     mutedUndo: "Unmute @{{handle}}",
@@ -579,7 +586,8 @@ export const en = {
       documentTitle: "Following | Vetchium",
       description:
         "The people whose posts you see on your Timeline. Only you see this list.",
-      empty: "You don't follow anyone yet",
+      empty:
+        "You don't follow anyone yet. Open a profile from a post or reply and choose Follow.",
       unfollowLabel: "Unfollow @{{handle}}",
     },
   },

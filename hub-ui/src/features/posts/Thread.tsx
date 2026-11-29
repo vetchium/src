@@ -17,6 +17,7 @@ import { isBody, MaxBodyLength, type Post } from "typespec/hub/posts/posts";
 import type { Reply } from "typespec/hub/posts/replies";
 import type { ProfileCard } from "typespec/hub/profile/cards";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
+import { DotList } from "../../components/common/DotList";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
 import { OperationStillPendingError } from "../applications/actions";
 import {
@@ -371,7 +372,7 @@ function ReplyItem({
               </Typography.Text>
             ) : (
               <>
-                <Space size="small" wrap separator={<span>·</span>}>
+                <DotList>
                   <Link to={`/u/${reply.author_handle}`}>
                     {card ? (
                       <Typography.Text strong>
@@ -391,7 +392,7 @@ function ReplyItem({
                         : t("posts.thread.hidden")}
                     </Tag>
                   ) : null}
-                </Space>
+                </DotList>
                 {editing ? (
                   <EditReplyForm
                     reply={reply}

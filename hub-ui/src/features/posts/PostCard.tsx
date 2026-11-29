@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Post } from "typespec/hub/posts/posts";
+import { DotList } from "../../components/common/DotList";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
 import { useMyInfoQuery } from "../profile/queries";
 import { PostEmbed } from "./PostEmbed";
@@ -46,7 +47,7 @@ export function PostCard({
           alt={t("posts.pictureAlt", { name: post.owner.display_name })}
         />
         <Flex vertical gap="small" style={{ flex: 1, minWidth: 0 }}>
-          <Space size="small" wrap separator={<span>·</span>}>
+          <DotList>
             <Link to={`/u/${post.owner.handle}`}>
               <Typography.Text strong>
                 {post.owner.display_name}
@@ -63,7 +64,7 @@ export function PostCard({
               <time dateTime={post.created_at}>{when}</time>
             )}
             {post.edited ? <Tag>{t("posts.edited")}</Tag> : null}
-          </Space>
+          </DotList>
           <Typography.Paragraph
             style={{
               marginBottom: 0,

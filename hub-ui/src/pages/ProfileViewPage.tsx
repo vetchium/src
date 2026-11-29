@@ -41,6 +41,7 @@ import {
 } from "typespec/hub/profile/public";
 import { usePreferences } from "../app/PreferencesContext";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
+import { DotList } from "../components/common/DotList";
 import { NoIndex } from "../components/common/NoIndex";
 import { ProfileAvatar } from "../components/common/ProfileAvatar";
 import { useBlockActionMutation } from "../features/blocks/queries";
@@ -344,16 +345,16 @@ function ProfileContents({ profile }: { profile: PublicProfile }) {
               >
                 {profile.display_name}
               </Typography.Title>
-              <Space size="small" wrap separator={<span>·</span>}>
+              <DotList>
                 <Typography.Text type="secondary">
                   @{profile.handle}
                 </Typography.Text>
                 <Typography.Text type="secondary">
                   <EnvironmentOutlined /> {country}
                 </Typography.Text>
-              </Space>
+              </DotList>
               <div>
-                <Space size="small" wrap separator={<span>·</span>}>
+                <DotList>
                   <Typography.Text type="secondary">
                     {t(followerRangeKeys[profile.follower_range])}
                   </Typography.Text>
@@ -364,7 +365,7 @@ function ProfileContents({ profile }: { profile: PublicProfile }) {
                       })}
                     </Link>
                   ) : null}
-                </Space>
+                </DotList>
               </div>
             </div>
             <Space size="middle" wrap>
@@ -563,9 +564,14 @@ function ProfileView() {
   if (!validAddress) {
     return <Typography.Text>{t("profileView.notFound")}</Typography.Text>;
   }
-  if (profile.isPending) {
-    return <Typography.Text>{t("profileView.loading")}</Typography.Text>;
+  // A failed refetch (a follow made while the user's region is down refreshes
+  // the profile) keeps the profile and the action's own error on screen.
+  if (profile.data === undefined) {
+    return profile.isError ? (
+      <APIErrorAlert error={profile.error} />
+    ) : (
+      <Typography.Text>{t("profileView.loading")}</Typography.Text>
+    );
   }
-  if (profile.isError) return <APIErrorAlert error={profile.error} />;
   return <ProfileContents profile={profile.data} />;
 }

@@ -36,6 +36,13 @@ import {
   EmailChangeUnavailableError,
 } from "typespec/problem/hub/email";
 import {
+  HubFollowBlockedByYouError,
+  HubFollowConflictError,
+  HubFollowLimitReachedError,
+  HubFollowRefusedError,
+  HubFollowUnavailableError,
+} from "typespec/problem/hub/follows";
+import {
   OpeningNotFoundError,
   OrgNotFoundError,
   OrgUnavailableError,
@@ -134,6 +141,11 @@ export const problemKeys: Record<string, string> = {
   [HubPostReplyRefusedError.type]: "errors.postReplyRefused",
   [HubPostQuoteRefusedError.type]: "errors.postQuoteRefused",
   [HubReplyNotFoundError.type]: "errors.replyNotFound",
+  [HubFollowRefusedError.type]: "errors.followRefused",
+  [HubFollowBlockedByYouError.type]: "errors.followBlockedByYou",
+  [HubFollowConflictError.type]: "errors.followConflict",
+  [HubFollowLimitReachedError.type]: "errors.followLimitReached",
+  [HubFollowUnavailableError.type]: "errors.followUnavailable",
 };
 
 export function APIErrorAlert({ error }: { error: unknown }) {

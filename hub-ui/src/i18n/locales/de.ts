@@ -31,7 +31,7 @@ export const de = {
     settings: "Einstellungen",
     security: "Konto & Sicherheit",
     preferences: "Präferenzen",
-    blocks: "Blockierte und stummgeschaltete Nutzer",
+    blocks: "Blockiert und stumm",
     workEmails: "Berufliche E-Mails",
   },
   theme: {
@@ -285,6 +285,15 @@ export const de = {
     postReplyRefused: "Sie können hier nicht antworten.",
     postQuoteRefused: "Sie können diesen Beitrag nicht zitieren.",
     replyNotFound: "Diese Antwort wurde nicht gefunden.",
+    followRefused: "Dieser Nutzer nimmt Ihr Folgen nicht an.",
+    followBlockedByYou:
+      "Sie haben diesen Nutzer blockiert. Heben Sie die Blockierung auf, um ihm zu folgen.",
+    followConflict:
+      "Ihr Folgen hat sich während dieser Anfrage geändert. Versuchen Sie es erneut.",
+    followLimitReached:
+      "Sie folgen bereits den maximal erlaubten Nutzern oder sind heute zu vielen gefolgt. Beenden Sie ein Folgen oder versuchen Sie es morgen erneut.",
+    followUnavailable:
+      "Die Region dieses Nutzers hat nicht geantwortet. Versuchen Sie es später erneut.",
   },
   profile: {
     documentTitle: "Mein Profil | Vetchium",
@@ -553,7 +562,7 @@ export const de = {
     blockedUndoDone: "Sie haben die Blockierung von @{{handle}} aufgehoben.",
     mutedTitle: "Stummgeschaltete Nutzer",
     mutedHelp:
-      "Antworten und Zitate stummgeschalteter Nutzer sehen Sie nicht in Diskussionen und Zitatlisten.",
+      "Antworten und Zitate stummgeschalteter Nutzer sehen Sie nicht in Diskussionen und Zitatlisten. Eine Stummschaltung beendet auch Ihr Folgen.",
     mutedEmpty: "Sie haben niemanden stummgeschaltet.",
     mutedUndoLabel: "Stummschaltung aufheben",
     mutedUndo: "Stummschaltung von @{{handle}} aufheben",
@@ -611,7 +620,8 @@ export const de = {
       documentTitle: "Gefolgt | Vetchium",
       description:
         "Die Personen, deren Beiträge Sie in Ihrer Timeline sehen. Nur Sie sehen diese Liste.",
-      empty: "Sie folgen noch niemandem",
+      empty:
+        "Sie folgen noch niemandem. Öffnen Sie ein Profil über einen Beitrag oder eine Antwort und wählen Sie Folgen.",
       unfollowLabel: "@{{handle}} nicht mehr folgen",
     },
   },
