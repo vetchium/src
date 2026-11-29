@@ -159,33 +159,35 @@ WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
   AND c.followed_at < now() - interval '30 days'
 RETURNING c.follow_seq;
 
--- Applies hub-relationship-changed to the local user's copy (PST-REL-006).
--- name: ApplyHubRelationshipChanged :one
+-- Stores the outcome of hub-relationship-changed on the local user's copy
+-- (PST-REL-006). The caller holds the copy lock and chose follow_state and
+-- follow_seq (hubfollows.RelationshipTransition). followed_at is cleared
+-- unless the state is pending or following (the table check).
+-- name: ApplyHubRelationshipChanged :exec
 INSERT INTO vetchium.hub_relationship_copies AS c (
     local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
-    blocked_by_remote
+    blocked_by_remote, follow_state, follow_seq, followed_at
 )
 VALUES (
     sqlc.arg(local_hub_user_did), sqlc.arg(remote_hub_user_did),
     sqlc.arg(remote_handle), sqlc.arg(remote_tenant_id),
-    sqlc.arg(blocked)::boolean
+    sqlc.arg(blocked)::boolean,
+    sqlc.arg(follow_state)::vetchium.hub_follow_state, sqlc.arg(follow_seq),
+    CASE
+        WHEN sqlc.arg(follow_state)::vetchium.hub_follow_state
+            IN ('pending', 'following') THEN now()
+    END
 )
 ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO UPDATE
 SET remote_handle = excluded.remote_handle,
     remote_tenant_id = excluded.remote_tenant_id,
     blocked_by_remote = excluded.blocked_by_remote,
-    follow_state = CASE
-        WHEN excluded.blocked_by_remote
-            AND c.follow_state IN ('pending', 'following') THEN 'rejected'
-        WHEN NOT excluded.blocked_by_remote
-            AND c.follow_state = 'rejected' THEN 'none'
-        ELSE c.follow_state
-    END,
+    follow_state = excluded.follow_state,
+    follow_seq = excluded.follow_seq,
     followed_at = CASE
-        WHEN excluded.blocked_by_remote THEN NULL
-        ELSE c.followed_at
-    END
-RETURNING c.follow_state, c.blocked_by_remote;
+        WHEN excluded.follow_state IN ('pending', 'following') THEN c.followed_at
+        ELSE NULL
+    END;
 
 -- name: GetHubRelationshipCopy :one
 SELECT c.local_hub_user_did, c.remote_hub_user_did, c.remote_handle,

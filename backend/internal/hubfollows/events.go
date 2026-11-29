@@ -171,8 +171,40 @@ func applyFollowEnded(ctx context.Context, tx pgx.Tx, event events.Event) error 
 	return nil
 }
 
+// relationshipTransition decides the copy's new follow state and follow_seq
+// for one hub-relationship-changed event (PST-REL-006). endsPending is true
+// when a pending follow became rejected: the authority may not have seen the
+// command yet, so the receiver raises follow_seq and ends the follow there.
+//
+// A newer event can overtake an older one, and the older one is then dropped
+// as superseded. So every event carries the authority's follow state, and a
+// following or pending copy whose follow_seq the authority already passed
+// converges on the authority's "not a follower" from any newer version.
+func relationshipTransition(
+	state sqlc.VetchiumHubFollowState, seq int64,
+	payload federationspec.HubRelationshipChangedPayload,
+) (newState sqlc.VetchiumHubFollowState, newSeq int64, endsPending bool) {
+	active := state == sqlc.VetchiumHubFollowStatePending ||
+		state == sqlc.VetchiumHubFollowStateFollowing
+	switch {
+	case payload.Blocked && active:
+		if state == sqlc.VetchiumHubFollowStatePending {
+			return sqlc.VetchiumHubFollowStateRejected, seq + 1, true
+		}
+		return sqlc.VetchiumHubFollowStateRejected, seq, false
+	case payload.Blocked:
+		return state, seq, false
+	case state == sqlc.VetchiumHubFollowStateRejected:
+		return sqlc.VetchiumHubFollowStateNone, seq, false
+	case active && !payload.IsFollower && seq <= payload.FollowerSeq:
+		return sqlc.VetchiumHubFollowStateNone, seq, false
+	}
+	return state, seq, false
+}
+
 // applyRelationshipChanged updates the destination's copy of the owner's
-// block and, on a block, deletes the owner's Timeline entries (PST-REL-006).
+// block and follow state and deletes the owner's Timeline entries when the
+// follow ends (PST-REL-006).
 func applyRelationshipChanged(
 	ctx context.Context, tx pgx.Tx, event events.Event,
 ) error {
@@ -196,17 +228,46 @@ func applyRelationshipChanged(
 		return fmt.Errorf("%s names another user", event.Kind)
 	}
 	q := sqlc.New(tx)
-	if _, err := q.ApplyHubRelationshipChanged(ctx, sqlc.ApplyHubRelationshipChangedParams{
+	// The lock orders this change against a follow, unfollow, or settle.
+	state, seq := sqlc.VetchiumHubFollowStateNone, int64(0)
+	row, err := q.LockHubRelationshipCopy(ctx, sqlc.LockHubRelationshipCopyParams{
 		LocalHubUserDid: remote, RemoteHubUserDid: owner,
-		RemoteHandle: string(payload.OwnerHandle), RemoteTenantID: string(payload.OwnerTenantID),
-		Blocked: payload.Blocked,
+	})
+	if err == nil {
+		state, seq = row.FollowState, row.FollowSeq
+	} else if !isNoRows(err) {
+		return fmt.Errorf("lock relationship copy: %w", err)
+	}
+	newState, newSeq, endsPending := relationshipTransition(state, seq, payload)
+	if err := q.ApplyHubRelationshipChanged(ctx, sqlc.ApplyHubRelationshipChangedParams{
+		LocalHubUserDid: remote, RemoteHubUserDid: owner,
+		RemoteHandle:   string(payload.OwnerHandle),
+		RemoteTenantID: string(payload.OwnerTenantID),
+		Blocked:        payload.Blocked, FollowState: newState, FollowSeq: newSeq,
 	}); err != nil {
 		return fmt.Errorf("apply relationship change: %w", err)
 	}
-	if payload.Blocked {
+	converged := newState == sqlc.VetchiumHubFollowStateNone &&
+		(state == sqlc.VetchiumHubFollowStatePending ||
+			state == sqlc.VetchiumHubFollowStateFollowing)
+	if payload.Blocked || converged {
 		if err := deleteTimelineEntries(ctx, q, remote, owner); err != nil {
 			return err
 		}
 	}
-	return nil
+	if !endsPending {
+		return nil
+	}
+	// The command may still be on its way to the owner's tenant. The higher
+	// follow_seq makes it a no-op there, or clears the follower it made.
+	if err := announceUnfollow(ctx, q, remote, owner, newSeq); err != nil {
+		return err
+	}
+	return writeAudit(ctx, q, auditEvent{
+		tenantID: event.TenantID, action: "hub.follow.ended",
+		entityID: dbvalue.FormatUUID(owner), source: "federation-event",
+		actorType: "federation-event", actorID: dbvalue.FormatUUID(event.EventID),
+		actorDID: remote, subjectDID: remote,
+		payload: map[string]any{"follow_seq": newSeq, "reason": "blocked"},
+	})
 }

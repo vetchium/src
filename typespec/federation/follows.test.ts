@@ -81,8 +81,22 @@ test("follow ended and relationship payloads validate", () => {
       owner_tenant_id: "deu",
       remote_hub_user_did: did,
       blocked: true,
+      is_follower: false,
+      follower_seq: 3,
     }),
     [],
+  );
+  assert.deepEqual(
+    validateHubRelationshipChangedPayload({
+      owner_hub_user_did: did,
+      owner_handle: "abcde000-123456789ab",
+      owner_tenant_id: "deu",
+      remote_hub_user_did: did,
+      blocked: false,
+      is_follower: false,
+      follower_seq: -1,
+    }),
+    ["follower_seq"],
   );
 });
 

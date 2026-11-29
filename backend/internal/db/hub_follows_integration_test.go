@@ -151,36 +151,42 @@ func TestSettleHubFollowChangesOnlyAMatchingPendingCopy(t *testing.T) {
 	}
 }
 
-func TestApplyHubRelationshipChanged(t *testing.T) {
+func TestApplyHubRelationshipChangedStoresTheChosenState(t *testing.T) {
 	h := newBlocksHarness(t)
 	a, b, c := h.user("fol-a4"), h.user("fol-b4"), h.user("fol-c4")
 	now := time.Now().UTC()
 	h.ensureCopy(a, b, "fol-b4")
 	h.setCopy(a, b, "following", 3, &now)
-	apply := func(blocked bool) sqlc.ApplyHubRelationshipChangedRow {
-		row, err := h.q.ApplyHubRelationshipChanged(h.ctx, sqlc.ApplyHubRelationshipChangedParams{
+	apply := func(blocked bool, state sqlc.VetchiumHubFollowState, seq int64) sqlc.VetchiumHubRelationshipCopy {
+		if err := h.q.ApplyHubRelationshipChanged(h.ctx, sqlc.ApplyHubRelationshipChangedParams{
 			LocalHubUserDid: a, RemoteHubUserDid: b, RemoteHandle: "fol-b4",
-			RemoteTenantID: "tenant-b", Blocked: blocked})
+			RemoteTenantID: "tenant-b", Blocked: blocked,
+			FollowState: state, FollowSeq: seq}); err != nil {
+			t.Fatal(err)
+		}
+		row, err := h.q.GetHubRelationshipCopy(h.ctx, sqlc.GetHubRelationshipCopyParams{
+			LocalHubUserDid: a, RemoteHubUserDid: b})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return row
+		return sqlc.VetchiumHubRelationshipCopy(row)
 	}
-	if row := apply(true); row.FollowState != sqlc.VetchiumHubFollowStateRejected || !row.BlockedByRemote {
+	// Leaving pending or following clears followed_at (the table check).
+	row := apply(true, sqlc.VetchiumHubFollowStateRejected, 4)
+	if row.FollowState != sqlc.VetchiumHubFollowStateRejected || !row.BlockedByRemote ||
+		row.FollowSeq != 4 || row.FollowedAt.Valid {
 		t.Fatalf("block = %+v", row)
 	}
-	if row := apply(true); row.FollowState != sqlc.VetchiumHubFollowStateRejected {
-		t.Fatalf("repeat block = %+v", row)
-	}
-	if row := apply(false); row.FollowState != sqlc.VetchiumHubFollowStateNone || row.BlockedByRemote {
+	row = apply(false, sqlc.VetchiumHubFollowStateNone, 4)
+	if row.FollowState != sqlc.VetchiumHubFollowStateNone || row.BlockedByRemote {
 		t.Fatalf("unblock = %+v", row)
 	}
-	// A block for a user with no copy creates one that says none.
-	row, err := h.q.ApplyHubRelationshipChanged(h.ctx, sqlc.ApplyHubRelationshipChangedParams{
+	// An event for a user with no copy creates one.
+	if err := h.q.ApplyHubRelationshipChanged(h.ctx, sqlc.ApplyHubRelationshipChangedParams{
 		LocalHubUserDid: a, RemoteHubUserDid: c, RemoteHandle: "fol-c4",
-		RemoteTenantID: "tenant-b", Blocked: true})
-	if err != nil || row.FollowState != sqlc.VetchiumHubFollowStateNone || !row.BlockedByRemote {
-		t.Fatalf("new block = %+v, %v", row, err)
+		RemoteTenantID: "tenant-b", Blocked: true,
+		FollowState: sqlc.VetchiumHubFollowStateNone}); err != nil {
+		t.Fatal(err)
 	}
 	blockers, err := h.q.HubBlockedByAny(h.ctx, sqlc.HubBlockedByAnyParams{
 		LocalHubUserDid: a, CandidateDids: []pgtype.UUID{b, c}})

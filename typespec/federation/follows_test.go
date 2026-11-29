@@ -90,6 +90,7 @@ func TestFollowEndedAndRelationshipPayloads(t *testing.T) {
 	changed := HubRelationshipChangedPayload{
 		OwnerHubUserDID: followDID, OwnerHandle: "abcde000-123456789ab",
 		OwnerTenantID: "deu", RemoteHubUserDID: followDID, Blocked: true,
+		IsFollower: false, FollowerSeq: 3,
 	}
 	if got := changed.Validate(); len(got) != 0 {
 		t.Fatalf("valid changed rejected: %v", got)
@@ -97,6 +98,10 @@ func TestFollowEndedAndRelationshipPayloads(t *testing.T) {
 	want = []string{"owner_hub_user_did", "owner_handle", "owner_tenant_id", "remote_hub_user_did"}
 	if got := (HubRelationshipChangedPayload{}).Validate(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("changed fields: %v", got)
+	}
+	changed.FollowerSeq = -1
+	if got := changed.Validate(); !reflect.DeepEqual(got, []string{"follower_seq"}) {
+		t.Fatalf("negative follower_seq: %v", got)
 	}
 }
 

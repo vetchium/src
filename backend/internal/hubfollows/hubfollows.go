@@ -241,6 +241,12 @@ func Prepare(
 		if err != nil {
 			return nil, fmt.Errorf("lock relationship copy: %w", err)
 		}
+		// A second follow that overtook this one finds the copy settled in
+		// its own transaction; it sends no command and logs no follow.
+		if copyRow.FollowState == sqlc.VetchiumHubFollowStatePending ||
+			copyRow.FollowState == sqlc.VetchiumHubFollowStateFollowing {
+			return nil, commands.ErrNothingToSend
+		}
 		if copyRow.FollowSeq+1 != seq {
 			refusal := hubproblem.HubFollowConflictError
 			return &refusal, nil
@@ -562,7 +568,7 @@ func ExpirePendingFollow(
 
 func enqueueRelationshipChanged(
 	ctx context.Context, q *sqlc.Queries, tenantID string, owner, remote User,
-	blocked bool, version int64,
+	blocked bool, row sqlc.VetchiumHubRelationship, version int64,
 ) error {
 	ownerDID := dbvalue.FormatUUID(owner.DID)
 	_, err := events.Enqueue(ctx, q, events.Outgoing{
@@ -578,6 +584,10 @@ func enqueueRelationshipChanged(
 			OwnerTenantID:    directoryspec.TenantID(tenantID),
 			RemoteHubUserDID: hub.HubUserDID(dbvalue.FormatUUID(remote.DID)),
 			Blocked:          blocked,
+			// The follow state the receiver converges on when this event
+			// overtakes an older one (PST-REL-006).
+			IsFollower:  row.IsFollower,
+			FollowerSeq: row.FollowerSeq,
 		},
 	})
 	return err
@@ -596,9 +606,10 @@ func Block(
 	}); err != nil {
 		return false, fmt.Errorf("ensure relationship: %w", err)
 	}
-	if _, err := q.LockHubRelationship(ctx, sqlc.LockHubRelationshipParams{
+	locked, err := q.LockHubRelationship(ctx, sqlc.LockHubRelationshipParams{
 		LocalHubUserDid: blocker.DID, RemoteHubUserDid: blocked.DID,
-	}); err != nil {
+	})
+	if err != nil {
 		return false, fmt.Errorf("lock relationship: %w", err)
 	}
 	var key pgtype.Text
@@ -623,8 +634,10 @@ func Block(
 			return false, fmt.Errorf("count follower: %w", err)
 		}
 	}
+	// A block ends the follow and leaves follower_seq as it was.
+	locked.IsFollower = false
 	if err := enqueueRelationshipChanged(ctx, q, tenantID, blocker, blocked,
-		true, row.Version); err != nil {
+		true, locked, row.Version); err != nil {
 		return false, err
 	}
 	if _, err := Unfollow(ctx, q, tenantID, blocker.DID, blocked.DID); err != nil {
@@ -640,12 +653,13 @@ func Unblock(
 	ctx context.Context, q *sqlc.Queries, tenantID, idempotencyKey string,
 	blocker, blocked User,
 ) (bool, error) {
-	if _, err := q.LockHubRelationship(ctx, sqlc.LockHubRelationshipParams{
+	locked, err := q.LockHubRelationship(ctx, sqlc.LockHubRelationshipParams{
 		LocalHubUserDid: blocker.DID, RemoteHubUserDid: blocked.DID,
-	}); err != nil {
-		if isNoRows(err) {
-			return false, nil
-		}
+	})
+	if isNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
 		return false, fmt.Errorf("lock relationship: %w", err)
 	}
 	var key pgtype.Text
@@ -663,7 +677,7 @@ func Unblock(
 		return false, nil
 	}
 	return true, enqueueRelationshipChanged(ctx, q, tenantID, blocker, blocked,
-		false, row.Version)
+		false, locked, row.Version)
 }
 
 // Mute mutes muted for muter and ends muter's follow of muted in the

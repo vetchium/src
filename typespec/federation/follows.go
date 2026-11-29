@@ -119,6 +119,12 @@ type HubRelationshipChangedPayload struct {
 	OwnerTenantID    directory.TenantID `json:"owner_tenant_id"`
 	RemoteHubUserDID hub.HubUserDID     `json:"remote_hub_user_did"`
 	Blocked          bool               `json:"blocked"`
+	// IsFollower is whether the other user follows the owner when the event
+	// is made, and FollowerSeq is the owner's follower_seq for that user. A
+	// receiver whose copy is not newer than FollowerSeq converges on them
+	// when a newer event overtakes an older one (PST-REL-006).
+	IsFollower  bool  `json:"is_follower"`
+	FollowerSeq int64 `json:"follower_seq"`
 }
 
 func (p HubRelationshipChangedPayload) Validate() []string {
@@ -134,6 +140,9 @@ func (p HubRelationshipChangedPayload) Validate() []string {
 	}
 	if !hub.IsHubUserDID(p.RemoteHubUserDID) {
 		fields = append(fields, "remote_hub_user_did")
+	}
+	if p.FollowerSeq < 0 {
+		fields = append(fields, "follower_seq")
 	}
 	return fields
 }

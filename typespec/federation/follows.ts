@@ -115,6 +115,10 @@ export interface HubRelationshipChangedPayload {
   owner_tenant_id: TenantID;
   remote_hub_user_did: HubUserDID;
   blocked: boolean;
+  /** Whether the other user follows the owner when the event was made. */
+  is_follower: boolean;
+  /** The owner's follower_seq for the other user when the event was made. */
+  follower_seq: number;
 }
 
 export function validateHubRelationshipChangedPayload(
@@ -127,6 +131,8 @@ export function validateHubRelationshipChangedPayload(
   if (!isTenantID(payload.owner_tenant_id)) fields.push("owner_tenant_id");
   if (!isHubUserDID(payload.remote_hub_user_did))
     fields.push("remote_hub_user_did");
+  if (!Number.isSafeInteger(payload.follower_seq) || payload.follower_seq < 0)
+    fields.push("follower_seq");
   return fields;
 }
 

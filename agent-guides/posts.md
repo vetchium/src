@@ -321,12 +321,19 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `hub-relationship-changed` to B; ends A's follow of B as an unfollow does
   (PST-FOL-008); audits.
 - **PST-REL-006** The `hub-relationship-changed` receiver in B's tenant
-  upserts the copy (local B, remote A). On a block it sets
+  locks the copy (local B, remote A) and upserts it. On a block it sets
   `blocked_by_remote`, sets `follow_state` `rejected` when it is `pending` or
-  `following`, and deletes A's Timeline entries in B's Timeline. On an
-  unblock it clears `blocked_by_remote` and sets `rejected` to `none`. The
-  event uses aggregate type `hub_relationship`, the aggregate ID A's DID, and
-  the row's `version`. Its origin is A, named in the payload field
+  `following`, and deletes A's Timeline entries in B's Timeline. A `pending`
+  copy also gets `follow_seq` plus 1 and an `hub-follow-ended` event to A with
+  that version, so the follow command still on its way becomes a no-op or is
+  cleared (PST-FOL-009). On an unblock it clears `blocked_by_remote` and sets
+  `rejected` to `none`. The event carries A's `is_follower` and
+  `follower_seq` for B, because a newer event can overtake an older one and
+  the older one is then dropped. A `pending` or `following` copy with
+  `follow_seq` at or below the payload's `follower_seq` and a false
+  `is_follower` becomes `none`, and the receiver deletes A's Timeline entries.
+  The event uses aggregate type `hub_relationship`, the aggregate ID A's DID,
+  and the row's `version`. Its origin is A, named in the payload field
   `owner_hub_user_did`.
 - **PST-REL-007** An unblock clears `is_blocked`, adds 1 to `version`,
   enqueues `hub-relationship-changed`, and audits. It restores no follow.
@@ -364,7 +371,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   follower's DID, handle, and tenant, the followed user's DID, and
   `follow_seq`.
 - **PST-FOL-003** The follower's hub-api reads the copy's `follow_seq` and
-  sends `follow_seq + 1`. The `Prepare` hook locks the copy and returns
+  sends `follow_seq + 1`. The `Prepare` hook locks the copy. It sends
+  nothing when the copy is already `pending` or `following`: the request ends
+  `204` with no command and no `hub_follow_log` row. It returns
   `hub-follow-conflict` (`409`) when `follow_seq` changed. The handler retries
   the whole request up to 3 times before it answers that problem.
 - **PST-FOL-004** The `Prepare` hook, in order: refuses when the follower
