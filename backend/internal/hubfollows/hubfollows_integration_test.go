@@ -1475,3 +1475,71 @@ func TestBlockAfterAScrubbedRowKeepsTheEventVersionsRisingIntegration(t *testing
 		t.Fatalf("handle after the new block = %q", got)
 	}
 }
+
+// age sets the updated_at of the pair's row 31 days back. The touch trigger
+// would reset it, so it is off for the update.
+func (f *fixture) age(table string, local, remote pgtype.UUID) {
+	f.t.Helper()
+	trigger := map[string]string{
+		"hub_relationships":       "hub_relationships_touch",
+		"hub_relationship_copies": "hub_relationship_copies_touch",
+	}[table]
+	f.exec("ALTER TABLE vetchium." + table + " DISABLE TRIGGER " + trigger)
+	defer f.exec("ALTER TABLE vetchium." + table + " ENABLE TRIGGER " + trigger)
+	f.exec("UPDATE vetchium."+table+` SET updated_at = now() - interval '31 days'
+        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`, local, remote)
+}
+
+// reap runs the reaper's statements for a pair that has been idle (PST-REL-015).
+func (f *fixture) reap(follower, followee User) {
+	f.t.Helper()
+	f.age("hub_relationships", followee.DID, follower.DID)
+	f.age("hub_relationship_copies", follower.DID, followee.DID)
+	// The owner role is exempt from the audit trigger; the worker audits.
+	q := sqlc.New(f.owner)
+	if _, err := q.ScrubIdleHubRelationships(f.ctx, 1000); err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := q.DeleteIdleHubRelationshipCopies(f.ctx, 1000); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// B follows A and unfollows, so A's watermark for B's follow commands is 2.
+// The reaper then runs in both tenants. B follows again from sequence 0 and
+// unfollows: A must still apply the unfollow, so the reaper keeps the row
+// that holds follower_seq (PST-REL-015).
+func TestFollowAndUnfollowAfterBothSidesWereReapedEndTheFollowIntegration(t *testing.T) {
+	f := newFixture(t)
+	follower, followee := f.newUser(), f.newUser()
+	f.endedAt(follower, followee, 2)
+	if got := f.authorityState(followee, follower); got != "false:2:false:0" {
+		t.Fatalf("authority = %s", got)
+	}
+	f.reap(follower, followee)
+	if got := f.copyState(follower, followee); got != "gone" {
+		t.Fatalf("copy after the reaper = %s", got)
+	}
+
+	// The conflict answer raises the copy, so the second attempt follows.
+	for attempt := 0; attempt < 3 && !strings.HasPrefix(f.copyState(follower, followee), "following"); attempt++ {
+		f.follow(follower, followee)
+	}
+	if got := f.authorityState(followee, follower); got != "true:3:false:1" {
+		t.Fatalf("authority after the new follow = %s", got)
+	}
+	f.inTx(func(q *sqlc.Queries) error {
+		_, err := Unfollow(f.ctx, q, "sgp", follower.DID, followee.DID)
+		return err
+	})
+	sent := f.outbox("hub-follow-ended", followee)
+	last := sent[len(sent)-1]
+	if got := f.deliverStored(federationspec.HubFollowEndedKind,
+		federationspec.AggregateHubFollow, dbvalue.FormatUUID(follower.DID),
+		followee, last); got != federationspec.EventApplied {
+		t.Fatalf("unfollow event = %s", got)
+	}
+	if got := f.authorityState(followee, follower); got != "false:4:false:0" {
+		t.Fatalf("authority after the unfollow = %s", got)
+	}
+}

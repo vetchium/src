@@ -366,15 +366,19 @@ mesh reads, commands, events, workers, and Hub portal screens.
   tenant keeps about another user's follow and block state once a pair has
   been idle for 30 days (the life of a follow command): copies with
   `follow_state` `none` or `rejected` and `blocked_by_remote` false are
-  deleted; relationship rows with `is_follower` and `is_blocked` false and
-  `version` 1 are deleted; relationship rows with those flags false and
-  `version` above 1 lose `remote_handle` and `remote_tenant_id` and keep their
-  DID and `version`, because a new row would restart the event versions
-  (PST-REL-006). It changes at most 1,000 rows of one table in each commit and
-  audits each commit. The sequences stay correct when only one side is
-  reaped: a reaped copy sends `follow_seq` 1 and gets `following` false with
-  the authority's `follower_seq`, which Settle stores (PST-FOL-006); a reaped
-  authority row counts from 0, below any later `follow_seq`.
+  deleted; relationship rows with `is_follower` and `is_blocked` false lose
+  `remote_handle` and `remote_tenant_id` and keep their DID, `follower_seq`,
+  and `version`. The job never deletes a relationship row. The other tenant
+  keeps event watermarks that are never pruned: the `hub-follow-ended`
+  watermark for `follower_seq` and the `hub-relationship-changed` watermark
+  for `version`. A new row would restart both counters, and the watermarks
+  would drop the next unfollow or block as superseded. A copy keeps no
+  counter that outlives it: its `follow_seq` restarts safely, because the
+  `hub-timeline-post-added` watermark is keyed by post, not by the copy. It
+  changes at most 1,000 rows of one table in each commit and audits each
+  commit. A reaped copy sends `follow_seq` 1 and gets `following` false with
+  the authority's `follower_seq`, which Settle stores (PST-FOL-006); the next
+  attempt follows.
 
 ## Follows
 

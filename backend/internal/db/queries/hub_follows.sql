@@ -269,30 +269,15 @@ LIMIT sqlc.arg(page_limit);
 
 -- The reap-hub-relationships job (PST-REL-015). It removes the remote user's
 -- handle and routing hint from the local tenant once a pair has been idle for
--- the 30-day life of a follow command. A row that ever held a block has
--- version above 1; it keeps its DID and version, because a new row would
--- restart the hub-relationship-changed versions and the other tenant would
--- drop the next block as superseded.
--- name: DeleteIdleHubRelationships :execrows
-WITH doomed AS (
-    SELECT r.local_hub_user_did, r.remote_hub_user_did
-    FROM vetchium.hub_relationships AS r
-    WHERE NOT r.is_follower AND NOT r.is_blocked AND r.version = 1
-      AND r.updated_at < now() - interval '30 days'
-    ORDER BY r.updated_at
-    LIMIT sqlc.arg(batch)::int
-    FOR UPDATE SKIP LOCKED
-)
-DELETE FROM vetchium.hub_relationships AS r
-USING doomed
-WHERE r.local_hub_user_did = doomed.local_hub_user_did
-  AND r.remote_hub_user_did = doomed.remote_hub_user_did;
-
+-- the 30-day life of a follow command. It never deletes a row: the row keeps
+-- its DID, version, and follower_seq. A new row would restart those counters
+-- while the other tenant's watermarks keep the old ones, so the other tenant
+-- would drop the next block or unfollow as superseded.
 -- name: ScrubIdleHubRelationships :execrows
 WITH doomed AS (
     SELECT r.local_hub_user_did, r.remote_hub_user_did
     FROM vetchium.hub_relationships AS r
-    WHERE NOT r.is_follower AND NOT r.is_blocked AND r.version > 1
+    WHERE NOT r.is_follower AND NOT r.is_blocked
       AND r.remote_handle <> ''
       AND r.updated_at < now() - interval '30 days'
     ORDER BY r.updated_at

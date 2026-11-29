@@ -8,20 +8,22 @@ import (
 
 // The reaper removes the other region's handle and routing hint once a pair
 // has been idle 30 days (PST-REL-015). It keeps every row that still holds a
-// follow, a pending follow, or a block, and the version counter of a row that
-// ever held a block.
+// follow, a pending follow, or a block. It never deletes a relationship row:
+// the row keeps its version and follower_seq, which the other region's event
+// watermarks outlive.
 func TestReapHubRelationshipsIntegration(t *testing.T) {
 	f := newPostsFixture(t)
 	owner := f.newUser()
 	remotes := map[string]pgtype.UUID{}
 	for _, name := range []string{
 		"idle", "follower", "blocked", "recent", "unblocked", "unblocked-again",
+		"unfollowed",
 		"none-copy", "rejected-copy", "pending-copy", "following-copy",
 		"blocked-by-remote-copy", "recent-copy",
 	} {
 		remotes[name] = f.newUser()
 	}
-	relationship := func(name string, follower, blocked bool, version int, age string) {
+	relationship := func(name string, follower, blocked bool, version, followerSeq int, age string) {
 		handle := "remote-handle"
 		if name == "unblocked-again" {
 			handle = "" // scrubbed by an earlier run
@@ -29,18 +31,19 @@ func TestReapHubRelationshipsIntegration(t *testing.T) {
 		f.exec(`INSERT INTO vetchium.hub_relationships
             (local_hub_user_did, remote_hub_user_did, remote_handle,
              remote_tenant_id, is_follower, followed_at, is_blocked, blocked_at,
-             version, updated_at)
-            VALUES ($1, $2, $7, 'sgp', $3,
+             version, follower_seq, updated_at)
+            VALUES ($1, $2, $8, 'sgp', $3,
                 CASE WHEN $3 THEN now() END, $4, CASE WHEN $4 THEN now() END,
-                $5, now() - $6::interval)`,
-			owner, remotes[name], follower, blocked, version, age, handle)
+                $5, $6, now() - $7::interval)`,
+			owner, remotes[name], follower, blocked, version, followerSeq, age, handle)
 	}
-	relationship("idle", false, false, 1, "31 days")
-	relationship("follower", true, false, 1, "31 days")
-	relationship("blocked", false, true, 2, "31 days")
-	relationship("recent", false, false, 1, "29 days")
-	relationship("unblocked", false, false, 3, "31 days")
-	relationship("unblocked-again", false, false, 3, "31 days")
+	relationship("idle", false, false, 1, 0, "31 days")
+	relationship("follower", true, false, 1, 1, "31 days")
+	relationship("blocked", false, true, 2, 0, "31 days")
+	relationship("recent", false, false, 1, 2, "29 days")
+	relationship("unblocked", false, false, 3, 0, "31 days")
+	relationship("unblocked-again", false, false, 3, 0, "31 days")
+	relationship("unfollowed", false, false, 1, 2, "31 days")
 
 	copyRow := func(name, state string, blockedByRemote bool, age string) {
 		f.exec(`INSERT INTO vetchium.hub_relationship_copies
@@ -62,13 +65,13 @@ func TestReapHubRelationshipsIntegration(t *testing.T) {
 
 	state := func(table, name string) string {
 		return f.scalar(`SELECT COALESCE((SELECT remote_handle || ':' ||
-                CASE WHEN $1 = 'hub_relationships' THEN version::text ELSE '-' END
+                CASE WHEN $1 = 'hub_relationships' THEN version::text || ':' || follower_seq ELSE '-' END
             FROM (
-                SELECT remote_hub_user_did, remote_handle, version
+                SELECT remote_hub_user_did, remote_handle, version, follower_seq
                 FROM vetchium.hub_relationships WHERE $1 = 'hub_relationships'
                     AND local_hub_user_did = $2
                 UNION ALL
-                SELECT remote_hub_user_did, remote_handle, 0
+                SELECT remote_hub_user_did, remote_handle, 0, 0
                 FROM vetchium.hub_relationship_copies
                 WHERE $1 = 'hub_relationship_copies' AND local_hub_user_did = $2
             ) AS r WHERE r.remote_hub_user_did = $3), 'gone')`,
@@ -81,12 +84,13 @@ func TestReapHubRelationshipsIntegration(t *testing.T) {
 	}
 	run()
 	for name, want := range map[string]string{
-		"idle":            "gone",
-		"follower":        "remote-handle:1",
-		"blocked":         "remote-handle:2",
-		"recent":          "remote-handle:1",
-		"unblocked":       ":3",
-		"unblocked-again": ":3",
+		"idle":            ":1:0",
+		"follower":        "remote-handle:1:1",
+		"blocked":         "remote-handle:2:0",
+		"recent":          "remote-handle:1:2",
+		"unblocked":       ":3:0",
+		"unblocked-again": ":3:0",
+		"unfollowed":      ":1:2",
 	} {
 		if got := state("hub_relationships", name); got != want {
 			t.Errorf("relationship %s = %q, want %q", name, got, want)
@@ -104,10 +108,12 @@ func TestReapHubRelationshipsIntegration(t *testing.T) {
 			t.Errorf("copy %s = %q, want %q", name, got, want)
 		}
 	}
-	if got := f.scalar(`SELECT remote_tenant_id FROM vetchium.hub_relationships
-        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
-		owner, remotes["unblocked"]); got != "" {
-		t.Errorf("scrubbed row keeps the routing hint %q", got)
+	for _, name := range []string{"idle", "unblocked", "unfollowed"} {
+		if got := f.scalar(`SELECT remote_tenant_id FROM vetchium.hub_relationships
+            WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+			owner, remotes[name]); got != "" {
+			t.Errorf("scrubbed row %s keeps the routing hint %q", name, got)
+		}
 	}
 	if got := f.scalar(`SELECT count(*)::text FROM vetchium.audit_events
         WHERE action = 'hub.relationship.reaped' AND payload ->> 'count' IS NOT NULL`); got == "0" {

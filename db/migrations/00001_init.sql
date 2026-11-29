@@ -4032,8 +4032,9 @@ CREATE TABLE vetchium.hub_relationships (
     follower_seq bigint NOT NULL DEFAULT 0,
     is_blocked boolean NOT NULL DEFAULT false,
     blocked_at timestamptz,
-    -- Versions hub-relationship-changed (PST-REL-006). A row that ever held a
-    -- block keeps this counter, so the reaper scrubs it and never deletes it.
+    -- Versions hub-relationship-changed (PST-REL-006). The other tenant keeps
+    -- a watermark for it, and one for follower_seq, so the reaper scrubs a
+    -- row and never deletes it.
     version bigint NOT NULL DEFAULT 1,
     -- Set by a trigger on every change; the reaper reads it (PST-REL-015).
     updated_at timestamptz NOT NULL DEFAULT now(),
@@ -4051,7 +4052,7 @@ CREATE INDEX hub_relationships_followers_idx ON vetchium.hub_relationships
 -- The reap-hub-relationships scan (PST-REL-015).
 CREATE INDEX hub_relationships_idle_idx ON vetchium.hub_relationships
     (updated_at) WHERE NOT is_follower AND NOT is_blocked
-        AND (version = 1 OR remote_handle <> '');
+        AND remote_handle <> '';
 
 -- +goose StatementBegin
 CREATE FUNCTION vetchium.touch_hub_relationship()

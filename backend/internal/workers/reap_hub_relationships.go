@@ -14,19 +14,15 @@ const hubRelationshipReapBatch = 1000
 // reapHubRelationships removes what this tenant keeps about another user's
 // follow and block state once the pair has been idle for 30 days
 // (PST-REL-015): the copies that are not following, pending, or blocked by
-// the other user, and the relationship rows that are not followers or blocks.
-// A relationship row that ever held a block loses its handle and routing hint
-// but keeps its DID and version. Each commit changes at most 1,000 rows of one
-// table and writes one audit event.
+// the other user are deleted. The relationship rows that are not followers or
+// blocks lose their handle and routing hint but keep their DID, version, and
+// follower_seq, which the other tenant's event watermarks outlive. Each commit
+// changes at most 1,000 rows of one table and writes one audit event.
 func (w *Worker) reapHubRelationships(ctx context.Context) error {
 	steps := []trimStep{
 		{table: "hub_relationship_copies",
 			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
 				return q.DeleteIdleHubRelationshipCopies(ctx, hubRelationshipReapBatch)
-			}},
-		{table: "hub_relationships",
-			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
-				return q.DeleteIdleHubRelationships(ctx, hubRelationshipReapBatch)
 			}},
 		{table: "hub_relationships:scrub",
 			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
