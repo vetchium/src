@@ -28,12 +28,17 @@ import {
   HubPostTagUnknownErrorType,
   HubPostUnavailableError,
 } from "typespec/problem/hub/posts";
-import { ProfileNotFoundError } from "typespec/problem/hub/profile";
 import {
+  ProfileNotFoundError,
+  ProfileUnavailableError,
+} from "typespec/problem/hub/profile";
+import {
+  cleanupGlobalHubPrincipal,
   deleteHubPostQuoteRow,
   hubAuditEventsForActor,
   hubPostQuoteRow,
   insertHubPosts,
+  seedGlobalHubPrincipal,
   type TestTenant,
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
@@ -1152,6 +1157,19 @@ test("mesh quote reads serve a verified viewer and refuse an unverified one, a r
     );
     expect(missingList.status).toBe(404);
     expect(missingList.body).toMatchObject({ type: HubPostNotFoundError.type });
+    for (const [name, body] of [
+      ["read-quote-target", { ...read, target_post_id: missingID }],
+      ["list-quotes", { ...list, post_id: missingID }],
+    ] as const) {
+      const relayed = meshRelayRequest(
+        "usa1",
+        `/mesh/posts/${name}`,
+        body,
+        apiCoverage,
+      );
+      expect(relayed.status, JSON.stringify(relayed.body)).toBe(404);
+      expect(relayed.body).toMatchObject({ type: HubPostNotFoundError.type });
+    }
     await expectNoContent(
       await w.at.blocks.block({ user: viewer.handle }, w.owner.token),
     );
@@ -1160,6 +1178,16 @@ test("mesh quote reads serve a verified viewer and refuse an unverified one, a r
     });
     expect(blocked.status, JSON.stringify(blocked.body)).toBe(403);
     expect(blocked.body).toMatchObject({ type: HubPostQuoteRefusedError.type });
+    const relayBlocked = meshRelayRequest(
+      "usa1",
+      "/mesh/posts/read-quote-target",
+      read,
+      apiCoverage,
+    );
+    expect(relayBlocked.status, JSON.stringify(relayBlocked.body)).toBe(403);
+    expect(relayBlocked.body).toMatchObject({
+      type: HubPostQuoteRefusedError.type,
+    });
 
     for (const [name, valid, invalid] of [
       ["read-quote-target", read, { ...read, target_post_id: "short" }],
@@ -1228,7 +1256,99 @@ test("mesh quote reads serve a verified viewer and refuse an unverified one, a r
     );
     expect(badKey.status, JSON.stringify(badKey.body)).toBe(400);
     expect(badKey.body).toMatchObject({ type: InvalidPaginationKeyError.type });
+    const relayBadKey = meshRelayRequest(
+      "usa1",
+      "/mesh/posts/list-quotes",
+      { ...list, pagination_key: "not-a-key" },
+      apiCoverage,
+    );
+    expect(relayBadKey.status, JSON.stringify(relayBadKey.body)).toBe(400);
+    expect(relayBadKey.body).toMatchObject({
+      type: InvalidPaginationKeyError.type,
+    });
   } finally {
+    cast.cleanup();
+  }
+});
+
+// ind1's coordinator link is deliberately broken in CI (config/ci/ind1.json),
+// so ind1 cannot verify the viewer and answers unavailable. A relay whose
+// owner is homed in ind1 passes that answer on.
+test("mesh quote reads report unavailable when the serving tenant cannot reach its directory", async ({
+  request,
+  apiCoverage,
+}) => {
+  const cast = new Cast(request);
+  const unreachableDID = randomHubUserDID();
+  const unreachableAlias = `e2e-${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+  try {
+    const viewer = await cast.user("sgp", "Quote Viewer");
+    seedGlobalHubPrincipal(unreachableDID, "ind1", unreachableAlias);
+    const as = {
+      viewer_hub_user_did: viewer.did,
+      viewer_handle: viewer.handle,
+    };
+    const requests = [
+      [
+        "read-quote-target",
+        {
+          owner_hub_user_did: unreachableDID,
+          target_post_id: missingID,
+          ...as,
+        } satisfies MeshReadQuoteTargetRequest,
+      ],
+      [
+        "read-embeds",
+        {
+          ...as,
+          items: [
+            {
+              owner_hub_user_did: unreachableDID,
+              target_post_id: missingID,
+              quote_post_id: missingID,
+              quoter_hub_user_did: viewer.did,
+            },
+          ],
+        } satisfies MeshReadEmbedsRequest,
+      ],
+      [
+        "list-quotes",
+        {
+          owner_hub_user_did: unreachableDID,
+          post_id: missingID,
+          ...as,
+        } satisfies MeshListQuotesRequest,
+      ],
+    ] as const;
+    for (const [name, body] of requests) {
+      const peer = meshPeerRequest("sgp", "ind1", body, apiCoverage, {
+        path: `/api/mesh/posts/${name}`,
+      });
+      expect(peer.status, JSON.stringify(peer.body)).toBe(503);
+      expect(peer.body).toMatchObject({ type: ProfileUnavailableError.type });
+      const relayed = meshRelayRequest(
+        "sgp",
+        `/mesh/posts/${name}`,
+        body,
+        apiCoverage,
+      );
+      if (name === "read-embeds") {
+        // The relay leaves only the unreachable item unavailable.
+        expect(relayed.status, JSON.stringify(relayed.body)).toBe(200);
+        expect(
+          (relayed.body as MeshReadEmbedsResponse).results.map(
+            (result) => result.status,
+          ),
+        ).toEqual(["unavailable"]);
+      } else {
+        expect(relayed.status, JSON.stringify(relayed.body)).toBe(503);
+        expect(relayed.body).toMatchObject({
+          type: ProfileUnavailableError.type,
+        });
+      }
+    }
+  } finally {
+    cleanupGlobalHubPrincipal(unreachableDID, unreachableAlias);
     cast.cleanup();
   }
 });

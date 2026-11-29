@@ -33,12 +33,14 @@ import {
   ProfileUnavailableError,
 } from "typespec/problem/hub/profile";
 import {
+  cleanupGlobalHubPrincipal,
   hubAuditEventsForActor,
   hubPostReply,
   hubPostReplyRowCount,
   hubReplyText,
   insertHubReplyTexts,
   moveHubReplyCreatedAtBack,
+  seedGlobalHubPrincipal,
   type TestTenant,
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
@@ -1900,6 +1902,11 @@ test("mesh reply reads serve a verified viewer and refuse an unverified one, bad
         "list-replies",
         HubPostNotFoundError.type,
       ],
+      [
+        { ...list, from_reply_id: missingID },
+        "list-replies",
+        HubReplyNotFoundError.type,
+      ],
       [{ ...get, post_id: missingID }, "get-reply", HubPostNotFoundError.type],
       [
         { ...get, reply_id: missingID },
@@ -2044,5 +2051,64 @@ test("mesh reply reads report unavailable when the serving tenant cannot reach i
     });
     expect(response.status, JSON.stringify(response.body)).toBe(503);
     expect(response.body).toMatchObject({ type: ProfileUnavailableError.type });
+  }
+});
+
+// A relay whose owner is homed in ind1 passes on the unavailable answer of
+// ind1, which cannot verify the viewer (config/ci/ind1.json).
+test("mesh reply relay reports unavailable when the owner's region cannot reach its directory", async ({
+  request,
+  apiCoverage,
+}) => {
+  const cast = new Cast(request);
+  const unreachableDID = randomHubUserDID();
+  const unreachableAlias = `e2e-${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+  try {
+    const viewer = await cast.user("sgp", "Reply Viewer");
+    seedGlobalHubPrincipal(unreachableDID, "ind1", unreachableAlias);
+    const as = {
+      viewer_hub_user_did: viewer.did,
+      viewer_handle: viewer.handle,
+    };
+    for (const [name, body] of [
+      [
+        "list-replies",
+        {
+          ...as,
+          owner_hub_user_did: unreachableDID,
+          post_id: missingID,
+        } satisfies MeshListRepliesRequest,
+      ],
+      [
+        "get-reply",
+        {
+          ...as,
+          owner_hub_user_did: unreachableDID,
+          post_id: missingID,
+          reply_id: missingID,
+        } satisfies MeshGetReplyRequest,
+      ],
+      [
+        "list-author-replies",
+        {
+          ...as,
+          author_hub_user_did: unreachableDID,
+        } satisfies MeshListAuthorRepliesRequest,
+      ],
+    ] as const) {
+      const response = meshRelayRequest(
+        "sgp",
+        `/mesh/posts/${name}`,
+        body,
+        apiCoverage,
+      );
+      expect(response.status, JSON.stringify(response.body)).toBe(503);
+      expect(response.body).toMatchObject({
+        type: ProfileUnavailableError.type,
+      });
+    }
+  } finally {
+    cleanupGlobalHubPrincipal(unreachableDID, unreachableAlias);
+    cast.cleanup();
   }
 });

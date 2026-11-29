@@ -363,6 +363,45 @@ function activeMeshPrincipal(
   return { hubUserDID: reservation.hub_user_did, handle: reservation.handle };
 }
 
+test("resolve-profile-slug answers the directory entry of a handle and 404 for an unknown slug over the mesh relay", async ({
+  apiCoverage,
+}) => {
+  const principal = activeMeshPrincipal("sgp", "sgp", apiCoverage);
+  try {
+    const found = meshRelayRequest(
+      "sgp",
+      "/mesh/directory/resolve-profile-slug",
+      { slug: principal.handle },
+      apiCoverage,
+    );
+    expect(found.status, JSON.stringify(found.body)).toBe(200);
+    expect(found.body).toMatchObject({
+      hub_user_did: principal.hubUserDID,
+      slug: principal.handle,
+      kind: "handle",
+      home_tenant_id: "sgp",
+    });
+
+    const missing = meshRelayRequest(
+      "sgp",
+      "/mesh/directory/resolve-profile-slug",
+      { slug: randomHubHandle() },
+      apiCoverage,
+    );
+    expect(missing.status, JSON.stringify(missing.body)).toBe(404);
+    expect(missing.body).toMatchObject({
+      type: "vetchium-problem-details/directory-entry-not-found",
+      status: 404,
+    });
+  } finally {
+    cleanupGlobalHubPrincipal(
+      principal.hubUserDID,
+      randomAlias(),
+      principal.handle,
+    );
+  }
+});
+
 for (const route of DIRECTORY_ROUTES) {
   test(`${route.name} rejects a missing or incorrect relay credential`, async ({
     apiCoverage,

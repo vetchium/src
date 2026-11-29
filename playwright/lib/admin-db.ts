@@ -2429,6 +2429,25 @@ export function insertHubFollowingCopies(
   );
 }
 
+/**
+ * Deletes one user's copy of a relationship, as the idle scrub does, so the
+ * next follow sends a `follow_seq` the followed user's tenant has passed.
+ */
+export function deleteHubRelationshipCopy(
+  tenant: TestTenant,
+  localDID: string,
+  remoteDID: string,
+): void {
+  assertHubUserDID(localDID);
+  assertHubUserDID(remoteDID);
+  sqlScalarForTenant(
+    tenant,
+    `DELETE FROM vetchium.hub_relationship_copies
+     WHERE local_hub_user_did = ${sqlLiteral(localDID)}::uuid
+       AND remote_hub_user_did = ${sqlLiteral(remoteDID)}::uuid;`,
+  );
+}
+
 function assertPostID(id: string): void {
   if (!/^[0-9a-v]{20}[0-9a-z]{20}$/.test(id)) {
     throw new Error(`refusing a malformed post or reply ID: ${id}`);

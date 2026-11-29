@@ -86,6 +86,17 @@ alias PeerReadCardsResult =
   | Vetchium.Problem.HubProfileNotFoundErrorResponse
   | Vetchium.Problem.HubProfileUnavailableErrorResponse;
 
+// The relay lists an unreachable handle in `unavailable`, so it never fails
+// with `503`.
+alias RelayReadCardsResult =
+  | {
+      @statusCode status_code: 200;
+      @header("Cache-Control") cache_control: "no-store";
+      @body body: ReadCardsResponse;
+    }
+  | ReadCardsErrors
+  | Vetchium.Problem.HubProfileNotFoundErrorResponse;
+
 @route("/mesh/profile")
 @tag("Tenant-local profile card relay")
 @useAuth(BearerAuth)
@@ -93,7 +104,7 @@ interface ProfileCardRelayOperations {
   @route("/read-cards")
   @post
   readCards(@body request: RelayReadCardsRequest):
-    | PeerReadCardsResult
+    | RelayReadCardsResult
     | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse;
 }
 
