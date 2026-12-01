@@ -28,7 +28,7 @@
     "react-dom": "19.2.8",
     "react-i18next": "17.0.11",
     "react-markdown": "10.1.0",
-    "react-router": "8.3.0",
+    "react-router": "8.5.3",
     "typespec": "file:../typespec"
   },
   "devDependencies": {
