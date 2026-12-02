@@ -154,7 +154,7 @@ test("a Silver user posts from the sidebar Timeline and opens the post", async (
 
   const words = `Timeline post ${randomUUID()}`;
   await page.getByRole("button", { name: "New post" }).click();
-  await page.getByLabel("Write a post").fill(words);
+  await page.getByRole("textbox", { name: "Write a post" }).fill(words);
   await page.getByRole("button", { name: "Post", exact: true }).click();
   const card = page.locator(".ant-card").filter({ hasText: words });
   await expect(card).toBeVisible();
@@ -171,6 +171,8 @@ test("a Silver user posts from the sidebar Timeline and opens the post", async (
   await page
     .getByRole("link", { name: me.user.displayName, exact: true })
     .click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/u/${me.user.handle}`);
+  await page.getByRole("tab", { name: "Posts" }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${me.user.handle}?tab=posts`);
   await expect(page.getByRole("tab", { name: "Posts" })).toHaveAttribute(
     "aria-selected",
@@ -215,7 +217,9 @@ test("a free-tier user opens Timeline and follows the upgrade prompt to Plan", a
   await openTimeline(page);
 
   await expect(page.getByText("Posting needs the Silver plan")).toBeVisible();
-  await expect(page.getByLabel("Write a post")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Write a post" })).toHaveCount(
+    0,
+  );
   await page.getByRole("link", { name: "View plans" }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/plan`);
 });
@@ -232,6 +236,7 @@ test("Home reaches the own Replies tab, and the URL keeps the tab", async ({
   const reply = await replyTo(me, post, `Answered ${randomUUID()}`);
   await signIn(page, me.user);
 
+  await page.getByRole("button", { name: "Hide setup" }).click();
   await page.getByRole("link", { name: "View as others see it" }).click();
   await page.getByRole("tab", { name: "Replies" }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${me.user.handle}?tab=replies`);
@@ -270,7 +275,7 @@ test("a post owner reaches a replier from the thread, blocks them, and finds the
   await openTimeline(page);
 
   await page.getByRole("link", { name: "1 reply" }).click();
-  await page.getByRole("link", { name: `@${replier.user.handle}` }).click();
+  await page.getByRole("link", { name: replier.user.displayName }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${replier.user.handle}`);
   // Another user's profile belongs to no sidebar entry.
   await expect(
@@ -300,6 +305,7 @@ test("Home reaches the Following list through Timeline and its following count (
 }) => {
   await signIn(page, await hubUser("sgp"));
 
+  await page.getByRole("button", { name: "Hide setup" }).click();
   await page.getByRole("link", { name: "View as others see it" }).click();
   await page.getByRole("tab", { name: "Following" }).click();
   await expect(page).toHaveURL(/\?tab=following$/);

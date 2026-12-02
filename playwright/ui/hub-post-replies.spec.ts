@@ -556,13 +556,12 @@ test("a reply link opens the thread at its sub-reply and highlights it", async (
     card(page, top).getByRole("button", { name: "Hide replies" }),
   ).toBeVisible();
   await expect(card(page, sub)).toBeInViewport();
-  await expect(card(page, sub).locator(".ant-card").first()).toHaveAttribute(
-    "style",
-    /border-color/,
-  );
   await expect(
-    card(page, top).locator(".ant-card").first(),
-  ).not.toHaveAttribute("style", /border-color/);
+    card(page, sub).locator(".ant-card-body").first(),
+  ).toHaveAttribute("style", /background/);
+  await expect(
+    card(page, top).locator(".ant-card-body").first(),
+  ).not.toHaveAttribute("style", /background/);
 });
 
 test("a reply link to a reply that is gone says so", async ({
@@ -698,7 +697,7 @@ test("the author removes a reply from the Replies tab, also after the post was r
         name: `Reply to a post by @${ownerUser.handle}`,
       }),
     ).toBeVisible();
-    await expectMenuItem(viewer, "Reply actions", "Remove", false);
+    await expect(viewer.getByRole("button", { name: "Remove" })).toHaveCount(0);
   } finally {
     await viewer.context().close();
   }
@@ -709,7 +708,7 @@ test("the author removes a reply from the Replies tab, also after the post was r
   for (const marker of ["The post was removed", onKept.body ?? ""]) {
     const item = page.locator(".ant-card").filter({ hasText: marker });
     await expect(item).toHaveCount(1);
-    await chooseMenuItem(item, "Reply actions", "Remove");
+    await item.getByRole("button", { name: "Remove" }).click();
     await page
       .getByRole("dialog", { name: "Remove this reply?" })
       .getByRole("button", { name: "Remove" })
@@ -810,7 +809,7 @@ test("a replier in another region replies from the portal and the owner sees the
   await composer(page, "post").getByRole("button", { name: "Reply" }).click();
   await expect(page.getByText(words)).toBeVisible();
   await expect(page.getByText("Remote Replier").first()).toBeVisible();
-  await expectMenuItem(page, "Post actions", "Remove", true);
+  await expectMenuItem(page, "Reply actions", "Remove", true);
 
   const seen = await guest(browser, ownerUser);
   try {

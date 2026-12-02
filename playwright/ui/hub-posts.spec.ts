@@ -96,11 +96,11 @@ test("a Silver owner composes a post and sees it on the Posts tab", async ({
   await expect(page.getByText("No posts yet.")).toBeVisible();
   const words = `Hello ${randomUUID()}\nsecond line`;
   await page.getByRole("button", { name: "New post" }).click();
-  const box = page.getByLabel("Write a post");
+  const box = page.getByRole("textbox", { name: "Write a post" });
   await box.fill(words);
   await page.getByRole("button", { name: "Post", exact: true }).click();
   await expect(page.getByText(`Hello ${words.slice(6, 42)}`)).toBeVisible();
-  await expect(box).toHaveValue("");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("No posts yet.")).toHaveCount(0);
 
   const listed = await s.posts.list({ owner: me.handle }, s.token);
@@ -119,7 +119,7 @@ test("the counter shows 512 of 512 and the 513th character blocks posting", asyn
   await openPostsTab(page, me.handle);
 
   await page.getByRole("button", { name: "New post" }).click();
-  const box = page.getByLabel("Write a post");
+  const box = page.getByRole("textbox", { name: "Write a post" });
   const submit = page.getByRole("button", { name: "Post", exact: true });
   await expect(submit).toBeDisabled();
   await box.fill("a".repeat(512));
@@ -146,7 +146,9 @@ test("the composer shows the limit message after 100 posts in 24 hours", async (
   await openPostsTab(page, me.handle);
 
   await page.getByRole("button", { name: "New post" }).click();
-  await page.getByLabel("Write a post").fill("One too many");
+  await page
+    .getByRole("textbox", { name: "Write a post" })
+    .fill("One too many");
   await page.getByRole("button", { name: "Post", exact: true }).click();
   await expect(
     page.getByText("You reached your limit of posts for today."),
@@ -164,7 +166,9 @@ test("a free-tier owner sees the upgrade prompt and no composer", async ({
 
   await expect(page.getByText("Posting needs the Silver plan")).toBeVisible();
   await expect(page.getByRole("link", { name: "View plans" })).toBeVisible();
-  await expect(page.getByLabel("Write a post")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Write a post" })).toHaveCount(
+    0,
+  );
 });
 
 test("another user sees the posts but no composer and no owner controls", async ({
@@ -181,7 +185,9 @@ test("another user sees the posts but no composer and no owner controls", async 
   await openPostsTab(page, owner.handle);
 
   await expect(page.getByText(post.body ?? "")).toBeVisible();
-  await expect(page.getByLabel("Write a post")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Write a post" })).toHaveCount(
+    0,
+  );
   await expect(page.getByText("Posting needs the Silver plan")).toHaveCount(0);
 
   await page.goto(postURL(owner.handle, post));
@@ -330,7 +336,7 @@ test("a Silver owner composes a post with two tags and replies off from Timeline
 
   const words = `Tagged ${randomUUID()}`;
   await page.getByRole("button", { name: "New post" }).click();
-  await page.getByLabel("Write a post").fill(words);
+  await page.getByRole("textbox", { name: "Write a post" }).fill(words);
   await pickTags(page, ["Go", "Rust"]);
   await closeTagList(page);
   // The composer has a switch, no policy selects.
@@ -375,6 +381,7 @@ test("the tag picker holds at most 3 tags (PST-TAG-001)", async ({
   await signIn(page, me);
   await openPostsTab(page, me.handle);
 
+  await page.getByRole("button", { name: "New post" }).click();
   await pickTags(page, ["Go", "Rust", "Python"]);
   // The list stays open with every other tag out of reach.
   await expect(
@@ -408,6 +415,7 @@ test("the owner edits the tags with the words inside the window, and the page sh
   // Backspace removes the last tag, Go; then add Rust.
   await page.getByRole("combobox", { name: "Tags" }).press("Backspace");
   await pickTags(page, ["Rust"]);
+  await closeTagList(page);
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(tags.getByText("Rust", { exact: true })).toBeVisible();
   await expect(tags.getByText("Go", { exact: true })).toHaveCount(0);
@@ -635,7 +643,9 @@ test("a viewer in another region reads a remote owner's posts and post page", as
 
   await expect(page.getByText(post.body ?? "")).toBeVisible();
   await expect(page.getByText("Remote Owner").first()).toBeVisible();
-  await expect(page.getByLabel("Write a post")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Write a post" })).toHaveCount(
+    0,
+  );
   await page
     .getByRole("link", { name: /ago|now|minute|second/ })
     .first()

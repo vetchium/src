@@ -31,10 +31,8 @@ export async function expectMenuItem(
   present: boolean,
 ): Promise<void> {
   const button = scope.getByRole("button", { name: menu });
-  if ((await button.count()) === 0) {
-    expect(present).toBe(false);
-    return;
-  }
+  // count() does not wait, so only an expected absence may rest on it.
+  if (!present && (await button.count()) === 0) return;
   await button.click();
   const entry = pageOf(scope).getByRole("menuitem", {
     name: item,

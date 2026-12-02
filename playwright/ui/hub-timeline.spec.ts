@@ -133,7 +133,9 @@ test("a user below Silver sees the upgrade prompt in place of the composer, and 
   await openTimeline(page);
 
   await expect(page.getByText("Posting needs the Silver plan")).toBeVisible();
-  await expect(page.getByLabel("Write a post")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Write a post" })).toHaveCount(
+    0,
+  );
   await expect(page.getByText(emptyTitle)).toBeVisible();
   await expect(page.getByText(emptyComposer)).toHaveCount(0);
 });
@@ -217,7 +219,7 @@ test("posting from the composer puts the new post at the top of the feed", async
 
   const words = `My post ${randomUUID()}`;
   await page.getByRole("button", { name: "New post" }).click();
-  await page.getByLabel("Write a post").fill(words);
+  await page.getByRole("textbox", { name: "Write a post" }).fill(words);
   await page.getByRole("button", { name: "Post", exact: true }).click();
   await expect(cards.first()).toContainText(words);
   await expect(cards.nth(1)).toContainText(theirs);

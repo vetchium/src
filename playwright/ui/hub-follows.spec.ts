@@ -206,7 +206,7 @@ test("a user follows from a profile reached through Timeline, sees the range, an
   await navigation(page, "Timeline").click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
   await page.getByRole("link", { name: "1 reply" }).click();
-  await page.getByRole("link", { name: `@${other.user.handle}` }).click();
+  await page.getByRole("link", { name: other.user.displayName }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${other.user.handle}`);
   await expect(page.getByText("No followers")).toBeVisible();
 
@@ -221,6 +221,7 @@ test("a user follows from a profile reached through Timeline, sees the range, an
   // The own profile counts the follow and lists it on its Following tab; the
   // sidebar keeps Timeline selected there.
   await navigation(page, "Home").click();
+  await page.getByRole("button", { name: "Hide setup" }).click();
   await page.getByRole("link", { name: "View as others see it" }).click();
   await page.getByRole("link", { name: "1 following" }).click();
   await expect(page).toHaveURL(
@@ -837,7 +838,7 @@ test("a profile opened from the middle of the Timeline starts at its top, and Ba
   await follow(me, other);
   await signIn(page, me.user);
   await page.goto(`${HUB_PORTAL}/timeline`);
-  const authors = page.getByRole("link", { name: `@${other.user.handle}` });
+  const authors = page.getByRole("link", { name: other.user.displayName });
   await expect(authors.first()).toBeVisible();
   await expect(authors).toHaveCount(12);
 
