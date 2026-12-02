@@ -104,11 +104,6 @@ const TimelinePage = lazy(() =>
     default: TimelinePage,
   })),
 );
-const FollowingPage = lazy(() =>
-  import("../pages/FollowingPage").then(({ FollowingPage }) => ({
-    default: FollowingPage,
-  })),
-);
 const ReauthenticatePage = lazy(() =>
   import("../pages/ReauthenticatePage").then(({ ReauthenticatePage }) => ({
     default: ReauthenticatePage,
@@ -302,14 +297,6 @@ export function App() {
             element={
               <Page>
                 <TimelinePage />
-              </Page>
-            }
-          />
-          <Route
-            path="following"
-            element={
-              <Page>
-                <FollowingPage />
               </Page>
             }
           />

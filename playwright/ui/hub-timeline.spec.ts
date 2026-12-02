@@ -102,9 +102,6 @@ function navigation(page: Page, name: string): Locator {
 async function openTimeline(page: Page): Promise<void> {
   await navigation(page, "Timeline").click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
-  await expect(
-    page.getByRole("heading", { name: "Timeline", level: 1 }),
-  ).toBeVisible();
 }
 
 const emptyTitle = "Follow people to see their posts here";
@@ -124,8 +121,7 @@ test("a new Silver user sees the empty state with the composer and a following c
 
   await expect(page.getByText(emptyTitle)).toBeVisible();
   await expect(page.getByText(emptyComposer)).toBeVisible();
-  await expect(page.getByLabel("Write a post")).toBeVisible();
-  await expect(page.getByRole("link", { name: "0 following" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New post" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
 });
 
@@ -158,7 +154,6 @@ test("a followed user's new post shows in the feed after the workers run, and it
 
   await signIn(page, reader.user);
   await openTimeline(page);
-  await expect(page.getByRole("link", { name: "1 following" })).toBeVisible();
   await expect(page.getByText(emptyTitle)).toHaveCount(0);
   const cards = page.locator(".ant-card");
   // Newest first: the new post, then the backfilled one.
@@ -221,11 +216,12 @@ test("posting from the composer puts the new post at the top of the feed", async
   await expect(cards.first()).toContainText(theirs);
 
   const words = `My post ${randomUUID()}`;
+  await page.getByRole("button", { name: "New post" }).click();
   await page.getByLabel("Write a post").fill(words);
   await page.getByRole("button", { name: "Post", exact: true }).click();
   await expect(cards.first()).toContainText(words);
   await expect(cards.nth(1)).toContainText(theirs);
-  await expect(page.getByLabel("Write a post")).toHaveValue("");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("a followed user's region that does not answer leaves its posts out with no notice, and they return with the region (PST-UI-003, PST-TL-006)", async ({
@@ -248,10 +244,8 @@ test("a followed user's region that does not answer leaves its posts out with no
   setHubHome(authorDID, "gone");
   try {
     await page.reload();
-    await expect(
-      page.getByRole("heading", { name: "Timeline", level: 1 }),
-    ).toBeVisible();
-    await expect(page.getByRole("link", { name: "1 following" })).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(1);
+    await expect(page.getByLabel("Loading your Timeline")).toHaveCount(0);
     await expect(page.getByText(words)).toHaveCount(0);
     await expect(page.getByText(/not available/i)).toHaveCount(0);
     // The only alert is the upgrade prompt of this free-tier reader.

@@ -1,4 +1,14 @@
-import { App, Button, Flex, Form, Input, Modal, Typography } from "antd";
+import { RetweetOutlined } from "@ant-design/icons";
+import {
+  App,
+  Button,
+  Flex,
+  Form,
+  Input,
+  Modal,
+  Tooltip,
+  Typography,
+} from "antd";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -45,7 +55,6 @@ function QuoteForm({
   return (
     <Form layout="vertical" onFinish={submit}>
       <Flex vertical gap="small">
-        {preview}
         <Form.Item
           label={t("posts.quote.label")}
           htmlFor="quote-body"
@@ -53,6 +62,7 @@ function QuoteForm({
         >
           <Input.TextArea
             id="quote-body"
+            autoFocus
             value={body}
             rows={4}
             onChange={(event) => setBody(event.target.value)}
@@ -65,6 +75,7 @@ function QuoteForm({
         >
           {t("posts.composer.counter", { count: size, max: MaxBodyLength })}
         </Typography.Text>
+        {preview}
         <PostTagsField
           id="quote-tags"
           value={tags}
@@ -104,19 +115,41 @@ export function QuoteButton({
   target,
   preview,
   title,
+  iconOnly = false,
+  disabledReason,
 }: {
   target: QuoteTarget;
   /** What the quote points at, shown above the words. */
   preview: ReactNode;
   title: string;
+  /** A re-share icon named for screen readers, for dense lists like the Timeline. */
+  iconOnly?: boolean;
+  /** Why quoting is not possible; the icon stays, disabled, with this tooltip. */
+  disabledReason?: string;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size="small" onClick={() => setOpen(true)}>
-        {t("posts.quote.button")}
-      </Button>
+      {iconOnly ? (
+        <Tooltip title={disabledReason ?? t("posts.quote.button")}>
+          <span>
+            <Button
+              type="text"
+              size="small"
+              icon={<RetweetOutlined />}
+              aria-label={t("posts.quote.button")}
+              aria-haspopup="dialog"
+              disabled={disabledReason !== undefined}
+              onClick={() => setOpen(true)}
+            />
+          </span>
+        </Tooltip>
+      ) : (
+        <Button size="small" onClick={() => setOpen(true)}>
+          {t("posts.quote.button")}
+        </Button>
+      )}
       <Modal
         title={title}
         open={open}

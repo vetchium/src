@@ -198,8 +198,8 @@ func TestReplyKeysBindThreadAndTab(t *testing.T) {
 	s := &hubruntime.Server{CredentialKey: [32]byte{1}}
 	owner := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
 	parent := postsspec.PostID("p")
-	top := threadScope(owner, "post", nil)
-	sub := threadScope(owner, "post", &parent)
+	top := threadScope(owner, "post", nil, false)
+	sub := threadScope(owner, "post", &parent, false)
 	signed, err := signKey(s, repliesPurpose, top, "inner")
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +210,7 @@ func TestReplyKeysBindThreadAndTab(t *testing.T) {
 	if _, ok := verifyKey(s, repliesPurpose, sub, signed); ok {
 		t.Fatal("a top-level key paged the sub-replies")
 	}
-	if _, ok := verifyKey(s, repliesPurpose, threadScope(owner, "other", nil), signed); ok {
+	if _, ok := verifyKey(s, repliesPurpose, threadScope(owner, "other", nil, false), signed); ok {
 		t.Fatal("a key paged another post")
 	}
 	if _, ok := verifyKey(s, authorRepliesPurpose, top, signed); ok {

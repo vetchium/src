@@ -149,7 +149,8 @@ var listReplies = postRead[
 		}
 		replies, next, err := postReader(s).Thread(
 			ctx, owner, string(request.PostID), request.ParentReplyID,
-			request.FromReplyID, viewer, request.PaginationKey,
+			request.FromReplyID, viewer, request.NewestFirst,
+			request.PaginationKey,
 			request.EffectiveLimit(),
 		)
 		switch {

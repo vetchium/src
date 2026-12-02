@@ -34,7 +34,7 @@ import type { ItemType } from "antd/es/menu/interface.js";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import {
   frontendLocaleOptions,
   languageName,
@@ -151,6 +151,48 @@ function PrimaryColorPicker() {
       </Tooltip>
     </ColorPicker>
   );
+}
+
+/**
+ * Menu keys are paths. Each leaf label becomes a real link, so a modified
+ * click, a middle click, and "Open in new tab" work; a plain click is left to
+ * the menu's own handler, which holds back while an operation is pending.
+ */
+function withLinks(items: ItemType[] | undefined): ItemType[] | undefined {
+  return items?.map((item) => {
+    if (
+      item === null ||
+      item.type !== undefined ||
+      "children" in item ||
+      typeof item.key !== "string" ||
+      !item.key.startsWith("/")
+    ) {
+      return item;
+    }
+    return {
+      ...item,
+      label: (
+        <Link
+          to={item.key}
+          onClick={(event) => {
+            if (!opensElsewhere(event)) event.preventDefault();
+          }}
+        >
+          {item.label}
+        </Link>
+      ),
+    };
+  });
+}
+
+/** A click the browser treats as "open elsewhere". */
+function opensElsewhere(event: {
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+}): boolean {
+  return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 }
 
 export function HeaderControls<Locale extends string = string>({
@@ -461,8 +503,10 @@ export function PortalShell<Locale extends string>({
             mode="inline"
             style={menuStyle}
             selectedKeys={[selectedKey]}
-            items={pinnedNavigationItems}
-            onClick={({ key }) => navigateFromMenu(key)}
+            items={withLinks(pinnedNavigationItems)}
+            onClick={({ key, domEvent }) => {
+              if (!opensElsewhere(domEvent)) navigateFromMenu(key);
+            }}
           />
           <Divider size="small" />
         </>
@@ -474,8 +518,10 @@ export function PortalShell<Locale extends string>({
         mode="inline"
         style={menuStyle}
         selectedKeys={[selectedKey]}
-        items={navigationItems}
-        onClick={({ key }) => navigateFromMenu(key)}
+        items={withLinks(navigationItems)}
+        onClick={({ key, domEvent }) => {
+          if (!opensElsewhere(domEvent)) navigateFromMenu(key);
+        }}
       />
     </>
   );

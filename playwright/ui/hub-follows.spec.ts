@@ -9,6 +9,7 @@ import {
   expectState,
   HubFollowsAPI,
 } from "../lib/hub-follows.ts";
+import { chooseMenuItem, expectMenuItem } from "../lib/hub-post-menu.ts";
 import {
   expectPost,
   expectReply,
@@ -204,7 +205,6 @@ test("a user follows from a profile reached through Timeline, sees the range, an
 
   await navigation(page, "Timeline").click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
-  await expect(page.getByRole("link", { name: "0 following" })).toBeVisible();
   await page.getByRole("link", { name: "1 reply" }).click();
   await page.getByRole("link", { name: `@${other.user.handle}` }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${other.user.handle}`);
@@ -218,14 +218,18 @@ test("a user follows from a profile reached through Timeline, sees the range, an
   await expect(followButton(page)).toHaveCount(0);
   await expect(page.getByText("1–9 followers")).toBeVisible();
 
-  // Timeline counts the follow and links to the list; the sidebar keeps
-  // Timeline selected on the list.
-  await navigation(page, "Timeline").click();
+  // The own profile counts the follow and lists it on its Following tab; the
+  // sidebar keeps Timeline selected there.
+  await navigation(page, "Home").click();
+  await page.getByRole("link", { name: "View as others see it" }).click();
   await page.getByRole("link", { name: "1 following" }).click();
-  await expect(page).toHaveURL(`${HUB_PORTAL}/following`);
-  await expect(
-    page.getByRole("heading", { name: "Following", level: 1 }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(
+    `${HUB_PORTAL}/u/${me.user.handle}?tab=following`,
+  );
+  await expect(page.getByRole("tab", { name: "Following" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await expect(navigation(page, "Timeline")).toHaveClass(
     /ant-menu-item-selected/,
   );
@@ -408,8 +412,10 @@ test("a blocked user is told on the profile, the post page, and the thread, with
   await page.goto(`${HUB_PORTAL}/u/${owner.user.handle}/posts/${post.post_id}`);
   await expect(page.getByText(blockedLine)).toBeVisible();
   await expect(page.locator("#reply-body-post")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Quote" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Reply" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Quote" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Reply to this post" }),
+  ).toBeDisabled();
 });
 
 test("a thread shows the line in place of a sub-reply composer and Edit below a reply whose author blocked the viewer (PST-UI-012)", async ({
@@ -445,10 +451,10 @@ test("a thread shows the line in place of a sub-reply composer and Edit below a 
   ).toHaveCount(0);
   await card.getByRole("button", { name: /Show 1 reply|1 reply/ }).click();
   await expect(card.getByText(subWords)).toBeVisible();
-  await expect(card.getByRole("button", { name: "Edit" })).toHaveCount(0);
+  await expectMenuItem(card, "Reply actions", "Edit", false);
   await expect(card.getByText(blockedLine)).toHaveCount(2);
   // The viewer may still remove the reply.
-  await expect(card.getByRole("button", { name: "Remove" })).toBeVisible();
+  await expectMenuItem(card, "Reply actions", "Remove", true);
 });
 
 test("a follow answered with 202 shows Follow pending (PST-UI-011)", async ({
@@ -561,7 +567,7 @@ test("the profile header and the Following list fit a 390px screen", async ({
   expect(box).not.toBeNull();
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
 
-  await page.goto(`${HUB_PORTAL}/following`);
+  await page.goto(`${HUB_PORTAL}/u/${me.user.handle}?tab=following`);
   await expect(
     page.getByRole("link", { name: `@${other.user.handle}` }),
   ).toBeVisible();
@@ -629,7 +635,7 @@ test("Following offers the way to follow someone when it is empty", async ({
 }) => {
   const me = await session(request, await hubUser("sgp"));
   await signIn(page, me.user);
-  await page.goto(`${HUB_PORTAL}/following`);
+  await page.goto(`${HUB_PORTAL}/u/${me.user.handle}?tab=following`);
   await expect(
     page.getByText(
       "You don't follow anyone yet. Open a profile from a post or reply and choose Follow.",
@@ -661,7 +667,7 @@ test("a pending follow in the Following list says what happens next", async ({
       }),
     }),
   );
-  await page.goto(`${HUB_PORTAL}/following`);
+  await page.goto(`${HUB_PORTAL}/u/${me.user.handle}?tab=following`);
   await expect(page.getByText("Follow pending", { exact: true })).toBeVisible();
   await expect(
     page.getByText(

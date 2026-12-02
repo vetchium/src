@@ -8,6 +8,7 @@ import {
 } from "../lib/admin-db.ts";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
 import { HubBlocksAPI } from "../lib/hub-blocks.ts";
+import { chooseMenuItem, expectMenuItem } from "../lib/hub-post-menu.ts";
 import {
   expectAuthorReplies,
   expectNoContent,
@@ -276,7 +277,7 @@ test("a replier the owner blocked is told on the post page and sees no composer 
     await expect(told).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await expect(page.locator("#reply-body-post")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Quote" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Quote" })).toBeDisabled();
   expect(
     await threadOf(await session(request, replierUser), owner, post),
   ).toEqual([]);
@@ -369,21 +370,17 @@ test("the owner hides a reply with no sub-replies, still sees it, and unhides it
   const shown = card(page, reply);
 
   await expect(shown.getByText("Hidden", { exact: true })).toHaveCount(0);
-  await shown.getByRole("button", { name: "Hide", exact: true }).click();
+  await chooseMenuItem(shown, "Reply actions", "Hide");
   await expect(shown.getByText("Hidden", { exact: true })).toBeVisible();
   await expect(shown.getByText(reply.body ?? "")).toBeVisible();
-  await expect(
-    shown.getByRole("button", { name: "Hide", exact: true }),
-  ).toHaveCount(0);
+  await expectMenuItem(shown, "Reply actions", "Hide", false);
   await page.reload();
   await expect(shown.getByText(reply.body ?? "")).toBeVisible();
   await expect(shown.getByText("Hidden", { exact: true })).toBeVisible();
 
-  await shown.getByRole("button", { name: "Unhide" }).click();
+  await chooseMenuItem(shown, "Reply actions", "Unhide");
   await expect(shown.getByText("Hidden", { exact: true })).toHaveCount(0);
-  await expect(
-    shown.getByRole("button", { name: "Hide", exact: true }),
-  ).toBeVisible();
+  await expectMenuItem(shown, "Reply actions", "Hide", true);
   expect((await threadOf(replier, owner, post)).map((r) => r.state)).toEqual([
     "live",
   ]);
@@ -413,8 +410,8 @@ test("a hidden reply shows its author the label and no controls, and a third use
   const own = card(page, reply);
   await expect(own.getByText(reply.body ?? "")).toBeVisible();
   await expect(own.getByText("Hidden by the post author")).toBeVisible();
-  await expect(own.getByRole("button", { name: "Unhide" })).toHaveCount(0);
-  await expect(own.getByRole("button", { name: "Remove" })).toBeVisible();
+  await expectMenuItem(own, "Reply actions", "Unhide", false);
+  await expectMenuItem(own, "Reply actions", "Remove", true);
 
   const other = await guest(browser, thirdUser);
   try {
@@ -441,7 +438,7 @@ test("the author edits inside the window and has no Edit button after it", async
   const mine = card(page, reply);
 
   await expect(mine.getByText("edited", { exact: true })).toHaveCount(0);
-  await mine.getByRole("button", { name: "Edit", exact: true }).click();
+  await chooseMenuItem(mine, "Reply actions", "Edit");
   await mine.getByLabel("Edit your reply").fill("   ");
   await expect(
     mine.getByRole("button", { name: "Save changes" }),
@@ -453,7 +450,7 @@ test("the author edits inside the window and has no Edit button after it", async
   await expect(mine.getByText("edited", { exact: true })).toBeVisible();
   await expect(mine.getByLabel("Edit your reply")).toHaveCount(0);
 
-  await mine.getByRole("button", { name: "Edit", exact: true }).click();
+  await chooseMenuItem(mine, "Reply actions", "Edit");
   await mine.getByLabel("Edit your reply").fill("Changed my mind");
   await mine.getByRole("button", { name: "Cancel" }).click();
   await expect(mine.getByText(after)).toBeVisible();
@@ -462,10 +459,8 @@ test("the author edits inside the window and has no Edit button after it", async
   moveHubPostReplyCreatedAtBack(reply.reply_id, ownerUser.tenant, 31);
   await page.reload();
   await expect(mine.getByText(after)).toBeVisible();
-  await expect(mine.getByRole("button", { name: "Remove" })).toBeVisible();
-  await expect(
-    mine.getByRole("button", { name: "Edit", exact: true }),
-  ).toHaveCount(0);
+  await expectMenuItem(mine, "Reply actions", "Remove", true);
+  await expectMenuItem(mine, "Reply actions", "Edit", false);
 });
 
 test("remove asks for a confirmation, cancel keeps the reply, confirm removes it", async ({
@@ -482,7 +477,7 @@ test("remove asks for a confirmation, cancel keeps the reply, confirm removes it
   await page.goto(postURL(ownerUser, post));
   const mine = card(page, reply);
 
-  await mine.getByRole("button", { name: "Remove" }).click();
+  await chooseMenuItem(mine, "Reply actions", "Remove");
   const dialog = page.getByRole("dialog", { name: "Remove this reply?" });
   await expect(dialog).toContainText("You cannot undo this.");
   await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -490,7 +485,7 @@ test("remove asks for a confirmation, cancel keeps the reply, confirm removes it
   await expect(mine.getByText(reply.body ?? "")).toBeVisible();
   expect(await threadOf(replier, owner, post)).toHaveLength(1);
 
-  await mine.getByRole("button", { name: "Remove" }).click();
+  await chooseMenuItem(mine, "Reply actions", "Remove");
   await page
     .getByRole("dialog", { name: "Remove this reply?" })
     .getByRole("button", { name: "Remove" })
@@ -703,7 +698,7 @@ test("the author removes a reply from the Replies tab, also after the post was r
         name: `Reply to a post by @${ownerUser.handle}`,
       }),
     ).toBeVisible();
-    await expect(viewer.getByRole("button", { name: "Remove" })).toHaveCount(0);
+    await expectMenuItem(viewer, "Reply actions", "Remove", false);
   } finally {
     await viewer.context().close();
   }
@@ -714,7 +709,7 @@ test("the author removes a reply from the Replies tab, also after the post was r
   for (const marker of ["The post was removed", onKept.body ?? ""]) {
     const item = page.locator(".ant-card").filter({ hasText: marker });
     await expect(item).toHaveCount(1);
-    await item.getByRole("button", { name: "Remove" }).click();
+    await chooseMenuItem(item, "Reply actions", "Remove");
     await page
       .getByRole("dialog", { name: "Remove this reply?" })
       .getByRole("button", { name: "Remove" })
@@ -815,16 +810,14 @@ test("a replier in another region replies from the portal and the owner sees the
   await composer(page, "post").getByRole("button", { name: "Reply" }).click();
   await expect(page.getByText(words)).toBeVisible();
   await expect(page.getByText("Remote Replier").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Remove" })).toBeVisible();
+  await expectMenuItem(page, "Post actions", "Remove", true);
 
   const seen = await guest(browser, ownerUser);
   try {
     await seen.goto(postURL(ownerUser, post));
     await expect(seen.getByText(words)).toBeVisible();
     await expect(seen.getByText("Remote Replier").first()).toBeVisible();
-    await expect(
-      seen.getByRole("button", { name: "Hide", exact: true }),
-    ).toBeVisible();
+    await expectMenuItem(seen, "Reply actions", "Hide", true);
   } finally {
     await seen.context().close();
   }

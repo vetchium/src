@@ -708,10 +708,15 @@ func mutedAuthors(
 // owner.
 func threadScope(
 	ownerDID pgtype.UUID, postID postsspec.PostID, parent *postsspec.PostID,
+	newestFirst bool,
 ) string {
 	scope := dbvalue.FormatUUID(ownerDID) + "/" + string(postID)
 	if parent != nil {
 		scope += "/" + string(*parent)
+	}
+	// A key of one order is not valid for the other.
+	if newestFirst {
+		scope += "/newest"
 	}
 	return scope
 }
@@ -745,7 +750,9 @@ func ListReplies(s *hubruntime.Server) http.HandlerFunc {
 			s.Problem(ctx, w, details)
 			return
 		}
-		scope := threadScope(target.did, request.PostID, request.ParentReplyID)
+		scope := threadScope(
+			target.did, request.PostID, request.ParentReplyID,
+			request.NewestFirst)
 		var key *common.PaginationKey
 		if request.PaginationKey != nil {
 			inner, valid := verifyKey(s, repliesPurpose, scope, *request.PaginationKey)
@@ -761,7 +768,7 @@ func ListReplies(s *hubruntime.Server) http.HandlerFunc {
 			var err error
 			page, next, err = reader(s).Thread(
 				ctx, target.did, string(request.PostID), request.ParentReplyID,
-				request.FromReplyID, identity.UserDID, key,
+				request.FromReplyID, identity.UserDID, request.NewestFirst, key,
 				request.EffectiveLimit())
 			switch {
 			case errors.Is(err, postread.ErrInvalidKey):
@@ -787,6 +794,7 @@ func ListReplies(s *hubruntime.Server) http.HandlerFunc {
 				OwnerHubUserDID: hubspec.HubUserDID(dbvalue.FormatUUID(target.did)),
 				PostID:          request.PostID, ParentReplyID: request.ParentReplyID,
 				FromReplyID:      request.FromReplyID,
+				NewestFirst:      request.NewestFirst,
 				ViewerHubUserDID: viewerDID, ViewerHandle: viewerHandle,
 				PaginationKey: key, Limit: request.Limit,
 			})

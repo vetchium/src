@@ -12,6 +12,7 @@ import {
 } from "../lib/admin-db.ts";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
 import { HubBlocksAPI } from "../lib/hub-blocks.ts";
+import { chooseMenuItem, expectMenuItem } from "../lib/hub-post-menu.ts";
 import { expectPost, HubPostsAPI, routeTestKeys } from "../lib/hub-posts.ts";
 import { login } from "../lib/hub-signup.ts";
 import { HUB_PORTAL } from "../lib/portals.ts";
@@ -94,6 +95,7 @@ test("a Silver owner composes a post and sees it on the Posts tab", async ({
 
   await expect(page.getByText("No posts yet.")).toBeVisible();
   const words = `Hello ${randomUUID()}\nsecond line`;
+  await page.getByRole("button", { name: "New post" }).click();
   const box = page.getByLabel("Write a post");
   await box.fill(words);
   await page.getByRole("button", { name: "Post", exact: true }).click();
@@ -116,6 +118,7 @@ test("the counter shows 512 of 512 and the 513th character blocks posting", asyn
   await signIn(page, me);
   await openPostsTab(page, me.handle);
 
+  await page.getByRole("button", { name: "New post" }).click();
   const box = page.getByLabel("Write a post");
   const submit = page.getByRole("button", { name: "Post", exact: true });
   await expect(submit).toBeDisabled();
@@ -142,6 +145,7 @@ test("the composer shows the limit message after 100 posts in 24 hours", async (
   await signIn(page, me);
   await openPostsTab(page, me.handle);
 
+  await page.getByRole("button", { name: "New post" }).click();
   await page.getByLabel("Write a post").fill("One too many");
   await page.getByRole("button", { name: "Post", exact: true }).click();
   await expect(
@@ -182,8 +186,8 @@ test("another user sees the posts but no composer and no owner controls", async 
 
   await page.goto(postURL(owner.handle, post));
   await expect(page.getByText(post.body ?? "")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Edit" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Remove" })).toHaveCount(0);
+  await expectMenuItem(page, "Post actions", "Edit", false);
+  await expectMenuItem(page, "Post actions", "Remove", false);
   await expect(page.getByText("Replies, quotes, and lock")).toHaveCount(0);
 });
 
@@ -200,7 +204,7 @@ test("the owner edits inside the window and the post shows the edited label", as
   await page.goto(postURL(me.handle, post));
 
   await expect(page.getByText("edited", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await chooseMenuItem(page, "Post actions", "Edit");
   const after = `After ${randomUUID()}`;
   await page.getByLabel("Edit your post").fill(after);
   await page.getByRole("button", { name: "Save changes" }).click();
@@ -227,7 +231,7 @@ test("cancelling an edit keeps the words", async ({
   await signIn(page, me);
   await page.goto(postURL(me.handle, post));
 
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await chooseMenuItem(page, "Post actions", "Edit");
   await page.getByLabel("Edit your post").fill("Changed my mind");
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByLabel("Edit your post")).toHaveCount(0);
@@ -246,17 +250,13 @@ test("a post older than 30 minutes has no Edit button but keeps Remove", async (
   const post = await createPost(s, `Old ${randomUUID()}`);
   await signIn(page, me);
   await page.goto(postURL(me.handle, post));
-  await expect(
-    page.getByRole("button", { name: "Edit", exact: true }),
-  ).toBeVisible();
+  await expectMenuItem(page, "Post actions", "Edit", true);
 
   moveHubPostCreatedAtBack(post.post_id, me.tenant, 31);
   await page.reload();
   await expect(page.getByText(post.body ?? "")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Remove" })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Edit", exact: true }),
-  ).toHaveCount(0);
+  await expectMenuItem(page, "Post actions", "Remove", true);
+  await expectMenuItem(page, "Post actions", "Edit", false);
 });
 
 test("remove asks for a confirmation, cancel keeps the post, confirm removes it", async ({
@@ -271,7 +271,7 @@ test("remove asks for a confirmation, cancel keeps the post, confirm removes it"
   await signIn(page, me);
   await page.goto(postURL(me.handle, post));
 
-  await page.getByRole("button", { name: "Remove" }).click();
+  await chooseMenuItem(page, "Post actions", "Remove");
   const dialog = page.getByRole("dialog", { name: "Remove this post?" });
   await expect(dialog).toContainText("You cannot undo this.");
   await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -282,7 +282,7 @@ test("remove asks for a confirmation, cancel keeps the post, confirm removes it"
   );
   expect(kept.status()).toBe(200);
 
-  await page.getByRole("button", { name: "Remove" }).click();
+  await chooseMenuItem(page, "Post actions", "Remove");
   await page
     .getByRole("dialog", { name: "Remove this post?" })
     .getByRole("button", { name: "Remove" })
@@ -329,6 +329,7 @@ test("a Silver owner composes a post with two tags and replies off from Timeline
   await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
 
   const words = `Tagged ${randomUUID()}`;
+  await page.getByRole("button", { name: "New post" }).click();
   await page.getByLabel("Write a post").fill(words);
   await pickTags(page, ["Go", "Rust"]);
   await closeTagList(page);
@@ -341,9 +342,11 @@ test("a Silver owner composes a post with two tags and replies off from Timeline
   await page.getByRole("button", { name: "Post", exact: true }).click();
   const card = page.locator(".ant-card").filter({ hasText: words });
   await expect(card).toBeVisible();
-  // The composer resets: no tags, replies on.
-  await expect(page.getByLabel("Write a post")).toHaveValue("");
+  // The dialog closes, and the next one opens with replies on again.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "New post" }).click();
   await expect(allow).toBeChecked();
+  await page.getByRole("button", { name: "Cancel" }).click();
 
   const listed = await s.posts.list({ owner: me.handle }, s.token);
   const [post] = ((await listed.json()) as { posts: Post[] }).posts;
@@ -358,9 +361,7 @@ test("a Silver owner composes a post with two tags and replies off from Timeline
   await expect(tags.getByText("Rust", { exact: true })).toBeVisible();
   // A tag is not a link.
   await expect(tags.getByRole("link")).toHaveCount(0);
-  await expect(
-    page.getByRole("switch", { name: "Allow replies" }),
-  ).not.toBeChecked();
+  await expectMenuItem(page, "Post actions", "Turn on replies", true);
 });
 
 test("the tag picker holds at most 3 tags (PST-TAG-001)", async ({
@@ -403,7 +404,7 @@ test("the owner edits the tags with the words inside the window, and the page sh
   const tags = page.getByRole("list", { name: "Tags of this post" });
   await expect(tags.getByText("Go", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Edit" }).click();
+  await chooseMenuItem(page, "Post actions", "Edit");
   // Backspace removes the last tag, Go; then add Rust.
   await page.getByRole("combobox", { name: "Tags" }).press("Backspace");
   await pickTags(page, ["Rust"]);
@@ -430,11 +431,10 @@ test("the owner turns replies off and on with a switch that saves at once", asyn
   await signIn(page, me);
   await page.goto(postURL(me.handle, post));
 
-  const allow = page.getByRole("switch", { name: "Allow replies" });
-  await expect(allow).toBeChecked();
-  await allow.click();
+  await expectMenuItem(page, "Post actions", "Turn off replies", true);
+  await chooseMenuItem(page, "Post actions", "Turn off replies");
   await expect(page.getByText("Replies are off")).toBeVisible();
-  await expect(allow).not.toBeChecked();
+  await expectMenuItem(page, "Post actions", "Turn on replies", true);
   // The owner still sees the composer.
   await expect(page.locator("#reply-body-post")).toBeVisible();
   let read = await expectPost(
@@ -443,7 +443,7 @@ test("the owner turns replies off and on with a switch that saves at once", asyn
   );
   expect(read).toMatchObject({ allow_replies: false });
 
-  await allow.click();
+  await chooseMenuItem(page, "Post actions", "Turn on replies");
   await expect(page.getByText("Replies are on")).toBeVisible();
   read = await expectPost(
     await s.posts.get({ owner: me.handle, post_id: post.post_id }, s.token),
@@ -452,7 +452,7 @@ test("the owner turns replies off and on with a switch that saves at once", asyn
   expect(read).toMatchObject({ allow_replies: true });
 });
 
-test("the post page has a heading and no Save button for the replies switch", async ({
+test("the post page has no heading and no Save button, and keeps the owner actions in a menu", async ({
   page,
   request,
   hubUser,
@@ -464,12 +464,11 @@ test("the post page has a heading and no Save button for the replies switch", as
   await signIn(page, me);
   await page.goto(postURL(me.handle, post));
 
-  await expect(
-    page.getByRole("heading", { level: 1, name: "Post by Heading Owner" }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("switch", { name: "Allow replies" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(0);
+  await expectMenuItem(page, "Post actions", "Turn off replies", true);
+  await expect(page.getByRole("switch", { name: "Allow replies" })).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole("button", { name: "Save", exact: true }),
   ).toHaveCount(0);
@@ -487,7 +486,7 @@ test("a top-level post of an owner below Silver has no Edit button", async ({
   const post = await createPost(s, `Frozen ${randomUUID()}`);
   await signIn(page, me);
   await page.goto(postURL(me.handle, post));
-  await expect(page.getByRole("button", { name: "Edit" })).toBeVisible();
+  await expectMenuItem(page, "Post actions", "Edit", true);
 
   // The downgrade applies when the period ends, so the period moves into the
   // past and the worker applies it (PST-POS-008).
@@ -519,8 +518,8 @@ test("a top-level post of an owner below Silver has no Edit button", async ({
     .toBeGreaterThan(0);
 
   await page.reload();
-  await expect(page.getByRole("button", { name: "Remove" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Edit" })).toHaveCount(0);
+  await expectMenuItem(page, "Post actions", "Remove", true);
+  await expectMenuItem(page, "Post actions", "Edit", false);
 });
 
 test("the Posts tab loads 20 posts and Load more adds the rest", async ({

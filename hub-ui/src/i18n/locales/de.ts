@@ -623,7 +623,6 @@ export const de = {
     },
     page: {
       title: "Gefolgt",
-      documentTitle: "Gefolgt | Vetchium",
       description:
         "Die Personen, deren Beiträge Sie in Ihrer Timeline sehen. Nur Sie sehen diese Liste.",
       empty:
@@ -632,11 +631,7 @@ export const de = {
     },
   },
   timeline: {
-    title: "Timeline",
     documentTitle: "Timeline | Vetchium",
-    description:
-      "Ihre Beiträge und die Beiträge der Personen, denen Sie folgen, die neuesten zuerst.",
-    replies: "Ihre Antworten ansehen",
     loading: "Ihre Timeline wird geladen",
     empty: {
       title: "Folgen Sie Personen, um ihre Beiträge hier zu sehen",
@@ -645,7 +640,6 @@ export const de = {
   },
   posts: {
     title: "Beitrag",
-    heading: "Beitrag von {{name}}",
     documentTitle: "Beitrag von {{name}} | Vetchium",
     pictureAlt: "Profilbild von {{name}}",
     edited: "bearbeitet",
@@ -660,7 +654,12 @@ export const de = {
       unavailable: "Die Schlagwörter konnten nicht geladen werden",
       aria: "Schlagwörter dieses Beitrags",
     },
+    menu: {
+      label: "Beitragsaktionen",
+    },
     allowReplies: {
+      turnOn: "Antworten einschalten",
+      turnOff: "Antworten ausschalten",
       label: "Antworten erlauben",
       on: "Antworten sind eingeschaltet",
       off: "Antworten sind ausgeschaltet",
@@ -672,6 +671,8 @@ export const de = {
     muted: "Sie haben diesen Nutzer stummgeschaltet",
     composer: {
       label: "Beitrag schreiben",
+      placeholder: "Sag etwas Nützliches",
+      open: "Neuer Beitrag",
       counter: "{{count}} von {{max}} Zeichen",
       submit: "Veröffentlichen",
     },
@@ -697,7 +698,13 @@ export const de = {
       description:
         "Der Autor hat diesen Beitrag entfernt, oder er existiert nicht.",
     },
+    reply: {
+      title: "Antwort an @{{handle}}",
+      button: "Auf diesen Beitrag antworten",
+      label: "Deine Antwort",
+    },
     quote: {
+      own: "Du kannst deinen eigenen Beitrag nicht zitieren",
       button: "Zitieren",
       title: "Diesen Beitrag zitieren",
       openingTitle: "Diese Stelle zitieren",
@@ -718,12 +725,14 @@ export const de = {
         "Einige Elemente sind jetzt nicht verfügbar. Versuchen Sie es später erneut.",
     },
     thread: {
+      more: "Weitere Antworten laden",
       loading: "Antworten werden geladen",
       loadingTab: "Antworten werden geladen",
       empty: "Noch keine Antworten.",
       tabEmpty: "Noch keine Antworten.",
       composerLabel: "Antwort schreiben",
       submit: "Antworten",
+      menu: "Antwortaktionen",
       reply: "Antworten",
       editLabel: "Antwort bearbeiten",
       removeTitle: "Diese Antwort entfernen?",

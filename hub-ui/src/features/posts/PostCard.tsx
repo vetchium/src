@@ -1,4 +1,4 @@
-import { Card, Flex, Space, Tag, Typography } from "antd";
+import { Card, Flex, Tag, Typography, theme } from "antd";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -6,10 +6,59 @@ import type { Post } from "typespec/hub/posts/posts";
 import { DotList } from "../../components/common/DotList";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
 import { useMyInfoQuery } from "../profile/queries";
+import { LatestReplies } from "./LatestReplies";
 import { PostEmbed } from "./PostEmbed";
+import { PostOwnerMenu } from "./PostOwnerMenu";
 import { PostTags } from "./PostTags";
 import { QuoteButton } from "./QuoteComposer";
+import { ReplyButton } from "./ReplyButton";
 import { relativeTime } from "./time";
+
+/** Timestamps and counts, one step below the body text by the theme token. */
+function Small({ children }: { children: ReactNode }) {
+  const { token } = theme.useToken();
+  return (
+    <Typography.Text style={{ fontSize: token.fontSizeSM }}>
+      {children}
+    </Typography.Text>
+  );
+}
+
+/**
+ * One fixed-width slot per action, so Reply is always first and Quote second
+ * whatever a viewer may do. The count shows only above zero and links to the
+ * list it counts when there is one.
+ */
+function ActionSlot({
+  count,
+  label,
+  to,
+  children,
+}: {
+  count: number;
+  label: string;
+  to?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Flex align="center" gap="small" style={{ width: 72 }}>
+      <Flex style={{ width: 24 }}>{children}</Flex>
+      {count > 0 ? (
+        <Small>
+          {to ? (
+            <Link to={to} aria-label={label}>
+              {count}
+            </Link>
+          ) : (
+            <Typography.Text type="secondary" aria-label={label}>
+              {count}
+            </Typography.Text>
+          )}
+        </Small>
+      ) : null}
+    </Flex>
+  );
+}
 
 export function postPath(post: Post): string {
   return `/u/${post.owner.handle}/posts/${post.post_id}`;
@@ -20,6 +69,8 @@ export function PostCard({
   post,
   link = true,
   showEmbed = true,
+  onEdit,
+  onRemoved,
   children,
 }: {
   post: Post;
@@ -27,16 +78,26 @@ export function PostCard({
   showEmbed?: boolean;
   /** Links the time to the post page. The post page itself passes false. */
   link?: boolean;
+  /** The post page passes these so its owner menu can edit and leave. */
+  onEdit?: () => void;
+  onRemoved?: () => void;
   children?: ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const when = relativeTime(i18n.language, post.created_at);
   const { data: me } = useMyInfoQuery();
   // Quote another user's post unless its owner blocked the viewer (PST-UI-010).
-  const canQuote =
-    me !== undefined &&
-    me.handle !== post.owner.handle &&
-    !post.blocked_by_owner;
+  const quoteReason = post.blocked_by_owner
+    ? t("follows.blockedByThem")
+    : me?.handle === post.owner.handle
+      ? t("posts.quote.own")
+      : undefined;
+  // Replies need the author's consent and no block against the viewer.
+  const replyReason = post.blocked_by_owner
+    ? t("follows.blockedByThem")
+    : post.allow_replies
+      ? undefined
+      : t("posts.repliesClosed");
   return (
     <Card size="small">
       <Flex gap="middle" align="start">
@@ -47,24 +108,32 @@ export function PostCard({
           alt={t("posts.pictureAlt", { name: post.owner.display_name })}
         />
         <Flex vertical gap="small" style={{ flex: 1, minWidth: 0 }}>
-          <DotList>
-            <Link to={`/u/${post.owner.handle}`}>
-              <Typography.Text strong>
-                {post.owner.display_name}
-              </Typography.Text>{" "}
-              <Typography.Text type="secondary">
-                @{post.owner.handle}
-              </Typography.Text>
-            </Link>
-            {link ? (
-              <Link to={postPath(post)}>
-                <time dateTime={post.created_at}>{when}</time>
+          <Flex justify="space-between" align="start" gap="small">
+            <DotList>
+              <Link to={`/u/${post.owner.handle}`}>
+                <Typography.Text strong>
+                  {post.owner.display_name}
+                </Typography.Text>
               </Link>
-            ) : (
-              <time dateTime={post.created_at}>{when}</time>
-            )}
-            {post.edited ? <Tag>{t("posts.edited")}</Tag> : null}
-          </DotList>
+              <Small>
+                {link ? (
+                  <Link to={postPath(post)}>
+                    <time dateTime={post.created_at}>{when}</time>
+                  </Link>
+                ) : (
+                  <time dateTime={post.created_at}>{when}</time>
+                )}
+              </Small>
+              {post.edited ? <Tag>{t("posts.edited")}</Tag> : null}
+            </DotList>
+            {me?.handle === post.owner.handle ? (
+              <PostOwnerMenu
+                post={post}
+                onEdit={onEdit}
+                onRemoved={onRemoved}
+              />
+            ) : null}
+          </Flex>
           <Typography.Paragraph
             style={{
               marginBottom: 0,
@@ -78,27 +147,22 @@ export function PostCard({
           {showEmbed && post.kind === "quote" ? (
             <PostEmbed embed={post.embed} />
           ) : null}
-          <Space size="middle" wrap>
-            {link ? (
-              <Link to={postPath(post)}>
-                {t("posts.replyCount", { count: post.reply_count })}
-              </Link>
-            ) : (
-              <Typography.Text type="secondary">
-                {t("posts.replyCount", { count: post.reply_count })}
-              </Typography.Text>
-            )}
-            {post.quote_count > 0 ? (
-              <Link to={`${postPath(post)}/quotes`}>
-                {t("posts.quoteCount", { count: post.quote_count })}
-              </Link>
-            ) : (
-              <Typography.Text type="secondary">
-                {t("posts.quoteCount", { count: post.quote_count })}
-              </Typography.Text>
-            )}
-            {canQuote ? (
+          <Flex gap="large" align="center">
+            <ActionSlot
+              count={post.reply_count}
+              label={t("posts.replyCount", { count: post.reply_count })}
+              to={link ? postPath(post) : undefined}
+            >
+              <ReplyButton post={post} disabledReason={replyReason} />
+            </ActionSlot>
+            <ActionSlot
+              count={post.quote_count}
+              label={t("posts.quoteCount", { count: post.quote_count })}
+              to={`${postPath(post)}/quotes`}
+            >
               <QuoteButton
+                iconOnly
+                disabledReason={quoteReason}
                 title={t("posts.quote.title")}
                 target={{
                   type: "timeline_post",
@@ -107,8 +171,9 @@ export function PostCard({
                 }}
                 preview={<PostEmbed embed={{ state: "post", post }} />}
               />
-            ) : null}
-          </Space>
+            </ActionSlot>
+          </Flex>
+          {link ? <LatestReplies post={post} /> : null}
           {children}
         </Flex>
       </Flex>

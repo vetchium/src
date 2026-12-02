@@ -1,16 +1,19 @@
+import { CommentOutlined, EllipsisOutlined } from "@ant-design/icons";
 import {
   Alert,
   App,
   Button,
   Card,
+  Dropdown,
   Flex,
   Form,
   Input,
-  Space,
   Tag,
+  Tooltip,
   Typography,
+  theme,
 } from "antd";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { isBody, MaxBodyLength, type Post } from "typespec/hub/posts/posts";
@@ -237,6 +240,14 @@ function ReplyActions({
     !ctx.blockedByOwner &&
     ((top && ctx.canReply && reply.state === "live" && replyBlocked) ||
       (editable && frozen));
+  const menuItems = [
+    ...(canEdit ? [{ key: "edit", label: t("posts.edit.button") }] : []),
+    ...(canHide ? [{ key: "hide", label: t("posts.thread.hide") }] : []),
+    ...(canUnhide ? [{ key: "unhide", label: t("posts.thread.unhide") }] : []),
+    ...(own && !placeholder
+      ? [{ key: "remove", label: t("posts.remove.button"), danger: true }]
+      : []),
+  ];
   return (
     <Flex vertical gap="small">
       {refused ? (
@@ -244,74 +255,78 @@ function ReplyActions({
           {t("follows.blockedByThem")}
         </Typography.Text>
       ) : null}
-      <Space wrap size="small">
+      <Flex gap="small" align="center">
         {canReplyTo ? (
-          <Button size="small" onClick={onReply}>
-            {t("posts.thread.reply")}
-          </Button>
+          <Tooltip title={t("posts.thread.reply")}>
+            <Button
+              type="text"
+              size="small"
+              icon={<CommentOutlined />}
+              aria-label={t("posts.thread.reply")}
+              onClick={onReply}
+            />
+          </Tooltip>
         ) : null}
-        {canEdit ? (
-          <Button size="small" onClick={onEdit}>
-            {t("posts.edit.button")}
-          </Button>
-        ) : null}
-        {own && !placeholder ? (
-          <Button
-            size="small"
-            danger
-            loading={remove.isPending}
-            onClick={() =>
-              modal.confirm({
-                title: t("posts.thread.removeTitle"),
-                content: t("posts.thread.removeContent"),
-                okText: t("posts.remove.button"),
-                cancelText: t("common.cancel"),
-                okButtonProps: { danger: true },
-                onOk: () =>
-                  remove
-                    .mutateAsync(reply.reply_id)
-                    .then(
-                      () => void message.success(t("posts.thread.removed")),
-                    ),
-              })
-            }
+        {menuItems.length > 0 ? (
+          <Dropdown
+            trigger={["click"]}
+            menu={{
+              items: menuItems,
+              onClick: ({ key }) => {
+                if (key === "edit") onEdit();
+                if (key === "remove") {
+                  modal.confirm({
+                    title: t("posts.thread.removeTitle"),
+                    content: t("posts.thread.removeContent"),
+                    okText: t("posts.remove.button"),
+                    cancelText: t("common.cancel"),
+                    okButtonProps: { danger: true },
+                    onOk: () =>
+                      remove
+                        .mutateAsync(reply.reply_id)
+                        .then(
+                          () => void message.success(t("posts.thread.removed")),
+                        ),
+                  });
+                }
+                if (key === "hide" || key === "unhide") {
+                  hide.mutate({
+                    hide: key === "hide",
+                    post_id: reply.post_id,
+                    reply_id: reply.reply_id,
+                  });
+                }
+              },
+            }}
           >
-            {t("posts.remove.button")}
-          </Button>
+            <Button
+              type="text"
+              size="small"
+              icon={<EllipsisOutlined />}
+              aria-label={t("posts.thread.menu")}
+              aria-haspopup="menu"
+            />
+          </Dropdown>
         ) : null}
-        {canHide ? (
-          <Button
-            size="small"
-            loading={hide.isPending}
-            onClick={() =>
-              hide.mutate({
-                hide: true,
-                post_id: reply.post_id,
-                reply_id: reply.reply_id,
-              })
-            }
-          >
-            {t("posts.thread.hide")}
-          </Button>
-        ) : null}
-        {canUnhide ? (
-          <Button
-            size="small"
-            loading={hide.isPending}
-            onClick={() =>
-              hide.mutate({
-                hide: false,
-                post_id: reply.post_id,
-                reply_id: reply.reply_id,
-              })
-            }
-          >
-            {t("posts.thread.unhide")}
-          </Button>
-        ) : null}
-      </Space>
+      </Flex>
       <APIErrorAlert error={remove.error ?? hide.error} />
     </Flex>
+  );
+}
+
+/** The vertical line that marks one level of a thread, as Reddit draws it. */
+function ThreadLine({ children }: { children: ReactNode }) {
+  const { token } = theme.useToken();
+  return (
+    <div
+      style={{
+        marginInlineStart: token.marginSM,
+        paddingInlineStart: token.paddingXXS,
+        borderInlineStart: `2px solid ${token.colorBorder}`,
+      }}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -329,6 +344,7 @@ function ReplyItem({
   parentBlocked: boolean;
 }) {
   const { t, i18n } = useTranslation();
+  const { token } = theme.useToken();
   const [editing, setEditing] = useState(false);
   const [composing, setComposing] = useState(false);
   const focused = ctx.focusID === reply.reply_id;
@@ -347,12 +363,11 @@ function ReplyItem({
     <div ref={ref} id={`reply-${reply.reply_id}`}>
       <Card
         size="small"
-        style={
-          focused ? { borderColor: "var(--ant-color-primary)" } : undefined
-        }
-        styles={
-          focused ? { body: { background: "var(--ant-color-primary-bg)" } } : {}
-        }
+        variant="borderless"
+        styles={{
+          root: { background: "transparent", boxShadow: "none" },
+          body: focused ? { background: token.colorPrimaryBg } : undefined,
+        }}
       >
         <Flex gap="middle" align="start">
           {placeholder ? null : (
@@ -374,13 +389,8 @@ function ReplyItem({
               <>
                 <DotList>
                   <Link to={`/u/${reply.author_handle}`}>
-                    {card ? (
-                      <Typography.Text strong>
-                        {card.display_name}{" "}
-                      </Typography.Text>
-                    ) : null}
-                    <Typography.Text type="secondary">
-                      @{reply.author_handle}
+                    <Typography.Text strong>
+                      {card?.display_name ?? `@${reply.author_handle}`}
                     </Typography.Text>
                   </Link>
                   <time dateTime={reply.created_at}>{when}</time>
@@ -449,13 +459,13 @@ function ReplyItem({
               </div>
             ) : null}
             {top && expanded ? (
-              <div style={{ paddingInlineStart: 16 }}>
+              <ThreadLine>
                 <ReplyList
                   ctx={ctx}
                   parent={reply.reply_id}
                   parentBlocked={reply.blocked_by_author}
                 />
-              </div>
+              </ThreadLine>
             ) : null}
           </Flex>
         </Flex>
@@ -580,12 +590,14 @@ export function Thread({
           }
         />
       ) : null}
-      <PostReplyComposer ctx={ctx} />
       {focusID !== undefined && locate.isPending ? (
         <Typography.Text>{t("posts.thread.loading")}</Typography.Text>
       ) : (
-        <ReplyList ctx={ctx} />
+        <ThreadLine>
+          <ReplyList ctx={ctx} />
+        </ThreadLine>
       )}
+      <PostReplyComposer ctx={ctx} />
     </Flex>
   );
 }

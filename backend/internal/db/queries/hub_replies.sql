@@ -369,6 +369,28 @@ WHERE r.post_id = sqlc.arg(post_id)
 ORDER BY r.created_at ASC, r.reply_id ASC
 LIMIT sqlc.arg(page_limit);
 
+-- The same list newest first (PST-THR-011). The page starts after the `after`
+-- position. Returns the columns of ListHubPostReplies.
+-- name: ListHubPostRepliesNewestFirst :many
+SELECT r.reply_id, r.parent_reply_id, r.author_hub_user_did, r.author_handle,
+    r.author_tenant_id, r.body, r.revision, r.state, r.child_count,
+    r.child_row_count, r.created_at
+FROM vetchium.hub_post_replies AS r
+WHERE r.post_id = sqlc.arg(post_id)
+  AND (
+        (sqlc.narg(parent_reply_id)::text IS NULL AND r.parent_reply_id IS NULL)
+        OR r.parent_reply_id = sqlc.narg(parent_reply_id)::text
+    )
+  AND (
+        sqlc.narg(after_created_at)::timestamptz IS NULL
+        OR (r.created_at, r.reply_id) < (
+            sqlc.narg(after_created_at)::timestamptz,
+            sqlc.narg(after_reply_id)::text COLLATE "C"
+        )
+    )
+ORDER BY r.created_at DESC, r.reply_id DESC
+LIMIT sqlc.arg(page_limit);
+
 -- name: GetHubPostReply :one
 SELECT r.reply_id, r.parent_reply_id, r.author_hub_user_did, r.author_handle,
     r.author_tenant_id, r.body, r.revision, r.state, r.child_count,

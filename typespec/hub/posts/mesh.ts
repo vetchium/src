@@ -12,6 +12,7 @@ import {
   type Reply,
   type ThreadReplyState,
   validateFrom,
+  validateOrder,
 } from "./replies.ts";
 
 export const maxGetMany = 50;
@@ -131,6 +132,7 @@ export interface MeshListRepliesRequest {
   post_id: PostID;
   parent_reply_id?: PostID;
   from_reply_id?: PostID;
+  newest_first?: boolean;
   viewer_hub_user_did: HubUserDID;
   viewer_handle: HubHandle;
   pagination_key?: PaginationKey;
@@ -152,6 +154,7 @@ export function validateMeshListRepliesRequest(
   return [
     ...fields,
     ...validateFrom(request.from_reply_id, request.pagination_key),
+    ...validateOrder(request.newest_first, request.from_reply_id),
     ...validateViewer(request.viewer_hub_user_did, request.viewer_handle),
     ...validatePage(request.pagination_key, request.limit),
   ];

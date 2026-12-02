@@ -190,6 +190,32 @@ export function useProfileCards(handles: readonly string[]) {
 const repliesQueryKey = [...postsQueryKey, "replies"] as const;
 
 /**
+ * The newest top-level replies of a post, for its card: 2 at first, then 10
+ * older ones at a time (PST-THR-012).
+ */
+export function useLatestRepliesQuery(
+  owner: string,
+  postID: string,
+  enabled: boolean,
+) {
+  return useInfiniteQuery({
+    queryKey: [...repliesQueryKey, "latest", owner, postID],
+    queryFn: ({ pageParam }) =>
+      hubAPI.listReplies({
+        owner,
+        post_id: postID,
+        newest_first: true,
+        limit: pageParam === undefined ? 2 : 10,
+        ...(pageParam !== undefined && { pagination_key: pageParam }),
+      }),
+    initialPageParam: undefined as PaginationKey | undefined,
+    getNextPageParam: (page) => page.next_pagination_key,
+    retry: false,
+    enabled,
+  });
+}
+
+/**
  * One page-by-page list of replies: the top-level replies of a post, or the
  * sub-replies of one top-level reply (PST-THR-002). A page can be short; only
  * a missing next key ends the list (PST-THR-005). `fromReplyID` starts the

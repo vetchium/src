@@ -163,7 +163,7 @@ test("a free-tier user quotes a post from its card and sees the embed", async ({
   await expect(page.getByText(words)).toBeVisible();
   const embed = page.getByRole("group", { name: "Quoted item" });
   await expect(embed).toContainText(post.body);
-  await expect(embed).toContainText(`@${owner.user.handle}`);
+  await expect(embed).not.toContainText(`@${owner.user.handle}`);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
@@ -297,7 +297,7 @@ test("the daily limit shows its message in the dialog", async ({
   ).toBeVisible();
 });
 
-test("the owner's own post has no Quote button, another user's post has one (PST-UI-010)", async ({
+test("the owner's own post has a disabled Quote button, another user's post has one (PST-UI-010)", async ({
   page,
   browser,
   request,
@@ -313,7 +313,7 @@ test("the owner's own post has no Quote button, another user's post has one (PST
   await expect(page.getByText(post.body)).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Quote", exact: true }),
-  ).toHaveCount(0);
+  ).toBeDisabled();
 
   const other = await (await browser.newContext()).newPage();
   await signIn(other, viewer);
@@ -323,7 +323,7 @@ test("the owner's own post has no Quote button, another user's post has one (PST
   ).toBeVisible();
 });
 
-test("a quote count of 0 is plain text and a higher count links to the quotes page, which has no Detach (PST-UI-010)", async ({
+test("a quote count of 0 is not shown and a higher count links to the quotes page, which has no Detach (PST-UI-010)", async ({
   page,
   request,
   hubUser,
@@ -334,7 +334,7 @@ test("a quote count of 0 is plain text and a higher count links to the quotes pa
   const quoter = await session(request, await hubUser("sgp"));
   await signIn(page, owner.user);
   await page.goto(postURL(post));
-  await expect(page.getByText("0 quotes")).toBeVisible();
+  await expect(page.getByText("0 quotes")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "0 quotes" })).toHaveCount(0);
 
   const quote = await quoteOf(quoter, post, `Quote ${randomUUID()}`);

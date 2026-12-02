@@ -96,6 +96,9 @@ model ListRepliesRequest {
    */
   from_reply_id?: PostID;
 
+  /** Lists newest first, not with `from_reply_id` (PST-THR-011). */
+  newest_first?: boolean;
+
   pagination_key?: Vetchium.PaginationKey;
 
   /** Default 20. */

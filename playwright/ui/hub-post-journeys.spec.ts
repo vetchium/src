@@ -5,6 +5,7 @@ import type { Post } from "typespec/hub/posts/posts";
 import type { Reply } from "typespec/hub/posts/replies";
 import type { OrgOpening } from "typespec/orgs/openings/types";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
+import { chooseMenuItem, expectMenuItem } from "../lib/hub-post-menu.ts";
 import {
   expectPost,
   expectReply,
@@ -127,9 +128,6 @@ function navigation(page: Page, name: string): Locator {
 async function openTimeline(page: Page): Promise<void> {
   await navigation(page, "Timeline").click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
-  await expect(
-    page.getByRole("heading", { name: "Timeline", level: 1 }),
-  ).toBeVisible();
 }
 
 /** Ant Design marks the selected sidebar entry only with a class. */
@@ -155,6 +153,7 @@ test("a Silver user posts from the sidebar Timeline and opens the post", async (
   ).toBeVisible();
 
   const words = `Timeline post ${randomUUID()}`;
+  await page.getByRole("button", { name: "New post" }).click();
   await page.getByLabel("Write a post").fill(words);
   await page.getByRole("button", { name: "Post", exact: true }).click();
   const card = page.locator(".ant-card").filter({ hasText: words });
@@ -165,10 +164,7 @@ test("a Silver user posts from the sidebar Timeline and opens the post", async (
     new RegExp(`/u/${me.user.handle}/posts/[0-9a-z]{40}$`),
   );
   await expect(
-    page.getByRole("heading", {
-      name: `Post by ${me.user.displayName}`,
-      level: 1,
-    }),
+    page.getByRole("link", { name: "Timeline" }).first(),
   ).toBeVisible();
   await expectSelected(page, "Timeline");
 
@@ -184,7 +180,7 @@ test("a Silver user posts from the sidebar Timeline and opens the post", async (
   await expectSelected(page, "Timeline");
 });
 
-test("a Silver user reaches a post's Allow replies switch from Home through the sidebar Timeline (PST-UI-009)", async ({
+test("a Silver user reaches a post's Allow replies menu item from Home through the sidebar Timeline (PST-UI-009)", async ({
   page,
   request,
   hubUser,
@@ -198,9 +194,8 @@ test("a Silver user reaches a post's Allow replies switch from Home through the 
 
   const card = page.locator(".ant-card").filter({ hasText: words });
   await card.getByRole("link", { name: /now|second|minute|ago/ }).click();
-  const allow = page.getByRole("switch", { name: "Allow replies" });
-  await expect(allow).toBeChecked();
-  await allow.click();
+  await expectMenuItem(page, "Post actions", "Turn on replies", false);
+  await chooseMenuItem(page, "Post actions", "Turn off replies");
   await expect(page.getByText("Replies are off")).toBeVisible();
   const read = await expectPost(
     await me.posts.get(
@@ -225,7 +220,7 @@ test("a free-tier user opens Timeline and follows the upgrade prompt to Plan", a
   await expect(page).toHaveURL(`${HUB_PORTAL}/plan`);
 });
 
-test("Timeline opens the own Replies tab, and the URL keeps the tab", async ({
+test("Home reaches the own Replies tab, and the URL keeps the tab", async ({
   page,
   request,
   hubUser,
@@ -236,9 +231,9 @@ test("Timeline opens the own Replies tab, and the URL keeps the tab", async ({
   const me = await session(request, await hubUser("sgp"));
   const reply = await replyTo(me, post, `Answered ${randomUUID()}`);
   await signIn(page, me.user);
-  await openTimeline(page);
 
-  await page.getByRole("link", { name: "See your replies" }).click();
+  await page.getByRole("link", { name: "View as others see it" }).click();
+  await page.getByRole("tab", { name: "Replies" }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${me.user.handle}?tab=replies`);
   const repliesTab = page.getByRole("tab", { name: "Replies" });
   await expect(repliesTab).toHaveAttribute("aria-selected", "true");
@@ -304,17 +299,12 @@ test("Home reaches the Following list through Timeline and its following count (
   hubUser,
 }) => {
   await signIn(page, await hubUser("sgp"));
-  await openTimeline(page);
 
-  await page.getByRole("link", { name: "0 following" }).click();
-  await expect(page).toHaveURL(`${HUB_PORTAL}/following`);
-  await expect(
-    page.getByRole("heading", { name: "Following", level: 1 }),
-  ).toBeVisible();
+  await page.getByRole("link", { name: "View as others see it" }).click();
+  await page.getByRole("tab", { name: "Following" }).click();
+  await expect(page).toHaveURL(/\?tab=following$/);
   await expectSelected(page, "Timeline");
   await expect(page.getByText("You don't follow anyone yet")).toBeVisible();
-  await page.getByRole("link", { name: "Timeline", exact: true }).click();
-  await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
 });
 
 test("the quote count on a Timeline post opens its quotes", async ({

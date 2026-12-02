@@ -114,6 +114,9 @@ model MeshListRepliesRequest {
   /** Starts the page at this reply (PST-THR-009). Not with `pagination_key`. */
   from_reply_id?: PostID;
 
+  /** Lists newest first, not with `from_reply_id` (PST-THR-011). */
+  newest_first?: boolean;
+
   viewer_hub_user_did: Vetchium.Hub.HubUserDID;
   viewer_handle: Vetchium.Hub.HubHandle;
   pagination_key?: Vetchium.PaginationKey;
@@ -125,7 +128,7 @@ model MeshListRepliesRequest {
 }
 
 model MeshListRepliesResponse {
-  /** Oldest first. */
+  /** Oldest first, or newest first when the request asks. */
   replies: MeshReply[];
 
   next_pagination_key?: Vetchium.PaginationKey;

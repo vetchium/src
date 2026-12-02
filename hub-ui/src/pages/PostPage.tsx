@@ -1,7 +1,6 @@
 import { useUnsavedChangesGuard } from "@vetchium/portal-ui/unsaved-changes";
 import {
   Alert,
-  App,
   Breadcrumb,
   Button,
   Card,
@@ -9,7 +8,6 @@ import {
   Form,
   Input,
   Skeleton,
-  Switch,
   Typography,
 } from "antd";
 import { useState } from "react";
@@ -22,23 +20,15 @@ import {
   type Post,
 } from "typespec/hub/posts/posts";
 import { isProfileAddress } from "typespec/hub/profile/public";
-import { planIncludes, SilverTier } from "typespec/hub/subscriptions/plans";
 import { HubPostNotFoundError } from "typespec/problem/hub/posts";
 import { isProblem } from "../api/client";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { NoIndex } from "../components/common/NoIndex";
 import { PostCard } from "../features/posts/PostCard";
 import { PostTagsField } from "../features/posts/PostTagsField";
-import {
-  useEditPostMutation,
-  usePostQuery,
-  useRemovePostMutation,
-  useSetPostRepliesMutation,
-} from "../features/posts/queries";
+import { useEditPostMutation, usePostQuery } from "../features/posts/queries";
 import { Thread } from "../features/posts/Thread";
-import { insideEditWindow } from "../features/posts/time";
 import { useMyInfoQuery } from "../features/profile/queries";
-import { useMySubscriptionQuery } from "../features/subscriptions/queries";
 
 function EditForm({ post, onDone }: { post: Post; onDone: () => void }) {
   const { t } = useTranslation();
@@ -101,98 +91,6 @@ function EditForm({ post, onDone }: { post: Post; onDone: () => void }) {
   );
 }
 
-/** Saves at once and says what happened (PST-UI-009). */
-function AllowRepliesControl({ post }: { post: Post }) {
-  const { t } = useTranslation();
-  const { message } = App.useApp();
-  const save = useSetPostRepliesMutation();
-  return (
-    <Flex vertical gap="small">
-      <Flex align="center" gap="small">
-        <label htmlFor="post-allow-replies">
-          {t("posts.allowReplies.label")}
-        </label>
-        <Switch
-          id="post-allow-replies"
-          checked={post.allow_replies}
-          loading={save.isPending}
-          onChange={(allow) =>
-            save.mutate(
-              { post_id: post.post_id, allow_replies: allow },
-              {
-                onSuccess: () =>
-                  void message.success(
-                    t(
-                      allow
-                        ? "posts.allowReplies.on"
-                        : "posts.allowReplies.off",
-                    ),
-                  ),
-              },
-            )
-          }
-        />
-      </Flex>
-      <APIErrorAlert error={save.error} />
-    </Flex>
-  );
-}
-
-function OwnerControls({ post }: { post: Post }) {
-  const { t } = useTranslation();
-  const { message, modal } = App.useApp();
-  const navigate = useNavigate();
-  const remove = useRemovePostMutation();
-  const [editing, setEditing] = useState(false);
-  const subscription = useMySubscriptionQuery();
-  // A top-level post stays frozen while its author is below Silver; a quote
-  // does not (PST-POS-008).
-  const entitled =
-    post.kind !== "post" ||
-    (subscription.isSuccess &&
-      planIncludes(subscription.data.plan_oid, SilverTier));
-  const canEdit = entitled && insideEditWindow(post.created_at);
-  return (
-    <Flex vertical gap="middle">
-      {editing ? (
-        <Card size="small">
-          <EditForm post={post} onDone={() => setEditing(false)} />
-        </Card>
-      ) : (
-        <Flex gap="small" wrap>
-          {canEdit ? (
-            <Button onClick={() => setEditing(true)}>
-              {t("posts.edit.button")}
-            </Button>
-          ) : null}
-          <Button
-            danger
-            loading={remove.isPending}
-            onClick={() =>
-              modal.confirm({
-                title: t("posts.remove.title"),
-                content: t("posts.remove.content"),
-                okText: t("posts.remove.button"),
-                cancelText: t("common.cancel"),
-                okButtonProps: { danger: true },
-                onOk: () =>
-                  remove.mutateAsync(post).then(() => {
-                    void message.success(t("posts.remove.done"));
-                    void navigate(`/u/${post.owner.handle}`, { replace: true });
-                  }),
-              })
-            }
-          >
-            {t("posts.remove.button")}
-          </Button>
-        </Flex>
-      )}
-      <APIErrorAlert error={remove.error} />
-      <AllowRepliesControl post={post} />
-    </Flex>
-  );
-}
-
 export function PostPage() {
   return (
     <>
@@ -226,6 +124,8 @@ function PostView() {
     (replyID === undefined || isPostID(replyID));
   const post = usePostQuery(address, postID, valid);
   const { data: me } = useMyInfoQuery();
+  const navigate = useNavigate();
+  const [editing, setEditing] = useState(false);
   if (!valid) return <NotFound />;
   if (post.isPending) return <Skeleton active />;
   if (post.isError) {
@@ -246,7 +146,6 @@ function PostView() {
       />
     );
   }
-  const isOwner = me?.handle === post.data.owner.handle;
   return (
     <Flex vertical gap="middle">
       <title>
@@ -255,20 +154,25 @@ function PostView() {
       <Breadcrumb
         items={[
           {
-            title: (
-              <Link to={`/u/${post.data.owner.handle}?tab=posts`}>
-                {post.data.owner.display_name}
-              </Link>
-            ),
+            title: <Link to="/timeline">{t("navigation.timeline")}</Link>,
           },
           { title: t("posts.title") },
         ]}
       />
-      <Typography.Title level={1}>
-        {t("posts.heading", { name: post.data.owner.display_name })}
-      </Typography.Title>
-      <PostCard post={post.data} link={false} />
-      {isOwner ? <OwnerControls post={post.data} /> : null}
+      {editing ? (
+        <Card size="small">
+          <EditForm post={post.data} onDone={() => setEditing(false)} />
+        </Card>
+      ) : (
+        <PostCard
+          post={post.data}
+          link={false}
+          onEdit={() => setEditing(true)}
+          onRemoved={() =>
+            void navigate(`/u/${post.data.owner.handle}`, { replace: true })
+          }
+        />
+      )}
       <Thread
         post={post.data}
         owner={post.data.owner.handle}

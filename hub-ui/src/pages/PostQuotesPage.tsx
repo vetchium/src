@@ -99,13 +99,7 @@ function QuotesView() {
       </title>
       <Breadcrumb
         items={[
-          {
-            title: (
-              <Link to={`/u/${post.data.owner.handle}?tab=posts`}>
-                {post.data.owner.display_name}
-              </Link>
-            ),
-          },
+          { title: <Link to="/timeline">{t("navigation.timeline")}</Link> },
           { title: <Link to={postPath(post.data)}>{t("posts.title")}</Link> },
           { title: t("posts.quotes.title") },
         ]}

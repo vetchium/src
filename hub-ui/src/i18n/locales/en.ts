@@ -587,7 +587,6 @@ export const en = {
     },
     page: {
       title: "Following",
-      documentTitle: "Following | Vetchium",
       description:
         "The people whose posts you see on your Timeline. Only you see this list.",
       empty:
@@ -596,10 +595,7 @@ export const en = {
     },
   },
   timeline: {
-    title: "Timeline",
     documentTitle: "Timeline | Vetchium",
-    description: "Your posts and the posts of people you follow, newest first.",
-    replies: "See your replies",
     loading: "Loading your Timeline",
     empty: {
       title: "Follow people to see their posts here",
@@ -608,7 +604,6 @@ export const en = {
   },
   posts: {
     title: "Post",
-    heading: "Post by {{name}}",
     documentTitle: "Post by {{name}} | Vetchium",
     pictureAlt: "Profile picture of {{name}}",
     edited: "edited",
@@ -623,7 +618,12 @@ export const en = {
       unavailable: "Tags could not be loaded",
       aria: "Tags of this post",
     },
+    menu: {
+      label: "Post actions",
+    },
     allowReplies: {
+      turnOn: "Turn on replies",
+      turnOff: "Turn off replies",
       label: "Allow replies",
       on: "Replies are on",
       off: "Replies are off",
@@ -635,6 +635,8 @@ export const en = {
     muted: "You muted this user",
     composer: {
       label: "Write a post",
+      placeholder: "Say something useful",
+      open: "New post",
       counter: "{{count}} of {{max}} characters",
       submit: "Post",
     },
@@ -658,7 +660,13 @@ export const en = {
       title: "Post not found",
       description: "The author removed this post, or it never existed.",
     },
+    reply: {
+      title: "Reply to @{{handle}}",
+      button: "Reply to this post",
+      label: "Your reply",
+    },
     quote: {
+      own: "You cannot quote your own post",
       button: "Quote",
       title: "Quote this post",
       openingTitle: "Quote this Opening",
@@ -678,12 +686,14 @@ export const en = {
       partial: "Some items are not available now. Try again later.",
     },
     thread: {
+      more: "Load more replies",
       loading: "Loading replies",
       loadingTab: "Loading replies",
       empty: "No replies yet.",
       tabEmpty: "No replies yet.",
       composerLabel: "Write a reply",
       submit: "Reply",
+      menu: "Reply actions",
       reply: "Reply",
       editLabel: "Edit your reply",
       removeTitle: "Remove this reply?",

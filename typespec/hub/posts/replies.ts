@@ -111,6 +111,8 @@ export interface ListRepliesRequest {
   parent_reply_id?: PostID;
   /** Starts the page at this reply of the list (PST-THR-009). */
   from_reply_id?: PostID;
+  /** Lists newest first, not with `from_reply_id` (PST-THR-011). */
+  newest_first?: boolean;
   pagination_key?: PaginationKey;
   limit?: number;
 }
@@ -135,6 +137,7 @@ export function validateListRepliesRequest(
   return [
     ...fields,
     ...validateFrom(request.from_reply_id, request.pagination_key),
+    ...validateOrder(request.newest_first, request.from_reply_id),
     ...validatePage(request.pagination_key, request.limit),
   ];
 }
@@ -229,4 +232,12 @@ export interface ListAuthorRepliesResponse {
   replies: AuthorReply[];
   muted: boolean;
   next_pagination_key?: PaginationKey;
+}
+
+/** Refuses a start reply on a newest-first list. */
+export function validateOrder(
+  newestFirst: boolean | undefined,
+  from: PostID | undefined,
+): string[] {
+  return newestFirst === true && from !== undefined ? ["newest_first"] : [];
 }

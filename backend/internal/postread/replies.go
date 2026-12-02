@@ -87,14 +87,14 @@ func (r Reader) livePost(
 }
 
 // Thread reads one page of replies of a live post of an owner this tenant
-// homes, oldest first (PST-THR-002). The page starts after key, or at the
-// reply from (PST-THR-009), which must be in the same list; otherwise it
+// homes, oldest first (PST-THR-002), or newest first (PST-THR-011). The page
+// starts after key, or at the reply from (PST-THR-009), which must be in the same list; otherwise it
 // returns ErrReplyNotFound. A row the viewer may not see is left out, so a
 // page can be short; the next key follows the last row read.
 func (r Reader) Thread(
 	ctx context.Context, owner pgtype.UUID, postID string,
 	parent, from *postsspec.PostID, viewer pgtype.UUID,
-	key *common.PaginationKey, limit int32,
+	newestFirst bool, key *common.PaginationKey, limit int32,
 ) ([]postsspec.MeshReply, *common.PaginationKey, error) {
 	params := sqlc.ListHubPostRepliesParams{PostID: postID, PageLimit: limit + 1}
 	if parent != nil {
@@ -127,7 +127,7 @@ func (r Reader) Thread(
 		params.FromCreatedAt = start.CreatedAt
 		params.FromReplyID = pgtype.Text{String: start.ReplyID, Valid: true}
 	}
-	rows, err := r.Queries.ListHubPostReplies(ctx, params)
+	rows, err := r.threadRows(ctx, params, newestFirst)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -150,6 +150,28 @@ func (r Reader) Thread(
 		}
 	}
 	return replies, next, nil
+}
+
+func (r Reader) threadRows(
+	ctx context.Context, params sqlc.ListHubPostRepliesParams, newestFirst bool,
+) ([]sqlc.ListHubPostRepliesRow, error) {
+	if !newestFirst {
+		return r.Queries.ListHubPostReplies(ctx, params)
+	}
+	newest, err := r.Queries.ListHubPostRepliesNewestFirst(ctx,
+		sqlc.ListHubPostRepliesNewestFirstParams{
+			PostID: params.PostID, ParentReplyID: params.ParentReplyID,
+			AfterCreatedAt: params.AfterCreatedAt,
+			AfterReplyID:   params.AfterReplyID, PageLimit: params.PageLimit,
+		})
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]sqlc.ListHubPostRepliesRow, len(newest))
+	for index, row := range newest {
+		rows[index] = sqlc.ListHubPostRepliesRow(row)
+	}
+	return rows, nil
 }
 
 func threadState(state sqlc.VetchiumHubPostReplyState) postsspec.ThreadReplyState {

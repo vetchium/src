@@ -210,3 +210,17 @@ func TestMeshReplyRequests(t *testing.T) {
 		t.Fatalf("bad author: %v", got)
 	}
 }
+
+func TestListRepliesNewestFirstRefusesAStartReply(t *testing.T) {
+	from := PostID(validID)
+	request := ListRepliesRequest{
+		Owner: ownerAddress, PostID: validID, NewestFirst: true,
+	}
+	if got := request.Validate(); len(got) != 0 {
+		t.Fatalf("Validate() = %v", got)
+	}
+	request.FromReplyID = &from
+	if got := request.Validate(); len(got) != 1 || got[0] != "newest_first" {
+		t.Fatalf("Validate() = %v", got)
+	}
+}

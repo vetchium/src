@@ -46,6 +46,7 @@ import { NoIndex } from "../components/common/NoIndex";
 import { ProfileAvatar } from "../components/common/ProfileAvatar";
 import { useBlockActionMutation } from "../features/blocks/queries";
 import { FollowButton } from "../features/follows/FollowButton";
+import { FollowingTab } from "../features/follows/FollowingTab";
 import { followerRangeKeys } from "../features/follows/followerRange";
 import {
   useFollowingCountQuery,
@@ -280,7 +281,7 @@ function RelationshipControls({ profile }: { profile: PublicProfile }) {
   );
 }
 
-const profileTabs = ["profile", "posts", "replies"] as const;
+const profileTabs = ["profile", "posts", "replies", "following"] as const;
 type ProfileTab = (typeof profileTabs)[number];
 
 function isProfileTab(value: string | null): value is ProfileTab {
@@ -294,7 +295,6 @@ function ProfileContents({ profile }: { profile: PublicProfile }) {
   // The open tab lives in the URL so reload, back, and links keep it.
   const [search, setSearch] = useSearchParams();
   const requested = search.get("tab");
-  const tab: ProfileTab = isProfileTab(requested) ? requested : "profile";
   const openTab = (key: string) =>
     setSearch(
       (current) => {
@@ -319,6 +319,11 @@ function ProfileContents({ profile }: { profile: PublicProfile }) {
         }).format(new Date(`${value}-01T00:00:00Z`));
   const canonicalURL = canonicalProfileURL(profile.handle);
   const isOwn = me?.handle === profile.handle;
+  // Only the user sees who they follow (PST-FOL-012).
+  const tab: ProfileTab =
+    isProfileTab(requested) && (requested !== "following" || isOwn)
+      ? requested
+      : "profile";
   const following = useFollowingCountQuery(isOwn);
   const languageDisplay = new Intl.DisplayNames([preferences.language], {
     type: "language",
@@ -362,7 +367,7 @@ function ProfileContents({ profile }: { profile: PublicProfile }) {
                     {t(followerRangeKeys[profile.follower_range])}
                   </Typography.Text>
                   {isOwn && following.data !== undefined ? (
-                    <Link to="/following">
+                    <Link to="?tab=following">
                       {t("follows.followingCount", {
                         count: following.data,
                       })}
@@ -544,6 +549,15 @@ function ProfileContents({ profile }: { profile: PublicProfile }) {
               />
             ),
           },
+          ...(isOwn
+            ? [
+                {
+                  key: "following",
+                  label: t("follows.page.title"),
+                  children: <FollowingTab />,
+                },
+              ]
+            : []),
         ]}
       />
     </Space>

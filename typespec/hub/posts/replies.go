@@ -141,7 +141,9 @@ type ListRepliesRequest struct {
 	PostID        PostID                 `json:"post_id"`
 	ParentReplyID *PostID                `json:"parent_reply_id,omitempty"`
 	// FromReplyID starts the page at this reply of the list (PST-THR-009).
-	FromReplyID   *PostID               `json:"from_reply_id,omitempty"`
+	FromReplyID *PostID `json:"from_reply_id,omitempty"`
+	// NewestFirst lists newest first, not with FromReplyID (PST-THR-011).
+	NewestFirst   bool                  `json:"newest_first,omitempty"`
 	PaginationKey *common.PaginationKey `json:"pagination_key,omitempty"`
 	Limit         *int32                `json:"limit,omitempty"`
 }
@@ -166,6 +168,7 @@ func (r ListRepliesRequest) Validate() []string {
 		fields = append(fields, "parent_reply_id")
 	}
 	fields = append(fields, validFrom(r.FromReplyID, r.PaginationKey)...)
+	fields = append(fields, validOrder(r.NewestFirst, r.FromReplyID)...)
 	return append(fields, ValidPage(r.PaginationKey, r.Limit)...)
 }
 
@@ -174,6 +177,14 @@ func (r ListRepliesRequest) Validate() []string {
 func validFrom(from *PostID, key *common.PaginationKey) []string {
 	if from != nil && (!IsPostID(*from) || key != nil) {
 		return []string{"from_reply_id"}
+	}
+	return nil
+}
+
+// validOrder refuses a start reply on a newest-first list.
+func validOrder(newestFirst bool, from *PostID) []string {
+	if newestFirst && from != nil {
+		return []string{"newest_first"}
 	}
 	return nil
 }

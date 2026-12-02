@@ -238,6 +238,11 @@ mesh reads, commands, events, workers, and Hub portal screens.
   that list returns `hub-reply-not-found`.
 - **PST-THR-010** Each reply item carries `blocked_by_author`: the viewer's
   hub-api sets it from the viewer's relationship copies (PST-REL-008).
+- **PST-THR-011** `newest_first` lists newest first with the same pages; a key
+  of one order is invalid for the other. Not with `from_reply_id`.
+- **PST-THR-012** A post card outside the post page shows the 2 newest
+  top-level replies when `reply_count` is above 0, and "Load more replies"
+  adds 10 older ones.
 
 ## Replies tab
 
@@ -554,11 +559,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
 
 | Route | Click path from Home | Shows and does |
 | --- | --- | --- |
-| `/timeline` | Sidebar "Timeline" | A level-1 heading, the composer on Silver+ or the upgrade prompt below Silver, a "N following" link, a link to the own Replies tab, the feed with Load more, and an empty state |
-| `/following` | Sidebar "Timeline", then "N following" | A level-1 heading, a breadcrumb to Timeline, and the users the caller follows with Unfollow and Load more |
-| `/u/:address` | Own: Home "View as others see it". Another user: the author link on a post, reply, quote, or blocks list row | The follower range. For another user: Follow or Unfollow and a menu with Block, Unblock, Mute, Unmute. Tabs Profile, Posts, Replies, kept in `?tab=`. The owner on Silver+ gets a composer on Posts. |
+| `/timeline` | Sidebar "Timeline" | The composer on Silver+ or the upgrade prompt below Silver, the feed with Load more, and an empty state |
+| `/u/:address` | Own: Home "View as others see it". Another user: the author link on a post, reply, quote, or blocks list row | The follower range. For another user: Follow or Unfollow and a menu with Block, Unblock, Mute, Unmute. Tabs Profile, Posts, Replies, kept in `?tab=`, and for the owner Following (the users the caller follows with Unfollow and Load more). The owner on Silver+ gets a composer on Posts. |
 | `/u/:address/posts/:postId` | Sidebar "Timeline", then a post's time | A level-1 heading, a breadcrumb to the owner's Posts tab, the post with its tags and embed, the author's edit, remove, and Allow replies controls, replies with Load more, sub-replies, the reply composer, and Hide and Unhide for the owner |
-| `/u/:address/posts/:postId/replies/:replyId` | Sidebar "Timeline", then "See your replies", then a reply | The thread from the reply (PST-THR-009), scrolled to it, with the reply highlighted and a "Show all replies" link |
+| `/u/:address/posts/:postId/replies/:replyId` | Home "View as others see it", the Replies tab, then a reply | The thread from the reply (PST-THR-009), scrolled to it, with the reply highlighted and a "Show all replies" link |
 | `/u/:address/posts/:postId/quotes` | Sidebar "Timeline", then a post's quote count | Quote posts with Load more and a partial-page notice |
 | `/settings/blocks` | Sidebar "Blocks and mutes" | Blocked and muted users with Unblock and Unmute |
 | `/org/:domain/openings/:number` | Home ideal-job match or sidebar "Openings", then an Opening | A Quote button that opens the quote composer |
@@ -579,7 +583,7 @@ mesh reads, commands, events, workers, and Hub portal screens.
   author's region has not answered. The composer keeps the words and the key,
   so Reply again replays.
 - **PST-UI-008** The sidebar entry "Timeline" opens `/timeline`. The sidebar
-  selects it on `/following` and on the signed-in user's own profile and
+  selects it on the signed-in user's own profile and
   post pages, and selects nothing on another user's pages.
 - **PST-UI-009** On the post page the author sees an "Allow replies" switch
   that saves at once and says what happened. With replies off, everyone but
@@ -592,7 +596,7 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `none`, "Follow pending" with Unfollow when `pending`, and Unfollow when
   `following`. A `202` follow shows "Follow pending". "Follow pending" has the
   secondary text "Your follow completes when @x's region answers." on the
-  profile and in the Following list. The relationship state reads again every
+  profile and in the Following tab. The relationship state reads again every
   5 seconds for the first minute after the follow became pending, every 30
   seconds for the next four minutes, then no more. Each new pending follow
   starts its own minute. A muted user's profile shows a "Muted" tag next to the follow

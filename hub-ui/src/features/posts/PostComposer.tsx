@@ -1,4 +1,5 @@
-import { Button, Flex, Form, Input, Switch, Typography } from "antd";
+import { PlusOutlined } from "@ant-design/icons";
+import { Button, Flex, Form, Input, Modal, Switch, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isBody, MaxBodyLength } from "typespec/hub/posts/posts";
@@ -35,8 +36,7 @@ export function AllowRepliesSwitch({
   );
 }
 
-/** Creates a top-level post (PST-POS-001, PST-POS-004). */
-export function PostComposer() {
+function PostForm({ onDone }: { onDone: () => void }) {
   const { t } = useTranslation();
   const create = useCreatePostMutation();
   const [body, setBody] = useState("");
@@ -49,9 +49,7 @@ export function PostComposer() {
       { body, allow_replies: allowReplies, tags },
       {
         onSuccess: () => {
-          setBody("");
-          setTags([]);
-          setAllowReplies(true);
+          onDone();
         },
       },
     );
@@ -65,6 +63,7 @@ export function PostComposer() {
         >
           <Input.TextArea
             id="post-body"
+            autoFocus
             value={body}
             rows={4}
             onChange={(event) => setBody(event.target.value)}
@@ -90,6 +89,7 @@ export function PostComposer() {
             onChange={setAllowReplies}
             disabled={create.isPending}
           />
+          <Button onClick={onDone}>{t("common.cancel")}</Button>
           <Button
             type="primary"
             htmlType="submit"
@@ -102,5 +102,53 @@ export function PostComposer() {
         <APIErrorAlert error={create.error} />
       </Flex>
     </Form>
+  );
+}
+
+/**
+ * Creates a top-level post (PST-POS-001, PST-POS-004). A one-line prompt opens
+ * the composer in a dialog; the form remounts on each open, so a closed dialog
+ * keeps no draft, and closing returns focus to the prompt.
+ */
+export function PostComposer() {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Flex gap="small" align="center">
+        <Input.TextArea
+          readOnly
+          autoSize={{ minRows: 1, maxRows: 1 }}
+          placeholder={t("posts.composer.placeholder")}
+          aria-label={t("posts.composer.open")}
+          aria-haspopup="dialog"
+          style={{ flex: 1, cursor: "pointer" }}
+          onClick={() => setOpen(true)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              setOpen(true);
+            }
+          }}
+        />
+        <Button
+          type="primary"
+          shape="circle"
+          icon={<PlusOutlined />}
+          aria-label={t("posts.composer.open")}
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+        />
+      </Flex>
+      <Modal
+        title={t("posts.composer.label")}
+        open={open}
+        footer={null}
+        destroyOnHidden
+        onCancel={() => setOpen(false)}
+      >
+        <PostForm onDone={() => setOpen(false)} />
+      </Modal>
+    </>
   );
 }
