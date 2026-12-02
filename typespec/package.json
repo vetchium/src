@@ -173,11 +173,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@typespec/compiler": "1.16.0",
-    "@typespec/http": "1.16.0",
-    "@typespec/openapi": "1.16.0",
-    "@typespec/openapi3": "1.16.0",
-    "@typespec/rest": "0.86.0",
+    "@typespec/compiler": "1.18.0",
+    "@typespec/http": "1.18.0",
+    "@typespec/openapi": "1.18.0",
+    "@typespec/openapi3": "1.18.0",
+    "@typespec/rest": "0.88.0",
     "iso-3166": "4.4.0"
   },
   "devDependencies": {

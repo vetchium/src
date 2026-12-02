@@ -4,6 +4,11 @@ Each item: what is not done, and what must be decided first.
 
 ## Code quality
 
+- TypeSpec audit: `typespec-check-ready` in the `Makefile` ignores a failing
+  `npm audit`, which hides every advisory in `typespec/`, new ones included.
+  `@typespec/compiler` 1.18.0 requires `tar` ^7.5.22, which has high findings
+  fixed only in `tar` 8. Wait for a compiler release that uses `tar` 8
+  (microsoft/typespec#12694), upgrade, and make the audit fatal again.
 - Go line width: `go.md` asks for 80 columns where practical; nothing enforces
   it. Decide the rule and exemptions for `gofmt`-controlled lines.
 - Portal page duplication: `LoginPage`, `TwoFactorPage`, `ReauthenticatePage`,
