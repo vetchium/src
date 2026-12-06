@@ -290,3 +290,26 @@ test("the sidebar's border runs its full height, past the switcher and divider",
     await expectContinuousNavigationEdge(page);
   });
 });
+
+test("the sidebar folds to icons, hides the workspace switcher, and unfolds again", async ({
+  page,
+  request,
+}) => {
+  await withOrg(request, async (org) => {
+    await signIn(page, org);
+    const sidebar = page.getByRole("complementary");
+    const toggle = page.getByRole("button", { name: "Navigation" });
+    const switcher = sidebar.getByRole("combobox", { name: "Workspace" });
+    await expect(switcher).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(switcher).toBeHidden();
+    await expect(sidebar.getByRole("menuitem")).not.toHaveCount(0);
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(switcher).toBeVisible();
+  });
+});
