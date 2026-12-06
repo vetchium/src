@@ -14,7 +14,6 @@ HTTP_PORT ?= 80
 HTTPS_PORT ?= 443
 MESH_API_PORT ?= 8443
 PGSSLMODE ?= disable
-WIREGUARD_INTERFACE ?= wg0
 MESH_CA_SECRET_NAME ?= vetchium_mesh_ca_certificate
 GLOBAL_COORDINATOR_TLS_CERTIFICATE_SECRET_NAME ?= global_coordinator_tls_certificate
 GLOBAL_COORDINATOR_TLS_KEY_SECRET_NAME ?= global_coordinator_tls_key
@@ -31,15 +30,8 @@ deploy-global-coordinator:
 	@test -n "$(TAG)" || { echo "TAG is required, e.g. TAG=v1.2.3"; exit 1; }
 	@test -n "$(GLOBAL_POSTGRES_USER)" || { echo "GLOBAL_POSTGRES_USER is required"; exit 1; }
 	@test -n "$(GLOBAL_POSTGRES_DB)" || { echo "GLOBAL_POSTGRES_DB is required"; exit 1; }
-	@test -n "$(GLOBAL_COORDINATOR_WIREGUARD_IP)" || { echo "GLOBAL_COORDINATOR_WIREGUARD_IP is required"; exit 1; }
 	@grep -Eq '"identityDigestKeyId": "[0-9a-f]{16}"' global-coordinator/config.json || \
 		{ echo "global-coordinator/config.json identityDigestKeyId must be the computed identity digest key id; see README.md"; exit 1; }
-	@case "$(WIREGUARD_INTERFACE)" in *[!A-Za-z0-9_.-]*|'') echo "WIREGUARD_INTERFACE is invalid"; exit 1;; esac
-	@ip link show dev "$(WIREGUARD_INTERFACE)" >/dev/null 2>&1 || \
-		{ echo "WireGuard interface $(WIREGUARD_INTERFACE) does not exist"; exit 1; }
-	@ip -o addr show dev "$(WIREGUARD_INTERFACE)" | \
-		grep -Fq " $(GLOBAL_COORDINATOR_WIREGUARD_IP)/" || \
-		{ echo "GLOBAL_COORDINATOR_WIREGUARD_IP is not assigned to $(WIREGUARD_INTERFACE)"; exit 1; }
 	@case "$(TAG)" in dev|latest) echo "refusing floating tag $(TAG)"; exit 1;; esac
 	@docker info --format '{{.Swarm.LocalNodeState}}' | grep -qx active || docker swarm init >/dev/null
 	@docker info --format '{{.Swarm.ControlAvailable}}' | grep -qx true || \
@@ -133,23 +125,6 @@ deploy:
 	@test -n "$(POSTGRES_USER)" || { echo "POSTGRES_USER is required"; exit 1; }
 	@test -n "$(POSTGRES_DB)" || { echo "POSTGRES_DB is required"; exit 1; }
 	@test -n "$(ACME_EMAIL)" || { echo "ACME_EMAIL is required for TLS certificates"; exit 1; }
-	@test -n "$(GLOBAL_COORDINATOR_WIREGUARD_IP)" || { echo "GLOBAL_COORDINATOR_WIREGUARD_IP is required"; exit 1; }
-	@test -n "$(MESH_API_WIREGUARD_IP)" || { echo "MESH_API_WIREGUARD_IP is required"; exit 1; }
-	@case "$(WIREGUARD_INTERFACE)" in *[!A-Za-z0-9_.-]*|'') echo "WIREGUARD_INTERFACE is invalid"; exit 1;; esac
-	@ip link show dev "$(WIREGUARD_INTERFACE)" >/dev/null 2>&1 || \
-		{ echo "WireGuard interface $(WIREGUARD_INTERFACE) does not exist"; exit 1; }
-	@ip route get "$(GLOBAL_COORDINATOR_WIREGUARD_IP)" | \
-		grep -Eq "dev $(WIREGUARD_INTERFACE)( |$$)" || \
-		{ echo "global coordinator route does not use $(WIREGUARD_INTERFACE)"; exit 1; }
-	@getent ahosts global-coordinator.internal | awk '{print $$1}' | \
-		grep -Fxq "$(GLOBAL_COORDINATOR_WIREGUARD_IP)" || \
-		{ echo "global-coordinator.internal does not resolve to GLOBAL_COORDINATOR_WIREGUARD_IP"; exit 1; }
-	@ip -o addr show dev "$(WIREGUARD_INTERFACE)" | \
-		grep -Fq " $(MESH_API_WIREGUARD_IP)/" || \
-		{ echo "MESH_API_WIREGUARD_IP is not assigned to $(WIREGUARD_INTERFACE)"; exit 1; }
-	@getent ahosts "$(REGION).mesh.vetchium.com" | awk '{print $$1}' | \
-		grep -Fxq "$(MESH_API_WIREGUARD_IP)" || \
-		{ echo "$(REGION).mesh.vetchium.com does not resolve to MESH_API_WIREGUARD_IP"; exit 1; }
 	@case "$(TAG)" in dev|latest) echo "refusing floating tag $(TAG)"; exit 1;; esac
 
 	@docker info --format '{{.Swarm.LocalNodeState}}' | grep -qx active || docker swarm init >/dev/null
@@ -230,12 +205,12 @@ deploy:
 	traefik_hash=$$(sha256sum $(REGION)/traefik.json | cut -c1-12); \
 	app_config_hash=$$(sha256sum $(REGION)/config.json | cut -c1-12); \
 	signup_regions_hash=$$(sha256sum signup-regions.json | cut -c1-12); \
-	seaweed_s3_entrypoint_hash=$$(sha256sum ../../dev/seaweedfs-s3-entrypoint.sh | cut -c1-12); \
+	seaweedfs_entrypoint_hash=$$(sha256sum ../../dev/seaweedfs-entrypoint.sh | cut -c1-12); \
 	media_proxy_hash=$$(sha256sum ../../media/nginx.conf | cut -c1-12); \
 	deploy_stack() { \
 		TRAEFIK_HASH=$$traefik_hash APP_CONFIG_HASH=$$app_config_hash \
 		SIGNUP_REGIONS_HASH=$$signup_regions_hash \
-		SEAWEED_S3_ENTRYPOINT_HASH=$$seaweed_s3_entrypoint_hash \
+		SEAWEEDFS_ENTRYPOINT_HASH=$$seaweedfs_entrypoint_hash \
 		MEDIA_PROXY_HASH=$$media_proxy_hash \
 		REGISTRY=$(REGISTRY) TAG=$(TAG) PGSSLMODE=$(PGSSLMODE) \
 		POSTGRES_USER=$(POSTGRES_USER) POSTGRES_DB=$(POSTGRES_DB) \

@@ -11,7 +11,7 @@ import (
 
 func TestSignGetUsesBrowserOriginAndTenMinuteExpiry(t *testing.T) {
 	client, err := New(
-		"http://seaweed-s3-sgp:8333", "https://media.sgp.vetchium.com",
+		"http://seaweedfs-sgp:8333", "https://media.sgp.vetchium.com",
 		"testaccesskey1234", "testsecretkey1234567890123456789012",
 	)
 	if err != nil {
@@ -38,7 +38,7 @@ func TestSignGetUsesBrowserOriginAndTenMinuteExpiry(t *testing.T) {
 
 func TestSignOfferLetterGetUsesItsOwnBucket(t *testing.T) {
 	client, err := New(
-		"http://seaweed-s3-sgp:8333", "https://media.sgp.vetchium.com",
+		"http://seaweedfs-sgp:8333", "https://media.sgp.vetchium.com",
 		"testaccesskey1234", "testsecretkey1234567890123456789012",
 	)
 	if err != nil {

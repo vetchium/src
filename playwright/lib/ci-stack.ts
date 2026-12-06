@@ -7,8 +7,9 @@ const composeFile = resolve(
   "../../docker-compose-ci.json",
 );
 
+const compose: unknown = JSON.parse(readFileSync(composeFile, "utf8"));
+
 const projectName = (() => {
-  const compose: unknown = JSON.parse(readFileSync(composeFile, "utf8"));
   if (
     typeof compose !== "object" ||
     compose === null ||
@@ -27,4 +28,30 @@ const projectName = (() => {
  */
 export function ciContainer(service: string): string {
   return `${projectName}-${service}-1`;
+}
+
+/**
+ * The loopback host port where the CI stack publishes one service's container
+ * port, read from a `127.0.0.1:<host>:<container>` entry.
+ */
+export function ciLoopbackPort(service: string, containerPort: number): number {
+  const services =
+    typeof compose === "object" && compose !== null && "services" in compose
+      ? (compose.services as Record<string, { ports?: unknown }>)
+      : {};
+  const ports = services[service]?.ports;
+  if (Array.isArray(ports)) {
+    for (const entry of ports) {
+      const match =
+        typeof entry === "string"
+          ? /^127\.0\.0\.1:(\d+):(\d+)$/.exec(entry)
+          : null;
+      if (match && Number(match[2]) === containerPort) {
+        return Number(match[1]);
+      }
+    }
+  }
+  throw new Error(
+    `${composeFile} must publish ${service}:${containerPort} on 127.0.0.1`,
+  );
 }

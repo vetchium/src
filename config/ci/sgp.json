@@ -58,7 +58,7 @@
     "baseURL": "http://mesh-api-sgp:8080",
     "credentialFile": "/run/secrets/mesh_credential",
     "requestTimeout": "5s",
-    "peerAddress": "10.242.0.11:8443",
+    "peerAddress": ":8443",
     "peerTLS": {
       "certificateFile": "/run/secrets/mesh_server_certificate",
       "keyFile": "/run/secrets/mesh_server_key",
@@ -75,7 +75,7 @@
     "offeredPlans": ["hub-free-tier", "hub-silver-tier"]
   },
   "objectStorage": {
-    "privateBaseURL": "http://seaweed-s3-sgp:8333",
+    "privateBaseURL": "http://seaweedfs-sgp:8333",
     "mediaBaseURL": "http://media.sgp.localhost",
     "accessKeyFile": "/run/secrets/seaweed_s3_access_key",
     "secretKeyFile": "/run/secrets/seaweed_s3_secret_key"

@@ -39,13 +39,12 @@ holds test data only.
 `make publish` (repository root) pushes every image under the checked-out
 commit (`git-<commit>`, refused with uncommitted changes) or `TAG`, and moves
 `latest` to them. It includes `hub-ui-staging` and `orgs-ui-staging`, compiled
-with the staging region tables, and `wireguard-node`.
+with the staging region tables.
 
 ## Host
 
-- Linux with the WireGuard kernel module, or Docker Desktop, whose VM kernel
-  has it; Docker with Compose v2, make, and OpenSSL; about 8 GB of memory for
-  Docker.
+- Linux or Docker Desktop, with Docker Compose v2, make, and OpenSSL; about
+  8 GB of memory for Docker.
 - Docker Model Runner, reachable from containers at
   `model-runner.docker.internal` as Docker Desktop provides, hosts every
   region's AI models; `make staging` pulls them. Elsewhere, point each
@@ -126,6 +125,8 @@ password is, and short notes on mail, signup, administrators, and data;
   empty. Meanwhile Cloudflare answers every staging host with its
   tunnel-unreachable error page. `make -C deploy/staging down` stops staging
   and keeps the data.
+- A PostgreSQL major-version change needs `make staging-clean`: the new image
+  refuses the old data directory.
 - Logs: `docker compose --project-name vetchium-staging-sgp logs -f hub-api`.
 - After migrating each region, `make staging` creates `admin@<region>.test`
   with every permission and the password in `.secrets/<region>_admin_password`,

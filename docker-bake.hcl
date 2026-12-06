@@ -30,7 +30,6 @@ group "default" {
     "admin-ui",
     "hub-ui-staging",
     "orgs-ui-staging",
-    "wireguard-node",
   ]
 }
 
@@ -132,13 +131,4 @@ target "orgs-ui-staging" {
     VITE_VETCHIUM_ENVIRONMENT = "staging"
   }
   tags    = tags("orgs-ui-staging")
-}
-
-# Stands in for a mesh host's WireGuard interface in staging, as it does in
-# dev and CI.
-target "wireguard-node" {
-  inherits = ["_common"]
-  context = "."
-  dockerfile = "dev/wireguard/Dockerfile"
-  tags    = tags("wireguard-node")
 }

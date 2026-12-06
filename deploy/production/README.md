@@ -1,7 +1,7 @@
 # Production deployment
 
 One single-node Docker Swarm per region. A tenant stack runs PostgreSQL,
-SeaweedFS (master, volume, filer, S3 gateway), Traefik, the Admin portal,
+SeaweedFS (one container: master, volume, filer, S3 gateway), Traefik, the Admin portal,
 `admin-api`, `hub-api`, `orgs-api`, `mesh-api`, `mcp-server`, and `workers`.
 `global-coordinator/stack.json` is a separate singleton with its own
 PostgreSQL. The Hub and Orgs portals are static sites on a static-file host
@@ -27,7 +27,7 @@ repository root.
 
 ## Deploy a region
 
-On the Linux host, after it has joined the WireGuard mesh:
+On the Linux host, after its [mesh firewall](#mesh-network) is in place:
 
 ```bash
 cp .env.example .env && vi .env
@@ -50,8 +50,7 @@ that mount it.
 | `REGISTRY` | Default `ghcr.io/vetchium`. |
 | `HTTP_PORT`, `HTTPS_PORT` | Default `80`, `443`. |
 | `PGSSLMODE` | Default `disable` until PostgreSQL TLS is configured. |
-| `MESH_API_PORT` | Default `8443`; WireGuard peers only. |
-| `GLOBAL_COORDINATOR_WIREGUARD_IP`, `MESH_API_WIREGUARD_IP`, `WIREGUARD_INTERFACE` | WireGuard addressing; deploy refuses to run if the interface is missing. |
+| `MESH_API_PORT` | Default `8443`; the other region hosts and the coordinator only. |
 | `MESH_CA_SECRET_NAME`, `MESH_*_SECRET_NAME` | Versioned names of the mesh certificate secrets. |
 | `ADMIN_UI_DEFAULT_LANGUAGE` | `en-US`, `ta`, or `de-DE`. |
 
@@ -60,18 +59,25 @@ them from `.env`.
 
 ## Deploy the coordinator
 
-Once, on its WireGuard host:
+Once, on its own host:
 
 ```bash
 make deploy-global-coordinator TAG=v1.2.3 \
   GLOBAL_POSTGRES_USER=global_admin GLOBAL_POSTGRES_DB=global_db
 ```
 
-Its port is published in host mode: the host firewall must accept it on the
-WireGuard interface only. Private DNS inside the mesh must resolve
-`global-coordinator.internal` to `GLOBAL_COORDINATOR_WIREGUARD_IP` and each
-`<region>.mesh.vetchium.com` to that region's `MESH_API_WIREGUARD_IP`. A region
-deploy checks that its coordinator route uses the WireGuard interface.
+## Mesh network
+
+Region hosts and the coordinator talk over the public internet with mutual
+TLS; there is no VPN. The deploy targets do not check the items below.
+
+- **Static addresses:** every region host and the coordinator host.
+- **DNS:** `<region>.mesh.vetchium.com` and
+  `global-coordinator.mesh.vetchium.com` are A/AAAA records for their hosts.
+- **Firewall:** a region host accepts `MESH_API_PORT` only from the other
+  region hosts and the coordinator host. The coordinator host accepts
+  `GLOBAL_COORDINATOR_PORT` only from the region hosts. Adding a region
+  updates every host's allowlist.
 
 ## Secrets
 
@@ -91,7 +97,7 @@ deploy checks that its coordinator route uses the WireGuard interface.
 
 - **SeaweedFS S3.** The gateway identity config and its access and secret keys
   are created together; a partial set stops deployment. Rotate all three
-  together and roll the gateway and its clients (`hub-api`, `mesh-api`,
+  together and roll `seaweedfs` and its clients (`hub-api`, `mesh-api`,
   `workers`) at once. The identity grants the `hub-profile-pictures`,
   `org-logos`, and `org-offer-letters` buckets; a region deployed before the
   last existed keeps its old grants, so rotate its S3 secrets once before
@@ -181,16 +187,18 @@ Logs are structured JSON. `event=request_error`, `event=worker_job_error`, and
 - Never scale `workers` beyond one replica; there is no task locking.
 - PostgreSQL and SeaweedFS are single instances on node-local storage: set up
   tested, encrypted, off-host backups before production use.
+- A PostgreSQL major-version change needs a dump and restore, or
+  `pg_upgrade`: the new image refuses an older data directory.
 - MCP has no public route. Publishing it needs OAuth, TLS, and request limits
   first, then a router in `traefik.json` to `http://mcp-server:8080`.
 
 ## SeaweedFS backup and restore
 
-- Back up the master, volume, and filer volumes together with the region's
-  PostgreSQL volume and the three S3 secrets, after quiescing profile writes
-  and object deletion.
+- Back up the `seaweed-data` volume together with the region's PostgreSQL
+  volume and the three S3 secrets, after quiescing profile writes and object
+  deletion.
 - Restore all of them from the same recovery point with writes and workers
-  stopped. Start the S3 gateway, check that referenced objects read with signed
+  stopped. Start `seaweedfs`, check that referenced objects read with signed
   requests and anonymous requests are denied, then resume.
 - Never pair an empty object volume with old database references. A
   database-only or object-only restore needs reconciliation of missing and

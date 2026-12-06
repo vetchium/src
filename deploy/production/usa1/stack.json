@@ -147,7 +147,7 @@
       }
     },
     "db": {
-      "image": "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
       "entrypoint": ["/bin/sh", "/usr/local/bin/vetchium-entrypoint.sh"],
       "command": ["postgres"],
       "environment": {
@@ -171,7 +171,7 @@
         }
       ],
       "networks": ["backend"],
-      "volumes": ["pgdata:/var/lib/postgresql/data"],
+      "volumes": ["pgdata:/var/lib/postgresql"],
       "healthcheck": {
         "test": [
           "CMD-SHELL",
@@ -576,58 +576,21 @@
       },
       "deploy": {
         "replicas": 1,
-        "restart_policy": { "condition": "any", "delay": "5s" },
-        "resources": {
-          "limits": { "memory": "128M" },
-          "reservations": { "memory": "32M" }
-        }
-      }
-    },
-    "seaweed-master": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": ["backend"],
-      "security_opt": ["no-new-privileges:true"],
-      "deploy": {
-        "replicas": 1,
-        "update_config": {
-          "order": "stop-first",
-          "failure_action": "pause",
-          "parallelism": 1
-        },
         "restart_policy": {
           "condition": "any",
-          "delay": "10s"
+          "delay": "5s"
         },
         "resources": {
           "limits": {
-            "memory": "512M"
-          },
-          "reservations": {
             "memory": "128M"
+          },
+          "reservations": {
+            "memory": "32M"
           }
         }
-      },
-      "command": [
-        "master",
-        "-ip=seaweed-master",
-        "-ip.bind=0.0.0.0",
-        "-port=9333",
-        "-mdir=/data",
-        "-volumeSizeLimitMB=1024"
-      ],
-      "volumes": ["seaweed-masterdata:/data"],
-      "healthcheck": {
-        "test": [
-          "CMD-SHELL",
-          "curl -fsS http://127.0.0.1:9333/cluster/status >/dev/null"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "30s"
       }
     },
-    "seaweed-volume": {
+    "seaweedfs": {
       "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
       "networks": ["backend"],
       "security_opt": ["no-new-privileges:true"],
@@ -644,116 +607,40 @@
         },
         "resources": {
           "limits": {
-            "memory": "1G"
+            "memory": "1536M"
           },
           "reservations": {
-            "memory": "256M"
+            "memory": "384M"
           }
         }
       },
+      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-entrypoint.sh"],
       "command": [
-        "volume",
-        "-ip=seaweed-volume",
-        "-ip.bind=0.0.0.0",
-        "-port=8080",
+        "-ip=127.0.0.1",
+        "-ip.bind=127.0.0.1",
+        "-s3.ip.bind=0.0.0.0",
         "-dir=/data",
-        "-master=seaweed-master:9333"
-      ],
-      "volumes": ["seaweed-volumedata:/data"],
-      "healthcheck": {
-        "test": [
-          "CMD-SHELL",
-          "curl -fsS http://127.0.0.1:8080/status >/dev/null"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "30s"
-      }
-    },
-    "seaweed-filer": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": ["backend"],
-      "security_opt": ["no-new-privileges:true"],
-      "deploy": {
-        "replicas": 1,
-        "update_config": {
-          "order": "stop-first",
-          "failure_action": "pause",
-          "parallelism": 1
-        },
-        "restart_policy": {
-          "condition": "any",
-          "delay": "10s"
-        },
-        "resources": {
-          "limits": {
-            "memory": "512M"
-          },
-          "reservations": {
-            "memory": "128M"
-          }
-        }
-      },
-      "command": [
-        "filer",
-        "-ip=seaweed-filer",
-        "-ip.bind=0.0.0.0",
-        "-port=8888",
-        "-master=seaweed-master:9333",
-        "-defaultStoreDir=/data"
-      ],
-      "volumes": ["seaweed-filerdata:/data"],
-      "healthcheck": {
-        "test": ["CMD-SHELL", "curl -fsS http://127.0.0.1:8888/ >/dev/null"],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "30s"
-      }
-    },
-    "seaweed-s3": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": ["backend"],
-      "security_opt": ["no-new-privileges:true"],
-      "deploy": {
-        "replicas": 1,
-        "update_config": {
-          "order": "stop-first",
-          "failure_action": "pause",
-          "parallelism": 1
-        },
-        "restart_policy": {
-          "condition": "any",
-          "delay": "10s"
-        },
-        "resources": {
-          "limits": {
-            "memory": "512M"
-          },
-          "reservations": {
-            "memory": "128M"
-          }
-        }
-      },
-      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-s3-entrypoint.sh"],
-      "command": [
-        "-ip=seaweed-s3",
-        "-ip.bind=0.0.0.0",
-        "-port=8333",
-        "-filer=seaweed-filer:8888",
-        "-iam=false",
-        "-port.iceberg=0",
-        "-port.lance=0"
+        "-master.dir=/data",
+        "-master.port=9333",
+        "-master.volumeSizeLimitMB=1024",
+        "-volume.port=8080",
+        "-volume.max=0",
+        "-filer",
+        "-filer.port=8888",
+        "-s3.port=8333",
+        "-s3.iam=false",
+        "-s3.port.iceberg=0",
+        "-s3.port.lance=0"
       ],
       "configs": [
         {
-          "source": "seaweed_s3_entrypoint",
-          "target": "/etc/vetchium/seaweedfs-s3-entrypoint.sh",
+          "source": "seaweedfs_entrypoint",
+          "target": "/etc/vetchium/seaweedfs-entrypoint.sh",
           "mode": 292
         }
       ],
       "secrets": ["seaweed_s3_config"],
+      "volumes": ["seaweed-data:/data"],
       "healthcheck": {
         "test": [
           "CMD-SHELL",
@@ -812,9 +699,7 @@
   },
   "volumes": {
     "pgdata": {},
-    "seaweed-masterdata": {},
-    "seaweed-volumedata": {},
-    "seaweed-filerdata": {},
+    "seaweed-data": {},
     "traefik-acme": {}
   },
   "configs": {
@@ -822,9 +707,9 @@
       "file": "../../../media/nginx.conf",
       "name": "usa1-media-proxy-${MEDIA_PROXY_HASH:?run via make}"
     },
-    "seaweed_s3_entrypoint": {
-      "file": "../../../dev/seaweedfs-s3-entrypoint.sh",
-      "name": "usa1-seaweed-s3-entrypoint-${SEAWEED_S3_ENTRYPOINT_HASH:?run via make}"
+    "seaweedfs_entrypoint": {
+      "file": "../../../dev/seaweedfs-entrypoint.sh",
+      "name": "usa1-seaweedfs-entrypoint-${SEAWEEDFS_ENTRYPOINT_HASH:?run via make}"
     },
     "database_entrypoint": {
       "file": "../../../db/bootstrap/entrypoint.sh"

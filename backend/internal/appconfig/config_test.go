@@ -62,7 +62,7 @@ func TestLoadFile(t *testing.T) {
 	}) {
 		t.Fatalf("offered plans = %v", cfg.HubAPIServer.OfferedPlans)
 	}
-	if cfg.ObjectStorage.PrivateBaseURL != "http://seaweed-s3-sgp:8333" ||
+	if cfg.ObjectStorage.PrivateBaseURL != "http://seaweedfs-sgp:8333" ||
 		cfg.ObjectStorage.MediaBaseURL != "http://media.sgp.localhost" {
 		t.Fatalf("object storage config = %+v", cfg.ObjectStorage)
 	}
@@ -460,7 +460,7 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "offeredPlans": ["hub-free-tier", "hub-silver-tier"]
   },
   "objectStorage": {
-    "privateBaseURL": "http://seaweed-s3-sgp:8333",
+    "privateBaseURL": "http://seaweedfs-sgp:8333",
     "mediaBaseURL": "http://media.sgp.localhost",
     "accessKeyFile": "/run/secrets/seaweed_s3_access_key",
     "secretKeyFile": "/run/secrets/seaweed_s3_secret_key"
@@ -906,7 +906,7 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "offeredPlans": ["hub-free-tier", "hub-silver-tier"]
   },
   "objectStorage": {
-    "privateBaseURL": "http://seaweed-s3-sgp:8333",
+    "privateBaseURL": "http://seaweedfs-sgp:8333",
     "mediaBaseURL": "http://media.sgp.localhost",
     "accessKeyFile": "/run/secrets/seaweed_s3_access_key",
     "secretKeyFile": "/run/secrets/seaweed_s3_secret_key"

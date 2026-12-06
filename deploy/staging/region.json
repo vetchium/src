@@ -39,7 +39,7 @@
       "security_opt": ["no-new-privileges:true"]
     },
     "db": {
-      "image": "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
       "entrypoint": ["/bin/sh", "/usr/local/bin/vetchium-entrypoint.sh"],
       "command": ["postgres"],
       "environment": {
@@ -61,7 +61,7 @@
         }
       ],
       "networks": ["backend"],
-      "volumes": ["pgdata:/var/lib/postgresql/data"],
+      "volumes": ["pgdata:/var/lib/postgresql"],
       "healthcheck": {
         "test": [
           "CMD-SHELL",
@@ -75,115 +75,37 @@
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"]
     },
-    "seaweed-master": {
+    "seaweedfs": {
       "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
+      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-entrypoint.sh"],
       "command": [
-        "master",
-        "-ip=seaweed-master",
-        "-ip.bind=0.0.0.0",
-        "-port=9333",
-        "-mdir=/data",
-        "-volumeSizeLimitMB=1024"
-      ],
-      "networks": ["backend"],
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "volumes": ["seaweed-masterdata:/data"],
-      "healthcheck": {
-        "test": [
-          "CMD-SHELL",
-          "curl -fsS http://127.0.0.1:9333/cluster/status >/dev/null"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "30s"
-      }
-    },
-    "seaweed-volume": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "command": [
-        "volume",
-        "-ip=seaweed-volume",
-        "-ip.bind=0.0.0.0",
-        "-port=8080",
+        "-ip=127.0.0.1",
+        "-ip.bind=127.0.0.1",
+        "-s3.ip.bind=0.0.0.0",
         "-dir=/data",
-        "-master=seaweed-master:9333"
+        "-master.dir=/data",
+        "-master.port=9333",
+        "-master.volumeSizeLimitMB=1024",
+        "-volume.port=8080",
+        "-volume.max=0",
+        "-filer",
+        "-filer.port=8888",
+        "-s3.port=8333",
+        "-s3.iam=false",
+        "-s3.port.iceberg=0",
+        "-s3.port.lance=0"
       ],
       "networks": ["backend"],
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"],
-      "volumes": ["seaweed-volumedata:/data"],
-      "depends_on": {
-        "seaweed-master": {
-          "condition": "service_healthy"
-        }
-      },
-      "healthcheck": {
-        "test": [
-          "CMD-SHELL",
-          "curl -fsS http://127.0.0.1:8080/status >/dev/null"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "30s"
-      }
-    },
-    "seaweed-filer": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "command": [
-        "filer",
-        "-ip=seaweed-filer",
-        "-ip.bind=0.0.0.0",
-        "-port=8888",
-        "-master=seaweed-master:9333",
-        "-defaultStoreDir=/data"
-      ],
-      "networks": ["backend"],
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "volumes": ["seaweed-filerdata:/data"],
-      "depends_on": {
-        "seaweed-volume": {
-          "condition": "service_healthy"
-        }
-      },
-      "healthcheck": {
-        "test": ["CMD-SHELL", "curl -fsS http://127.0.0.1:8888/ >/dev/null"],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "30s"
-      }
-    },
-    "seaweed-s3": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "command": [
-        "-ip=seaweed-s3",
-        "-ip.bind=0.0.0.0",
-        "-port=8333",
-        "-filer=seaweed-filer:8888",
-        "-iam=false",
-        "-port.iceberg=0",
-        "-port.lance=0"
-      ],
-      "networks": ["backend"],
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-s3-entrypoint.sh"],
       "configs": [
         {
-          "source": "seaweed_s3_entrypoint",
-          "target": "/etc/vetchium/seaweedfs-s3-entrypoint.sh"
+          "source": "seaweedfs_entrypoint",
+          "target": "/etc/vetchium/seaweedfs-entrypoint.sh"
         }
       ],
       "secrets": ["seaweed_s3_config"],
-      "depends_on": {
-        "seaweed-filer": {
-          "condition": "service_healthy"
-        }
-      },
+      "volumes": ["seaweed-data:/data"],
       "healthcheck": {
         "test": [
           "CMD-SHELL",
@@ -220,7 +142,7 @@
         "start_period": "10s"
       },
       "depends_on": {
-        "seaweed-s3": {
+        "seaweedfs": {
           "condition": "service_healthy"
         }
       },
@@ -296,7 +218,7 @@
         "db": {
           "condition": "service_healthy"
         },
-        "seaweed-s3": {
+        "seaweedfs": {
           "condition": "service_healthy"
         }
       }
@@ -339,73 +261,19 @@
         "db": {
           "condition": "service_healthy"
         },
-        "seaweed-s3": {
+        "seaweedfs": {
           "condition": "service_healthy"
         }
       }
     },
-    "wg": {
-      "image": "${REGISTRY:-ghcr.io/vetchium}/wireguard-node:${TAG:?set TAG}",
-      "cap_add": ["NET_ADMIN"],
-      "devices": ["/dev/net/tun:/dev/net/tun"],
-      "environment": {
-        "WIREGUARD_ADDRESS": "${WIREGUARD_ADDRESS:?run via make}",
-        "WIREGUARD_PEERS": "${WIREGUARD_PEERS:?run via make}"
-      },
-      "extra_hosts": [
-        "sgp.mesh.vetchium.com:10.242.0.11",
-        "usa1.mesh.vetchium.com:10.242.0.12",
-        "deu.mesh.vetchium.com:10.242.0.13",
-        "ind1.mesh.vetchium.com:10.242.0.14",
-        "global-coordinator:10.242.0.1",
-        "global-coordinator.mesh.vetchium.com:10.242.0.1"
-      ],
-      "networks": {
-        "mesh": {
-          "aliases": ["wg-${REGION:?set REGION}"]
-        },
-        "backend": {
-          "aliases": ["mesh-api"]
-        }
-      },
-      "secrets": [
-        {
-          "source": "wireguard_private_key",
-          "target": "/run/secrets/wireguard_private_key"
-        },
-        {
-          "source": "wireguard_global-coordinator_public_key",
-          "target": "/run/secrets/wireguard_global-coordinator_public_key"
-        },
-        {
-          "source": "wireguard_sgp_public_key",
-          "target": "/run/secrets/wireguard_sgp_public_key"
-        },
-        {
-          "source": "wireguard_usa1_public_key",
-          "target": "/run/secrets/wireguard_usa1_public_key"
-        },
-        {
-          "source": "wireguard_deu_public_key",
-          "target": "/run/secrets/wireguard_deu_public_key"
-        },
-        {
-          "source": "wireguard_ind1_public_key",
-          "target": "/run/secrets/wireguard_ind1_public_key"
-        }
-      ],
-      "healthcheck": {
-        "test": ["CMD", "wg", "show", "wg0"],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "5s"
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"]
-    },
     "mesh-api": {
       "image": "${REGISTRY:-ghcr.io/vetchium}/mesh-api:${TAG:?set TAG}",
+      "networks": {
+        "backend": null,
+        "mesh": {
+          "aliases": ["${REGION:?set REGION}.mesh.vetchium.com"]
+        }
+      },
       "configs": [
         {
           "source": "app_config",
@@ -441,14 +309,10 @@
         "db": {
           "condition": "service_healthy"
         },
-        "seaweed-s3": {
-          "condition": "service_healthy"
-        },
-        "wg": {
+        "seaweedfs": {
           "condition": "service_healthy"
         }
-      },
-      "network_mode": "service:wg"
+      }
     },
     "mcp-server": {
       "image": "${REGISTRY:-ghcr.io/vetchium}/mcp-server:${TAG:?set TAG}",
@@ -509,7 +373,7 @@
         "db": {
           "condition": "service_healthy"
         },
-        "seaweed-s3": {
+        "seaweedfs": {
           "condition": "service_healthy"
         }
       }
@@ -624,9 +488,7 @@
   },
   "volumes": {
     "pgdata": {},
-    "seaweed-masterdata": {},
-    "seaweed-volumedata": {},
-    "seaweed-filerdata": {}
+    "seaweed-data": {}
   },
   "configs": {
     "app_config": {
@@ -641,8 +503,8 @@
     "media_proxy": {
       "file": "../../media/nginx.conf"
     },
-    "seaweed_s3_entrypoint": {
-      "file": "../../dev/seaweedfs-s3-entrypoint.sh"
+    "seaweedfs_entrypoint": {
+      "file": "../../dev/seaweedfs-entrypoint.sh"
     },
     "database_entrypoint": {
       "file": "../../db/bootstrap/entrypoint.sh"
@@ -696,24 +558,6 @@
     },
     "mesh_server_key": {
       "file": "./.secrets/mesh_server_${REGION:?set REGION}_key"
-    },
-    "wireguard_private_key": {
-      "file": "./.secrets/wireguard_${REGION:?set REGION}_private_key"
-    },
-    "wireguard_global-coordinator_public_key": {
-      "file": "./.secrets/wireguard_global-coordinator_public_key"
-    },
-    "wireguard_sgp_public_key": {
-      "file": "./.secrets/wireguard_sgp_public_key"
-    },
-    "wireguard_usa1_public_key": {
-      "file": "./.secrets/wireguard_usa1_public_key"
-    },
-    "wireguard_deu_public_key": {
-      "file": "./.secrets/wireguard_deu_public_key"
-    },
-    "wireguard_ind1_public_key": {
-      "file": "./.secrets/wireguard_ind1_public_key"
     }
   }
 }

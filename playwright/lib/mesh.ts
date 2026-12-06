@@ -1,42 +1,20 @@
-import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { TestTenant } from "./admin-db.ts";
 import type { APIObservation } from "./admin-fixtures.ts";
-import { ciContainer } from "./ci-stack.ts";
+import { ciLoopbackPort } from "./ci-stack.ts";
 
-const repositoryRoot = resolve(
+const secretsDirectory = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "..",
   "..",
+  ".dev-secrets",
 );
 
-/**
- * The mesh listeners are deliberately unreachable from this host: the relay
- * answers only inside a tenant's own network namespace, and the peer listener
- * binds that tenant's WireGuard address. Both are therefore driven from inside
- * the tenant's WireGuard node, the same way admin-db.ts reaches a database.
- */
-function nodeExec(tenant: TestTenant, script: string, env: string[]): string {
-  return execFileSync(
-    "docker",
-    [
-      "exec",
-      ...env.flatMap((assignment) => ["-e", assignment]),
-      ciContainer(`wg-${tenant}`),
-      "sh",
-      "-c",
-      script,
-    ],
-    { encoding: "utf8" },
-  );
-}
-
-function secret(name: string): string {
-  return execFileSync("cat", [resolve(repositoryRoot, ".dev-secrets", name)], {
-    encoding: "utf8",
-  }).trim();
+function secretPath(name: string): string {
+  return resolve(secretsDirectory, name);
 }
 
 export interface MeshResponse {
@@ -45,42 +23,47 @@ export interface MeshResponse {
 }
 
 /**
- * curl writes the body to a file and the status to stdout so a problem
- * response is captured as faithfully as a success; wget would discard the
- * body of every non-2xx status.
+ * The CI stack publishes each tenant's relay and peer listener on loopback
+ * only for this suite. curl presents client certificates and keeps the body of
+ * a problem response; it prints the status last, `000` when no response
+ * arrived (a refused handshake).
  */
 function request(
-  tenant: TestTenant,
   url: string,
   body: unknown,
-  headers: string[],
-  extra: (scratch: string) => string,
-  env: string[],
+  curlArguments: string[],
   observations: APIObservation[],
   path: string,
 ): MeshResponse {
-  const headerArguments = headers
-    .map((header) => `-H ${JSON.stringify(header)}`)
-    .join(" ");
-  // Concurrent calls share one node, so each needs its own scratch paths.
-  const scratch = `/tmp/mesh-${randomUUID()}`;
-  const output = nodeExec(
-    tenant,
-    `printf '%s' "$MESH_BODY" > ${scratch}.request; ` +
-      `if [ -n "$MESH_CERTIFICATE" ]; then ` +
-      `printf '%s' "$MESH_CERTIFICATE" > ${scratch}.crt; ` +
-      `printf '%s' "$MESH_KEY" > ${scratch}.key; fi; ` +
-      `status=$(curl -s -o ${scratch}.response -w '%{http_code}' ` +
-      `-X POST ${headerArguments} ${extra(scratch)} ` +
-      `--data @${scratch}.request ${JSON.stringify(url)}); ` +
-      `printf '%s\\n' "$status"; ` +
-      `if [ -f ${scratch}.response ]; then cat ${scratch}.response; fi; ` +
-      `rm -f ${scratch}.request ${scratch}.response ${scratch}.crt ${scratch}.key`,
-    [`MESH_BODY=${JSON.stringify(body)}`, ...env],
+  const result = spawnSync(
+    "curl",
+    [
+      "-s",
+      "-o",
+      "-",
+      "-w",
+      "\\n%{http_code}",
+      "-X",
+      "POST",
+      "-H",
+      "Content-Type: application/json",
+      ...curlArguments,
+      "--data",
+      "@-",
+      url,
+    ],
+    {
+      encoding: "utf8",
+      input: JSON.stringify(body),
+    },
   );
-  const newline = output.indexOf("\n");
-  const status = Number(output.slice(0, newline));
-  const raw = output.slice(newline + 1);
+  if (result.error) {
+    throw result.error;
+  }
+  const output = result.stdout;
+  const newline = output.lastIndexOf("\n");
+  const status = Number(output.slice(newline + 1));
+  const raw = output.slice(0, Math.max(newline, 0));
   let parsed: unknown;
   try {
     parsed = raw === "" ? undefined : JSON.parse(raw);
@@ -113,29 +96,24 @@ export function meshRelayRequest(
 ): MeshResponse {
   const credential =
     options.authorization === undefined
-      ? secret("mesh_credential")
+      ? readFileSync(secretPath("mesh_credential"), "utf8").trim()
       : options.authorization;
-  const headers = ["Content-Type: application/json"];
-  const env: string[] = [];
-  if (credential !== null) {
-    headers.push("Authorization: Bearer $MESH_CREDENTIAL");
-    env.push(`MESH_CREDENTIAL=${credential}`);
-  }
+  const headers =
+    credential === null ? [] : ["-H", `Authorization: Bearer ${credential}`];
+  const port = ciLoopbackPort(`mesh-api-${tenant}`, 8080);
   return request(
-    tenant,
-    `http://localhost:8080${path}`,
+    `http://127.0.0.1:${port}${path}`,
     options.rawBody ?? body,
     headers,
-    () => "",
-    env,
     observations,
     path,
   );
 }
 
 /**
- * Calls another tenant's peer listener across WireGuard, presenting the
- * calling tenant's private-CA client certificate exactly as its mesh-api does.
+ * Calls another tenant's peer listener, presenting the calling tenant's
+ * private-CA client certificate exactly as its mesh-api does, and verifying the
+ * peer's server certificate for `<tenant>.mesh.vetchium.com`.
  * `certificate: "health"` presents the coordinator healthcheck certificate
  * instead: private-CA signed, but naming no tenant.
  */
@@ -152,26 +130,29 @@ export function meshPeerRequest(
   } = {},
 ): MeshResponse {
   const path = options.path ?? "/api/mesh/profile/read";
-  const health = options.certificate === "health";
+  const prefix =
+    options.certificate === "health"
+      ? "global_coordinator_health"
+      : `mesh_client_${from}`;
+  const host = `${to}.mesh.vetchium.com`;
+  const port = ciLoopbackPort(`mesh-api-${to}`, 8443);
   return request(
-    from,
-    `https://${to}.mesh.vetchium.com:8443${path}`,
+    `https://${host}:8443${path}`,
     options.rawBody ?? body,
-    ["Content-Type: application/json"],
-    (scratch) =>
-      (options.withoutCertificate
-        ? ""
-        : health
-          ? `--cert ${scratch}.crt --key ${scratch}.key `
-          : "--cert /run/secrets/mesh_client_certificate " +
-            "--key /run/secrets/mesh_client_key ") +
-      "--cacert /run/secrets/mesh_ca_certificate",
-    health
-      ? [
-          `MESH_CERTIFICATE=${secret("global_coordinator_health_certificate")}`,
-          `MESH_KEY=${secret("global_coordinator_health_key")}`,
-        ]
-      : [],
+    [
+      "--connect-to",
+      `${host}:8443:127.0.0.1:${port}`,
+      "--cacert",
+      secretPath("mesh_ca_certificate"),
+      ...(options.withoutCertificate
+        ? []
+        : [
+            "--cert",
+            secretPath(`${prefix}_certificate`),
+            "--key",
+            secretPath(`${prefix}_key`),
+          ]),
+    ],
     observations,
     path,
   );

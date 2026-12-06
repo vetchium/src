@@ -9,10 +9,10 @@ are in [`hub-signup.md`](hub-signup.md).
 
 ## Trust
 
-- Private reachability is not authentication. Every `mesh-api` has a distinct
+- Network reachability is not authentication. Every `mesh-api` has a distinct
   client certificate from the Vetchium private CA, and mesh and global services
-  require HTTPS with mutual TLS. Neither WireGuard nor mTLS replaces handler
-  authorization.
+  require HTTPS with mutual TLS. Neither a firewall allowlist nor mTLS replaces
+  handler authorization.
 - Derive the calling tenant from the verified client certificate, never from a
   body, header, source IP, DNS name, or caller-supplied tenant id.
 - A tenant mesh-api certificate carries exactly one URI SAN

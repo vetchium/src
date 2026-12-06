@@ -22,11 +22,6 @@ TUNNEL_ROUTES := $(SECRETS)/cloudflared_routes
 CLOUDFLARE_TUNNEL_ID = $(shell sed -n 's/.*"TunnelID": *"\([^"]*\)".*/\1/p' \
 	$(TUNNEL_CREDENTIALS) 2>/dev/null)
 
-WG_ADDRESS_global-coordinator := 10.242.0.1
-WG_ADDRESS_sgp := 10.242.0.11
-WG_ADDRESS_usa1 := 10.242.0.12
-WG_ADDRESS_deu := 10.242.0.13
-WG_ADDRESS_ind1 := 10.242.0.14
 # Region <n>'s networks take 10.<octet>.<n>0.0/24 to 10.<octet>.<n>6.0/24 and
 # the global project's 10.<octet>.1.0/24 to 10.<octet>.5.0/24, where <octet> is
 # VETCHIUM_STAGING_NETWORK_OCTET (default 232, apart from the development and
@@ -35,13 +30,9 @@ REGION_NETWORK_sgp := 1
 REGION_NETWORK_usa1 := 2
 REGION_NETWORK_deu := 3
 REGION_NETWORK_ind1 := 4
-wg_peers = $(strip $(foreach node,$(filter-out $(1),global-coordinator $(TENANTS)),\
-	/run/secrets/wireguard_$(node)_public_key=$(WG_ADDRESS_$(node))=wg-$(node)))
 
 global_compose := docker compose --project-name vetchium-staging --file compose.json
 region_compose = REGION=$(1) REGION_NETWORK=$(REGION_NETWORK_$(1)) \
-	WIREGUARD_ADDRESS=$(WG_ADDRESS_$(1)) \
-	WIREGUARD_PEERS="$(call wg_peers,$(1))" \
 	docker compose --project-name vetchium-staging-$(1) --file region.json
 
 # pgcrypto bcrypt-hashes the region's admin password in the maintenance
@@ -166,7 +157,6 @@ ai-models:
 secrets:
 	@install -d -m 700 $(SECRETS)
 	@../../dev/generate-mesh-pki.sh $(SECRETS) $(TENANTS)
-	@../../dev/generate-wireguard-keys.sh $(SECRETS) global-coordinator $(TENANTS)
 	@sh ../../dev/generate-seaweed-s3-secrets.sh $(SECRETS) $(TENANTS)
 	@umask 077; for name in identity_digest_key \
 		global_postgres_password global_app_postgres_password \

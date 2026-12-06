@@ -7,4 +7,6 @@ if ! test -s "$config" || ! grep -Eq '^\{"identities":\[\{"name":"vetchium-hub-m
     exit 1
 fi
 
-exec /usr/bin/weed s3 -config="$config" "$@"
+# One process runs the master, volume server, filer, and S3 gateway. The
+# command line binds every role but S3 to loopback.
+exec /usr/bin/weed server -s3 -s3.config="$config" "$@"

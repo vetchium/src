@@ -2,7 +2,7 @@
   "name": "vetchium-staging",
   "services": {
     "global-db": {
-      "image": "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
       "entrypoint": ["/bin/sh", "/usr/local/bin/vetchium-entrypoint.sh"],
       "command": ["postgres"],
       "environment": {
@@ -24,7 +24,7 @@
         }
       ],
       "networks": ["global_backend"],
-      "volumes": ["global-pgdata:/var/lib/postgresql/data"],
+      "volumes": ["global-pgdata:/var/lib/postgresql"],
       "healthcheck": {
         "test": [
           "CMD-SHELL",
@@ -38,51 +38,14 @@
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"]
     },
-    "wg-global-coordinator": {
-      "image": "${REGISTRY:-ghcr.io/vetchium}/wireguard-node:${TAG:?set TAG}",
-      "cap_add": ["NET_ADMIN"],
-      "devices": ["/dev/net/tun:/dev/net/tun"],
-      "environment": {
-        "WIREGUARD_ADDRESS": "10.242.0.1",
-        "WIREGUARD_PEERS": "/run/secrets/wireguard_sgp_public_key=10.242.0.11=wg-sgp /run/secrets/wireguard_usa1_public_key=10.242.0.12=wg-usa1 /run/secrets/wireguard_deu_public_key=10.242.0.13=wg-deu /run/secrets/wireguard_ind1_public_key=10.242.0.14=wg-ind1"
-      },
-      "extra_hosts": [
-        "sgp.mesh.vetchium.com:10.242.0.11",
-        "usa1.mesh.vetchium.com:10.242.0.12",
-        "deu.mesh.vetchium.com:10.242.0.13",
-        "ind1.mesh.vetchium.com:10.242.0.14",
-        "global-coordinator:10.242.0.1",
-        "global-coordinator.mesh.vetchium.com:10.242.0.1"
-      ],
+    "global-coordinator": {
+      "image": "${REGISTRY:-ghcr.io/vetchium}/global-coordinator:${TAG:?set TAG}",
       "networks": {
         "mesh": {
-          "aliases": ["wg-global-coordinator"]
+          "aliases": ["global-coordinator.mesh.vetchium.com"]
         },
         "global_backend": null
       },
-      "secrets": [
-        {
-          "source": "wireguard_global-coordinator_private_key",
-          "target": "/run/secrets/wireguard_private_key"
-        },
-        "wireguard_sgp_public_key",
-        "wireguard_usa1_public_key",
-        "wireguard_deu_public_key",
-        "wireguard_ind1_public_key"
-      ],
-      "healthcheck": {
-        "test": ["CMD", "wg", "show", "wg0"],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "5s"
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"]
-    },
-    "global-coordinator": {
-      "image": "${REGISTRY:-ghcr.io/vetchium}/global-coordinator:${TAG:?set TAG}",
-      "network_mode": "service:wg-global-coordinator",
       "configs": [
         {
           "source": "global_coordinator_config",
@@ -111,9 +74,6 @@
       },
       "depends_on": {
         "global-db": {
-          "condition": "service_healthy"
-        },
-        "wg-global-coordinator": {
           "condition": "service_healthy"
         }
       },
@@ -296,21 +256,6 @@
     },
     "global_coordinator_health_key": {
       "file": "./.secrets/global_coordinator_health_key"
-    },
-    "wireguard_global-coordinator_private_key": {
-      "file": "./.secrets/wireguard_global-coordinator_private_key"
-    },
-    "wireguard_sgp_public_key": {
-      "file": "./.secrets/wireguard_sgp_public_key"
-    },
-    "wireguard_usa1_public_key": {
-      "file": "./.secrets/wireguard_usa1_public_key"
-    },
-    "wireguard_deu_public_key": {
-      "file": "./.secrets/wireguard_deu_public_key"
-    },
-    "wireguard_ind1_public_key": {
-      "file": "./.secrets/wireguard_ind1_public_key"
     },
     "mailpit_ui_auth": {
       "file": "./.secrets/mailpit_ui_auth"

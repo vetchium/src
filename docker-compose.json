@@ -483,36 +483,6 @@
     },
     "seaweed_s3_usa1_secret_key": {
       "file": "./.dev-secrets/seaweed_s3_usa1_secret_key"
-    },
-    "wireguard_deu_private_key": {
-      "file": "./.dev-secrets/wireguard_deu_private_key"
-    },
-    "wireguard_deu_public_key": {
-      "file": "./.dev-secrets/wireguard_deu_public_key"
-    },
-    "wireguard_global-coordinator_private_key": {
-      "file": "./.dev-secrets/wireguard_global-coordinator_private_key"
-    },
-    "wireguard_global-coordinator_public_key": {
-      "file": "./.dev-secrets/wireguard_global-coordinator_public_key"
-    },
-    "wireguard_ind1_private_key": {
-      "file": "./.dev-secrets/wireguard_ind1_private_key"
-    },
-    "wireguard_ind1_public_key": {
-      "file": "./.dev-secrets/wireguard_ind1_public_key"
-    },
-    "wireguard_sgp_private_key": {
-      "file": "./.dev-secrets/wireguard_sgp_private_key"
-    },
-    "wireguard_sgp_public_key": {
-      "file": "./.dev-secrets/wireguard_sgp_public_key"
-    },
-    "wireguard_usa1_private_key": {
-      "file": "./.dev-secrets/wireguard_usa1_private_key"
-    },
-    "wireguard_usa1_public_key": {
-      "file": "./.dev-secrets/wireguard_usa1_public_key"
     }
   },
   "services": {
@@ -780,7 +750,7 @@
         ],
         "timeout": "3s"
       },
-      "image": "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
       "networks": {
         "deu_backend": null
       },
@@ -795,7 +765,7 @@
       "volumes": [
         {
           "source": "pgdata-deu",
-          "target": "/var/lib/postgresql/data",
+          "target": "/var/lib/postgresql",
           "type": "volume",
           "volume": {}
         },
@@ -839,7 +809,7 @@
         ],
         "timeout": "3s"
       },
-      "image": "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
       "networks": {
         "ind1_backend": null
       },
@@ -854,7 +824,7 @@
       "volumes": [
         {
           "source": "pgdata-ind1",
-          "target": "/var/lib/postgresql/data",
+          "target": "/var/lib/postgresql",
           "type": "volume",
           "volume": {}
         },
@@ -900,7 +870,7 @@
         "PGPASSWORD": "${POSTGRES_PASSWORD:-pgpassword}",
         "PGUSER": "${POSTGRES_USER:-pguser}"
       },
-      "image": "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
       "networks": {
         "deu_backend": null
       },
@@ -941,7 +911,7 @@
         "PGPASSWORD": "${POSTGRES_PASSWORD:-pgpassword}",
         "PGUSER": "${POSTGRES_USER:-pguser}"
       },
-      "image": "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
       "networks": {
         "ind1_backend": null
       },
@@ -982,7 +952,7 @@
         "PGPASSWORD": "${POSTGRES_PASSWORD:-pgpassword}",
         "PGUSER": "${POSTGRES_USER:-pguser}"
       },
-      "image": "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
       "networks": {
         "sgp_backend": null
       },
@@ -1023,7 +993,7 @@
         "PGPASSWORD": "${POSTGRES_PASSWORD:-pgpassword}",
         "PGUSER": "${POSTGRES_USER:-pguser}"
       },
-      "image": "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
       "networks": {
         "usa1_backend": null
       },
@@ -1062,7 +1032,7 @@
         ],
         "timeout": "3s"
       },
-      "image": "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
       "networks": {
         "sgp_backend": null
       },
@@ -1077,7 +1047,7 @@
       "volumes": [
         {
           "source": "pgdata-sgp",
-          "target": "/var/lib/postgresql/data",
+          "target": "/var/lib/postgresql",
           "type": "volume",
           "volume": {}
         },
@@ -1121,7 +1091,7 @@
         ],
         "timeout": "3s"
       },
-      "image": "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
       "networks": {
         "usa1_backend": null
       },
@@ -1136,7 +1106,7 @@
       "volumes": [
         {
           "source": "pgdata-usa1",
-          "target": "/var/lib/postgresql/data",
+          "target": "/var/lib/postgresql",
           "type": "volume",
           "volume": {}
         },
@@ -1414,10 +1384,6 @@
         "global-migrate": {
           "condition": "service_completed_successfully",
           "required": true
-        },
-        "wg-global-coordinator": {
-          "condition": "service_healthy",
-          "required": true
         }
       },
       "environment": {
@@ -1431,7 +1397,16 @@
         "test": ["CMD", "/service", "healthcheck"],
         "timeout": "2s"
       },
-      "network_mode": "service:wg-global-coordinator",
+      "networks": {
+        "mesh": {
+          "aliases": ["global-coordinator.mesh.vetchium.com"]
+        },
+        "global_coordinator_access": null,
+        "global_backend": null
+      },
+      "ports": [
+        "${GLOBAL_COORDINATOR_BIND:-127.0.0.1}:${GLOBAL_COORDINATOR_PORT:-18080}:8080"
+      ],
       "read_only": true,
       "restart": "unless-stopped",
       "secrets": [
@@ -1464,7 +1439,7 @@
         ],
         "timeout": "3s"
       },
-      "image": "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94",
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
       "networks": {
         "global_backend": null
       },
@@ -1474,7 +1449,7 @@
       "volumes": [
         {
           "source": "pgdata-global",
-          "target": "/var/lib/postgresql/data",
+          "target": "/var/lib/postgresql",
           "type": "volume",
           "volume": {}
         },
@@ -2017,7 +1992,7 @@
         "deu_media_access": null
       },
       "depends_on": {
-        "seaweed-s3-deu": {
+        "seaweedfs-deu": {
           "condition": "service_healthy",
           "required": true
         }
@@ -2055,7 +2030,7 @@
         "ind1_media_access": null
       },
       "depends_on": {
-        "seaweed-s3-ind1": {
+        "seaweedfs-ind1": {
           "condition": "service_healthy",
           "required": true
         }
@@ -2093,7 +2068,7 @@
         "sgp_media_access": null
       },
       "depends_on": {
-        "seaweed-s3-sgp": {
+        "seaweedfs-sgp": {
           "condition": "service_healthy",
           "required": true
         }
@@ -2131,7 +2106,7 @@
         "usa1_media_access": null
       },
       "depends_on": {
-        "seaweed-s3-usa1": {
+        "seaweedfs-usa1": {
           "condition": "service_healthy",
           "required": true
         }
@@ -2178,10 +2153,6 @@
         "db-seed-deu": {
           "condition": "service_completed_successfully",
           "required": true
-        },
-        "wg-deu": {
-          "condition": "service_healthy",
-          "required": true
         }
       },
       "environment": {
@@ -2195,7 +2166,12 @@
         "test": ["CMD", "/service", "healthcheck"],
         "timeout": "2s"
       },
-      "network_mode": "service:wg-deu",
+      "networks": {
+        "deu_backend": null,
+        "mesh": {
+          "aliases": ["deu.mesh.vetchium.com"]
+        }
+      },
       "read_only": true,
       "restart": "unless-stopped",
       "secrets": [
@@ -2254,10 +2230,6 @@
         "db-seed-ind1": {
           "condition": "service_completed_successfully",
           "required": true
-        },
-        "wg-ind1": {
-          "condition": "service_healthy",
-          "required": true
         }
       },
       "environment": {
@@ -2271,7 +2243,12 @@
         "test": ["CMD", "/service", "healthcheck"],
         "timeout": "2s"
       },
-      "network_mode": "service:wg-ind1",
+      "networks": {
+        "ind1_backend": null,
+        "mesh": {
+          "aliases": ["ind1.mesh.vetchium.com"]
+        }
+      },
       "read_only": true,
       "restart": "unless-stopped",
       "secrets": [
@@ -2330,10 +2307,6 @@
         "db-seed-sgp": {
           "condition": "service_completed_successfully",
           "required": true
-        },
-        "wg-sgp": {
-          "condition": "service_healthy",
-          "required": true
         }
       },
       "environment": {
@@ -2347,7 +2320,12 @@
         "test": ["CMD", "/service", "healthcheck"],
         "timeout": "2s"
       },
-      "network_mode": "service:wg-sgp",
+      "networks": {
+        "sgp_backend": null,
+        "mesh": {
+          "aliases": ["sgp.mesh.vetchium.com"]
+        }
+      },
       "read_only": true,
       "restart": "unless-stopped",
       "secrets": [
@@ -2406,10 +2384,6 @@
         "db-seed-usa1": {
           "condition": "service_completed_successfully",
           "required": true
-        },
-        "wg-usa1": {
-          "condition": "service_healthy",
-          "required": true
         }
       },
       "environment": {
@@ -2423,7 +2397,12 @@
         "test": ["CMD", "/service", "healthcheck"],
         "timeout": "2s"
       },
-      "network_mode": "service:wg-usa1",
+      "networks": {
+        "usa1_backend": null,
+        "mesh": {
+          "aliases": ["usa1.mesh.vetchium.com"]
+        }
+      },
       "read_only": true,
       "restart": "unless-stopped",
       "secrets": [
@@ -2879,328 +2858,43 @@
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"]
     },
-    "seaweed-filer-deu": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": {
-        "deu_backend": null
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "command": [
-        "filer",
-        "-ip=seaweed-filer-deu",
-        "-ip.bind=0.0.0.0",
-        "-port=8888",
-        "-master=seaweed-master-deu:9333",
-        "-defaultStoreDir=/data"
-      ],
-      "depends_on": {
-        "seaweed-master-deu": {
-          "condition": "service_healthy",
-          "required": true
-        },
-        "seaweed-volume-deu": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
-      "volumes": [
-        {
-          "type": "volume",
-          "source": "seaweed-filerdata-deu",
-          "target": "/data"
-        }
-      ],
-      "healthcheck": {
-        "test": ["CMD-SHELL", "curl -fsS http://127.0.0.1:8888/ >/dev/null"],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "20s"
-      }
-    },
-    "seaweed-filer-ind1": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": {
-        "ind1_backend": null
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "command": [
-        "filer",
-        "-ip=seaweed-filer-ind1",
-        "-ip.bind=0.0.0.0",
-        "-port=8888",
-        "-master=seaweed-master-ind1:9333",
-        "-defaultStoreDir=/data"
-      ],
-      "depends_on": {
-        "seaweed-master-ind1": {
-          "condition": "service_healthy",
-          "required": true
-        },
-        "seaweed-volume-ind1": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
-      "volumes": [
-        {
-          "type": "volume",
-          "source": "seaweed-filerdata-ind1",
-          "target": "/data"
-        }
-      ],
-      "healthcheck": {
-        "test": ["CMD-SHELL", "curl -fsS http://127.0.0.1:8888/ >/dev/null"],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "20s"
-      }
-    },
-    "seaweed-filer-sgp": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": {
-        "sgp_backend": null
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "command": [
-        "filer",
-        "-ip=seaweed-filer-sgp",
-        "-ip.bind=0.0.0.0",
-        "-port=8888",
-        "-master=seaweed-master-sgp:9333",
-        "-defaultStoreDir=/data"
-      ],
-      "depends_on": {
-        "seaweed-master-sgp": {
-          "condition": "service_healthy",
-          "required": true
-        },
-        "seaweed-volume-sgp": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
-      "volumes": [
-        {
-          "type": "volume",
-          "source": "seaweed-filerdata-sgp",
-          "target": "/data"
-        }
-      ],
-      "healthcheck": {
-        "test": ["CMD-SHELL", "curl -fsS http://127.0.0.1:8888/ >/dev/null"],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "20s"
-      }
-    },
-    "seaweed-filer-usa1": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": {
-        "usa1_backend": null
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "command": [
-        "filer",
-        "-ip=seaweed-filer-usa1",
-        "-ip.bind=0.0.0.0",
-        "-port=8888",
-        "-master=seaweed-master-usa1:9333",
-        "-defaultStoreDir=/data"
-      ],
-      "depends_on": {
-        "seaweed-master-usa1": {
-          "condition": "service_healthy",
-          "required": true
-        },
-        "seaweed-volume-usa1": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
-      "volumes": [
-        {
-          "type": "volume",
-          "source": "seaweed-filerdata-usa1",
-          "target": "/data"
-        }
-      ],
-      "healthcheck": {
-        "test": ["CMD-SHELL", "curl -fsS http://127.0.0.1:8888/ >/dev/null"],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "20s"
-      }
-    },
-    "seaweed-master-deu": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": {
-        "deu_backend": null
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "command": [
-        "master",
-        "-ip=seaweed-master-deu",
-        "-ip.bind=0.0.0.0",
-        "-port=9333",
-        "-mdir=/data",
-        "-volumeSizeLimitMB=1024"
-      ],
-      "volumes": [
-        {
-          "type": "volume",
-          "source": "seaweed-masterdata-deu",
-          "target": "/data"
-        }
-      ],
-      "healthcheck": {
-        "test": [
-          "CMD-SHELL",
-          "curl -fsS http://127.0.0.1:9333/cluster/status >/dev/null"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "20s"
-      }
-    },
-    "seaweed-master-ind1": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": {
-        "ind1_backend": null
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "command": [
-        "master",
-        "-ip=seaweed-master-ind1",
-        "-ip.bind=0.0.0.0",
-        "-port=9333",
-        "-mdir=/data",
-        "-volumeSizeLimitMB=1024"
-      ],
-      "volumes": [
-        {
-          "type": "volume",
-          "source": "seaweed-masterdata-ind1",
-          "target": "/data"
-        }
-      ],
-      "healthcheck": {
-        "test": [
-          "CMD-SHELL",
-          "curl -fsS http://127.0.0.1:9333/cluster/status >/dev/null"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "20s"
-      }
-    },
-    "seaweed-master-sgp": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": {
-        "sgp_backend": null
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "command": [
-        "master",
-        "-ip=seaweed-master-sgp",
-        "-ip.bind=0.0.0.0",
-        "-port=9333",
-        "-mdir=/data",
-        "-volumeSizeLimitMB=1024"
-      ],
-      "volumes": [
-        {
-          "type": "volume",
-          "source": "seaweed-masterdata-sgp",
-          "target": "/data"
-        }
-      ],
-      "healthcheck": {
-        "test": [
-          "CMD-SHELL",
-          "curl -fsS http://127.0.0.1:9333/cluster/status >/dev/null"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "20s"
-      }
-    },
-    "seaweed-master-usa1": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": {
-        "usa1_backend": null
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "command": [
-        "master",
-        "-ip=seaweed-master-usa1",
-        "-ip.bind=0.0.0.0",
-        "-port=9333",
-        "-mdir=/data",
-        "-volumeSizeLimitMB=1024"
-      ],
-      "volumes": [
-        {
-          "type": "volume",
-          "source": "seaweed-masterdata-usa1",
-          "target": "/data"
-        }
-      ],
-      "healthcheck": {
-        "test": [
-          "CMD-SHELL",
-          "curl -fsS http://127.0.0.1:9333/cluster/status >/dev/null"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "20s"
-      }
-    },
-    "seaweed-s3-deu": {
+    "seaweedfs-deu": {
       "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
       "networks": {
         "deu_backend": {
-          "aliases": ["seaweed-s3"]
+          "aliases": ["seaweedfs"]
         }
       },
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"],
-      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-s3-entrypoint.sh"],
+      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-entrypoint.sh"],
       "command": [
-        "-ip=seaweed-s3-deu",
-        "-ip.bind=0.0.0.0",
-        "-port=8333",
-        "-filer=seaweed-filer-deu:8888",
-        "-iam=false",
-        "-port.iceberg=0",
-        "-port.lance=0"
+        "-ip=127.0.0.1",
+        "-ip.bind=127.0.0.1",
+        "-s3.ip.bind=0.0.0.0",
+        "-dir=/data",
+        "-master.dir=/data",
+        "-master.port=9333",
+        "-master.volumeSizeLimitMB=1024",
+        "-volume.port=8080",
+        "-volume.max=0",
+        "-filer",
+        "-filer.port=8888",
+        "-s3.port=8333",
+        "-s3.iam=false",
+        "-s3.port.iceberg=0",
+        "-s3.port.lance=0"
       ],
-      "depends_on": {
-        "seaweed-filer-deu": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
       "volumes": [
         {
+          "type": "volume",
+          "source": "seaweed-data-deu",
+          "target": "/data"
+        },
+        {
           "type": "bind",
-          "source": "./dev/seaweedfs-s3-entrypoint.sh",
-          "target": "/etc/vetchium/seaweedfs-s3-entrypoint.sh",
+          "source": "./dev/seaweedfs-entrypoint.sh",
+          "target": "/etc/vetchium/seaweedfs-entrypoint.sh",
           "read_only": true
         }
       ],
@@ -3221,36 +2915,43 @@
         "start_period": "20s"
       }
     },
-    "seaweed-s3-ind1": {
+    "seaweedfs-ind1": {
       "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
       "networks": {
         "ind1_backend": {
-          "aliases": ["seaweed-s3"]
+          "aliases": ["seaweedfs"]
         }
       },
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"],
-      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-s3-entrypoint.sh"],
+      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-entrypoint.sh"],
       "command": [
-        "-ip=seaweed-s3-ind1",
-        "-ip.bind=0.0.0.0",
-        "-port=8333",
-        "-filer=seaweed-filer-ind1:8888",
-        "-iam=false",
-        "-port.iceberg=0",
-        "-port.lance=0"
+        "-ip=127.0.0.1",
+        "-ip.bind=127.0.0.1",
+        "-s3.ip.bind=0.0.0.0",
+        "-dir=/data",
+        "-master.dir=/data",
+        "-master.port=9333",
+        "-master.volumeSizeLimitMB=1024",
+        "-volume.port=8080",
+        "-volume.max=0",
+        "-filer",
+        "-filer.port=8888",
+        "-s3.port=8333",
+        "-s3.iam=false",
+        "-s3.port.iceberg=0",
+        "-s3.port.lance=0"
       ],
-      "depends_on": {
-        "seaweed-filer-ind1": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
       "volumes": [
         {
+          "type": "volume",
+          "source": "seaweed-data-ind1",
+          "target": "/data"
+        },
+        {
           "type": "bind",
-          "source": "./dev/seaweedfs-s3-entrypoint.sh",
-          "target": "/etc/vetchium/seaweedfs-s3-entrypoint.sh",
+          "source": "./dev/seaweedfs-entrypoint.sh",
+          "target": "/etc/vetchium/seaweedfs-entrypoint.sh",
           "read_only": true
         }
       ],
@@ -3271,36 +2972,43 @@
         "start_period": "20s"
       }
     },
-    "seaweed-s3-sgp": {
+    "seaweedfs-sgp": {
       "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
       "networks": {
         "sgp_backend": {
-          "aliases": ["seaweed-s3"]
+          "aliases": ["seaweedfs"]
         }
       },
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"],
-      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-s3-entrypoint.sh"],
+      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-entrypoint.sh"],
       "command": [
-        "-ip=seaweed-s3-sgp",
-        "-ip.bind=0.0.0.0",
-        "-port=8333",
-        "-filer=seaweed-filer-sgp:8888",
-        "-iam=false",
-        "-port.iceberg=0",
-        "-port.lance=0"
+        "-ip=127.0.0.1",
+        "-ip.bind=127.0.0.1",
+        "-s3.ip.bind=0.0.0.0",
+        "-dir=/data",
+        "-master.dir=/data",
+        "-master.port=9333",
+        "-master.volumeSizeLimitMB=1024",
+        "-volume.port=8080",
+        "-volume.max=0",
+        "-filer",
+        "-filer.port=8888",
+        "-s3.port=8333",
+        "-s3.iam=false",
+        "-s3.port.iceberg=0",
+        "-s3.port.lance=0"
       ],
-      "depends_on": {
-        "seaweed-filer-sgp": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
       "volumes": [
         {
+          "type": "volume",
+          "source": "seaweed-data-sgp",
+          "target": "/data"
+        },
+        {
           "type": "bind",
-          "source": "./dev/seaweedfs-s3-entrypoint.sh",
-          "target": "/etc/vetchium/seaweedfs-s3-entrypoint.sh",
+          "source": "./dev/seaweedfs-entrypoint.sh",
+          "target": "/etc/vetchium/seaweedfs-entrypoint.sh",
           "read_only": true
         }
       ],
@@ -3321,36 +3029,43 @@
         "start_period": "20s"
       }
     },
-    "seaweed-s3-usa1": {
+    "seaweedfs-usa1": {
       "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
       "networks": {
         "usa1_backend": {
-          "aliases": ["seaweed-s3"]
+          "aliases": ["seaweedfs"]
         }
       },
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"],
-      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-s3-entrypoint.sh"],
+      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-entrypoint.sh"],
       "command": [
-        "-ip=seaweed-s3-usa1",
-        "-ip.bind=0.0.0.0",
-        "-port=8333",
-        "-filer=seaweed-filer-usa1:8888",
-        "-iam=false",
-        "-port.iceberg=0",
-        "-port.lance=0"
+        "-ip=127.0.0.1",
+        "-ip.bind=127.0.0.1",
+        "-s3.ip.bind=0.0.0.0",
+        "-dir=/data",
+        "-master.dir=/data",
+        "-master.port=9333",
+        "-master.volumeSizeLimitMB=1024",
+        "-volume.port=8080",
+        "-volume.max=0",
+        "-filer",
+        "-filer.port=8888",
+        "-s3.port=8333",
+        "-s3.iam=false",
+        "-s3.port.iceberg=0",
+        "-s3.port.lance=0"
       ],
-      "depends_on": {
-        "seaweed-filer-usa1": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
       "volumes": [
         {
+          "type": "volume",
+          "source": "seaweed-data-usa1",
+          "target": "/data"
+        },
+        {
           "type": "bind",
-          "source": "./dev/seaweedfs-s3-entrypoint.sh",
-          "target": "/etc/vetchium/seaweedfs-s3-entrypoint.sh",
+          "source": "./dev/seaweedfs-entrypoint.sh",
+          "target": "/etc/vetchium/seaweedfs-entrypoint.sh",
           "read_only": true
         }
       ],
@@ -3364,162 +3079,6 @@
         "test": [
           "CMD-SHELL",
           "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8333/ | grep -qx 403"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "20s"
-      }
-    },
-    "seaweed-volume-deu": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": {
-        "deu_backend": null
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "command": [
-        "volume",
-        "-ip=seaweed-volume-deu",
-        "-ip.bind=0.0.0.0",
-        "-port=8080",
-        "-dir=/data",
-        "-master=seaweed-master-deu:9333"
-      ],
-      "depends_on": {
-        "seaweed-master-deu": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
-      "volumes": [
-        {
-          "type": "volume",
-          "source": "seaweed-volumedata-deu",
-          "target": "/data"
-        }
-      ],
-      "healthcheck": {
-        "test": [
-          "CMD-SHELL",
-          "curl -fsS http://127.0.0.1:8080/status >/dev/null"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "20s"
-      }
-    },
-    "seaweed-volume-ind1": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": {
-        "ind1_backend": null
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "command": [
-        "volume",
-        "-ip=seaweed-volume-ind1",
-        "-ip.bind=0.0.0.0",
-        "-port=8080",
-        "-dir=/data",
-        "-master=seaweed-master-ind1:9333"
-      ],
-      "depends_on": {
-        "seaweed-master-ind1": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
-      "volumes": [
-        {
-          "type": "volume",
-          "source": "seaweed-volumedata-ind1",
-          "target": "/data"
-        }
-      ],
-      "healthcheck": {
-        "test": [
-          "CMD-SHELL",
-          "curl -fsS http://127.0.0.1:8080/status >/dev/null"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "20s"
-      }
-    },
-    "seaweed-volume-sgp": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": {
-        "sgp_backend": null
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "command": [
-        "volume",
-        "-ip=seaweed-volume-sgp",
-        "-ip.bind=0.0.0.0",
-        "-port=8080",
-        "-dir=/data",
-        "-master=seaweed-master-sgp:9333"
-      ],
-      "depends_on": {
-        "seaweed-master-sgp": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
-      "volumes": [
-        {
-          "type": "volume",
-          "source": "seaweed-volumedata-sgp",
-          "target": "/data"
-        }
-      ],
-      "healthcheck": {
-        "test": [
-          "CMD-SHELL",
-          "curl -fsS http://127.0.0.1:8080/status >/dev/null"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "20s"
-      }
-    },
-    "seaweed-volume-usa1": {
-      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
-      "networks": {
-        "usa1_backend": null
-      },
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "command": [
-        "volume",
-        "-ip=seaweed-volume-usa1",
-        "-ip.bind=0.0.0.0",
-        "-port=8080",
-        "-dir=/data",
-        "-master=seaweed-master-usa1:9333"
-      ],
-      "depends_on": {
-        "seaweed-master-usa1": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
-      "volumes": [
-        {
-          "type": "volume",
-          "source": "seaweed-volumedata-usa1",
-          "target": "/data"
-        }
-      ],
-      "healthcheck": {
-        "test": [
-          "CMD-SHELL",
-          "curl -fsS http://127.0.0.1:8080/status >/dev/null"
         ],
         "interval": "10s",
         "timeout": "3s",
@@ -3680,364 +3239,6 @@
           "source": "./traefik/usa1.json",
           "target": "/etc/traefik/dynamic.json",
           "type": "bind"
-        }
-      ]
-    },
-    "wg-deu": {
-      "build": {
-        "context": ".",
-        "dockerfile": "dev/wireguard/Dockerfile"
-      },
-      "cap_add": ["NET_ADMIN"],
-      "devices": ["/dev/net/tun:/dev/net/tun"],
-      "environment": {
-        "WIREGUARD_ADDRESS": "10.242.0.13",
-        "WIREGUARD_PEERS": "/run/secrets/wireguard_global-coordinator_public_key=10.242.0.1=wg-global-coordinator /run/secrets/wireguard_sgp_public_key=10.242.0.11=wg-sgp /run/secrets/wireguard_usa1_public_key=10.242.0.12=wg-usa1 /run/secrets/wireguard_ind1_public_key=10.242.0.14=wg-ind1"
-      },
-      "extra_hosts": [
-        "sgp.mesh.vetchium.com:10.242.0.11",
-        "usa1.mesh.vetchium.com:10.242.0.12",
-        "deu.mesh.vetchium.com:10.242.0.13",
-        "ind1.mesh.vetchium.com:10.242.0.14",
-        "global-coordinator:10.242.0.1",
-        "global-coordinator.mesh.vetchium.com:10.242.0.1"
-      ],
-      "healthcheck": {
-        "test": ["CMD", "wg", "show", "wg0"],
-        "interval": "5s",
-        "retries": 10,
-        "start_period": "5s",
-        "timeout": "2s"
-      },
-      "networks": {
-        "mesh": {
-          "aliases": ["wg-deu"]
-        },
-        "deu_backend": {
-          "aliases": ["mesh-api-deu"]
-        }
-      },
-      "restart": "unless-stopped",
-      "secrets": [
-        {
-          "source": "wireguard_deu_private_key",
-          "target": "/run/secrets/wireguard_private_key"
-        },
-        {
-          "source": "wireguard_global-coordinator_public_key",
-          "target": "/run/secrets/wireguard_global-coordinator_public_key"
-        },
-        {
-          "source": "wireguard_sgp_public_key",
-          "target": "/run/secrets/wireguard_sgp_public_key"
-        },
-        {
-          "source": "wireguard_usa1_public_key",
-          "target": "/run/secrets/wireguard_usa1_public_key"
-        },
-        {
-          "source": "wireguard_ind1_public_key",
-          "target": "/run/secrets/wireguard_ind1_public_key"
-        },
-        {
-          "source": "mesh_ca_certificate",
-          "target": "/run/secrets/mesh_ca_certificate"
-        },
-        {
-          "source": "mesh_client_deu_certificate",
-          "target": "/run/secrets/mesh_client_certificate"
-        },
-        {
-          "source": "mesh_client_deu_key",
-          "target": "/run/secrets/mesh_client_key"
-        },
-        {
-          "source": "mesh_credential",
-          "target": "/run/secrets/mesh_credential"
-        }
-      ]
-    },
-    "wg-global-coordinator": {
-      "build": {
-        "context": ".",
-        "dockerfile": "dev/wireguard/Dockerfile"
-      },
-      "cap_add": ["NET_ADMIN"],
-      "devices": ["/dev/net/tun:/dev/net/tun"],
-      "environment": {
-        "WIREGUARD_ADDRESS": "10.242.0.1",
-        "WIREGUARD_PEERS": "/run/secrets/wireguard_sgp_public_key=10.242.0.11=wg-sgp /run/secrets/wireguard_usa1_public_key=10.242.0.12=wg-usa1 /run/secrets/wireguard_deu_public_key=10.242.0.13=wg-deu /run/secrets/wireguard_ind1_public_key=10.242.0.14=wg-ind1"
-      },
-      "extra_hosts": [
-        "sgp.mesh.vetchium.com:10.242.0.11",
-        "usa1.mesh.vetchium.com:10.242.0.12",
-        "deu.mesh.vetchium.com:10.242.0.13",
-        "ind1.mesh.vetchium.com:10.242.0.14",
-        "global-coordinator:10.242.0.1",
-        "global-coordinator.mesh.vetchium.com:10.242.0.1"
-      ],
-      "healthcheck": {
-        "test": ["CMD", "wg", "show", "wg0"],
-        "interval": "5s",
-        "retries": 10,
-        "start_period": "5s",
-        "timeout": "2s"
-      },
-      "networks": {
-        "mesh": {
-          "aliases": ["wg-global-coordinator"]
-        },
-        "global_coordinator_access": {
-          "aliases": ["global-coordinator"]
-        },
-        "global_backend": null
-      },
-      "ports": [
-        "${GLOBAL_COORDINATOR_BIND:-127.0.0.1}:${GLOBAL_COORDINATOR_PORT:-18080}:8080"
-      ],
-      "restart": "unless-stopped",
-      "secrets": [
-        {
-          "source": "wireguard_global-coordinator_private_key",
-          "target": "/run/secrets/wireguard_private_key"
-        },
-        {
-          "source": "wireguard_sgp_public_key",
-          "target": "/run/secrets/wireguard_sgp_public_key"
-        },
-        {
-          "source": "wireguard_usa1_public_key",
-          "target": "/run/secrets/wireguard_usa1_public_key"
-        },
-        {
-          "source": "wireguard_deu_public_key",
-          "target": "/run/secrets/wireguard_deu_public_key"
-        },
-        {
-          "source": "wireguard_ind1_public_key",
-          "target": "/run/secrets/wireguard_ind1_public_key"
-        }
-      ]
-    },
-    "wg-ind1": {
-      "build": {
-        "context": ".",
-        "dockerfile": "dev/wireguard/Dockerfile"
-      },
-      "cap_add": ["NET_ADMIN"],
-      "devices": ["/dev/net/tun:/dev/net/tun"],
-      "environment": {
-        "WIREGUARD_ADDRESS": "10.242.0.14",
-        "WIREGUARD_PEERS": "/run/secrets/wireguard_global-coordinator_public_key=10.242.0.1=wg-global-coordinator /run/secrets/wireguard_sgp_public_key=10.242.0.11=wg-sgp /run/secrets/wireguard_usa1_public_key=10.242.0.12=wg-usa1 /run/secrets/wireguard_deu_public_key=10.242.0.13=wg-deu"
-      },
-      "extra_hosts": [
-        "sgp.mesh.vetchium.com:10.242.0.11",
-        "usa1.mesh.vetchium.com:10.242.0.12",
-        "deu.mesh.vetchium.com:10.242.0.13",
-        "ind1.mesh.vetchium.com:10.242.0.14",
-        "global-coordinator:10.242.0.1",
-        "global-coordinator.mesh.vetchium.com:10.242.0.1"
-      ],
-      "healthcheck": {
-        "test": ["CMD", "wg", "show", "wg0"],
-        "interval": "5s",
-        "retries": 10,
-        "start_period": "5s",
-        "timeout": "2s"
-      },
-      "networks": {
-        "mesh": {
-          "aliases": ["wg-ind1"]
-        },
-        "ind1_backend": {
-          "aliases": ["mesh-api-ind1"]
-        }
-      },
-      "restart": "unless-stopped",
-      "secrets": [
-        {
-          "source": "wireguard_ind1_private_key",
-          "target": "/run/secrets/wireguard_private_key"
-        },
-        {
-          "source": "wireguard_global-coordinator_public_key",
-          "target": "/run/secrets/wireguard_global-coordinator_public_key"
-        },
-        {
-          "source": "wireguard_sgp_public_key",
-          "target": "/run/secrets/wireguard_sgp_public_key"
-        },
-        {
-          "source": "wireguard_usa1_public_key",
-          "target": "/run/secrets/wireguard_usa1_public_key"
-        },
-        {
-          "source": "wireguard_deu_public_key",
-          "target": "/run/secrets/wireguard_deu_public_key"
-        },
-        {
-          "source": "mesh_ca_certificate",
-          "target": "/run/secrets/mesh_ca_certificate"
-        },
-        {
-          "source": "mesh_client_ind1_certificate",
-          "target": "/run/secrets/mesh_client_certificate"
-        },
-        {
-          "source": "mesh_client_ind1_key",
-          "target": "/run/secrets/mesh_client_key"
-        },
-        {
-          "source": "mesh_credential",
-          "target": "/run/secrets/mesh_credential"
-        }
-      ]
-    },
-    "wg-sgp": {
-      "build": {
-        "context": ".",
-        "dockerfile": "dev/wireguard/Dockerfile"
-      },
-      "cap_add": ["NET_ADMIN"],
-      "devices": ["/dev/net/tun:/dev/net/tun"],
-      "environment": {
-        "WIREGUARD_ADDRESS": "10.242.0.11",
-        "WIREGUARD_PEERS": "/run/secrets/wireguard_global-coordinator_public_key=10.242.0.1=wg-global-coordinator /run/secrets/wireguard_usa1_public_key=10.242.0.12=wg-usa1 /run/secrets/wireguard_deu_public_key=10.242.0.13=wg-deu /run/secrets/wireguard_ind1_public_key=10.242.0.14=wg-ind1"
-      },
-      "extra_hosts": [
-        "sgp.mesh.vetchium.com:10.242.0.11",
-        "usa1.mesh.vetchium.com:10.242.0.12",
-        "deu.mesh.vetchium.com:10.242.0.13",
-        "ind1.mesh.vetchium.com:10.242.0.14",
-        "global-coordinator:10.242.0.1",
-        "global-coordinator.mesh.vetchium.com:10.242.0.1"
-      ],
-      "healthcheck": {
-        "test": ["CMD", "wg", "show", "wg0"],
-        "interval": "5s",
-        "retries": 10,
-        "start_period": "5s",
-        "timeout": "2s"
-      },
-      "networks": {
-        "mesh": {
-          "aliases": ["wg-sgp"]
-        },
-        "sgp_backend": {
-          "aliases": ["mesh-api-sgp"]
-        }
-      },
-      "restart": "unless-stopped",
-      "secrets": [
-        {
-          "source": "wireguard_sgp_private_key",
-          "target": "/run/secrets/wireguard_private_key"
-        },
-        {
-          "source": "wireguard_global-coordinator_public_key",
-          "target": "/run/secrets/wireguard_global-coordinator_public_key"
-        },
-        {
-          "source": "wireguard_usa1_public_key",
-          "target": "/run/secrets/wireguard_usa1_public_key"
-        },
-        {
-          "source": "wireguard_deu_public_key",
-          "target": "/run/secrets/wireguard_deu_public_key"
-        },
-        {
-          "source": "wireguard_ind1_public_key",
-          "target": "/run/secrets/wireguard_ind1_public_key"
-        },
-        {
-          "source": "mesh_ca_certificate",
-          "target": "/run/secrets/mesh_ca_certificate"
-        },
-        {
-          "source": "mesh_client_sgp_certificate",
-          "target": "/run/secrets/mesh_client_certificate"
-        },
-        {
-          "source": "mesh_client_sgp_key",
-          "target": "/run/secrets/mesh_client_key"
-        },
-        {
-          "source": "mesh_credential",
-          "target": "/run/secrets/mesh_credential"
-        }
-      ]
-    },
-    "wg-usa1": {
-      "build": {
-        "context": ".",
-        "dockerfile": "dev/wireguard/Dockerfile"
-      },
-      "cap_add": ["NET_ADMIN"],
-      "devices": ["/dev/net/tun:/dev/net/tun"],
-      "environment": {
-        "WIREGUARD_ADDRESS": "10.242.0.12",
-        "WIREGUARD_PEERS": "/run/secrets/wireguard_global-coordinator_public_key=10.242.0.1=wg-global-coordinator /run/secrets/wireguard_sgp_public_key=10.242.0.11=wg-sgp /run/secrets/wireguard_deu_public_key=10.242.0.13=wg-deu /run/secrets/wireguard_ind1_public_key=10.242.0.14=wg-ind1"
-      },
-      "extra_hosts": [
-        "sgp.mesh.vetchium.com:10.242.0.11",
-        "usa1.mesh.vetchium.com:10.242.0.12",
-        "deu.mesh.vetchium.com:10.242.0.13",
-        "ind1.mesh.vetchium.com:10.242.0.14",
-        "global-coordinator:10.242.0.1",
-        "global-coordinator.mesh.vetchium.com:10.242.0.1"
-      ],
-      "healthcheck": {
-        "test": ["CMD", "wg", "show", "wg0"],
-        "interval": "5s",
-        "retries": 10,
-        "start_period": "5s",
-        "timeout": "2s"
-      },
-      "networks": {
-        "mesh": {
-          "aliases": ["wg-usa1"]
-        },
-        "usa1_backend": {
-          "aliases": ["mesh-api-usa1"]
-        }
-      },
-      "restart": "unless-stopped",
-      "secrets": [
-        {
-          "source": "wireguard_usa1_private_key",
-          "target": "/run/secrets/wireguard_private_key"
-        },
-        {
-          "source": "wireguard_global-coordinator_public_key",
-          "target": "/run/secrets/wireguard_global-coordinator_public_key"
-        },
-        {
-          "source": "wireguard_sgp_public_key",
-          "target": "/run/secrets/wireguard_sgp_public_key"
-        },
-        {
-          "source": "wireguard_deu_public_key",
-          "target": "/run/secrets/wireguard_deu_public_key"
-        },
-        {
-          "source": "wireguard_ind1_public_key",
-          "target": "/run/secrets/wireguard_ind1_public_key"
-        },
-        {
-          "source": "mesh_ca_certificate",
-          "target": "/run/secrets/mesh_ca_certificate"
-        },
-        {
-          "source": "mesh_client_usa1_certificate",
-          "target": "/run/secrets/mesh_client_certificate"
-        },
-        {
-          "source": "mesh_client_usa1_key",
-          "target": "/run/secrets/mesh_client_key"
-        },
-        {
-          "source": "mesh_credential",
-          "target": "/run/secrets/mesh_credential"
         }
       ]
     },
@@ -4316,17 +3517,9 @@
     "pgdata-ind1": {},
     "pgdata-sgp": {},
     "pgdata-usa1": {},
-    "seaweed-masterdata-deu": {},
-    "seaweed-volumedata-deu": {},
-    "seaweed-filerdata-deu": {},
-    "seaweed-masterdata-ind1": {},
-    "seaweed-volumedata-ind1": {},
-    "seaweed-filerdata-ind1": {},
-    "seaweed-masterdata-sgp": {},
-    "seaweed-volumedata-sgp": {},
-    "seaweed-filerdata-sgp": {},
-    "seaweed-masterdata-usa1": {},
-    "seaweed-volumedata-usa1": {},
-    "seaweed-filerdata-usa1": {}
+    "seaweed-data-deu": {},
+    "seaweed-data-ind1": {},
+    "seaweed-data-sgp": {},
+    "seaweed-data-usa1": {}
   }
 }

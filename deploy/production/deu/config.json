@@ -46,7 +46,7 @@
     "sessionTTL": "24h"
   },
   "globalCoordinator": {
-    "baseURL": "https://global-coordinator.internal:8080",
+    "baseURL": "https://global-coordinator.mesh.vetchium.com:8080",
     "requestTimeout": "5s",
     "tls": {
       "certificateFile": "/run/secrets/mesh_client_certificate",
@@ -73,7 +73,7 @@
     "offeredPlans": ["hub-free-tier", "hub-silver-tier"]
   },
   "objectStorage": {
-    "privateBaseURL": "http://seaweed-s3:8333",
+    "privateBaseURL": "http://seaweedfs:8333",
     "mediaBaseURL": "https://media.deu.vetchium.com",
     "accessKeyFile": "/run/secrets/seaweed_s3_access_key",
     "secretKeyFile": "/run/secrets/seaweed_s3_secret_key"

@@ -1170,7 +1170,7 @@ test("mesh profile relay reports not-found for a viewer without a matching local
 // The target is homed at ind1, whose coordinator link is deliberately broken
 // in CI (config/ci/ind1.json). sgp resolves the alias against the (healthy)
 // global directory, then its own mesh-api forwards the read to ind1's peer
-// listener over the real, working tenant WireGuard mesh; ind1's peer handler
+// listener over the working tenant mesh network; ind1's peer handler
 // fails when it in turn tries to resolve the viewer against its own broken
 // directory client, surfacing as an unavailable profile back at sgp.
 test("mesh profile relay reports the profile unavailable when the resolved home tenant cannot reach the directory", async ({

@@ -237,7 +237,6 @@ dev-ai-models:
 dev-secrets:
 	@install -d -m 700 "$(DEV_SECRETS_DIR)"
 	@./dev/generate-mesh-pki.sh "$(DEV_SECRETS_DIR)" sgp usa1 deu ind1
-	@./dev/generate-wireguard-keys.sh "$(DEV_SECRETS_DIR)" global-coordinator sgp usa1 deu ind1
 	@sh ./dev/generate-seaweed-s3-secrets.sh "$(DEV_SECRETS_DIR)" sgp usa1 deu ind1
 	@if [ -f "$(GLOBAL_APP_PASSWORD_FILE)" ]; then \
 		current=$$(cat "$(GLOBAL_APP_PASSWORD_FILE)"); \

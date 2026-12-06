@@ -72,8 +72,7 @@ for service, host in [('hub-ui', 'vetchium.localhost'), ('orgs-ui', 'orgs.vetchi
 for tenant in tenants:
     roles = {
         'database': ['db-' + tenant, 'migrate-' + tenant, 'db-seed-' + tenant],
-        'object-storage': ['seaweed-master-' + tenant, 'seaweed-volume-' + tenant,
-                           'seaweed-filer-' + tenant, 'seaweed-s3-' + tenant],
+        'object-storage': ['seaweedfs-' + tenant],
         'media': ['media-proxy-' + tenant],
         'fixtures': ['dev-seed-' + tenant],
         'api': ['admin-api-' + tenant, 'hub-api-' + tenant, 'orgs-api-' + tenant,

@@ -5,10 +5,15 @@ lifecycle, and profile-picture and Org logo storage.
 
 ## Tenant isolation and deployment
 
-- Each tenant has its own SeaweedFS master, volume, filer, and authenticated S3
-  gateway, plus an nginx media proxy, with its own credentials, volumes, and
-  networks. Never share a bucket, access key, volume, or administrative endpoint
-  across tenants.
+- Each tenant runs one SeaweedFS container (`weed server -s3`: master, volume
+  server, filer, and authenticated S3 gateway in one process) on one data
+  volume, plus an nginx media proxy, with its own credentials and networks.
+  Never share a bucket, access key, volume, or administrative endpoint across
+  tenants.
+- Bind the master, volume server, and filer to `127.0.0.1` (`-ip`,
+  `-ip.bind`); only the S3 gateway binds `0.0.0.0` (`-s3.ip.bind`).
+- Set `-volume.max=0` so the volume limit follows free disk space. The default
+  of 8 leaves no volume for a third bucket.
 - A new tenant or topology change updates `docker-compose.json`,
   `docker-compose-ci.json`, the root `Tiltfile`, and every
   `deploy/production/<tenant>/stack.json`, with their configuration, secrets,
@@ -19,8 +24,8 @@ lifecycle, and profile-picture and Org logo storage.
   tenant-scoped persistent volumes; backup and restore are in
   `deploy/production/README.md`.
 - SeaweedFS allows anonymous access when no identity is configured, so the S3
-  gateway refuses to start on a missing or unsafe credential file
-  (`dev/seaweedfs-s3-entrypoint.sh`).
+  container refuses to start on a missing or unsafe credential file
+  (`dev/seaweedfs-entrypoint.sh`).
 - The S3 write/list/delete endpoint is reachable only on the tenant backend
   network. Never publish administrative, filer, master, volume, metrics,
   profiling, or IAM endpoints.
