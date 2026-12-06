@@ -1,5 +1,5 @@
 import { App } from "antd";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useBlocker } from "react-router";
 
@@ -20,9 +20,9 @@ export function useUnsavedChangesGuard(
       currentLocation.pathname !== nextLocation.pathname &&
       (typeof active === "function" ? active() : active),
   );
-  const latest = useRef(blocker);
-  latest.current = blocker;
-
+  // Keyed on the blocker, not its state: the router renders in a transition,
+  // so Stay followed quickly by another Back can commit one blocked blocker
+  // straight after another, and that second block needs its own prompt.
   useEffect(() => {
     if (blocker.state !== "blocked") return;
     const confirmation = modal.confirm({
@@ -30,12 +30,12 @@ export function useUnsavedChangesGuard(
       content: t("common.unsavedContent"),
       okText: t("common.unsavedLeave"),
       cancelText: t("common.unsavedStay"),
-      onOk: () => latest.current.proceed?.(),
-      onCancel: () => latest.current.reset?.(),
+      onOk: () => blocker.proceed(),
+      onCancel: () => blocker.reset(),
     });
     // The page may leave by itself meanwhile, once a save in flight ends.
     return () => confirmation.destroy();
-  }, [blocker.state, modal, t]);
+  }, [blocker, modal, t]);
 
   useEffect(() => {
     if (!active) return;
