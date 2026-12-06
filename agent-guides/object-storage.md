@@ -7,7 +7,7 @@ lifecycle, and profile-picture and Org logo storage.
 
 - Each tenant runs one SeaweedFS container (`weed server -s3`: master, volume
   server, filer, and authenticated S3 gateway in one process) on one data
-  volume, plus an nginx media proxy, with its own credentials and networks.
+  volume, with its own credentials and networks.
   Never share a bucket, access key, volume, or administrative endpoint across
   tenants.
 - Bind the master, volume server, and filer to `127.0.0.1` (`-ip`,
@@ -19,7 +19,7 @@ lifecycle, and profile-picture and Org logo storage.
   `deploy/production/<tenant>/stack.json`, with their configuration, secrets,
   health checks, and persistent volumes.
   `backend/internal/appconfig/object_storage_topology_test.go` checks the
-  topology and media-proxy isolation.
+  topology and the media route.
 - Pin the SeaweedFS image by version and digest, never `latest`. Keep data on
   tenant-scoped persistent volumes; backup and restore are in
   `deploy/production/README.md`.
@@ -79,10 +79,18 @@ lifecycle, and profile-picture and Org logo storage.
 - Use the pinned MinIO Go client (`backend/internal/objectstorage`), with
   separate instances for the private write/delete endpoint and the
   browser-visible read signer.
-- The media proxy preserves the browser `Host` header — SigV4 signs it, so
-  signing an internal host and rewriting the URL is invalid. It admits only
-  `GET`/`HEAD` on the picture bucket and rejects mutation, listing, and
-  administrative requests.
+- The tenant's Traefik `media` router is the media origin. It sends to the S3
+  gateway on the `media_access` network, which only Traefik and SeaweedFS join.
+  - It admits only `GET`/`HEAD` of one opaque key in `hub-profile-pictures`,
+    `org-logos`, or `org-offer-letters`; anything else gets 404.
+  - It keeps the browser `Host` header: SigV4 signs it, so signing an internal
+    host and rewriting the URL is invalid.
+  - Its `media-headers` middleware drops the request `Authorization` header
+    and sets `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+    and `Cache-Control: private, no-store`, and removes `Server`.
+  - It writes no access log: signed URLs carry an access key id and a
+    signature.
+  - `playwright/api/media-origin.spec.ts` covers these.
 - Render external media with no credentials and no referrer. A CDN may later
   front the same media origin without changing profile identity, contracts, or
   object ownership.
@@ -114,7 +122,7 @@ lifecycle, and profile-picture and Org logo storage.
 ## Org logos
 
 - Silver and above, in the separate `org-logos` bucket of the same tenant
-  gateway; orgs-api and workers hold the S3 credentials, and the media proxy
+  gateway; orgs-api and workers hold the S3 credentials, and the media origin
   serves `hub-profile-pictures` and `org-logos` paths.
 - The lifecycle is the profile picture's: staged `uploading` row with an
   idempotency-ledger entry, HMAC object id, 30 s Put, activation that retires
@@ -129,7 +137,7 @@ lifecycle, and profile-picture and Org logo storage.
 
 - An offer letter (HP-WRK-008) is Org-owned, in the separate
   `org-offer-letters` bucket of the Org's tenant gateway; orgs-api, workers,
-  hub-api, and mesh-api hold the S3 credentials, and the media proxy serves
+  hub-api, and mesh-api hold the S3 credentials, and the media origin serves
   `org-offer-letters` paths.
 - Accept only `Content-Type: application/pdf` whose body starts with `%PDF-`
   (`org-offer-letter-invalid`), at most 5 MiB (5,242,880 bytes;

@@ -1,5 +1,5 @@
 # Ingress for the staging tunnel. cloudflared keeps the browser's Host header,
-# which each region's Traefik routes on and the media proxy signs with.
+# which each region's Traefik routes on and media URLs are signed with.
 credentials-file: /run/secrets/cloudflared_credentials
 ingress:
   - hostname: vetchium.com

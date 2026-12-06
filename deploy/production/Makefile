@@ -206,12 +206,10 @@ deploy:
 	app_config_hash=$$(sha256sum $(REGION)/config.json | cut -c1-12); \
 	signup_regions_hash=$$(sha256sum signup-regions.json | cut -c1-12); \
 	seaweedfs_entrypoint_hash=$$(sha256sum ../../dev/seaweedfs-entrypoint.sh | cut -c1-12); \
-	media_proxy_hash=$$(sha256sum ../../media/nginx.conf | cut -c1-12); \
 	deploy_stack() { \
 		TRAEFIK_HASH=$$traefik_hash APP_CONFIG_HASH=$$app_config_hash \
 		SIGNUP_REGIONS_HASH=$$signup_regions_hash \
 		SEAWEEDFS_ENTRYPOINT_HASH=$$seaweedfs_entrypoint_hash \
-		MEDIA_PROXY_HASH=$$media_proxy_hash \
 		REGISTRY=$(REGISTRY) TAG=$(TAG) PGSSLMODE=$(PGSSLMODE) \
 		POSTGRES_USER=$(POSTGRES_USER) POSTGRES_DB=$(POSTGRES_DB) \
 		docker stack deploy --compose-file $(REGION)/stack.json --with-registry-auth \

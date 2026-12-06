@@ -73,7 +73,6 @@ for tenant in tenants:
     roles = {
         'database': ['db-' + tenant, 'migrate-' + tenant, 'db-seed-' + tenant],
         'object-storage': ['seaweedfs-' + tenant],
-        'media': ['media-proxy-' + tenant],
         'fixtures': ['dev-seed-' + tenant],
         'api': ['admin-api-' + tenant, 'hub-api-' + tenant, 'orgs-api-' + tenant,
                 'mesh-api-' + tenant, 'mcp-server-' + tenant],

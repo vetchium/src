@@ -16,9 +16,12 @@
       "media": {
         "rule": "Host(`media.ind1.vetchium.com`) && (Method(`GET`) || Method(`HEAD`)) && PathRegexp(`^/(hub-profile-pictures|org-logos|org-offer-letters)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)",
         "service": "media",
-        "middlewares": ["hsts"],
+        "middlewares": ["hsts", "media-headers"],
         "entryPoints": ["websecure"],
-        "priority": 100
+        "priority": 100,
+        "observability": {
+          "accessLogs": false
+        }
       },
       "admin-api": {
         "rule": "Host(`admin.ind1.vetchium.com`) && (Path(`/api`) || PathPrefix(`/api/`))",
@@ -70,13 +73,31 @@
           "stsSeconds": 31536000,
           "stsIncludeSubdomains": true
         }
+      },
+      "media-headers": {
+        "headers": {
+          "customRequestHeaders": {
+            "Authorization": ""
+          },
+          "customResponseHeaders": {
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "Cache-Control": "private, no-store",
+            "Server": ""
+          }
+        }
       }
     },
     "services": {
       "media": {
         "loadBalancer": {
-          "servers": [{ "url": "http://media-proxy:8080" }],
-          "passHostHeader": true
+          "servers": [
+            {
+              "url": "http://seaweedfs:8333"
+            }
+          ],
+          "passHostHeader": true,
+          "serversTransport": "media"
         }
       },
       "orgs-api": {
@@ -118,6 +139,13 @@
             "interval": "10s",
             "timeout": "3s"
           }
+        }
+      }
+    },
+    "serversTransports": {
+      "media": {
+        "forwardingTimeouts": {
+          "responseHeaderTimeout": "10s"
         }
       }
     }

@@ -39,7 +39,9 @@ func TestTenantObjectStorageTopology(t *testing.T) {
 					t.Fatal(err)
 				}
 				checkSeaweedFSService(t, name, service.Image, service.Command, len(service.Ports))
-				if _, ok := service.Networks[tenant+"_backend"]; !ok || len(service.Networks) != 1 {
+				_, backend := service.Networks[tenant+"_backend"]
+				_, media := service.Networks[tenant+"_media_access"]
+				if !backend || !media || len(service.Networks) != 2 {
 					t.Errorf("%s networks = %v", name, service.Networks)
 				}
 				volume := "seaweed-data-" + tenant
@@ -106,7 +108,7 @@ func TestTenantObjectStorageTopology(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkSeaweedFSService(t, "seaweedfs", service.Image, service.Command, len(service.Ports))
-			if len(service.Networks) != 1 || service.Networks[0] != "backend" {
+			if !slices.Equal(service.Networks, []string{"backend", "media_access"}) {
 				t.Errorf("seaweedfs networks = %v", service.Networks)
 			}
 			if _, ok := topology.Volumes["seaweed-data"]; !ok || !slices.Equal(service.Volumes, []string{"seaweed-data:/data"}) {
@@ -138,116 +140,126 @@ func TestTenantObjectStorageTopology(t *testing.T) {
 	}
 }
 
-func TestTenantMediaProxyIsolation(t *testing.T) {
+// The tenant's Traefik is the media origin: it alone shares media_access with
+// SeaweedFS, and its media router admits only signed reads of one object.
+func TestTenantMediaOrigin(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
 	for _, file := range []string{"docker-compose.json", "docker-compose-ci.json"} {
 		var topology struct {
-			Services map[string]json.RawMessage `json:"services"`
+			Services map[string]struct {
+				Networks map[string]json.RawMessage `json:"networks"`
+			} `json:"services"`
 			Networks map[string]json.RawMessage `json:"networks"`
 		}
 		readStorageTopology(t, filepath.Join(root, file), &topology)
 		for _, tenant := range []string{"sgp", "usa1", "deu", "ind1"} {
-			var proxy struct {
-				Networks map[string]json.RawMessage `json:"networks"`
-				Ports    json.RawMessage            `json:"ports"`
-				Secrets  json.RawMessage            `json:"secrets"`
-				Volumes  []struct {
-					Source string `json:"source"`
-				} `json:"volumes"`
+			network := tenant + "_media_access"
+			if _, ok := topology.Networks[network]; !ok {
+				t.Errorf("%s lacks %s", file, network)
 			}
-			if err := json.Unmarshal(topology.Services["media-proxy-"+tenant], &proxy); err != nil {
-				t.Fatal(err)
-			}
-			if len(proxy.Networks) != 2 || len(proxy.Ports) != 0 ||
-				len(proxy.Secrets) != 0 || len(proxy.Volumes) != 1 ||
-				proxy.Volumes[0].Source != "./media/nginx.conf" {
-				t.Errorf("%s/%s media proxy is not isolated", file, tenant)
-			}
-			for _, network := range []string{tenant + "_backend", tenant + "_media_access"} {
-				if _, ok := proxy.Networks[network]; !ok {
-					t.Errorf("%s/%s media proxy lacks %s", file, tenant, network)
+			var members []string
+			for name, service := range topology.Services {
+				if _, ok := service.Networks[network]; ok {
+					members = append(members, name)
 				}
 			}
-			if _, ok := topology.Networks[tenant+"_media_access"]; !ok {
-				t.Errorf("%s lacks %s media network", file, tenant)
+			slices.Sort(members)
+			if want := []string{"seaweedfs-" + tenant, "traefik-" + tenant}; !slices.Equal(members, want) {
+				t.Errorf("%s %s members = %v, want %v", file, network, members, want)
 			}
-			var ingress struct {
-				Networks map[string]json.RawMessage `json:"networks"`
-			}
-			if err := json.Unmarshal(topology.Services["traefik-"+tenant], &ingress); err != nil {
-				t.Fatal(err)
-			}
-			if _, ok := ingress.Networks[tenant+"_media_access"]; !ok {
-				t.Errorf("%s/%s Traefik lacks media access", file, tenant)
-			}
-			route, err := os.ReadFile(filepath.Join(root, "traefik", tenant+".json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(string(route), "media."+tenant+".localhost") ||
-				!strings.Contains(string(route), "Method(`GET`)") ||
-				!strings.Contains(string(route), "Method(`HEAD`)") ||
-				!strings.Contains(string(route), "PathRegexp(") ||
-				!strings.Contains(string(route), "http://media-proxy-"+tenant+":8080") {
-				t.Errorf("%s/%s media route is missing or overbroad", file, tenant)
-			}
+			checkMediaRoute(t, filepath.Join(root, "traefik", tenant+".json"),
+				"media."+tenant+".localhost", "http://seaweedfs-"+tenant+":8333")
 		}
 	}
 	for _, tenant := range []string{"sgp", "usa1", "deu", "ind1"} {
 		var stack struct {
-			Services map[string]json.RawMessage `json:"services"`
+			Services map[string]struct {
+				Networks []string `json:"networks"`
+			} `json:"services"`
 			Networks map[string]json.RawMessage `json:"networks"`
-			Configs  map[string]json.RawMessage `json:"configs"`
 		}
 		readStorageTopology(t, filepath.Join(root, "deploy", "production", tenant, "stack.json"), &stack)
-		var proxy struct {
-			Networks []string        `json:"networks"`
-			Ports    json.RawMessage `json:"ports"`
-			Secrets  json.RawMessage `json:"secrets"`
+		var members []string
+		for name, service := range stack.Services {
+			if slices.Contains(service.Networks, "media_access") {
+				members = append(members, name)
+			}
 		}
-		if err := json.Unmarshal(stack.Services["media-proxy"], &proxy); err != nil {
-			t.Fatal(err)
+		slices.Sort(members)
+		if len(stack.Networks["media_access"]) == 0 || !slices.Equal(members, []string{"seaweedfs", "traefik"}) {
+			t.Errorf("%s production media_access members = %v", tenant, members)
 		}
-		if len(proxy.Networks) != 2 || !slices.Contains(proxy.Networks, "backend") ||
-			!slices.Contains(proxy.Networks, "media_access") ||
-			len(proxy.Ports) != 0 || len(proxy.Secrets) != 0 ||
-			len(stack.Networks["media_access"]) == 0 ||
-			len(stack.Configs["media_proxy"]) == 0 {
-			t.Errorf("%s production media proxy is not isolated", tenant)
+		if slices.Contains(stack.Services["traefik"].Networks, "backend") {
+			t.Errorf("%s production Traefik joins the backend network", tenant)
 		}
-		var ingress struct {
-			Networks []string `json:"networks"`
-		}
-		if err := json.Unmarshal(stack.Services["traefik"], &ingress); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Contains(ingress.Networks, "media_access") ||
-			slices.Contains(ingress.Networks, "backend") {
-			t.Errorf("%s production Traefik media/backend isolation failed", tenant)
-		}
-		route, err := os.ReadFile(filepath.Join(root, "deploy", "production", tenant, "traefik.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(route), "media."+tenant+".vetchium.com") ||
-			!strings.Contains(string(route), "Method(`GET`)") ||
-			!strings.Contains(string(route), "Method(`HEAD`)") ||
-			!strings.Contains(string(route), "PathRegexp(") ||
-			!strings.Contains(string(route), "http://media-proxy:8080") {
-			t.Errorf("%s production media route is missing or overbroad", tenant)
-		}
+		checkMediaRoute(t, filepath.Join(root, "deploy", "production", tenant, "traefik.json"),
+			"media."+tenant+".vetchium.com", "http://seaweedfs:8333")
+		checkMediaRoute(t, filepath.Join(root, "deploy", "staging", tenant, "traefik.json"),
+			tenant+"-media.vetchium.com", "http://seaweedfs:8333")
 	}
-	proxyConfig, err := os.ReadFile(filepath.Join(root, "media", "nginx.conf"))
-	if err != nil {
-		t.Fatal(err)
+}
+
+func checkMediaRoute(t *testing.T, path, host, upstream string) {
+	t.Helper()
+	var dynamic struct {
+		HTTP struct {
+			Routers map[string]struct {
+				Rule          string   `json:"rule"`
+				Service       string   `json:"service"`
+				Middlewares   []string `json:"middlewares"`
+				Observability struct {
+					AccessLogs *bool `json:"accessLogs"`
+				} `json:"observability"`
+			} `json:"routers"`
+			Middlewares map[string]struct {
+				Headers struct {
+					CustomRequestHeaders  map[string]string `json:"customRequestHeaders"`
+					CustomResponseHeaders map[string]string `json:"customResponseHeaders"`
+				} `json:"headers"`
+			} `json:"middlewares"`
+			Services map[string]struct {
+				LoadBalancer struct {
+					Servers []struct {
+						URL string `json:"url"`
+					} `json:"servers"`
+					PassHostHeader bool `json:"passHostHeader"`
+				} `json:"loadBalancer"`
+			} `json:"services"`
+		} `json:"http"`
 	}
+	readStorageTopology(t, path, &dynamic)
+	router := dynamic.HTTP.Routers["media"]
 	for _, required := range []string{
-		"limit_except GET { deny all; }", "proxy_set_header Host $http_host;",
-		"proxy_pass_request_body off;", "location / {", "return 404;",
+		"Host(`" + host + "`)", "(Method(`GET`) || Method(`HEAD`))",
+		"PathRegexp(`^/(hub-profile-pictures|org-logos|org-offer-letters)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)",
 	} {
-		if !strings.Contains(string(proxyConfig), required) {
-			t.Errorf("media proxy lacks %q", required)
+		if !strings.Contains(router.Rule, required) {
+			t.Errorf("%s media rule lacks %s", path, required)
 		}
+	}
+	if router.Observability.AccessLogs == nil || *router.Observability.AccessLogs {
+		t.Errorf("%s media router writes access logs of signed URLs", path)
+	}
+	if !slices.Contains(router.Middlewares, "media-headers") {
+		t.Errorf("%s media router lacks media-headers", path)
+	}
+	headers := dynamic.HTTP.Middlewares["media-headers"].Headers
+	if value, ok := headers.CustomRequestHeaders["Authorization"]; !ok || value != "" {
+		t.Errorf("%s media-headers keeps the request Authorization header", path)
+	}
+	for name, want := range map[string]string{
+		"X-Content-Type-Options": "nosniff",
+		"Referrer-Policy":        "no-referrer",
+		"Cache-Control":          "private, no-store",
+		"Server":                 "",
+	} {
+		if value, ok := headers.CustomResponseHeaders[name]; !ok || value != want {
+			t.Errorf("%s media-headers %s = %q, want %q", path, name, value, want)
+		}
+	}
+	service := dynamic.HTTP.Services[router.Service].LoadBalancer
+	if len(service.Servers) != 1 || service.Servers[0].URL != upstream || !service.PassHostHeader {
+		t.Errorf("%s media service = %+v, want %s with the browser Host", path, service, upstream)
 	}
 }
 

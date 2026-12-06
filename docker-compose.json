@@ -1985,158 +1985,6 @@
       ],
       "security_opt": ["no-new-privileges:true"]
     },
-    "media-proxy-deu": {
-      "image": "nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6",
-      "networks": {
-        "deu_backend": null,
-        "deu_media_access": null
-      },
-      "depends_on": {
-        "seaweedfs-deu": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
-      "volumes": [
-        {
-          "type": "bind",
-          "source": "./media/nginx.conf",
-          "target": "/etc/nginx/conf.d/default.conf",
-          "read_only": true
-        }
-      ],
-      "read_only": true,
-      "tmpfs": ["/tmp"],
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "healthcheck": {
-        "test": [
-          "CMD",
-          "wget",
-          "--spider",
-          "-q",
-          "http://127.0.0.1:8080/healthz"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "10s"
-      }
-    },
-    "media-proxy-ind1": {
-      "image": "nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6",
-      "networks": {
-        "ind1_backend": null,
-        "ind1_media_access": null
-      },
-      "depends_on": {
-        "seaweedfs-ind1": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
-      "volumes": [
-        {
-          "type": "bind",
-          "source": "./media/nginx.conf",
-          "target": "/etc/nginx/conf.d/default.conf",
-          "read_only": true
-        }
-      ],
-      "read_only": true,
-      "tmpfs": ["/tmp"],
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "healthcheck": {
-        "test": [
-          "CMD",
-          "wget",
-          "--spider",
-          "-q",
-          "http://127.0.0.1:8080/healthz"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "10s"
-      }
-    },
-    "media-proxy-sgp": {
-      "image": "nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6",
-      "networks": {
-        "sgp_backend": null,
-        "sgp_media_access": null
-      },
-      "depends_on": {
-        "seaweedfs-sgp": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
-      "volumes": [
-        {
-          "type": "bind",
-          "source": "./media/nginx.conf",
-          "target": "/etc/nginx/conf.d/default.conf",
-          "read_only": true
-        }
-      ],
-      "read_only": true,
-      "tmpfs": ["/tmp"],
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "healthcheck": {
-        "test": [
-          "CMD",
-          "wget",
-          "--spider",
-          "-q",
-          "http://127.0.0.1:8080/healthz"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "10s"
-      }
-    },
-    "media-proxy-usa1": {
-      "image": "nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6",
-      "networks": {
-        "usa1_backend": null,
-        "usa1_media_access": null
-      },
-      "depends_on": {
-        "seaweedfs-usa1": {
-          "condition": "service_healthy",
-          "required": true
-        }
-      },
-      "volumes": [
-        {
-          "type": "bind",
-          "source": "./media/nginx.conf",
-          "target": "/etc/nginx/conf.d/default.conf",
-          "read_only": true
-        }
-      ],
-      "read_only": true,
-      "tmpfs": ["/tmp"],
-      "restart": "unless-stopped",
-      "security_opt": ["no-new-privileges:true"],
-      "healthcheck": {
-        "test": [
-          "CMD",
-          "wget",
-          "--spider",
-          "-q",
-          "http://127.0.0.1:8080/healthz"
-        ],
-        "interval": "10s",
-        "timeout": "3s",
-        "retries": 10,
-        "start_period": "10s"
-      }
-    },
     "mesh-api-deu": {
       "build": {
         "context": ".",
@@ -2863,7 +2711,8 @@
       "networks": {
         "deu_backend": {
           "aliases": ["seaweedfs"]
-        }
+        },
+        "deu_media_access": null
       },
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"],
@@ -2920,7 +2769,8 @@
       "networks": {
         "ind1_backend": {
           "aliases": ["seaweedfs"]
-        }
+        },
+        "ind1_media_access": null
       },
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"],
@@ -2977,7 +2827,8 @@
       "networks": {
         "sgp_backend": {
           "aliases": ["seaweedfs"]
-        }
+        },
+        "sgp_media_access": null
       },
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"],
@@ -3034,7 +2885,8 @@
       "networks": {
         "usa1_backend": {
           "aliases": ["seaweedfs"]
-        }
+        },
+        "usa1_media_access": null
       },
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"],
