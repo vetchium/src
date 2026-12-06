@@ -25,6 +25,15 @@ a dependency or base image changes.
 - Install dependencies from manifests alone (`go.mod`/`go.sum`,
   `package.json`/`package-lock.json`, including linked local packages'
   `package.json`), then copy sources, so a source edit reuses the install layer.
+- Copy only what a step reads. Use `COPY --exclude` for files that only another
+  stage or image reads (`nginx.conf`, the other language's contract
+  companions). Keep tests, guides, Dockerfiles, and local build output in the
+  root `.dockerignore`.
+- Generate code in its own stage from its own inputs, and `COPY --from` the
+  output: a Go edit then skips `sqlc generate`, and an unchanged output skips
+  the Go build.
+- Declare an `ARG` just before the first step that reads it. Every later `RUN`
+  in the stage misses the cache when its value changes.
 - Keep downloaded dependencies in layers. Use cache mounts only for caches a
   step can rebuild locally (`/root/.cache/go-build`, `/root/.npm`), never
   `/go/pkg/mod`: BuildKit garbage-collects cache mounts while the layer that

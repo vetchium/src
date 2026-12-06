@@ -1,44 +1,52 @@
-FROM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS build
-
-ARG VERSION=dev
+FROM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS go
 
 # Downloaded modules stay in image layers, never in a /go/pkg/mod cache mount:
 # BuildKit garbage-collects cache mounts while the layer that filled one stays
 # cached, so a later step would find the modules gone and need the network.
+FROM go AS sqlc
 COPY tools/sqlc/ /src/tools/sqlc/
 WORKDIR /src/tools/sqlc
 RUN --mount=type=cache,target=/root/.cache/go-build \
     GOBIN=/usr/local/bin go install tool
 
-WORKDIR /src
-COPY typespec/go.mod typespec/go.mod
-COPY backend/go.mod backend/go.sum backend/
+# sqlc reads only its configuration, the queries, and the migrations, so a Go
+# edit reuses the generated code.
+WORKDIR /src/backend
+COPY backend/sqlc.yaml backend/sqlc-global.yaml ./
+COPY backend/internal/db/queries/ internal/db/queries/
+COPY backend/internal/globaldb/queries/ internal/globaldb/queries/
+COPY db/migrations/ /src/db/migrations/
+COPY db/global-migrations/ /src/db/global-migrations/
+RUN sqlc generate && \
+    sqlc generate -f sqlc-global.yaml
+
+FROM go AS build
+COPY typespec/go.mod /src/typespec/
+COPY backend/go.mod backend/go.sum /src/backend/
 WORKDIR /src/backend
 RUN go mod download
 
-COPY typespec/ /src/typespec/
-COPY backend/ .
-COPY db/global-migrations /src/db/global-migrations
-COPY db/migrations /src/db/migrations
+# The Go build reads only the contracts' Go companions and their embedded JSON.
+COPY --exclude=**/*.ts --exclude=**/*.tsp --exclude=scripts \
+    --exclude=package.json --exclude=package-lock.json \
+    --exclude=tsconfig.json --exclude=tspconfig.yaml \
+    typespec/ /src/typespec/
+# Generated database access always comes from the sqlc stage. A developer's
+# local output is excluded by .dockerignore and again here, in case the build
+# context changes later.
+COPY --exclude=internal/db/sqlc --exclude=internal/globaldb/sqlc backend/ .
+COPY --from=sqlc /src/backend/internal/db/sqlc/ internal/db/sqlc/
+COPY --from=sqlc /src/backend/internal/globaldb/sqlc/ internal/globaldb/sqlc/
 
-# Generated database access is always rebuilt from the SQL sources in this
-# image. A developer's local output is excluded by .dockerignore; removing the
-# directory here as well keeps it out if the build context changes later.
-RUN rm -rf internal/db/sqlc internal/globaldb/sqlc && \
-    sqlc generate && \
-    sqlc generate -f sqlc-global.yaml
-
+# VERSION changes with every published tag. Declared here, it invalidates only
+# the compile and link step, not the module download above.
+ARG VERSION=dev
+# One `go build` compiles each shared package once and links the binaries in
+# parallel.
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X backend/internal/version.Value=${VERSION}" -o /out/admin-api ./cmd/admin-api && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X backend/internal/version.Value=${VERSION}" -o /out/hub-api ./cmd/hub-api && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X backend/internal/version.Value=${VERSION}" -o /out/orgs-api ./cmd/orgs-api && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X backend/internal/version.Value=${VERSION}" -o /out/mesh-api ./cmd/mesh-api && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X backend/internal/version.Value=${VERSION}" -o /out/mcp-server ./cmd/mcp-server && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X backend/internal/version.Value=${VERSION}" -o /out/workers ./cmd/workers && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X backend/internal/version.Value=${VERSION}" -o /out/global-coordinator ./cmd/global-coordinator && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X backend/internal/version.Value=${VERSION}" -o /out/dev-seed ./cmd/dev-seed && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X backend/internal/version.Value=${VERSION}" -o /out/ai-dev ./cmd/ai-dev && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X backend/internal/version.Value=${VERSION}" -o /out/doh-dev ./cmd/doh-dev
+    CGO_ENABLED=0 go build -trimpath \
+    -ldflags="-s -w -X backend/internal/version.Value=${VERSION}" \
+    -o /out/ ./cmd/...
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:f5b485ea962d9bd1186b2f6b3a061191539b905b82ec395de78cbfae51f20e35 AS runtime
 

@@ -1,45 +1,46 @@
 **
 !backend/
-!backend/**
 !typespec/
-!typespec/package.json
-!typespec/go.mod
-!typespec/admin/
-!typespec/admin/**
-!typespec/common/
-!typespec/common/**
-!typespec/problem/
-!typespec/problem/**
 !admin-ui/
-!admin-ui/**
 !hub-ui/
-!hub-ui/**
 !orgs-ui/
-!orgs-ui/**
 !portal-ui/
-!portal-ui/**
-!db/
 !db/global-migrations/
-!db/global-migrations/**
 !db/migrations/
-!db/migrations/**
-!tools/
 !tools/sqlc/
-!tools/sqlc/**
 
 # Backend images regenerate these packages from SQL sources. Never copy a
 # developer's local `make sqlc` output into the build context.
 backend/internal/db/sqlc/
 backend/internal/globaldb/sqlc/
-admin-ui/node_modules/
-admin-ui/dist/
-admin-ui/*.tsbuildinfo
-hub-ui/node_modules/
-hub-ui/dist/
-hub-ui/*.tsbuildinfo
-orgs-ui/node_modules/
-orgs-ui/dist/
-orgs-ui/*.tsbuildinfo
-portal-ui/node_modules/
-typespec/node_modules/
+
+# Local build output. A COPY of a source directory would pick it up, and every
+# local build would then invalidate the image's build layers.
+backend/admin-api
+backend/ai-dev
+backend/dev-seed
+backend/doh-dev
+backend/global-coordinator
+backend/hub-api
+backend/mcp-server
+backend/mesh-api
+backend/orgs-api
+backend/workers
+**/node_modules/
+**/dist/
+**/dist-nginx/
+**/*.tsbuildinfo
 typespec/tsp-output/
+
+# No image build reads these. Without these lines, an edit to a test, a guide,
+# or a Dockerfile would rebuild the code in the same directory.
+**/*_test.go
+**/testdata/
+**/*.test.ts
+**/*.test.mjs
+**/AGENTS.md
+**/Dockerfile
+**/.dockerignore
+**/.gitignore
+**/.DS_Store
+**/npm-debug.log*

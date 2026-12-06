@@ -1,3 +1,16 @@
+FROM node:24.12.0-alpine@sha256:c921b97d4b74f51744057454b306b418cf693865e73b8100559189605f6955b8 AS manifests
+
+# Most edits to the linked packages' manifests only add an export. npm ci reads
+# neither `exports` nor `files` of a linked package, so dropping both here keeps
+# such an edit from rerunning the install below.
+WORKDIR /app
+COPY portal-ui/package.json portal-ui/
+COPY typespec/package.json typespec/
+RUN node -e 'for (const f of ["portal-ui/package.json", "typespec/package.json"]) { \
+      const p = JSON.parse(require("fs").readFileSync(f)); \
+      delete p.exports; delete p.files; \
+      require("fs").writeFileSync(f, JSON.stringify(p)); }'
+
 FROM node:24.12.0-alpine@sha256:c921b97d4b74f51744057454b306b418cf693865e73b8100559189605f6955b8 AS build
 
 WORKDIR /app
@@ -6,14 +19,17 @@ WORKDIR /app
 # sources after it keeps a source edit from rerunning the install, which needs
 # the network whenever BuildKit has dropped the npm cache mount.
 COPY hub-ui/package.json hub-ui/package-lock.json ./hub-ui/
-COPY portal-ui/package.json /app/portal-ui/
-COPY typespec/package.json /app/typespec/
+COPY --from=manifests /app/portal-ui/package.json /app/portal-ui/
+COPY --from=manifests /app/typespec/package.json /app/typespec/
 WORKDIR /app/hub-ui
 RUN --mount=type=cache,target=/root/.npm npm ci
 
 COPY portal-ui/ /app/portal-ui/
-COPY typespec/ /app/typespec/
-COPY hub-ui/ ./
+# The portal reads only the contracts' TypeScript companions and their JSON.
+COPY --exclude=**/*.go --exclude=**/*.tsp --exclude=go.mod --exclude=go.sum \
+    --exclude=scripts typespec/ /app/typespec/
+# The runtime stage copies its own files, so an edit to them skips this build.
+COPY --exclude=nginx.conf hub-ui/ ./
 # dev, ci, staging, or production: selects the compiled-in region table. The
 # build fails when it is unset or unknown.
 ARG VITE_VETCHIUM_ENVIRONMENT
