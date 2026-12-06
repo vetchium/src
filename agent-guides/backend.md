@@ -67,7 +67,7 @@ Applies to API servers and workers under `backend/`.
   preflights. One origin per prefix (that portal's `publicBaseURL`), `GET` and
   `POST`, headers `Authorization`, `Content-Type`, `Idempotency-Key`, max age
   `86400`, no credentials. A new request header goes into every
-  `traefik/<tenant>.json` and `deploy/<tenant>/traefik.json`.
+  `traefik/<tenant>.json` and `deploy/production/<tenant>/traefik.json`.
 - No global load balancer or nearest-region routing; each account lives in one
   region.
 - Expand, then contract: an API addition ships to every region before any
@@ -75,7 +75,7 @@ Applies to API servers and workers under `backend/`.
 - Problems and emailed links name a region by tenant id, never by URL.
 - `docker-compose.json` and `docker-compose-ci.json` stay separate, with tenant
   blocks written out. Change both, and mirror new services in the `Tiltfile`.
-- Change `deploy/` only when the task includes production.
+- Change `deploy/production/` only when the task includes production.
 - MCP is not public. Before a `mcp.<tenant-domain>/mcp` router: authorization
   flow, TLS, request limits, and an allowed-origin policy. Never attach
   `mcp-server` to `*_ingress`.

@@ -13,6 +13,14 @@ TENANTS := sgp usa1 deu ind1
 SECRETS := .secrets
 STATE := .state
 WAIT_TIMEOUT := 300
+CLOUDFLARE_TUNNEL_NAME ?= vetchium-staging
+TUNNEL_CREDENTIALS := $(SECRETS)/cloudflared_credentials.json
+# The id and hostnames `tunnel` last routed; a change routes every hostname again.
+TUNNEL_ROUTES := $(SECRETS)/cloudflared_routes
+# The credentials file names its tunnel, so no other setting can disagree with
+# it. Recursive, so a target that runs after `tunnel` reads the new file.
+CLOUDFLARE_TUNNEL_ID = $(shell sed -n 's/.*"TunnelID": *"\([^"]*\)".*/\1/p' \
+	$(TUNNEL_CREDENTIALS) 2>/dev/null)
 
 WG_ADDRESS_global-coordinator := 10.242.0.1
 WG_ADDRESS_sgp := 10.242.0.11
@@ -50,20 +58,17 @@ seed_admin = hash=$$(printf "SET client_min_messages = warning; \
 		-d tenant_db -v ON_ERROR_STOP=1 -q -v email=admin@$(1).test \
 		-v "name=$(1) Administrator" -v "hash=$$hash" < admin.sql
 
-.PHONY: up down clean secrets info ai-models
+.PHONY: up down clean secrets tunnel info ai-models
 
 # Every image is pulled before anything starts, so one deploy never mixes two
 # publishes of a moving tag. Each migration runs against its project's internal
 # database network before that project's services are replaced, so a failed
 # migration leaves the running stack untouched. Generated passwords are hex and
 # need no URL escaping.
-up: secrets ai-models
+up: secrets tunnel ai-models
 	@case "$(TAG)" in dev|'') echo "TAG must name a published tag"; exit 1;; esac
 	@test -n "$(CLOUDFLARE_TUNNEL_ID)" || \
-		{ echo "CLOUDFLARE_TUNNEL_ID is required; see deploy/README.md"; exit 1; }
-	@test -s $(SECRETS)/cloudflared_credentials.json || \
-		{ echo "$(SECRETS)/cloudflared_credentials.json is missing; see deploy/README.md"; exit 1; }
-	@chmod 644 $(SECRETS)/cloudflared_credentials.json
+		{ echo "$(TUNNEL_CREDENTIALS) names no tunnel; delete it and run make tunnel"; exit 1; }
 	@install -d -m 700 $(STATE)
 	@secret=$$(cat $(SECRETS)/identity_digest_key); \
 	root=$$(printf 'vetchium-identity-digest-root\x00%s' "$$secret" | \
@@ -195,3 +200,66 @@ secrets:
 			> $(SECRETS)/mailpit_ui_auth; \
 	fi
 	@find $(SECRETS) -type f ! -name mesh_ca_key -exec chmod 644 {} +
+
+# Readies the Cloudflare Tunnel and leaves a working one alone. Without
+# credentials, it recovers those of the CLOUDFLARE_TUNNEL_NAME tunnel, or
+# creates that tunnel. It replaces credentials whose tunnel was deleted, and
+# points every hostname in cloudflared.yml at the tunnel. Only these changes
+# need cloudflared and its account certificate; `cloudflared tunnel login`
+# runs when the certificate is missing.
+tunnel:
+	@install -d -m 700 $(SECRETS)
+	@set -e; umask 077; \
+	cert="$${TUNNEL_ORIGIN_CERT:-$$HOME/.cloudflared/cert.pem}"; \
+	tunnel_id() { sed -n 's/.*"TunnelID": *"\([^"]*\)".*/\1/p' $(TUNNEL_CREDENTIALS); }; \
+	cloudflared_ready() { \
+		command -v cloudflared >/dev/null || { \
+			echo "install cloudflared: brew install cloudflared, or see"; \
+			echo "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"; \
+			exit 1; }; \
+		test -s "$$cert" && return; \
+		echo "Sign in to Cloudflare in the browser and authorize the vetchium.com zone."; \
+		cloudflared tunnel login; \
+	}; \
+	if test -s $(TUNNEL_CREDENTIALS) && test -s "$$cert" && \
+		command -v cloudflared >/dev/null; then \
+		id=$$(tunnel_id); \
+		if test -n "$$id" && \
+			found=$$(cloudflared tunnel list --output json --id "$$id" 2>/dev/null); then \
+			case "$$found" in *'"id"'*) ;; *) \
+				echo "tunnel $$id no longer exists; replacing its credentials"; \
+				rm -f $(TUNNEL_CREDENTIALS);; \
+			esac; \
+		fi; \
+	fi; \
+	if ! test -s $(TUNNEL_CREDENTIALS); then \
+		cloudflared_ready; \
+		if cloudflared tunnel token --cred-file $(TUNNEL_CREDENTIALS) \
+			$(CLOUDFLARE_TUNNEL_NAME) >/dev/null 2>&1; then \
+			echo "recovered the credentials of tunnel $(CLOUDFLARE_TUNNEL_NAME)"; \
+		else \
+			cloudflared tunnel create --credentials-file $(TUNNEL_CREDENTIALS) \
+				$(CLOUDFLARE_TUNNEL_NAME); \
+		fi; \
+	fi; \
+	id=$$(tunnel_id); \
+	test -n "$$id" || { echo "$(TUNNEL_CREDENTIALS) names no tunnel; delete it and run make tunnel"; exit 1; }; \
+	hosts=$$(sed -n 's/^  - hostname: //p' cloudflared.yml); \
+	routes=$$(printf '%s\n' "$$id" $$hosts); \
+	if test "$$(cat $(TUNNEL_ROUTES) 2>/dev/null)" != "$$routes"; then \
+		cloudflared_ready; \
+		failed=; \
+		for host in $$hosts; do \
+			cloudflared tunnel route dns --overwrite-dns "$$id" "$$host" || \
+				failed="$$failed $$host"; \
+		done; \
+		if test -n "$$failed"; then \
+			echo; \
+			echo "cloudflared could not replace the DNS record of:$$failed"; \
+			echo "Delete each record in the Cloudflare dashboard (vetchium.com > DNS > Records),"; \
+			echo "then run make staging again; it routes them to tunnel $$id."; \
+			exit 1; \
+		fi; \
+		printf '%s\n' "$$routes" > $(TUNNEL_ROUTES); \
+	fi; \
+	chmod 644 $(TUNNEL_CREDENTIALS)

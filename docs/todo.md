@@ -286,10 +286,10 @@ Not built:
 - Real payments for credit packs; purchases are simulated. Decide with the
   Org payments integration: refunds, tax, invoices, and unused purchased
   credits.
-- Production hosting: no `deploy/` tenant has an `ai` block. Decide GPU sizing
-  per region, model versions (DEU: DeepSeek and Mistral; USA1, SGP, IND1:
-  Gemma, whose licence is not open source), data processing agreements, and
-  credit prices.
+- Production hosting: no `deploy/production/` tenant has an `ai` block. Decide
+  GPU sizing per region, model versions (DEU: DeepSeek and Mistral; USA1, SGP,
+  IND1: Gemma, whose licence is not open source), data processing agreements,
+  and credit prices.
 - AI terms: placeholder text in every `orgs-ui` locale. Replace it before
   launch and decide whether Orgs must accept a later version.
 - Streaming answers (server-sent events through `http.ResponseController`);

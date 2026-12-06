@@ -91,7 +91,7 @@ func TestTenantObjectStorageTopology(t *testing.T) {
 				Services map[string]json.RawMessage `json:"services"`
 				Volumes  map[string]json.RawMessage `json:"volumes"`
 			}
-			readStorageTopology(t, filepath.Join(root, "deploy", tenant, "stack.json"), &topology)
+			readStorageTopology(t, filepath.Join(root, "deploy", "production", tenant, "stack.json"), &topology)
 			for _, role := range []string{"master", "volume", "filer", "s3"} {
 				name := "seaweed-" + role
 				data, ok := topology.Services[name]
@@ -208,7 +208,7 @@ func TestTenantMediaProxyIsolation(t *testing.T) {
 			Networks map[string]json.RawMessage `json:"networks"`
 			Configs  map[string]json.RawMessage `json:"configs"`
 		}
-		readStorageTopology(t, filepath.Join(root, "deploy", tenant, "stack.json"), &stack)
+		readStorageTopology(t, filepath.Join(root, "deploy", "production", tenant, "stack.json"), &stack)
 		var proxy struct {
 			Networks []string        `json:"networks"`
 			Ports    json.RawMessage `json:"ports"`
@@ -234,7 +234,7 @@ func TestTenantMediaProxyIsolation(t *testing.T) {
 			slices.Contains(ingress.Networks, "backend") {
 			t.Errorf("%s production Traefik media/backend isolation failed", tenant)
 		}
-		route, err := os.ReadFile(filepath.Join(root, "deploy", tenant, "traefik.json"))
+		route, err := os.ReadFile(filepath.Join(root, "deploy", "production", tenant, "traefik.json"))
 		if err != nil {
 			t.Fatal(err)
 		}

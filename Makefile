@@ -614,8 +614,11 @@ publish:
 		docker buildx bake --builder $(BUILDER) -f docker-bake.hcl --push; \
 	echo "published $$tag and latest to $(REGISTRY)"
 
-# Deploys the images `latest` names to the staging host (deploy/staging);
-# TAG=<tag> deploys an earlier publish instead.
+# Deploys the images `latest` names to this machine as staging
+# (deploy/staging); TAG=<tag> deploys an earlier publish instead. It first
+# creates missing secrets, readies the Cloudflare Tunnel and its DNS records
+# (signing in to cloudflared when needed), and pulls the AI models. See
+# deploy/staging/README.md.
 staging:
 	$(MAKE) -C deploy/staging up TAG=$(if $(filter dev,$(TAG)),latest,$(TAG))
 

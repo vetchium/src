@@ -123,11 +123,11 @@
   },
   "configs": {
     "database_entrypoint": {
-      "file": "../../db/bootstrap/entrypoint.sh",
+      "file": "../../../db/bootstrap/entrypoint.sh",
       "name": "global-coordinator-database-entrypoint-v1"
     },
     "database_init_sql": {
-      "file": "../../db/bootstrap/init.sql",
+      "file": "../../../db/bootstrap/init.sql",
       "name": "global-coordinator-database-init-v1"
     },
     "global_coordinator_config": {

@@ -10,6 +10,21 @@ PostgreSQL. The Hub and Orgs portals are static sites on a static-file host
 Images come from the registry; nothing is built here. `signup-regions.json` is
 the region catalog, mounted into `hub-api` and `orgs-api` for signup admission.
 
+## Layout
+
+Run every command in this directory, `deploy/production/`.
+
+| Path | Holds |
+| --- | --- |
+| `Makefile`, `.env.example` | the deploy targets and the host's settings |
+| `signup-regions.json` | the region catalog |
+| `<region>/` | one region's Swarm stack, `config.json`, and `traefik.json` |
+| `global-coordinator/` | the coordinator's Swarm stack and `config.json` |
+
+Staging is in [`../staging/`](../staging/README.md). Development and CI use
+`docker-compose.json`, `docker-compose-ci.json`, and `config/` at the
+repository root.
+
 ## Deploy a region
 
 On the Linux host, after it has joined the WireGuard mesh:
@@ -181,121 +196,3 @@ Logs are structured JSON. `event=request_error`, `event=worker_job_error`, and
   database-only or object-only restore needs reconciliation of missing and
   orphaned objects before reopening the region.
 
-## Staging
-
-One host runs every region, the coordinator, both global portals, and Mailpit
-with Docker Compose from published images; nothing is built there.
-Cloudflare Tunnel is the only ingress and the host publishes no ports. The
-region project template is `staging/region.json`; the rest is
-`staging/compose.json`.
-
-| Host | Serves |
-| --- | --- |
-| `vetchium.com` | Hub portal |
-| `orgs.vetchium.com` | Orgs portal |
-| `<region>-api.vetchium.com` | the region's Hub and Orgs APIs |
-| `<region>-media.vetchium.com` | the region's signed media |
-| `<region>-admin.vetchium.com` | the region's Admin portal |
-| `staging-mail.vetchium.com` | Mailpit, which receives all staging mail |
-
-Regional names are flat because Cloudflare's Universal SSL certificate covers
-one subdomain level. Staging occupies production's portal hosts; production
-needs them back before launch.
-
-Cloudflare terminates TLS, so it sees API traffic, tokens included: staging
-holds test data only.
-
-### Images
-
-`make publish` (repository root) pushes every image under the checked-out
-commit (`git-<commit>`, refused with uncommitted changes) or `TAG`, and moves
-`latest` to them. It includes `hub-ui-staging` and `orgs-ui-staging`, compiled
-with the staging region tables, and `wireguard-node`.
-
-### Host
-
-- Linux with the WireGuard kernel module, or Docker Desktop, whose VM kernel
-  has it; Docker with Compose v2, make, and OpenSSL; about 8 GB of memory for
-  Docker.
-- Docker Model Runner, reachable from containers at
-  `model-runner.docker.internal` as Docker Desktop provides, hosts every
-  region's AI models; `make staging` pulls them. Elsewhere, point each
-  model's `baseURL` in `staging/<region>/config.json` at the runner.
-- `docker login ghcr.io` when the registry is private.
-- Rotate container logs on Linux: `"log-driver": "local"` in
-  `/etc/docker/daemon.json`.
-- Networks use `10.232.0.0/16`, apart from the development and CI stacks'
-  `10.231.0.0/16`; if that overlaps the host's networks, set
-  `VETCHIUM_STAGING_NETWORK_OCTET` in `deploy/staging/.env` before the first
-  deploy.
-
-### Tunnel
-
-Once, on the host:
-
-```bash
-cd deploy/staging && make secrets
-```
-
-On any machine with `cloudflared`:
-
-```bash
-cloudflared tunnel login
-cloudflared tunnel create vetchium-staging
-for host in $(sed -n 's/^  - hostname: //p' deploy/staging/cloudflared.yml); do
-  cloudflared tunnel route dns --overwrite-dns vetchium-staging "$host"
-done
-```
-
-Copy `~/.cloudflared/<tunnel-id>.json` to
-`deploy/staging/.secrets/cloudflared_credentials.json` on the host and set
-`CLOUDFLARE_TUNNEL_ID=<tunnel-id>` in `deploy/staging/.env`. A new hostname in
-`cloudflared.yml` needs its own `route dns`.
-
-In the Cloudflare dashboard:
-
-- Protect `staging-mail.vetchium.com` and each `<region>-admin.vetchium.com`
-  with a Zero Trust Access application for the team. Mailpit also asks for
-  user `staging` and the password in `.secrets/mailpit_ui_password`.
-- Turn off Rocket Loader, Email Address Obfuscation, and every other feature
-  that injects scripts; the portals' CSP blocks them.
-
-### Deploy
-
-```bash
-make staging          # repository root; deploys latest, or TAG=<tag>
-make staging-clean    # stops staging and deletes its data
-```
-
-`deploy/staging/Makefile` creates missing secrets in `.secrets/`. When the
-Mailpit or an administrator password is missing, it takes one password from
-`STAGING_PASSWORD` or a hidden prompt (empty input generates random ones) and
-uses it for Mailpit and all four administrators; existing passwords stay. It
-derives the coordinator's
-identity digest key id, pulls every image, and starts project
-`vetchium-staging` (coordinator, portals, Mailpit, cloudflared), then
-`vetchium-staging-<region>` for each region. Each database is migrated before
-its project is replaced; a failed migration leaves that project running. It
-prints the deployed images' tag, then every staging URL, where the Mailpit
-password is, and short notes on mail, signup, administrators, and data;
-`make -C deploy/staging info` prints that summary again.
-
-- `.secrets/` and the Docker volumes belong together: the databases and object
-  stores were initialized with those secrets. Back up or delete both; never
-  delete `.secrets/` alone.
-- `make staging-clean` removes every project's containers, networks, and
-  volumes, keeping `.secrets/` and the tunnel; the next `make staging` starts
-  empty. Meanwhile Cloudflare answers every staging host with its
-  tunnel-unreachable error page. `make -C deploy/staging down` stops staging
-  and keeps the data.
-- Logs: `docker compose --project-name vetchium-staging-sgp logs -f hub-api`.
-- After migrating each region, `make staging` creates `admin@<region>.test`
-  with every permission and the password in `.secrets/<region>_admin_password`,
-  unless that address already exists. Production keeps the manual
-  [First administrator](#first-administrator) procedure: its Admin portals have
-  no generated credential.
-- Connect to a region's database with
-  `docker compose --project-name vetchium-staging-<region> exec db psql -U vetchium_owner tenant_db`.
-- `staging/<region>/config.json`, `staging/signup-regions.json`, and the
-  staging region tables in `portal-ui`, `hub-ui`, and `orgs-ui` must agree;
-  `TestPortalRegionTablesMatchCheckedInConfiguration` checks them.

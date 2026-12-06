@@ -106,10 +106,10 @@ func TestCheckedInConfigs(t *testing.T) {
 }
 
 // The checked-in production file carries a placeholder the operator replaces
-// with the computed key id (deploy/README.md). The coordinator must refuse
-// the placeholder, and the file must be valid once it is replaced.
+// with the computed key id (deploy/production/README.md). The coordinator must
+// refuse the placeholder, and the file must be valid once it is replaced.
 func TestCheckedInProductionConfigRequiresDigestKeyID(t *testing.T) {
-	path := filepath.Join("..", "..", "..", "deploy", "global-coordinator", "config.json")
+	path := filepath.Join("..", "..", "..", "deploy", "production", "global-coordinator", "config.json")
 	_, err := LoadConfigFile(path)
 	if err == nil || !strings.Contains(err.Error(), "identityDigestKeyId") {
 		t.Fatalf("LoadConfigFile() error = %v, want identityDigestKeyId error", err)

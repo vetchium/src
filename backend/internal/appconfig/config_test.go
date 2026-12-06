@@ -804,7 +804,7 @@ func TestCheckedInConfigs(t *testing.T) {
 				EnvironmentDev,
 			},
 			{
-				filepath.Join(root, "deploy", region, "config.json"),
+				filepath.Join(root, "deploy", "production", region, "config.json"),
 				EnvironmentProduction,
 			},
 			{

@@ -531,7 +531,7 @@
       },
       "image": "${REGISTRY:-ghcr.io/vetchium}/admin-ui:${TAG:?set TAG}",
       "environment": {
-        "VETCHIUM_DEFAULT_LANGUAGE": "${ADMIN_UI_DEFAULT_LANGUAGE:-de-DE}"
+        "VETCHIUM_DEFAULT_LANGUAGE": "${ADMIN_UI_DEFAULT_LANGUAGE:-en-US}"
       },
       "read_only": true,
       "tmpfs": ["/tmp"],
@@ -819,80 +819,80 @@
   },
   "configs": {
     "media_proxy": {
-      "file": "../../media/nginx.conf",
-      "name": "deu-media-proxy-${MEDIA_PROXY_HASH:?run via make}"
+      "file": "../../../media/nginx.conf",
+      "name": "usa1-media-proxy-${MEDIA_PROXY_HASH:?run via make}"
     },
     "seaweed_s3_entrypoint": {
-      "file": "../../dev/seaweedfs-s3-entrypoint.sh",
-      "name": "deu-seaweed-s3-entrypoint-${SEAWEED_S3_ENTRYPOINT_HASH:?run via make}"
+      "file": "../../../dev/seaweedfs-s3-entrypoint.sh",
+      "name": "usa1-seaweed-s3-entrypoint-${SEAWEED_S3_ENTRYPOINT_HASH:?run via make}"
     },
     "database_entrypoint": {
-      "file": "../../db/bootstrap/entrypoint.sh"
+      "file": "../../../db/bootstrap/entrypoint.sh"
     },
     "database_init_sql": {
-      "file": "../../db/bootstrap/init.sql"
+      "file": "../../../db/bootstrap/init.sql"
     },
     "app_config": {
       "file": "./config.json",
-      "name": "deu-app-${APP_CONFIG_HASH:?run via make}"
+      "name": "usa1-app-${APP_CONFIG_HASH:?run via make}"
     },
     "signup_regions": {
       "file": "../signup-regions.json",
-      "name": "deu-signup-regions-${SIGNUP_REGIONS_HASH:?run via make}"
+      "name": "usa1-signup-regions-${SIGNUP_REGIONS_HASH:?run via make}"
     },
     "traefik": {
       "file": "./traefik.json",
-      "name": "deu-traefik-${TRAEFIK_HASH:?run via make}"
+      "name": "usa1-traefik-${TRAEFIK_HASH:?run via make}"
     }
   },
   "secrets": {
     "seaweed_s3_config": {
       "external": true,
-      "name": "deu_seaweed_s3_config"
+      "name": "usa1_seaweed_s3_config"
     },
     "seaweed_s3_access_key": {
       "external": true,
-      "name": "deu_seaweed_s3_access_key"
+      "name": "usa1_seaweed_s3_access_key"
     },
     "seaweed_s3_secret_key": {
       "external": true,
-      "name": "deu_seaweed_s3_secret_key"
+      "name": "usa1_seaweed_s3_secret_key"
     },
     "postgres_password": {
       "external": true,
-      "name": "deu_postgres_password"
+      "name": "usa1_postgres_password"
     },
     "app_postgres_password": {
       "external": true,
-      "name": "deu_app_postgres_password"
+      "name": "usa1_app_postgres_password"
     },
     "admin_credential_key": {
       "external": true,
-      "name": "deu_admin_credential_key"
+      "name": "usa1_admin_credential_key"
     },
     "hub_credential_key": {
       "external": true,
-      "name": "deu_hub_credential_key"
+      "name": "usa1_hub_credential_key"
     },
     "identity_digest_key": {
       "external": true,
-      "name": "deu_identity_digest_key"
+      "name": "usa1_identity_digest_key"
     },
     "orgs_credential_key": {
       "external": true,
-      "name": "deu_orgs_credential_key"
+      "name": "usa1_orgs_credential_key"
     },
     "smtp_username": {
       "external": true,
-      "name": "deu_smtp_username"
+      "name": "usa1_smtp_username"
     },
     "smtp_password": {
       "external": true,
-      "name": "deu_smtp_password"
+      "name": "usa1_smtp_password"
     },
     "mesh_credential": {
       "external": true,
-      "name": "deu_mesh_credential"
+      "name": "usa1_mesh_credential"
     },
     "mesh_ca_certificate": {
       "external": true,

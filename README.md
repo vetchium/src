@@ -193,7 +193,8 @@ make staging                # deploy latest to staging on this machine
 make staging-clean          # stop staging and delete its data
 ```
 
-Production and staging deployment: [`deploy/README.md`](deploy/README.md).
+Deployment: [`deploy/production/README.md`](deploy/production/README.md) and
+[`deploy/staging/README.md`](deploy/staging/README.md).
 
 ## Demo video
 

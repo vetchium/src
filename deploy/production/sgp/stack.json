@@ -819,18 +819,18 @@
   },
   "configs": {
     "media_proxy": {
-      "file": "../../media/nginx.conf",
+      "file": "../../../media/nginx.conf",
       "name": "sgp-media-proxy-${MEDIA_PROXY_HASH:?run via make}"
     },
     "seaweed_s3_entrypoint": {
-      "file": "../../dev/seaweedfs-s3-entrypoint.sh",
+      "file": "../../../dev/seaweedfs-s3-entrypoint.sh",
       "name": "sgp-seaweed-s3-entrypoint-${SEAWEED_S3_ENTRYPOINT_HASH:?run via make}"
     },
     "database_entrypoint": {
-      "file": "../../db/bootstrap/entrypoint.sh"
+      "file": "../../../db/bootstrap/entrypoint.sh"
     },
     "database_init_sql": {
-      "file": "../../db/bootstrap/init.sql"
+      "file": "../../../db/bootstrap/init.sql"
     },
     "app_config": {
       "file": "./config.json",

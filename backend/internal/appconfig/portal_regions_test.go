@@ -85,10 +85,10 @@ func TestPortalRegionTablesMatchCheckedInConfiguration(t *testing.T) {
 		},
 		{
 			"production",
-			filepath.Join(root, "deploy", "*", "config.json"),
-			filepath.Join(root, "deploy", "signup-regions.json"),
+			filepath.Join(root, "deploy", "production", "*", "config.json"),
+			filepath.Join(root, "deploy", "production", "signup-regions.json"),
 			func(tenant string) string {
-				return filepath.Join(root, "deploy", tenant, "traefik.json")
+				return filepath.Join(root, "deploy", "production", tenant, "traefik.json")
 			},
 		},
 	} {

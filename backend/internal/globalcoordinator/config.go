@@ -117,8 +117,9 @@ func LoadConfigFile(path string) (Config, error) {
 		)
 	}
 	// The checked-in production file holds a placeholder until the operator
-	// computes the id (deploy/README.md); starting with it would reject every
-	// digest-bearing directory request while still reporting healthy.
+	// computes the id (deploy/production/README.md); starting with it would
+	// reject every digest-bearing directory request while still reporting
+	// healthy.
 	if !directoryspec.IsDigestKeyID(directoryspec.DigestKeyID(raw.IdentityDigestKeyID)) {
 		return Config{}, fmt.Errorf(
 			"global coordinator config %q: identityDigestKeyId must be the 16 lowercase hex characters of the identity digest key id",

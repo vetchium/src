@@ -21,8 +21,8 @@ Backend: one Go module, `backend/cmd/<name>`, shared code in `backend/internal/`
 - `dev-seed`: development fixtures created through portal APIs; never deployed.
 
 Tenant processes read `/etc/vetchium/config.json` (`config/`, `config/ci/`,
-`deploy/<region>/config.json`, `deploy/staging/<region>/config.json`); the
-coordinator reads
+`deploy/production/<region>/config.json`,
+`deploy/staging/<region>/config.json`); the coordinator reads
 `/etc/vetchium/global-coordinator.json`. Passwords are separate secret files.
 
 Frontend:
@@ -92,8 +92,9 @@ nearest one wins on conflict, and a specific guide wins over a general one.
 - Documentation layout:
   - Agent instructions live only in `AGENTS.md` files and `agent-guides/`,
     each rule in one place. A `.claude/skills/` entry only points to a guide.
-  - `README.md` holds human developer instructions; `deploy/README.md` the
-    production runbook.
+  - `README.md` holds human developer instructions;
+    `deploy/production/README.md` and `deploy/staging/README.md` the
+    deployment runbooks.
   - `docs/` holds `todo.md`, the deferred-work list, and documents for people.
     Read the other files only when a task names them.
 - Write guides tersely: imperative bullets, exact values, a reason only when a

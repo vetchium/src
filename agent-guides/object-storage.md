@@ -11,13 +11,13 @@ lifecycle, and profile-picture and Org logo storage.
   across tenants.
 - A new tenant or topology change updates `docker-compose.json`,
   `docker-compose-ci.json`, the root `Tiltfile`, and every
-  `deploy/<tenant>/stack.json`, with their configuration, secrets, health
-  checks, and persistent volumes.
+  `deploy/production/<tenant>/stack.json`, with their configuration, secrets,
+  health checks, and persistent volumes.
   `backend/internal/appconfig/object_storage_topology_test.go` checks the
   topology and media-proxy isolation.
 - Pin the SeaweedFS image by version and digest, never `latest`. Keep data on
   tenant-scoped persistent volumes; backup and restore are in
-  `deploy/README.md`.
+  `deploy/production/README.md`.
 - SeaweedFS allows anonymous access when no identity is configured, so the S3
   gateway refuses to start on a missing or unsafe credential file
   (`dev/seaweedfs-s3-entrypoint.sh`).
