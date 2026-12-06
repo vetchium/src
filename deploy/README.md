@@ -267,7 +267,11 @@ make staging          # repository root; deploys latest, or TAG=<tag>
 make staging-clean    # stops staging and deletes its data
 ```
 
-`deploy/staging/Makefile` creates missing secrets in `.secrets/`, derives the coordinator's
+`deploy/staging/Makefile` creates missing secrets in `.secrets/`. When the
+Mailpit or an administrator password is missing, it takes one password from
+`STAGING_PASSWORD` or a hidden prompt (empty input generates random ones) and
+uses it for Mailpit and all four administrators; existing passwords stay. It
+derives the coordinator's
 identity digest key id, pulls every image, and starts project
 `vetchium-staging` (coordinator, portals, Mailpit, cloudflared), then
 `vetchium-staging-<region>` for each region. Each database is migrated before

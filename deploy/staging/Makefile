@@ -152,6 +152,10 @@ ai-models:
 
 # Creates whatever is missing and never replaces an existing secret: the
 # databases and object stores in the volumes were initialized with them.
+# The Mailpit and administrator passwords come from STAGING_PASSWORD, else from
+# a hidden prompt on a terminal (empty input generates them), and only while one
+# of them is missing; the same value serves all five. A single quote is refused:
+# seed_admin writes the password into SQL.
 # Compose bind-mounts each secret file with its host mode and the services run
 # as unprivileged users, so files are world-readable inside the 0700 directory.
 secrets:
@@ -164,13 +168,28 @@ secrets:
 		$(foreach tenant,$(TENANTS),$(tenant)_postgres_password \
 			$(tenant)_app_postgres_password $(tenant)_admin_credential_key \
 			$(tenant)_hub_credential_key $(tenant)_orgs_credential_key \
-			$(tenant)_mesh_credential $(tenant)_admin_password); do \
+			$(tenant)_mesh_credential); do \
 		test -s "$(SECRETS)/$$name" || \
 			printf '%s' "$$(openssl rand -hex 32)" > "$(SECRETS)/$$name"; \
 	done
-	@umask 077; if ! test -s $(SECRETS)/mailpit_ui_password || \
-		! test -s $(SECRETS)/mailpit_ui_auth; then \
-		printf '%s' "$$(openssl rand -hex 16)" > $(SECRETS)/mailpit_ui_password; \
+	@umask 077; missing=; \
+	for name in mailpit_ui_password mailpit_ui_auth \
+		$(foreach tenant,$(TENANTS),$(tenant)_admin_password); do \
+		test -s "$(SECRETS)/$$name" || missing=1; \
+	done; \
+	if test -n "$$missing"; then \
+		pw="$${STAGING_PASSWORD-}"; \
+		if test -z "$$pw" && { : </dev/tty; } 2>/dev/null; then \
+			printf 'Password for Mailpit and every admin account (empty generates random ones): ' >/dev/tty; \
+			IFS= read -rs pw </dev/tty; printf '\n' >/dev/tty; \
+		fi; \
+		case "$$pw" in *\'*) echo "the password must not contain a single quote"; exit 1;; esac; \
+		for name in $(foreach tenant,$(TENANTS),$(tenant)_admin_password); do \
+			test -s "$(SECRETS)/$$name" || \
+				printf '%s' "$${pw:-$$(openssl rand -hex 32)}" > "$(SECRETS)/$$name"; \
+		done; \
+		test -s $(SECRETS)/mailpit_ui_password || \
+			printf '%s' "$${pw:-$$(openssl rand -hex 16)}" > $(SECRETS)/mailpit_ui_password; \
 		printf 'staging:%s\n' \
 			"$$(openssl passwd -apr1 -stdin < $(SECRETS)/mailpit_ui_password)" \
 			> $(SECRETS)/mailpit_ui_auth; \
