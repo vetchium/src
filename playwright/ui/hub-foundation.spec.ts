@@ -237,6 +237,27 @@ test("the navigation's background matches its menu in light and dark mode", asyn
   await expectMenuColor(drawer);
 });
 
+test("the sidebar folds to icons and unfolds again", async ({ page }) => {
+  await provideStoredSession(page);
+  await provideMyInfo(page);
+  await provideMySubscription(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(HUB_PORTAL);
+  const sidebar = page.getByRole("complementary");
+  const toggle = page.getByRole("button", { name: "Navigation" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(sidebar.getByText("Timeline")).toBeVisible();
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(sidebar.getByText("Timeline")).toBeHidden();
+  await expect(sidebar.getByRole("menuitem")).not.toHaveCount(0);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(sidebar.getByText("Timeline")).toBeVisible();
+});
+
 test("the sidebar's border runs its full height", async ({ page }) => {
   await provideStoredSession(page);
   await provideMyInfo(page);
