@@ -92,12 +92,15 @@ test("messages: the nav counts the waiting request and new unread messages; filt
     await expect(
       page.getByRole("heading", { name: "Messages", exact: true }),
     ).toBeVisible();
-    // With nothing open, the right pane lists what waits on Ada.
-    const waiting = page.getByTestId("messages-waiting");
+    // The page opens on To answer, the filter holding what waits on Ada, and
+    // the right pane asks for a conversation to be selected.
     await expect(
-      waiting.getByTestId("messages-waiting-requests"),
-    ).toContainText("Agency Alpha");
-    await expect(waiting.getByTestId("messages-waiting-unread")).toHaveCount(0);
+      page.getByRole("tab", { name: "To answer (1)" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("Agency Alpha")).toBeVisible();
+    await expect(
+      page.getByText("Select a conversation to read."),
+    ).toBeVisible();
     await expect(page.getByText("Asks to chat about an Opening")).toBeVisible();
 
     // The To answer filter holds the request and stays in the URL.
@@ -108,7 +111,7 @@ test("messages: the nav counts the waiting request and new unread messages; filt
     await expect(page).toHaveURL(
       `${HUB_PORTAL}/messages?filter=requests_received`,
     );
-    await waiting.getByRole("button", { name: "Answer: Agency Alpha" }).click();
+    await page.getByText("Agency Alpha").click();
     await expect(page).toHaveURL(
       `${HUB_PORTAL}/messages/o/${provider.org.domain}?filter=requests_received`,
     );
@@ -186,13 +189,12 @@ test("messages: the nav counts the waiting request and new unread messages; filt
     await expect(messagesNav).toHaveAccessibleName(/1 unread/);
     await expect(requestBadge).toHaveCount(0);
     await messagesNav.click();
-    await expect(page.getByTestId("messages-waiting-unread")).toContainText(
-      "Agency Alpha",
+    // The page opens on Unread, which holds the conversation.
+    await expect(page.getByRole("tab", { name: "Unread (1)" })).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
-    await page
-      .getByTestId("messages-waiting")
-      .getByRole("button", { name: "Open: Agency Alpha" })
-      .click();
+    await page.getByText("Agency Alpha").first().click();
     await expect(
       page.getByText("One more thing about the role."),
     ).toBeVisible();

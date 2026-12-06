@@ -711,11 +711,12 @@ autocomplete (MKT-OWN-005), never a list built from one page.
   conversation shows a retry notice (MKT-DAT-005). A conversation's URL is
   `/messages/o/<agency domain>`. The list filters All, To answer
   (`requests_received`), and Unread, with counts, kept in `?filter=` across
-  conversations; a request to answer carries a "Request" tag and an unread
-  one its count, each with a bold name. With no conversation open, the right
-  pane (above the list at phone width, only when non-empty) is "Waiting on
-  you": requests to answer, then unread conversations, each opening its
-  conversation. The navigation shows two badges from
+  conversations (All too, as `?filter=all`). Without `?filter=`, the page
+  opens once on To answer, else Unread, while either is non-zero, else All;
+  reading a conversation does not move the list. A request to answer carries
+  a "Request" tag and an unread one its count, each with a bold name. With no
+  conversation open, the right pane asks to select one (the list alone at
+  phone width); there is no separate panel for what waits. The navigation shows two badges from
   `count-awaiting-conversations`, each once per agency: requests to answer
   (solid) and unread (outlined).
 - **MKT-HUB-002** Settings hold "Agencies may send me chat requests"

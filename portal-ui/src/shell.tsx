@@ -3,7 +3,9 @@ import {
   DownOutlined,
   GlobalOutlined,
   LogoutOutlined,
+  MenuFoldOutlined,
   MenuOutlined,
+  MenuUnfoldOutlined,
   MoonOutlined,
   SunOutlined,
   UserOutlined,
@@ -320,6 +322,8 @@ export function AppHeader<Locale extends string = string>({
   localization,
   onNavigateHome,
   onOpenNavigation,
+  onToggleNavigation,
+  navigationCollapsed = false,
   onSignOut,
   portalTag = false,
   onSelectLanguage,
@@ -332,6 +336,10 @@ export function AppHeader<Locale extends string = string>({
   localization: PortalLocaleConfiguration<Locale>;
   onNavigateHome?: () => void;
   onOpenNavigation?: () => void;
+  /** Collapses or expands the sidebar to icons; shown from `lg`, where the
+   * sidebar is always in view. */
+  onToggleNavigation?: () => void;
+  navigationCollapsed?: boolean;
   onSignOut?: () => void;
   portalTag?: boolean;
   onSelectLanguage?: (language: Locale) => Promise<void>;
@@ -376,6 +384,24 @@ export function AppHeader<Locale extends string = string>({
                 icon={<MenuOutlined />}
                 aria-label={t("navigation.openMenu")}
                 onClick={onOpenNavigation}
+              />
+            </Tooltip>
+          ) : null}
+          {screens.lg === true && onToggleNavigation !== undefined ? (
+            <Tooltip title={t("navigation.menu")}>
+              <Button
+                type="text"
+                shape="circle"
+                icon={
+                  navigationCollapsed ? (
+                    <MenuUnfoldOutlined />
+                  ) : (
+                    <MenuFoldOutlined />
+                  )
+                }
+                aria-label={t("navigation.menu")}
+                aria-expanded={!navigationCollapsed}
+                onClick={onToggleNavigation}
               />
             </Tooltip>
           ) : null}
@@ -476,6 +502,8 @@ export function PortalShell<Locale extends string>({
   const { message } = App.useApp();
   const { pending } = usePendingOperations();
   const [navigationOpen, setNavigationOpen] = useState(false);
+  // Not persisted: the choice is a per-visit way to focus on the content.
+  const [collapsed, setCollapsed] = useState(false);
   const heldBack = () => {
     if (!pending) return false;
     void message.warning(t("shell.operationInProgress"));
@@ -494,13 +522,14 @@ export function PortalShell<Locale extends string>({
   // An inline Menu's own edge ends with the menu, so the Sider draws the line.
   // Transparent rather than none, so that the items keep their width.
   const menuStyle = { borderInlineEndColor: "transparent" };
-  const navigation = (
+  const renderNavigation = (iconsOnly: boolean) => (
     <>
       {pinnedNavigationItems === undefined ||
       pinnedNavigationItems.length === 0 ? null : (
         <>
           <Menu
             mode="inline"
+            inlineCollapsed={iconsOnly}
             style={menuStyle}
             selectedKeys={[selectedKey]}
             items={withLinks(pinnedNavigationItems)}
@@ -511,11 +540,12 @@ export function PortalShell<Locale extends string>({
           <Divider size="small" />
         </>
       )}
-      {navigationHeader === undefined ? null : (
+      {navigationHeader === undefined || iconsOnly ? null : (
         <div className="shell-navigation-header">{navigationHeader}</div>
       )}
       <Menu
         mode="inline"
+        inlineCollapsed={iconsOnly}
         style={menuStyle}
         selectedKeys={[selectedKey]}
         items={withLinks(navigationItems)}
@@ -525,6 +555,7 @@ export function PortalShell<Locale extends string>({
       />
     </>
   );
+  const navigation = renderNavigation(false);
   return (
     <Layout className="app-layout">
       <title>{t("shell.documentTitle")}</title>
@@ -532,6 +563,8 @@ export function PortalShell<Locale extends string>({
         localization={localization}
         onNavigateHome={() => navigateFromMenu("/")}
         onOpenNavigation={() => setNavigationOpen(true)}
+        onToggleNavigation={() => setCollapsed((current) => !current)}
+        navigationCollapsed={collapsed}
         onSignOut={() => void signOut()}
         portalTag={portalTag}
         onSelectLanguage={onSelectLanguage}
@@ -557,8 +590,14 @@ export function PortalShell<Locale extends string>({
         {screens.lg === true ? (
           // Not themeMode: the dark variant is a fixed navy, while the light
           // one follows the active palette in both modes.
-          <Sider theme="light" width={232}>
-            {navigation}
+          <Sider
+            theme="light"
+            width={232}
+            collapsedWidth={64}
+            collapsed={collapsed}
+            trigger={null}
+          >
+            {renderNavigation(collapsed)}
             {/* Over the content, not a border of the Sider, which would take
                 a pixel from what the navigation holds. */}
             <div

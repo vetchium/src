@@ -123,6 +123,9 @@ first version; a screen that needs a redesign pass missed a rule here.
 - Counts and inbox lists use `inboxRefresh` (every minute and on window
   focus); a conversation on screen uses `openConversationRefresh`. The shell
   puts the total in the browser tab title with `useDocumentTitlePrefix`.
+- From `lg` the header's fold button collapses the sidebar to icons, for
+  focus on the content. Collapsed, the menu hides labels and so their counts;
+  the tab title total still shows.
 
 ## Actions and saving
 

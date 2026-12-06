@@ -16,6 +16,7 @@ import {
   Button,
   Card,
   Col,
+  Empty,
   Flex,
   Grid,
   Input,
@@ -69,7 +70,6 @@ import {
   useMarkConversationRead,
   useMessageDeleteAction,
 } from "../features/messages/queries";
-import { WaitingPanel } from "../features/messages/WaitingPanel";
 import { useOrgOpeningQuery } from "../features/openings/queries";
 import { countryName } from "../i18n/countries";
 
@@ -463,14 +463,27 @@ export function MessagesPage() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const filterParam = searchParams.get("filter") ?? undefined;
+  const awaiting = useAwaitingConversationCountsQuery();
+  // Without a chosen filter the page opens on what waits on the user. The
+  // choice is made once, so reading a conversation does not move the list.
+  const [defaultFilter, setDefaultFilter] = useState<ConversationFilter>();
+  useEffect(() => {
+    if (defaultFilter !== undefined || awaiting.data === undefined) return;
+    setDefaultFilter(
+      awaiting.data.requests_received > 0
+        ? "requests_received"
+        : awaiting.data.unread > 0
+          ? "unread"
+          : "all",
+    );
+  }, [awaiting.data, defaultFilter]);
   const filter: ConversationFilter = isConversationFilter(filterParam)
     ? filterParam
-    : "all";
+    : (defaultFilter ?? "all");
   // The full list names the open conversation whatever the filter shows.
   const conversations = useConversationsQuery("all", true, true);
   const filtered = useConversationsQuery(filter, filter !== "all", true);
   const listed = filter === "all" ? conversations : filtered;
-  const awaiting = useAwaitingConversationCountsQuery();
   const incoming = useChatRequestsQuery("to_hub_user");
   const openConversation = (agencyDomain: string) =>
     navigate({
@@ -556,9 +569,7 @@ export function MessagesPage() {
       <Tabs
         size="small"
         activeKey={filter}
-        onChange={(key) =>
-          setSearchParams(key === "all" ? {} : { filter: key })
-        }
+        onChange={(key) => setSearchParams({ filter: key })}
         style={{ marginBottom: 0 }}
         items={conversationFilters.map((option) => {
           const count = countOf(option);
@@ -977,7 +988,12 @@ export function MessagesPage() {
         )}
       </Card>
     ) : (
-      <WaitingPanel onOpen={openConversation} />
+      <Card>
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={t("messages.selectPrompt")}
+        />
+      </Card>
     );
 
   return (
@@ -994,10 +1010,7 @@ export function MessagesPage() {
         selectedDomain ? (
           conversationView
         ) : (
-          <Space orientation="vertical" size="large" className="full-width">
-            <WaitingPanel onOpen={openConversation} hideWhenEmpty />
-            {conversationsList}
-          </Space>
+          conversationsList
         )
       ) : (
         <Row gutter={[24, 24]}>

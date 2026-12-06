@@ -107,40 +107,6 @@ export function AppShell() {
   const navigationItems: ItemType[] = [
     { key: "/", icon: <HomeOutlined />, label: t("navigation.home") },
     {
-      key: "/timeline",
-      icon: <ReadOutlined />,
-      label: t("navigation.timeline"),
-    },
-    {
-      key: "/openings",
-      icon: <SearchOutlined />,
-      label: t("openingSearch.navigation"),
-    },
-    {
-      key: "/settings/profile",
-      icon: <UserOutlined />,
-      label: t("navigation.profile"),
-    },
-    {
-      key: "/applications",
-      icon: <IdcardOutlined />,
-      label: (
-        <NavigationLabel
-          counts={[
-            {
-              kind: "action",
-              count: answerNeeded,
-              label: t("navigation.applicationsNeedAnswer", {
-                count: answerNeeded,
-              }),
-            },
-          ]}
-        >
-          {t("navigation.applications")}
-        </NavigationLabel>
-      ),
-    },
-    {
       key: "/messages",
       icon: <MessageOutlined />,
       label: (
@@ -167,15 +133,68 @@ export function AppShell() {
       ),
     },
     {
-      key: "/plan",
-      icon: <CreditCardOutlined />,
-      label: t("navigation.plan"),
+      key: "posts",
+      type: "group",
+      label: t("navigation.posts"),
+      children: [
+        {
+          key: "/timeline",
+          icon: <ReadOutlined />,
+          label: t("navigation.timeline"),
+        },
+        {
+          key: "/settings/blocks",
+          icon: <StopOutlined />,
+          label: t("navigation.blocks"),
+        },
+      ],
+    },
+    {
+      key: "jobs",
+      type: "group",
+      label: t("navigation.jobs"),
+      children: [
+        {
+          key: "/openings",
+          icon: <SearchOutlined />,
+          label: t("openingSearch.navigation"),
+        },
+        {
+          key: "/applications",
+          icon: <IdcardOutlined />,
+          label: (
+            <NavigationLabel
+              counts={[
+                {
+                  kind: "action",
+                  count: answerNeeded,
+                  label: t("navigation.applicationsNeedAnswer", {
+                    count: answerNeeded,
+                  }),
+                },
+              ]}
+            >
+              {t("navigation.applications")}
+            </NavigationLabel>
+          ),
+        },
+      ],
     },
     {
       key: "settings",
       type: "group",
       label: t("navigation.settings"),
       children: [
+        {
+          key: "/settings/profile",
+          icon: <UserOutlined />,
+          label: t("navigation.profile"),
+        },
+        {
+          key: "/plan",
+          icon: <CreditCardOutlined />,
+          label: t("navigation.plan"),
+        },
         {
           key: "/settings/security",
           icon: <SafetyOutlined />,
@@ -185,11 +204,6 @@ export function AppShell() {
           key: "/settings/preferences",
           icon: <SettingOutlined />,
           label: t("navigation.preferences"),
-        },
-        {
-          key: "/settings/blocks",
-          icon: <StopOutlined />,
-          label: t("navigation.blocks"),
         },
         {
           key: "/settings/work-emails",

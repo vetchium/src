@@ -559,12 +559,12 @@ mesh reads, commands, events, workers, and Hub portal screens.
 
 | Route | Click path from Home | Shows and does |
 | --- | --- | --- |
-| `/timeline` | Sidebar "Timeline" | The composer on Silver+ or the upgrade prompt below Silver, the feed with Load more, and an empty state |
+| `/timeline` | Sidebar "Posts", then "Timeline" | The composer on Silver+ or the upgrade prompt below Silver, the feed with Load more, and an empty state |
 | `/u/:address` | Own: Home "View as others see it". Another user: the author link on a post, reply, quote, or blocks list row | The follower range. For another user: Follow or Unfollow and a menu with Block, Unblock, Mute, Unmute. Tabs Profile, Posts, Replies, kept in `?tab=`, and for the owner Following (the users the caller follows with Unfollow and Load more). The owner on Silver+ gets a composer on Posts. |
 | `/u/:address/posts/:postId` | Sidebar "Timeline", then a post's time | A breadcrumb to Timeline and no level-1 heading, the post with its tags and embed, the author's actions menu (Edit, Turn on or off replies, Remove), replies with Load more, sub-replies, the reply composer, and Hide and Unhide for the owner |
 | `/u/:address/posts/:postId/replies/:replyId` | Home "View as others see it", the Replies tab, then a reply | The thread from the reply (PST-THR-009), scrolled to it, with the reply highlighted and a "Show all replies" link |
 | `/u/:address/posts/:postId/quotes` | Sidebar "Timeline", then a post's quote count | Quote posts with Load more and a partial-page notice |
-| `/settings/blocks` | Sidebar "Blocks and mutes" | Blocked and muted users with Unblock and Unmute |
+| `/settings/blocks` | Sidebar "Posts", then "Blocks and mutes" | Blocked and muted users with Unblock and Unmute |
 | `/org/:domain/openings/:number` | Home ideal-job match or sidebar "Openings", then an Opening | A Quote button that opens the quote composer |
 
 - **PST-UI-001** An alias in a post URL redirects to the handle URL.
@@ -582,7 +582,7 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-UI-007** A reply that stays `202` after the polls shows that the post
   author's region has not answered. The composer keeps the words and the key,
   so Reply again replays.
-- **PST-UI-008** The sidebar entry "Timeline" opens `/timeline`. The sidebar
+- **PST-UI-008** The sidebar entry "Timeline", under the "Posts" group with "Blocks and mutes", opens `/timeline`. The sidebar
   selects it on the signed-in user's own profile and
   post pages, and selects nothing on another user's pages.
 - **PST-UI-009** The author's post actions menu has "Turn off replies" or
