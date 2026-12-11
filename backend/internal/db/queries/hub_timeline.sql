@@ -1,15 +1,41 @@
 -- Hub Timeline entries and post fan-out (agent-guides/posts.md, Timeline).
 -- The statements change rows only; the caller audits in the same transaction.
 
+-- A direct entry replaces a repeat entry for the same post: it clears the
+-- repeater and sets entry_at to the post's created_at (PST-RPT-011). Over a
+-- direct entry it changes nothing.
 -- name: InsertHubTimelineEntry :execrows
-INSERT INTO vetchium.hub_timeline_entries (
+INSERT INTO vetchium.hub_timeline_entries AS e (
     reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
-    post_id, post_created_at
+    post_id, entry_at
 )
 VALUES (
     sqlc.arg(reader_hub_user_did), sqlc.arg(author_hub_user_did),
     sqlc.arg(author_handle), sqlc.arg(author_tenant_id), sqlc.arg(post_id),
-    sqlc.arg(post_created_at)
+    sqlc.arg(entry_at)
+)
+ON CONFLICT (reader_hub_user_did, post_id) DO UPDATE
+SET author_hub_user_did = EXCLUDED.author_hub_user_did,
+    author_handle = EXCLUDED.author_handle,
+    author_tenant_id = EXCLUDED.author_tenant_id,
+    repeater_hub_user_did = NULL, repeater_handle = NULL,
+    repeater_tenant_id = NULL, entry_at = EXCLUDED.entry_at
+WHERE e.repeater_hub_user_did IS NOT NULL;
+
+-- A repeat entry: the original's post ID and owner, entry_at the Repeat's
+-- created_at, and the repeater. An existing entry of either kind wins: the
+-- post counts as seen (PST-RPT-010).
+-- name: InsertHubTimelineRepeatEntry :execrows
+INSERT INTO vetchium.hub_timeline_entries (
+    reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
+    post_id, entry_at, repeater_hub_user_did, repeater_handle,
+    repeater_tenant_id
+)
+VALUES (
+    sqlc.arg(reader_hub_user_did), sqlc.arg(author_hub_user_did),
+    sqlc.arg(author_handle), sqlc.arg(author_tenant_id), sqlc.arg(post_id),
+    sqlc.arg(entry_at), sqlc.arg(repeater_hub_user_did),
+    sqlc.arg(repeater_handle), sqlc.arg(repeater_tenant_id)
 )
 ON CONFLICT (reader_hub_user_did, post_id) DO NOTHING;
 
@@ -17,16 +43,22 @@ ON CONFLICT (reader_hub_user_did, post_id) DO NOTHING;
 -- name: InsertHubTimelineEntries :execrows
 INSERT INTO vetchium.hub_timeline_entries (
     reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
-    post_id, post_created_at
+    post_id, entry_at
 )
 SELECT sqlc.arg(reader_hub_user_did), sqlc.arg(author_hub_user_did),
     sqlc.arg(author_handle), sqlc.arg(author_tenant_id), p.post_id,
-    c.post_created_at
+    c.entry_at
 FROM unnest(sqlc.arg(post_ids)::text[]) WITH ORDINALITY AS p (post_id, position)
-JOIN unnest(sqlc.arg(post_created_ats)::timestamptz[])
-    WITH ORDINALITY AS c (post_created_at, position)
+JOIN unnest(sqlc.arg(entry_ats)::timestamptz[])
+    WITH ORDINALITY AS c (entry_at, position)
     ON c.position = p.position
-ON CONFLICT (reader_hub_user_did, post_id) DO NOTHING;
+ON CONFLICT (reader_hub_user_did, post_id) DO UPDATE
+SET author_hub_user_did = EXCLUDED.author_hub_user_did,
+    author_handle = EXCLUDED.author_handle,
+    author_tenant_id = EXCLUDED.author_tenant_id,
+    repeater_hub_user_did = NULL, repeater_handle = NULL,
+    repeater_tenant_id = NULL, entry_at = EXCLUDED.entry_at
+WHERE vetchium.hub_timeline_entries.repeater_hub_user_did IS NOT NULL;
 
 -- Deletes the reader's entries beyond the newest `keep` (PST-TL-005).
 -- name: TrimHubTimeline :execrows
@@ -35,40 +67,48 @@ USING (
     SELECT t.post_id
     FROM vetchium.hub_timeline_entries AS t
     WHERE t.reader_hub_user_did = sqlc.arg(reader_hub_user_did)
-    ORDER BY t.post_created_at DESC, t.post_id DESC
+    ORDER BY t.entry_at DESC, t.post_id DESC
     OFFSET sqlc.arg(keep)::int
 ) AS doomed
 WHERE e.reader_hub_user_did = sqlc.arg(reader_hub_user_did)
   AND e.post_id = doomed.post_id;
 
+-- Deletes the entries that came through the other user: direct entries of
+-- that author and repeat entries of that repeater. A repeat entry of the
+-- user's post that a third user repeated stays (PST-TL-007).
 -- name: DeleteHubTimelineEntriesByAuthor :execrows
 DELETE FROM vetchium.hub_timeline_entries AS e
 WHERE e.reader_hub_user_did = sqlc.arg(reader_hub_user_did)
-  AND e.author_hub_user_did = sqlc.arg(author_hub_user_did);
+  AND (
+        (e.author_hub_user_did = sqlc.arg(author_hub_user_did)
+            AND e.repeater_hub_user_did IS NULL)
+        OR e.repeater_hub_user_did = sqlc.arg(author_hub_user_did)
+    );
 
 -- The reader's entries, newest first (PST-TL-001). The caller passes one more
 -- than the page size to learn whether another page exists.
 -- name: ListHubTimelineEntries :many
 SELECT e.author_hub_user_did, e.author_handle, e.author_tenant_id, e.post_id,
-    e.post_created_at
+    e.entry_at, e.repeater_hub_user_did, e.repeater_handle,
+    e.repeater_tenant_id
 FROM vetchium.hub_timeline_entries AS e
 WHERE e.reader_hub_user_did = sqlc.arg(reader_hub_user_did)
   AND (
         sqlc.narg(before_created_at)::timestamptz IS NULL
-        OR (e.post_created_at, e.post_id) < (
+        OR (e.entry_at, e.post_id) < (
             sqlc.narg(before_created_at)::timestamptz,
             sqlc.narg(before_post_id)::text COLLATE "C"
         )
     )
-ORDER BY e.post_created_at DESC, e.post_id DESC
+ORDER BY e.entry_at DESC, e.post_id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- name: DeleteOldHubTimelineEntries :execrows
 WITH doomed AS (
     SELECT e.reader_hub_user_did, e.post_id
     FROM vetchium.hub_timeline_entries AS e
-    WHERE e.post_created_at < sqlc.arg(before)::timestamptz
-    ORDER BY e.post_created_at
+    WHERE e.entry_at < sqlc.arg(before)::timestamptz
+    ORDER BY e.entry_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
 )
@@ -108,7 +148,8 @@ WITH oldest AS (
     LIMIT sqlc.arg(newest_limit)::int
 )
 SELECT p.post_id, p.author_hub_user_did, u.handle AS author_handle, p.state,
-    p.version, p.created_at, p.fanout_cursor
+    p.version, p.created_at, p.fanout_cursor, p.kind, p.quote_owner_did,
+    p.quote_owner_address, p.quote_owner_tenant_id, p.quote_target_id
 FROM vetchium.hub_posts AS p
 JOIN vetchium.hub_users AS u ON u.hub_user_did = p.author_hub_user_did
 WHERE p.fanout_done_at IS NULL

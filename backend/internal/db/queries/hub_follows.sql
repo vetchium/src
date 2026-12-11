@@ -274,6 +274,7 @@ LIMIT sqlc.arg(page_limit);
 SELECT p.post_id, p.created_at
 FROM vetchium.hub_posts AS p
 WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
+  AND p.kind <> 'repeat'
   AND p.state = 'live'
 ORDER BY p.created_at DESC, p.post_id DESC
 LIMIT sqlc.arg(page_limit);

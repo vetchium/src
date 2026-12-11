@@ -36,7 +36,7 @@ func TestReapHubPendingFollowsIntegration(t *testing.T) {
 	}
 	f.exec(`INSERT INTO vetchium.hub_timeline_entries
         (reader_hub_user_did, author_hub_user_did, author_handle,
-         author_tenant_id, post_id, post_created_at)
+         author_tenant_id, post_id, entry_at)
         VALUES ($1, $2, 'author', 'sgp', $3, $4)`,
 		reader, expired, postID, time.Now().UTC())
 

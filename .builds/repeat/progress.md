@@ -1,7 +1,7 @@
 # Repeat build progress
 
 branch: repeat
-current: T02
+current: T03
 phase: implement
 
 ## Tasks
@@ -9,7 +9,7 @@ phase: implement
 ### M1 Repeat and its count
 
 T01 done Contracts: Add Repeat, undo-repeat, repeat counts, and the repeat events
-T02 todo Database: Add Repeat rows, the repeat index, and repeat Timeline entries
+T02 done Database: Add Repeat rows, the repeat index, and repeat Timeline entries
 T03 todo Federation: Count Repeats in the original owner's tenant
 T04 todo Hub API: Serve repeat and undo-repeat with repeat counts
 T05 todo Playwright: Test the repeat and undo-repeat APIs

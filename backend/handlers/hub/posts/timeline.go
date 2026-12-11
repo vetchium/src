@@ -51,7 +51,7 @@ func encodeTimelineKey(
 	s *hubruntime.Server, viewer pgtype.UUID, last sqlc.ListHubTimelineEntriesRow,
 ) (common.PaginationKey, error) {
 	payload, err := json.Marshal(timelinePosition{
-		At: last.PostCreatedAt.Time.UTC(), PostID: last.PostID,
+		At: last.EntryAt.Time.UTC(), PostID: last.PostID,
 	})
 	if err != nil {
 		return "", err
@@ -71,7 +71,7 @@ func timelineRefs(rows []sqlc.ListHubTimelineEntriesRow) []postsspec.MeshQuoteRe
 			QuoterHandle:     hubspec.HubHandle(row.AuthorHandle),
 			QuoterTenantID:   directoryspec.TenantID(row.AuthorTenantID),
 			QuotePostID:      postsspec.PostID(row.PostID),
-			CreatedAt:        row.PostCreatedAt.Time,
+			CreatedAt:        row.EntryAt.Time,
 		}
 	}
 	return refs

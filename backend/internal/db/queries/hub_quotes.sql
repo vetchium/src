@@ -53,6 +53,7 @@ SELECT p.kind, p.quote_target_type, p.quote_owner_did, p.quote_target_id
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
   AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
+  AND p.kind <> 'repeat'
   AND p.state = 'live'
 FOR UPDATE;
 
@@ -64,7 +65,8 @@ FOR UPDATE;
 -- name: GetHubPostForQuote :one
 SELECT p.post_id, p.author_hub_user_did, p.state, p.quote_count
 FROM vetchium.hub_posts AS p
-WHERE p.post_id = sqlc.arg(post_id);
+WHERE p.post_id = sqlc.arg(post_id)
+  AND p.kind <> 'repeat';
 
 -- Locks a target post for a quote event (PST-QTE-005, PST-QTE-006). The
 -- receivers lock the post before the quote row.

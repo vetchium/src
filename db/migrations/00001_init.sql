@@ -4135,17 +4135,30 @@ CREATE TABLE vetchium.hub_timeline_entries (
     author_tenant_id text NOT NULL,
     post_id text COLLATE "C" NOT NULL
         CHECK (post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
-    post_created_at timestamptz NOT NULL,
-    PRIMARY KEY (reader_hub_user_did, post_id)
+    -- The post's `created_at` for a direct entry, the Repeat's for a repeat
+    -- entry (PST-TL-001).
+    entry_at timestamptz NOT NULL,
+    -- Set on a repeat entry: the user whose Repeat put the post here
+    -- (PST-RPT-010). The tenant is a routing hint only (federation.md).
+    repeater_hub_user_did uuid,
+    repeater_handle text,
+    repeater_tenant_id text,
+    PRIMARY KEY (reader_hub_user_did, post_id),
+    CHECK ((repeater_hub_user_did IS NULL) = (repeater_handle IS NULL)
+        AND (repeater_hub_user_did IS NULL) = (repeater_tenant_id IS NULL))
 );
 CREATE INDEX hub_timeline_entries_list_idx
     ON vetchium.hub_timeline_entries
-    (reader_hub_user_did, post_created_at DESC, post_id DESC);
+    (reader_hub_user_did, entry_at DESC, post_id DESC);
 CREATE INDEX hub_timeline_entries_author_idx
     ON vetchium.hub_timeline_entries
     (reader_hub_user_did, author_hub_user_did);
+CREATE INDEX hub_timeline_entries_repeater_idx
+    ON vetchium.hub_timeline_entries
+    (reader_hub_user_did, repeater_hub_user_did)
+    WHERE repeater_hub_user_did IS NOT NULL;
 CREATE INDEX hub_timeline_entries_age_idx
-    ON vetchium.hub_timeline_entries (post_created_at);
+    ON vetchium.hub_timeline_entries (entry_at);
 
 CREATE TABLE vetchium.hub_user_mutes (
     muter_hub_user_did uuid NOT NULL
@@ -4163,7 +4176,7 @@ CREATE INDEX hub_user_mutes_list_idx ON vetchium.hub_user_mutes
 
 -- Hub timeline posts (agent-guides/posts.md, Posts). The author's home tenant
 -- holds the words; removal clears them and keeps the row.
-CREATE TYPE vetchium.hub_post_kind AS ENUM ('post', 'quote');
+CREATE TYPE vetchium.hub_post_kind AS ENUM ('post', 'quote', 'repeat');
 CREATE TYPE vetchium.hub_post_state AS ENUM ('live', 'removed', 'taken_down');
 CREATE TYPE vetchium.hub_quote_target_type AS ENUM ('timeline_post', 'opening');
 
@@ -4179,6 +4192,7 @@ CREATE TABLE vetchium.hub_posts (
     tag_oids text[],
     reply_count integer NOT NULL DEFAULT 0 CHECK (reply_count >= 0),
     quote_count integer NOT NULL DEFAULT 0 CHECK (quote_count >= 0),
+    repeat_count integer NOT NULL DEFAULT 0 CHECK (repeat_count >= 0),
     state vetchium.hub_post_state NOT NULL DEFAULT 'live',
     revision integer NOT NULL DEFAULT 1,
     version bigint NOT NULL DEFAULT 1,
@@ -4214,6 +4228,17 @@ CREATE TABLE vetchium.hub_posts (
                 AND quote_owner_address IS NOT NULL
                 AND quote_owner_tenant_id IS NOT NULL
                 AND quote_target_id IS NOT NULL
+            -- A Repeat has no words and only a post as its original
+            -- (PST-RPT-001).
+            WHEN 'repeat' THEN quote_target_type = 'timeline_post'
+                AND quote_owner_principal_type = 'hub_user'
+                AND quote_owner_did IS NOT NULL
+                AND quote_owner_address IS NOT NULL
+                AND quote_owner_tenant_id IS NOT NULL
+                AND quote_target_id IS NOT NULL
+                AND body IS NULL
+                AND tag_oids IS NULL
+                AND NOT allow_replies
             ELSE quote_target_type IS NULL
                 AND quote_owner_principal_type IS NULL
                 AND quote_owner_did IS NULL
@@ -4233,9 +4258,9 @@ CREATE TABLE vetchium.hub_posts (
     -- (PST-GEN-003); a removed body is NULL (PST-POS-007).
     CHECK (
         CASE state
-            WHEN 'live' THEN body IS NOT NULL
+            WHEN 'live' THEN kind = 'repeat' OR (body IS NOT NULL
                 AND char_length(body) BETWEEN 1 AND 512
-                AND body !~ '^\s|\s$'
+                AND body !~ '^\s|\s$')
             WHEN 'removed' THEN body IS NULL
             ELSE true
         END
@@ -4257,6 +4282,10 @@ CREATE INDEX hub_posts_cleanup_idx ON vetchium.hub_posts (removed_at, post_id)
 -- The fan-out scan (PST-TL-003).
 CREATE INDEX hub_posts_fanout_idx ON vetchium.hub_posts (created_at, post_id)
     WHERE fanout_done_at IS NULL;
+-- One live Repeat of a post for each author (PST-RPT-004).
+CREATE UNIQUE INDEX hub_posts_live_repeat_idx ON vetchium.hub_posts
+    (author_hub_user_did, quote_target_id)
+    WHERE kind = 'repeat' AND state = 'live';
 
 CREATE TABLE vetchium.hub_post_revisions (
     post_id text COLLATE "C" NOT NULL
@@ -4285,6 +4314,22 @@ CREATE TABLE vetchium.hub_post_quotes (
 );
 CREATE INDEX hub_post_quotes_list_idx ON vetchium.hub_post_quotes
     (target_post_id, created_at DESC, quote_post_id DESC);
+
+-- Hub post repeats (agent-guides/posts.md, Repeats). The original owner's
+-- tenant holds one row for each live Repeat; the repeater's tenant holds the
+-- Repeat itself. Nobody lists the rows, so there is no list index.
+CREATE TABLE vetchium.hub_post_repeats (
+    target_post_id text COLLATE "C" NOT NULL
+        REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
+    repeater_hub_user_did uuid NOT NULL,
+    repeater_handle text NOT NULL,
+    -- Routing hint only (federation.md); never authoritative.
+    repeater_tenant_id text NOT NULL,
+    repeat_post_id text COLLATE "C" NOT NULL
+        CHECK (repeat_post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (target_post_id, repeat_post_id)
+);
 
 -- Hub post replies (agent-guides/posts.md, Replies). The reply author's tenant
 -- holds the words; the post owner's tenant holds the structure and a copy.
@@ -4517,6 +4562,7 @@ $$;
 
 -- +goose Down
 DROP TABLE IF EXISTS vetchium.hub_post_replies;
+DROP TABLE IF EXISTS vetchium.hub_post_repeats;
 DROP TABLE IF EXISTS vetchium.hub_post_quotes;
 DROP TABLE IF EXISTS vetchium.hub_reply_revisions;
 DROP TABLE IF EXISTS vetchium.hub_reply_texts;

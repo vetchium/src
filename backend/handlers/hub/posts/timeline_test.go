@@ -54,7 +54,7 @@ func timelineRow(did, handle, tenant, id string, at time.Time) sqlc.ListHubTimel
 	}
 	return sqlc.ListHubTimelineEntriesRow{
 		AuthorHubUserDid: parsed, AuthorHandle: handle, AuthorTenantID: tenant,
-		PostID: id, PostCreatedAt: dbvalue.Timestamp(at),
+		PostID: id, EntryAt: dbvalue.Timestamp(at),
 	}
 }
 

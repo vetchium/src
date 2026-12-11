@@ -18,7 +18,7 @@ func TestTrimHubTimelinesDeletesOldRowsInBoundedCommitsIntegration(t *testing.T)
 	insert := func(count int, age string) {
 		f.exec(`INSERT INTO vetchium.hub_timeline_entries
             (reader_hub_user_did, author_hub_user_did, author_handle,
-             author_tenant_id, post_id, post_created_at)
+             author_tenant_id, post_id, entry_at)
             SELECT $1, $2, 'author', 'sgp',
                 substr(md5(g::text || $3::text) || md5($3::text || g::text), 1, 40),
                 now() - ($3::text)::interval + g * interval '1 millisecond'

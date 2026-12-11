@@ -58,7 +58,7 @@ func AddTimelinePost(
 	inserted, err := q.InsertHubTimelineEntry(ctx, sqlc.InsertHubTimelineEntryParams{
 		ReaderHubUserDid: reader, AuthorHubUserDid: author.DID,
 		AuthorHandle: author.Handle, AuthorTenantID: author.TenantID,
-		PostID: postID, PostCreatedAt: dbvalue.Timestamp(createdAt),
+		PostID: postID, EntryAt: dbvalue.Timestamp(createdAt),
 	})
 	if err != nil {
 		return fmt.Errorf("insert timeline entry: %w", err)
@@ -103,7 +103,7 @@ func insertBackfill(
 	if _, err := q.InsertHubTimelineEntries(ctx, sqlc.InsertHubTimelineEntriesParams{
 		ReaderHubUserDid: reader, AuthorHubUserDid: author,
 		AuthorHandle: copyRow.RemoteHandle, AuthorTenantID: copyRow.RemoteTenantID,
-		PostIds: postIDs, PostCreatedAts: createdAts,
+		PostIds: postIDs, EntryAts: createdAts,
 	}); err != nil {
 		return fmt.Errorf("insert timeline entries: %w", err)
 	}

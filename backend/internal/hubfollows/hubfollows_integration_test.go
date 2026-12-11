@@ -1174,7 +1174,7 @@ func TestTimelinePostAddedTrimsToTheNewest1000Integration(t *testing.T) {
 	base := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
 	f.exec(`INSERT INTO vetchium.hub_timeline_entries
         (reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
-         post_id, post_created_at)
+         post_id, entry_at)
         SELECT $1, $2, 'author', 'sgp',
             substr(md5(g::text) || md5('x' || g::text), 1, 40),
             $3::timestamptz + g * interval '1 second'
@@ -1184,7 +1184,7 @@ func TestTimelinePostAddedTrimsToTheNewest1000Integration(t *testing.T) {
 		t.Fatalf("entries = %d", got)
 	}
 	oldest := f.scalar(`SELECT post_id FROM vetchium.hub_timeline_entries
-        WHERE reader_hub_user_did = $1 ORDER BY post_created_at, post_id LIMIT 1`,
+        WHERE reader_hub_user_did = $1 ORDER BY entry_at, post_id LIMIT 1`,
 		reader.DID)
 	newest := f.newPost(author, time.Now().UTC(), "live")
 	f.postAdded(reader, author, newest, time.Now().UTC().Truncate(time.Second), 1)

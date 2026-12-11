@@ -25,7 +25,7 @@ WHERE v.post_id = doomed.post_id
 
 -- Removes live posts past the cutoff as the author's removal does
 -- (PST-POS-007). The caller enqueues hub-post-unquoted for each quote of a
--- timeline post.
+-- timeline post and hub-post-unrepeated for each Repeat.
 -- name: RetireHubPosts :many
 WITH doomed AS (
     SELECT p.post_id
@@ -41,8 +41,9 @@ SET state = 'removed', body = NULL, removed_at = now(),
     version = p.version + 1
 FROM doomed
 WHERE p.post_id = doomed.post_id
-RETURNING p.post_id, p.author_hub_user_did, p.version, p.quote_target_type,
-    p.quote_owner_did, p.quote_target_id;
+RETURNING p.post_id, p.author_hub_user_did, p.kind, p.version,
+    p.quote_target_type, p.quote_owner_did, p.quote_owner_tenant_id,
+    p.quote_target_id;
 
 -- Deletes posts past the cutoff whose cleanup finished. Cleanup deleted their
 -- structure and quote rows, so nothing cascades.
