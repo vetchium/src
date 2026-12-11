@@ -247,3 +247,80 @@ func TestReadQuotePostsKeepsReadablePostsBesideAnUnavailableOwner(t *testing.T) 
 		t.Fatalf("timeline = %v, %v", posts, err)
 	}
 }
+
+// hidingQueries reports the listed owners as muted or blocked by the viewer.
+type hidingQueries struct {
+	timelineQueries
+	hidden []string
+}
+
+func (q hidingQueries) ListHubMutedOrBlockedAmong(
+	_ context.Context, arg sqlc.ListHubMutedOrBlockedAmongParams,
+) ([]pgtype.UUID, error) {
+	found := []pgtype.UUID{}
+	for _, did := range arg.Dids {
+		for _, hidden := range q.hidden {
+			if dbvalue.FormatUUID(did) == hidden {
+				found = append(found, did)
+			}
+		}
+	}
+	return found, nil
+}
+
+func repeatRow(
+	did, handle, tenant, id, repeater string, at time.Time,
+) sqlc.ListHubTimelineEntriesRow {
+	row := timelineRow(did, handle, tenant, id, at)
+	row.RepeaterHubUserDid = pgtype.UUID{Bytes: [16]byte{9}, Valid: true}
+	row.RepeaterHandle = dbvalue.Text(repeater)
+	row.RepeaterTenantID = dbvalue.Text("sgp")
+	return row
+}
+
+// A repeat entry shows its original with repeated_by from the entry, in entry
+// order; a repeat entry of a muted or blocked owner stays out, but a direct
+// entry of that owner does not (PST-RPT-013).
+func TestReadTimelinePostsShapesRepeatEntries(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ids := []string{timelineID("a"), timelineID("b"), timelineID("c"), timelineID("d")}
+	rows := []sqlc.ListHubTimelineEntriesRow{
+		timelineRow(timelineSgpDID, "sgp-author", "sgp", ids[0], now),
+		repeatRow(timelineSgpDID, "sgp-author", "sgp", ids[1], "friend", now.Add(-time.Second)),
+		repeatRow(timelineDeuDID, "deu-author", "deu", ids[2], "friend", now.Add(-2*time.Second)),
+		timelineRow(timelineDeuDID, "deu-author", "deu", ids[3], now.Add(-3*time.Second)),
+	}
+	server := mesh(t, map[string]string{
+		ids[0]: "sgp-author", ids[1]: "sgp-author", ids[2]: "deu-author", ids[3]: "deu-author",
+	})
+	s := &hubruntime.Server{
+		Queries: hidingQueries{hidden: []string{timelineDeuDID}},
+		Posts:   postsclient.NewRelay(server.URL, "credential", 2*time.Second),
+	}
+	viewer, err := dbvalue.ParseUUID(timelineViewerDID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	posts, err := readTimelinePosts(context.Background(), s, viewer, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]*postsspec.RepeatedBy{}
+	order := []string{}
+	for _, post := range posts {
+		got[string(post.PostID)] = post.RepeatedBy
+		order = append(order, string(post.PostID))
+	}
+	if want := []string{ids[0], ids[1], ids[3]}; !reflect.DeepEqual(order, want) {
+		t.Fatalf("order = %v, want %v", order, want)
+	}
+	if got[ids[0]] != nil || got[ids[3]] != nil {
+		t.Fatalf("a direct entry has repeated_by: %+v %+v", got[ids[0]], got[ids[3]])
+	}
+	by := got[ids[1]]
+	if by == nil || by.Handle != "friend" || !by.RepeatedAt.Equal(now.Add(-time.Second)) {
+		t.Fatalf("repeated_by = %+v", by)
+	}
+}

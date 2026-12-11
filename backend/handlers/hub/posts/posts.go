@@ -556,7 +556,7 @@ func List(s *hubruntime.Server) http.HandlerFunc {
 			Posts: []postsspec.Post{}, Muted: muted,
 		}
 		if !muted {
-			details, err := fill(
+			items, details, err := fill(
 				ctx, s, identity.UserDID, target, request, &response,
 			)
 			if err != nil {
@@ -567,8 +567,19 @@ func List(s *hubruntime.Server) http.HandlerFunc {
 				s.Problem(ctx, w, details)
 				return
 			}
+			known, details, err := readListItems(
+				ctx, s, identity.UserDID, target, request.Owner, items, &response,
+			)
+			if err != nil {
+				s.InternalError(ctx, w, "read listed posts", err)
+				return
+			}
+			if details != nil {
+				s.Problem(ctx, w, details)
+				return
+			}
 			if err := attachEmbeds(ctx, s, identity.UserDID, response.Posts,
-				ownerKnown(target, response.Posts)); err != nil {
+				known); err != nil {
 				s.InternalError(ctx, w, "attach embeds", err)
 				return
 			}
@@ -578,17 +589,18 @@ func List(s *hubruntime.Server) http.HandlerFunc {
 	}
 }
 
-// fill reads one page into response. It returns the problem to write, or an
-// error for a failure that is not a declared problem.
+// fill reads one page of list items and sets the next key of response. It
+// returns the problem to write, or an error for a failure that is not a
+// declared problem.
 func fill(
 	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID,
 	target owner, request postsspec.ListPostsRequest,
 	response *postsspec.ListPostsResponse,
-) (problem.Body, error) {
+) ([]postsspec.MeshPostListItem, problem.Body, error) {
 	if request.PaginationKey != nil {
 		inner, valid := verifyListKey(s, target.did, *request.PaginationKey)
 		if !valid {
-			return problem.InvalidPaginationKeyError, nil
+			return nil, problem.InvalidPaginationKeyError, nil
 		}
 		request.PaginationKey = &inner
 	}
@@ -598,18 +610,17 @@ func fill(
 		)
 		switch {
 		case errors.Is(err, postread.ErrInvalidKey):
-			return problem.InvalidPaginationKeyError, nil
+			return nil, problem.InvalidPaginationKeyError, nil
 		case errors.Is(err, pgx.ErrNoRows):
-			return hubproblem.ProfileNotFoundError, nil
+			return nil, hubproblem.ProfileNotFoundError, nil
 		case err != nil:
-			return nil, err
+			return nil, nil, err
 		}
-		response.Posts = page
-		return nil, wrapNext(s, target.did, next, response)
+		return page, nil, wrapNext(s, target.did, next, response)
 	}
 	viewerDID, viewerHandle, err := viewerFields(ctx, s, viewer)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	outcome, err := s.Posts.List(ctx, postsspec.MeshListPostsRequest{
 		OwnerHubUserDID:  hubspec.HubUserDID(dbvalue.FormatUUID(target.did)),
@@ -617,25 +628,19 @@ func fill(
 		PaginationKey: request.PaginationKey, Limit: request.Limit,
 	})
 	if err != nil {
-		return hubproblem.HubPostUnavailableError, nil
+		return nil, hubproblem.HubPostUnavailableError, nil
 	}
 	if outcome.Problem != nil {
 		switch outcome.Problem.Type {
 		case problem.InvalidPaginationKeyError.Type:
-			return problem.InvalidPaginationKeyError, nil
+			return nil, problem.InvalidPaginationKeyError, nil
 		case hubproblem.ProfileNotFoundError.Type:
-			return hubproblem.ProfileNotFoundError, nil
+			return nil, hubproblem.ProfileNotFoundError, nil
 		default:
-			return hubproblem.HubPostUnavailableError, nil
+			return nil, hubproblem.HubPostUnavailableError, nil
 		}
 	}
-	for _, item := range outcome.List.Items {
-		// Repeat items arrive with the Timeline and Posts-tab reads (T07).
-		if item.Post != nil {
-			response.Posts = append(response.Posts, item.Post.Post)
-		}
-	}
-	return nil, wrapNext(
+	return outcome.List.Items, nil, wrapNext(
 		s, target.did, outcome.List.NextPaginationKey, response)
 }
 

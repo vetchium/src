@@ -105,29 +105,6 @@ func ownerHome(
 	return home.HomeTenantID, true
 }
 
-func meshPosts(
-	did hubspec.HubUserDID, posts []postsspec.Post,
-) []postsspec.MeshPost {
-	items := make([]postsspec.MeshPost, len(posts))
-	for index, post := range posts {
-		items[index] = postsspec.MeshPost{Post: post, OwnerHubUserDID: did}
-	}
-	return items
-}
-
-// meshPostItems wraps each post as a `post` list item.
-func meshPostItems(
-	did hubspec.HubUserDID, posts []postsspec.Post,
-) []postsspec.MeshPostListItem {
-	items := make([]postsspec.MeshPostListItem, len(posts))
-	for index, post := range meshPosts(did, posts) {
-		items[index] = postsspec.MeshPostListItem{
-			Type: postsspec.MeshPostListItemPost, Post: &post,
-		}
-	}
-	return items
-}
-
 // serveList answers a list of a user this tenant homes.
 func serveList(
 	s *meshapi.Server, w http.ResponseWriter, r *http.Request,
@@ -138,7 +115,7 @@ func serveList(
 		s.ValidationFailed(r.Context(), w, []string{"owner_hub_user_did"})
 		return
 	}
-	posts, next, err := postReader(s).List(
+	items, next, err := postReader(s).List(
 		r.Context(), owner, request.PaginationKey, request.EffectiveLimit(),
 	)
 	switch {
@@ -154,7 +131,7 @@ func serveList(
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	s.JSON(r.Context(), w, http.StatusOK, postsspec.MeshListPostsResponse{
-		Items:             meshPostItems(request.OwnerHubUserDID, posts),
+		Items:             items,
 		NextPaginationKey: next,
 	})
 }
