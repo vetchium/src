@@ -16,6 +16,11 @@ import type {
   ListQuotesResponse,
 } from "typespec/hub/posts/quotes";
 import type {
+  RepeatPostRequest,
+  RepeatPostResponse,
+  UndoRepeatRequest,
+} from "typespec/hub/posts/repeats";
+import type {
   EditReplyRequest,
   HideReplyRequest,
   ListAuthorRepliesRequest,
@@ -302,6 +307,56 @@ export class HubQuotesAPI {
   }
 }
 
+export type RepeatOperation = "/posts/repeat" | "/posts/undo-repeat";
+
+/** Typed clients for the Repeat operations. Malformed input goes through
+ * `raw` and `rawJSON`. */
+export class HubRepeatsAPI {
+  constructor(readonly hub: HubAPI) {}
+
+  /** Sends a fresh key unless the test names one, as a replay does. */
+  repeat(
+    body: RepeatPostRequest,
+    caller: KeyedCaller,
+    idempotencyKey?: string,
+  ): Promise<APIResponse> {
+    return this.hub.post("/posts/repeat", body, {
+      token: caller.token,
+      idempotencyKey: keyOf(caller, idempotencyKey),
+    });
+  }
+
+  undoRepeat(body: UndoRepeatRequest, token: string): Promise<APIResponse> {
+    return this.hub.post("/posts/undo-repeat", body, { token });
+  }
+
+  /** A body of any shape, for validation cases. */
+  raw(
+    operation: RepeatOperation,
+    body: unknown,
+    token?: string,
+    idempotencyKey?: string,
+  ): Promise<APIResponse> {
+    return this.hub.post(operation, body, {
+      ...(token ? { token } : {}),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    });
+  }
+
+  /** A body that is not JSON. */
+  rawJSON(
+    operation: RepeatOperation,
+    body: string,
+    token?: string,
+    idempotencyKey?: string,
+  ): Promise<APIResponse> {
+    return this.hub.postRaw(operation, body, {
+      ...(token ? { token } : {}),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    });
+  }
+}
+
 export interface PostUser {
   tenant: TestTenant;
   email: string;
@@ -503,4 +558,13 @@ export async function expectLocated(
   expect(response.status(), await response.text()).toBe(200);
   expect(response.headers()["cache-control"]).toBe("no-store");
   return (await response.json()) as LocateReplyResponse;
+}
+
+export async function expectRepeat(
+  response: APIResponse,
+  status: 200 | 201,
+): Promise<RepeatPostResponse> {
+  expect(response.status(), await response.text()).toBe(status);
+  expect(response.headers()["cache-control"]).toBe("no-store");
+  return (await response.json()) as RepeatPostResponse;
 }
