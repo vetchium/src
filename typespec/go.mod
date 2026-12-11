@@ -1,5 +1,5 @@
 module github.com/vetchium/src/typespec
 
-go 1.27.4
+go 1.27.5
 
 require github.com/moov-io/iso3166 v0.4.0
