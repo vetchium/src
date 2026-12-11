@@ -1,7 +1,7 @@
 # Repeat build progress
 
 branch: repeat
-current: T09
+current: T10
 phase: implement
 
 ## Tasks
@@ -22,7 +22,7 @@ T08 done Playwright: Test Repeats in the Timeline and Posts APIs
 
 ### M3 Hub portal
 
-T09 todo Hub portal: Add the re-share menu and Repeat headers
+T09 done Hub portal: Add the re-share menu and Repeat headers
 T10 todo Playwright: Test the Repeat screens
 
 ### M4 Fixtures and finish

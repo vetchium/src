@@ -114,6 +114,11 @@ import type {
   ListQuotesResponse,
 } from "typespec/hub/posts/quotes";
 import type {
+  RepeatPostRequest,
+  RepeatPostResponse,
+  UndoRepeatRequest,
+} from "typespec/hub/posts/repeats";
+import type {
   EditReplyRequest,
   HideReplyRequest,
   ListAuthorRepliesRequest,
@@ -543,6 +548,13 @@ export const hubAPI = {
     apiRequest<Post>(`${base}/posts/create-quote`, { body, idempotencyKey }),
   listQuotes: (body: ListQuotesRequest) =>
     apiRequest<ListQuotesResponse>(`${base}/posts/list-quotes`, { body }),
+  repeatPost: (body: RepeatPostRequest, idempotencyKey: IdempotencyKey) =>
+    apiRequest<RepeatPostResponse>(`${base}/posts/repeat`, {
+      body,
+      idempotencyKey,
+    }),
+  undoRepeat: (body: UndoRepeatRequest) =>
+    apiRequest<void>(`${base}/posts/undo-repeat`, { body }),
   readCards: (body: ReadCardsRequest) =>
     apiRequest<ReadCardsResponse>(`${base}/profile/read-cards`, { body }),
   listProfessionalEmails: (body: ListProfessionalEmailsRequest) =>

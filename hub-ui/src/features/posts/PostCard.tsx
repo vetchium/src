@@ -10,8 +10,8 @@ import { LatestReplies } from "./LatestReplies";
 import { PostEmbed } from "./PostEmbed";
 import { PostOwnerMenu } from "./PostOwnerMenu";
 import { PostTags } from "./PostTags";
-import { QuoteButton } from "./QuoteComposer";
 import { ReplyButton } from "./ReplyButton";
+import { ReshareMenu } from "./ReshareMenu";
 import { relativeTime } from "./time";
 
 /** Timestamps and counts, one step below the body text by the theme token. */
@@ -25,7 +25,7 @@ function Small({ children }: { children: ReactNode }) {
 }
 
 /**
- * One fixed-width slot per action, so Reply is always first and Quote second
+ * One fixed-width slot per action, so Reply is always first and the re-share menu second
  * whatever a viewer may do. The count shows only above zero and links to the
  * list it counts when there is one.
  */
@@ -87,11 +87,11 @@ export function PostCard({
   const when = relativeTime(i18n.language, post.created_at);
   const { data: me } = useMyInfoQuery();
   // Quote another user's post unless its owner blocked the viewer (PST-UI-010).
-  const quoteReason = post.blocked_by_owner
+  const blockedReason = post.blocked_by_owner
     ? t("follows.blockedByThem")
-    : me?.handle === post.owner.handle
-      ? t("posts.quote.own")
-      : undefined;
+    : undefined;
+  const quoteReason =
+    me?.handle === post.owner.handle ? t("posts.quote.own") : undefined;
   // Replies need the author's consent and no block against the viewer.
   const replyReason = post.blocked_by_owner
     ? t("follows.blockedByThem")
@@ -108,6 +108,17 @@ export function PostCard({
           alt={t("posts.pictureAlt", { name: post.owner.display_name })}
         />
         <Flex vertical gap="small" style={{ flex: 1, minWidth: 0 }}>
+          {post.repeated_by ? (
+            <Small>
+              {me?.handle === post.repeated_by.handle ? (
+                t("posts.repeatedByYou")
+              ) : (
+                <Link to={`/u/${post.repeated_by.handle}`}>
+                  {t("posts.repeatedBy", { handle: post.repeated_by.handle })}
+                </Link>
+              )}
+            </Small>
+          ) : null}
           <Flex justify="space-between" align="start" gap="small">
             <DotList>
               <Link to={`/u/${post.owner.handle}`}>
@@ -160,18 +171,19 @@ export function PostCard({
               label={t("posts.quoteCount", { count: post.quote_count })}
               to={`${postPath(post)}/quotes`}
             >
-              <QuoteButton
-                iconOnly
-                disabledReason={quoteReason}
-                title={t("posts.quote.title")}
-                target={{
-                  type: "timeline_post",
-                  owner: post.owner.handle,
-                  post_id: post.post_id,
-                }}
-                preview={<PostEmbed embed={{ state: "post", post }} />}
+              <ReshareMenu
+                post={post}
+                quoteReason={quoteReason}
+                blockedReason={blockedReason}
               />
             </ActionSlot>
+            {post.repeat_count > 0 ? (
+              <Small>
+                <Typography.Text type="secondary">
+                  {t("posts.repeatCount", { count: post.repeat_count })}
+                </Typography.Text>
+              </Small>
+            ) : null}
           </Flex>
           {link ? <LatestReplies post={post} /> : null}
           {children}

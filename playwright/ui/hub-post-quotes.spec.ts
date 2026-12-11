@@ -126,7 +126,8 @@ async function awaitQuoteCount(
 }
 
 async function openQuoteDialog(page: Page, name: string) {
-  await page.getByRole("button", { name: "Quote", exact: true }).click();
+  await page.getByRole("button", { name: "Repeat or quote" }).click();
+  await page.getByRole("menuitem", { name: "Quote" }).click();
   const dialog = page.getByRole("dialog", { name });
   await expect(dialog).toBeVisible();
   return dialog;
@@ -206,7 +207,9 @@ test("a user quotes an Opening from its page and sees the Opening in the embed",
   await page.goto(
     `${HUB_PORTAL}/org/${remote.domain}/openings/${draft.opening_number}`,
   );
-  const dialog = await openQuoteDialog(page, "Quote this Opening");
+  await page.getByRole("button", { name: "Quote", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Quote this Opening" });
+  await expect(dialog).toBeVisible();
   await expect(dialog.getByText(title)).toBeVisible();
   const words = `Worth a look ${randomUUID()}`;
   await dialog.getByLabel("Add your words").fill(words);
@@ -260,7 +263,7 @@ test("a block after the page loaded shows the refusal in the dialog", async ({
   await signIn(page, quoter);
   await page.goto(postURL(post));
   await expect(
-    page.getByRole("button", { name: "Quote", exact: true }),
+    page.getByRole("button", { name: "Repeat or quote" }),
   ).toBeVisible();
 
   const blocked = await owner.blocks.block(
@@ -311,16 +314,20 @@ test("the owner's own post has a disabled Quote button, another user's post has 
   await signIn(page, owner.user);
   await page.goto(postURL(post));
   await expect(page.getByText(post.body)).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Quote", exact: true }),
-  ).toBeDisabled();
+  await page.getByRole("button", { name: "Repeat or quote" }).click();
+  await expect(page.getByRole("menuitem", { name: "Quote" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
 
   const other = await (await browser.newContext()).newPage();
   await signIn(other, viewer);
   await other.goto(postURL(post));
   await expect(
-    other.getByRole("button", { name: "Quote", exact: true }),
-  ).toBeVisible();
+    other.getByRole("button", { name: "Repeat or quote" }),
+  ).toBeEnabled();
+  await other.getByRole("button", { name: "Repeat or quote" }).click();
+  await expect(other.getByRole("menuitem", { name: "Quote" })).toBeEnabled();
 });
 
 test("a quote count of 0 is not shown and a higher count links to the quotes page, which has no Detach (PST-UI-010)", async ({

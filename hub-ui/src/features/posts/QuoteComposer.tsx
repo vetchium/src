@@ -1,14 +1,4 @@
-import { RetweetOutlined } from "@ant-design/icons";
-import {
-  App,
-  Button,
-  Flex,
-  Form,
-  Input,
-  Modal,
-  Tooltip,
-  Typography,
-} from "antd";
+import { App, Button, Flex, Form, Input, Modal, Typography } from "antd";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -107,62 +97,61 @@ function QuoteForm({
   );
 }
 
-/**
- * The Quote button and its dialog. Every tier may quote (PST-QTE-001). The
- * form remounts on each open, so a closed dialog keeps no draft.
- */
-export function QuoteButton({
+/** The quote dialog, controlled by its caller. The form remounts on each open. */
+export function QuoteDialog({
   target,
   preview,
   title,
-  iconOnly = false,
-  disabledReason,
+  open,
+  onClose,
 }: {
   target: QuoteTarget;
   /** What the quote points at, shown above the words. */
   preview: ReactNode;
   title: string;
-  /** A re-share icon named for screen readers, for dense lists like the Timeline. */
-  iconOnly?: boolean;
-  /** Why quoting is not possible; the icon stays, disabled, with this tooltip. */
-  disabledReason?: string;
+  open: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <Modal
+      title={title}
+      open={open}
+      footer={null}
+      destroyOnHidden
+      onCancel={onClose}
+    >
+      <QuoteForm target={target} preview={preview} onDone={onClose} />
+    </Modal>
+  );
+}
+
+/**
+ * The Quote button and its dialog. Every tier may quote (PST-QTE-001). A
+ * closed dialog keeps no draft.
+ */
+export function QuoteButton({
+  target,
+  preview,
+  title,
+}: {
+  target: QuoteTarget;
+  preview: ReactNode;
+  title: string;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return (
     <>
-      {iconOnly ? (
-        <Tooltip title={disabledReason ?? t("posts.quote.button")}>
-          <span>
-            <Button
-              type="text"
-              size="small"
-              icon={<RetweetOutlined />}
-              aria-label={t("posts.quote.button")}
-              aria-haspopup="dialog"
-              disabled={disabledReason !== undefined}
-              onClick={() => setOpen(true)}
-            />
-          </span>
-        </Tooltip>
-      ) : (
-        <Button size="small" onClick={() => setOpen(true)}>
-          {t("posts.quote.button")}
-        </Button>
-      )}
-      <Modal
+      <Button size="small" onClick={() => setOpen(true)}>
+        {t("posts.quote.button")}
+      </Button>
+      <QuoteDialog
+        target={target}
+        preview={preview}
         title={title}
         open={open}
-        footer={null}
-        destroyOnHidden
-        onCancel={() => setOpen(false)}
-      >
-        <QuoteForm
-          target={target}
-          preview={preview}
-          onDone={() => setOpen(false)}
-        />
-      </Modal>
+        onClose={() => setOpen(false)}
+      />
     </>
   );
 }

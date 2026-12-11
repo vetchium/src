@@ -286,6 +286,7 @@ export const de = {
       "Der Autor hat Antworten auf diesen Beitrag geschlossen.",
     postReplyRefused: "Sie können hier nicht antworten.",
     postQuoteRefused: "Sie können diesen Beitrag nicht zitieren.",
+    postRepeatRefused: "Sie können diesen Beitrag nicht wiederholen.",
     replyNotFound: "Diese Antwort wurde nicht gefunden.",
     followRefused:
       "Sie können diesem Nutzer nicht folgen, ihm nicht antworten und ihn nicht zitieren.",
@@ -649,6 +650,17 @@ export const de = {
     replyCount_other: "{{count}} Antworten",
     quoteCount_one: "{{count}} Zitat",
     quoteCount_other: "{{count}} Zitate",
+    repeatCount_one: "{{count}} Wiederholung",
+    repeatCount_other: "{{count}} Wiederholungen",
+    repeatedBy: "Wiederholt von @{{handle}}",
+    repeatedByYou: "Sie haben wiederholt",
+    repeat: {
+      menu: "Wiederholen oder zitieren",
+      button: "Wiederholen",
+      undo: "Wiederholung rückgängig machen",
+      done: "Wiederholt",
+      undone: "Wiederholung rückgängig gemacht",
+    },
     tags: {
       label: "Schlagwörter",
       optional: "Optional. Bis zu {{max}} Schlagwörter.",

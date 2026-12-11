@@ -30,7 +30,12 @@ export function PostsTab({
       ) : posts.isSuccess && list.length === 0 ? (
         <Typography.Text type="secondary">{t("posts.empty")}</Typography.Text>
       ) : (
-        list.map((post) => <PostCard key={post.post_id} post={post} />)
+        list.map((post) => (
+          <PostCard
+            key={`${post.post_id}:${post.repeated_by?.repeated_at ?? ""}`}
+            post={post}
+          />
+        ))
       )}
       {posts.hasNextPage ? (
         <Flex justify="center">
