@@ -109,6 +109,8 @@ func RegisterHubRoutes(mux *http.ServeMux, s *hubruntime.Server) {
 		"POST /api/hub/posts/list-author-replies": hubposts.ListAuthorReplies(s),
 		"POST /api/hub/posts/create-quote":        hubposts.CreateQuote(s),
 		"POST /api/hub/posts/list-quotes":         hubposts.ListQuotes(s),
+		"POST /api/hub/posts/repeat":              hubposts.Repeat(s),
+		"POST /api/hub/posts/undo-repeat":         hubposts.UndoRepeat(s),
 		"POST /api/hub/timeline/list":             hubposts.ListTimeline(s),
 		"POST /api/hub/profile/read-cards":        hubprofile.ReadCards(s),
 	} {

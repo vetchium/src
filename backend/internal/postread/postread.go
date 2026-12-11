@@ -138,6 +138,7 @@ func post(
 		Tags:         tagsOf(row.TagOids),
 		ReplyCount:   row.ReplyCount,
 		QuoteCount:   row.QuoteCount,
+		RepeatCount:  row.RepeatCount,
 		Revision:     row.Revision,
 		Edited:       row.Revision > 1,
 		CreatedAt:    row.CreatedAt.Time.UTC(),
@@ -268,8 +269,9 @@ func (r Reader) Posts(ctx context.Context, refs []PostRef) (Batch, error) {
 			PostID: row.PostID, Kind: row.Kind, Body: row.Body,
 			AllowReplies: row.AllowReplies, TagOids: row.TagOids,
 			ReplyCount: row.ReplyCount,
-			QuoteCount: row.QuoteCount, Revision: row.Revision,
-			Version: row.Version, CreatedAt: row.CreatedAt,
+			QuoteCount: row.QuoteCount, RepeatCount: row.RepeatCount,
+			Revision: row.Revision,
+			Version:  row.Version, CreatedAt: row.CreatedAt,
 			EditedAt: row.EditedAt, QuoteTargetType: row.QuoteTargetType,
 			QuoteOwnerPrincipalType: row.QuoteOwnerPrincipalType,
 			QuoteOwnerDid:           row.QuoteOwnerDid,
@@ -346,6 +348,11 @@ func (r Reader) List(
 			}
 			next = &encoded
 			break
+		}
+		// The Posts tab lists a Repeat as a reference to its original
+		// (PST-RPT-014); a Repeat row is not a post of its own.
+		if row.Kind == sqlc.VetchiumHubPostKindRepeat {
+			continue
 		}
 		posts = append(posts, post(card, sqlc.GetHubPostsByIDsRow(row)))
 	}

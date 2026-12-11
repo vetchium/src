@@ -59,13 +59,37 @@ func ownTargetRefusal(owner, quoter pgtype.UUID) problem.Body {
 	return nil
 }
 
-// readTimelineTarget reads the post to quote from its owner's tenant
-// (PST-QTE-003). It returns the problem to write, or an error that is not a
-// declared problem.
+// targetRefusal is the problem for an owner's block: a quote and a Repeat
+// declare their own.
+func targetRefusal(repeat bool) problem.Body {
+	if repeat {
+		return hubproblem.HubPostRepeatRefusedError
+	}
+	return hubproblem.HubPostQuoteRefusedError
+}
+
+// remoteTargetProblem maps a problem of the mesh read of a target. The mesh
+// read answers a block as a quote refusal, which a Repeat declares as its
+// own refusal.
+func remoteTargetProblem(details *problem.Details, repeat bool) problem.Body {
+	if repeat && details.Type == hubproblem.HubPostQuoteRefusedError.Type {
+		return hubproblem.HubPostRepeatRefusedError
+	}
+	return remoteProblem(details,
+		hubproblem.HubPostNotFoundError, hubproblem.HubPostQuoteRefusedError)
+}
+
+// readTimelineTarget reads the post to quote or repeat from its owner's tenant
+// (PST-QTE-003, PST-RPT-003). A quote refuses the quoter's own post; a Repeat
+// of an own post reads locally and checks no block. It returns the problem to
+// write, or an error that is not a declared problem. refused is the problem
+// for an owner's block.
 func readTimelineTarget(
 	ctx context.Context, s *hubruntime.Server, quoter pgtype.UUID,
 	quoterHandle hubspec.HubHandle, request postsspec.QuoteTarget,
+	repeat bool,
 ) (quoteTarget, problem.Body, error) {
+	refused := targetRefusal(repeat)
 	target, details := resolveOwner(
 		ctx, s, request.Owner,
 		hubproblem.HubPostNotFoundError, hubproblem.HubPostUnavailableError,
@@ -73,8 +97,10 @@ func readTimelineTarget(
 	if details != nil {
 		return quoteTarget{}, details, nil
 	}
-	if refusal := ownTargetRefusal(target.did, quoter); refusal != nil {
-		return quoteTarget{}, refusal, nil
+	if !repeat {
+		if refusal := ownTargetRefusal(target.did, quoter); refusal != nil {
+			return quoteTarget{}, refusal, nil
+		}
 	}
 	var post postsspec.Post
 	if target.local {
@@ -86,7 +112,7 @@ func readTimelineTarget(
 			errors.Is(err, pgx.ErrNoRows):
 			return quoteTarget{}, hubproblem.HubPostNotFoundError, nil
 		case errors.Is(err, postread.ErrQuoteRefused):
-			return quoteTarget{}, hubproblem.HubPostQuoteRefusedError, nil
+			return quoteTarget{}, refused, nil
 		case err != nil:
 			return quoteTarget{}, nil, err
 		}
@@ -103,9 +129,7 @@ func readTimelineTarget(
 			return quoteTarget{}, hubproblem.HubPostUnavailableError, nil
 		}
 		if outcome.Problem != nil {
-			return quoteTarget{}, remoteProblem(outcome.Problem,
-				hubproblem.HubPostNotFoundError,
-				hubproblem.HubPostQuoteRefusedError), nil
+			return quoteTarget{}, remoteTargetProblem(outcome.Problem, repeat), nil
 		}
 		post = outcome.Value.Post
 	}
@@ -194,7 +218,7 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 			var details problem.Body
 			if request.Target.Type == postsspec.QuoteTargetTimelinePost {
 				target, details, err = readTimelineTarget(
-					ctx, s, identity.UserDID, quoterHandle, request.Target)
+					ctx, s, identity.UserDID, quoterHandle, request.Target, false)
 			} else {
 				target, details, err = readOpeningTarget(ctx, s, request.Target)
 			}

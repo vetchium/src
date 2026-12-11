@@ -172,7 +172,10 @@ func attachEmbeds(
 		}
 	}
 	attachOpenings(ctx, s, posts, plan.openings)
-	return markBlockedOwners(ctx, s, viewer, posts)
+	if err := markBlockedOwners(ctx, s, viewer, posts); err != nil {
+		return err
+	}
+	return markViewerRepeats(ctx, s, viewer, posts)
 }
 
 // readEmbeds sends the refs of one region to the local relay, at most 50 in

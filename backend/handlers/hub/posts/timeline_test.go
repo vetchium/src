@@ -47,6 +47,12 @@ func (timelineQueries) HubBlockedByHandles(
 	return []string{"deu-author"}, nil
 }
 
+func (timelineQueries) ListHubLiveRepeatTargets(
+	context.Context, sqlc.ListHubLiveRepeatTargetsParams,
+) ([]string, error) {
+	return nil, nil
+}
+
 func timelineRow(did, handle, tenant, id string, at time.Time) sqlc.ListHubTimelineEntriesRow {
 	parsed, err := dbvalue.ParseUUID(did)
 	if err != nil {
