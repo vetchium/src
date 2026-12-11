@@ -129,6 +129,12 @@ DELETE FROM vetchium.hub_post_repeats AS r
 WHERE r.target_post_id = sqlc.arg(target_post_id)
   AND r.repeat_post_id = sqlc.arg(repeat_post_id);
 
+-- name: GetHubPostRepeat :one
+SELECT r.repeater_hub_user_did
+FROM vetchium.hub_post_repeats AS r
+WHERE r.target_post_id = sqlc.arg(target_post_id)
+  AND r.repeat_post_id = sqlc.arg(repeat_post_id);
+
 -- name: IncrementHubPostRepeatCount :execrows
 UPDATE vetchium.hub_posts AS p
 SET repeat_count = p.repeat_count + 1
