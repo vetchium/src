@@ -1133,14 +1133,15 @@ test("mesh post list and get-many serve a verified viewer and refuse an unverifi
       path: "/api/mesh/posts/list",
     });
     expect(peerList.status, JSON.stringify(peerList.body)).toBe(200);
+    const peerItems = (peerList.body as MeshListPostsResponse).items;
     expect(
-      (peerList.body as MeshListPostsResponse).posts.map(
-        (item) => item.post_id,
+      peerItems.map((item) =>
+        item.type === "post" ? item.post.post_id : item.type,
       ),
     ).toEqual([post.post_id]);
-    expect((peerList.body as MeshListPostsResponse).posts[0]).toMatchObject({
-      owner_hub_user_did: author.did,
-      body: "mesh words",
+    expect(peerItems[0]).toMatchObject({
+      type: "post",
+      post: { owner_hub_user_did: author.did, body: "mesh words" },
     });
 
     const peerMany = meshPeerRequest("usa1", "sgp", many, apiCoverage, {
@@ -1160,7 +1161,7 @@ test("mesh post list and get-many serve a verified viewer and refuse an unverifi
       apiCoverage,
     );
     expect(relayList.status, JSON.stringify(relayList.body)).toBe(200);
-    expect((relayList.body as MeshListPostsResponse).posts).toHaveLength(1);
+    expect((relayList.body as MeshListPostsResponse).items).toHaveLength(1);
     // The viewer is homed on the relay's tenant: a post of theirs that does
     // not exist is not-found there, not not-homed.
     const relayMany = meshRelayRequest(

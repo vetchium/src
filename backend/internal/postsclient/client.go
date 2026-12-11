@@ -262,11 +262,19 @@ func (c *Client) peer(
 }
 
 func validList(response *postsspec.MeshListPostsResponse) bool {
-	if response.Posts == nil {
+	if response.Items == nil {
 		return false
 	}
-	for _, item := range response.Posts {
-		if !postsspec.IsPostID(item.PostID) {
+	for _, item := range response.Items {
+		if !item.Valid() {
+			return false
+		}
+		if item.Post != nil && !postsspec.IsPostID(item.Post.PostID) {
+			return false
+		}
+		if item.Repeat != nil &&
+			(!postsspec.IsPostID(item.Repeat.RepeatPostID) ||
+				!postsspec.IsPostID(item.Repeat.OriginalPostID)) {
 			return false
 		}
 	}

@@ -146,6 +146,14 @@ export function validateHubRelationshipChangedPayload(
  */
 export const HubTimelinePostAddedKind: EventKind = "hub-timeline-post-added";
 
+/** The original post a Repeat shows (PST-RPT-009). */
+export interface HubTimelineRepeatOf {
+  owner_hub_user_did: HubUserDID;
+  owner_handle: HubHandle;
+  owner_tenant_id: TenantID;
+  post_id: PostID;
+}
+
 export interface HubTimelinePostAddedPayload {
   /** The origin: the author. */
   author_hub_user_did: HubUserDID;
@@ -153,6 +161,10 @@ export interface HubTimelinePostAddedPayload {
   author_tenant_id: TenantID;
   post_id: PostID;
   post_created_at: string;
+  /** Set when the post is a Repeat: `post_id` and `post_created_at` are the
+   * Repeat's, the author is the repeater, and this names the original
+   * (PST-RPT-009). */
+  repeat_of?: HubTimelineRepeatOf;
 }
 
 export function validateHubTimelinePostAddedPayload(
@@ -169,5 +181,15 @@ export function validateHubTimelinePostAddedPayload(
     Number.isNaN(Date.parse(payload.post_created_at))
   )
     fields.push("post_created_at");
+  const repeat = payload.repeat_of;
+  if (repeat !== undefined) {
+    if (!isHubUserDID(repeat.owner_hub_user_did))
+      fields.push("repeat_of.owner_hub_user_did");
+    if (!isHubHandle(repeat.owner_handle))
+      fields.push("repeat_of.owner_handle");
+    if (!isTenantID(repeat.owner_tenant_id))
+      fields.push("repeat_of.owner_tenant_id");
+    if (!isPostID(repeat.post_id)) fields.push("repeat_of.post_id");
+  }
   return fields;
 }

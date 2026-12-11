@@ -128,4 +128,31 @@ test("timeline post added payload validates", () => {
     }),
     ["post_id", "post_created_at"],
   );
+  const repeat_of = {
+    owner_hub_user_did: did,
+    owner_handle: "abcde000-123456789ab",
+    owner_tenant_id: "usa1",
+    post_id: postID,
+  };
+  assert.deepEqual(
+    validateHubTimelinePostAddedPayload({ ...valid, repeat_of }),
+    [],
+  );
+  assert.deepEqual(
+    validateHubTimelinePostAddedPayload({
+      ...valid,
+      repeat_of: {
+        owner_hub_user_did: "x",
+        owner_handle: "x",
+        owner_tenant_id: "X",
+        post_id: "x",
+      },
+    }),
+    [
+      "repeat_of.owner_hub_user_did",
+      "repeat_of.owner_handle",
+      "repeat_of.owner_tenant_id",
+      "repeat_of.post_id",
+    ],
+  );
 });

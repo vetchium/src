@@ -75,6 +75,9 @@ export interface EmbeddedPost {
   tags?: OpeningTagOID[];
   reply_count: number;
   quote_count: number;
+  /** Live Repeats of this post, counted in the owner's tenant
+   * (PST-RPT-008). */
+  repeat_count: number;
   revision: number;
   edited: boolean;
   created_at: string;
@@ -86,7 +89,19 @@ export interface EmbeddedPost {
   quote_target?: QuoteTarget;
 }
 
+/** The user who repeated the post an item shows (PST-RPT-013). */
+export interface RepeatedBy {
+  handle: HubHandle;
+  repeated_at: string;
+}
+
 export interface Post extends EmbeddedPost {
+  /** The viewer's own tenant holds a live Repeat of this post by the viewer
+   * (PST-RPT-008). */
+  viewer_repeated: boolean;
+  /** Set on a Timeline or Posts-tab item that is a Repeat of this post
+   * (PST-RPT-013). */
+  repeated_by?: RepeatedBy;
   /** The quote target as read at response time (PST-QTE-009). */
   embed?: PostEmbed;
 }

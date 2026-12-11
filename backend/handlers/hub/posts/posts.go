@@ -629,8 +629,11 @@ func fill(
 			return hubproblem.HubPostUnavailableError, nil
 		}
 	}
-	for _, item := range outcome.List.Posts {
-		response.Posts = append(response.Posts, item.Post)
+	for _, item := range outcome.List.Items {
+		// Repeat items arrive with the Timeline and Posts-tab reads (T07).
+		if item.Post != nil {
+			response.Posts = append(response.Posts, item.Post.Post)
+		}
 	}
 	return nil, wrapNext(
 		s, target.did, outcome.List.NextPaginationKey, response)

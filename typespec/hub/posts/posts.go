@@ -71,6 +71,12 @@ type PostOwner struct {
 	PictureURL  *string             `json:"picture_url,omitempty"`
 }
 
+// RepeatedBy names the user whose Repeat put a post into an item.
+type RepeatedBy struct {
+	Handle     hub.HubHandle `json:"handle"`
+	RepeatedAt time.Time     `json:"repeated_at"`
+}
+
 // Post is a timeline post or a quote. QuoteTarget is set when Kind is
 // `quote`; Embed is the target as read at response time (PST-QTE-009).
 type Post struct {
@@ -82,12 +88,21 @@ type Post struct {
 	Tags         []common.OpeningTagOID `json:"tags,omitempty"`
 	ReplyCount   int32                  `json:"reply_count"`
 	QuoteCount   int32                  `json:"quote_count"`
-	Revision     int32                  `json:"revision"`
-	Edited       bool                   `json:"edited"`
-	CreatedAt    time.Time              `json:"created_at"`
-	EditedAt     *time.Time             `json:"edited_at,omitempty"`
+	// RepeatCount counts live Repeats, kept in the owner's tenant
+	// (PST-RPT-008).
+	RepeatCount int32      `json:"repeat_count"`
+	Revision    int32      `json:"revision"`
+	Edited      bool       `json:"edited"`
+	CreatedAt   time.Time  `json:"created_at"`
+	EditedAt    *time.Time `json:"edited_at,omitempty"`
 	// BlockedByOwner comes from the viewer's relationship copy (PST-REL-008).
 	BlockedByOwner bool `json:"blocked_by_owner"`
+	// ViewerRepeated says the viewer's tenant holds a live Repeat of this post
+	// by the viewer (PST-RPT-008).
+	ViewerRepeated bool `json:"viewer_repeated"`
+	// RepeatedBy is set on a Timeline or Posts-tab item that is a Repeat
+	// (PST-RPT-013).
+	RepeatedBy *RepeatedBy `json:"repeated_by,omitempty"`
 
 	QuoteTarget *QuoteTarget `json:"quote_target,omitempty"`
 	Embed       *PostEmbed   `json:"embed,omitempty"`

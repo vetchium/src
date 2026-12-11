@@ -57,6 +57,13 @@ export const HubPostQuoteRefusedError: Readonly<Details> = {
   detail: "You cannot quote this post",
 };
 
+export const HubPostRepeatRefusedError: Readonly<Details> = {
+  type: "vetchium-problem-details/hub-post-repeat-refused",
+  title: "Hub post repeat refused",
+  status: 403,
+  detail: "You cannot repeat this post",
+};
+
 export const HubPostQuoteOwnPostError: Readonly<Details> = {
   type: "vetchium-problem-details/hub-post-quote-own-post",
   title: "You can't quote your own post",

@@ -115,6 +115,19 @@ func meshPosts(
 	return items
 }
 
+// meshPostItems wraps each post as a `post` list item.
+func meshPostItems(
+	did hubspec.HubUserDID, posts []postsspec.Post,
+) []postsspec.MeshPostListItem {
+	items := make([]postsspec.MeshPostListItem, len(posts))
+	for index, post := range meshPosts(did, posts) {
+		items[index] = postsspec.MeshPostListItem{
+			Type: postsspec.MeshPostListItemPost, Post: &post,
+		}
+	}
+	return items
+}
+
 // serveList answers a list of a user this tenant homes.
 func serveList(
 	s *meshapi.Server, w http.ResponseWriter, r *http.Request,
@@ -141,7 +154,7 @@ func serveList(
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	s.JSON(r.Context(), w, http.StatusOK, postsspec.MeshListPostsResponse{
-		Posts:             meshPosts(request.OwnerHubUserDID, posts),
+		Items:             meshPostItems(request.OwnerHubUserDID, posts),
 		NextPaginationKey: next,
 	})
 }

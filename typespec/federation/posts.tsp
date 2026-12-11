@@ -103,3 +103,28 @@ model HubPostUnquotedPayload {
   /** The origin: the quoter, whom the sending tenant must home. */
   quoter_hub_user_did: Vetchium.Hub.HubUserDID;
 }
+
+/**
+ * The payload of the `hub-post-repeated` event. Its origin is the repeater's
+ * tenant; the destination is the original owner's tenant. Aggregate type
+ * `hub_post`, aggregate id the Repeat's post ID, version the Repeat's
+ * `version`. It shares a watermark with `hub-post-unrepeated` (PST-RPT-007).
+ */
+model HubPostRepeatedPayload {
+  original_post_id: Vetchium.Hub.Posts.PostID;
+  repeat_post_id: Vetchium.Hub.Posts.PostID;
+
+  /** The origin: the repeater, whom the sending tenant must home. */
+  repeater_hub_user_did: Vetchium.Hub.HubUserDID;
+  repeater_handle: Vetchium.Hub.HubHandle;
+  created_at: utcDateTime;
+}
+
+/** The payload of the `hub-post-unrepeated` event; aggregate as for a Repeat. */
+model HubPostUnrepeatedPayload {
+  original_post_id: Vetchium.Hub.Posts.PostID;
+  repeat_post_id: Vetchium.Hub.Posts.PostID;
+
+  /** The origin: the repeater, whom the sending tenant must home. */
+  repeater_hub_user_did: Vetchium.Hub.HubUserDID;
+}

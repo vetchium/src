@@ -61,6 +61,13 @@ var HubPostQuoteRefusedError = problem.Details{
 	Detail: "You cannot quote this post",
 }
 
+var HubPostRepeatRefusedError = problem.Details{
+	Type:   "vetchium-problem-details/hub-post-repeat-refused",
+	Title:  "Hub post repeat refused",
+	Status: 403,
+	Detail: "You cannot repeat this post",
+}
+
 var HubPostQuoteOwnPostError = problem.Details{
 	Type:   "vetchium-problem-details/hub-post-quote-own-post",
 	Title:  "You can't quote your own post",
