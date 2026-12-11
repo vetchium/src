@@ -5,7 +5,7 @@ import {
   ValidationFailedError,
 } from "typespec/problem/details";
 import { AuthenticationRequiredError } from "typespec/problem/hub/authentication";
-import type { TestTenant } from "../lib/admin-db.ts";
+import { insertHubPosts, type TestTenant } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { HubAPI } from "../lib/hub-api.ts";
 import { setHubHome } from "../lib/hub-applicant.ts";
@@ -17,9 +17,11 @@ import {
   expectNoContent,
   expectPost,
   expectProblem,
+  expectRepeat,
   expectTimeline,
   HubPostsAPI,
   HubQuotesAPI,
+  HubRepeatsAPI,
   type PostUser,
 } from "../lib/hub-posts.ts";
 
@@ -45,6 +47,7 @@ function apis(
     blocks: new HubBlocksAPI(hub),
     posts: new HubPostsAPI(hub),
     quotes: new HubQuotesAPI(hub),
+    repeats: new HubRepeatsAPI(hub),
   };
 }
 
@@ -534,6 +537,269 @@ for (const scenario of scenarios) {
         ),
         400,
         InvalidPaginationKeyError.type,
+      );
+    } finally {
+      cast.cleanup();
+    }
+  });
+}
+
+/**
+ * A Silver original owner `o`, two repeaters `p1` and `p2` (Repeats need no
+ * plan, so they are free users), and a reader. The owner and the repeaters
+ * share the followee's region, so each Repeat is delivered to the reader's
+ * region in the cross-region scenario.
+ */
+interface RepeatWorld {
+  o: PostUser;
+  p1: PostUser;
+  p2: PostUser;
+  reader: PostUser;
+  at: Apis;
+  from: Apis;
+}
+
+async function repeatWorld(
+  cast: Cast,
+  request: ConstructorParameters<typeof Cast>[0],
+  scenario: Scenario,
+): Promise<RepeatWorld> {
+  return {
+    o: await cast.silver(scenario.followee, "Original Owner"),
+    p1: await cast.user(scenario.followee, "First Repeater"),
+    p2: await cast.user(scenario.followee, "Second Repeater"),
+    reader: await cast.user(scenario.follower, "Repeat Reader"),
+    at: apis(request, scenario.followee),
+    from: apis(request, scenario.follower),
+  };
+}
+
+function apiOf(w: RepeatWorld, user: PostUser): Apis {
+  return user.tenant === w.reader.tenant ? w.from : w.at;
+}
+
+async function follow(
+  cast: Cast,
+  w: RepeatWorld,
+  who: PostUser,
+  whom: PostUser,
+): Promise<void> {
+  await followSettled(
+    apiOf(w, who).follows,
+    who.token,
+    whom.handle,
+    cast.key(who),
+  );
+}
+
+async function repeat(
+  w: RepeatWorld,
+  by: PostUser,
+  post: Post,
+): Promise<string> {
+  const response = await expectRepeat(
+    await w.at.repeats.repeat({ owner: w.o.handle, post_id: post.post_id }, by),
+    201,
+  );
+  return response.repeat_post_id;
+}
+
+/** A quote of `post` by `by`. Its arrival at a reader shows the fan-out job
+ * passed the Repeats `by` made earlier, which it claims oldest first. */
+async function marker(w: RepeatWorld, by: PostUser, post: Post): Promise<Post> {
+  return expectPost(
+    await w.at.quotes.create(
+      {
+        target: {
+          type: "timeline_post",
+          owner: w.o.handle,
+          post_id: post.post_id,
+        },
+        body: "Marker",
+      },
+      by,
+    ),
+    201,
+  );
+}
+
+async function page(api: Apis, user: PostUser): Promise<Post[]> {
+  return (
+    await expectTimeline(await api.posts.timeline({ limit: 50 }, user.token))
+  ).posts;
+}
+
+async function awaitIds(
+  api: Apis,
+  user: PostUser,
+  want: string[],
+): Promise<void> {
+  await expect
+    .poll(() => ids(api, user), { timeout: 30_000, intervals: [500] })
+    .toEqual(want);
+}
+
+for (const scenario of scenarios) {
+  test(`timeline (${scenario.name}) delivers a Repeat to a follower of the repeater only, with repeated_by at the Repeat time, and keeps the first repeater (PST-RPT-009, PST-RPT-010, PST-RPT-013)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await repeatWorld(cast, request, scenario);
+      const post = await say(w.at, w.o, "Original");
+      await follow(cast, w, w.reader, w.p1);
+      await follow(cast, w, w.reader, w.p2);
+      expect(await ids(w.from, w.reader)).toEqual([]);
+
+      await repeat(w, w.p1, post);
+      await awaitIds(w.from, w.reader, [post.post_id]);
+      const [item] = await page(w.from, w.reader);
+      expect(item!.owner.handle).toBe(w.o.handle);
+      expect(item!.blocked_by_owner).toBe(false);
+      expect(item!.repeated_by?.handle).toBe(w.p1.handle);
+      // repeated_at is the Repeat's creation time, which the repeater's
+      // Posts list shows too.
+      const listed = await expectList(
+        await w.at.posts.list({ owner: w.p1.handle }, w.p1.token),
+      );
+      expect(listed.posts[0]!.repeated_by?.repeated_at).toBe(
+        item!.repeated_by!.repeated_at,
+      );
+      expect(Date.parse(item!.repeated_by!.repeated_at)).toBeGreaterThan(
+        Date.parse(post.created_at),
+      );
+
+      // A later Repeat of the same post by another followee changes nothing,
+      // and a quote of the seen post is a new item.
+      await repeat(w, w.p2, post);
+      const quote = await marker(w, w.p1, post);
+      await awaitIds(w.from, w.reader, [quote.post_id, post.post_id]);
+      const items = await page(w.from, w.reader);
+      expect(items[0]!.kind).toBe("quote");
+      expect(items[0]!.repeated_by).toBeUndefined();
+      expect(items[1]!.repeated_by?.handle).toBe(w.p1.handle);
+      expect(items[1]!.repeated_by?.repeated_at).toBe(
+        item!.repeated_by!.repeated_at,
+      );
+
+      // The repeater's undo leaves the delivered item (PST-RPT-009).
+      const response = await w.at.repeats.undoRepeat(
+        { post_id: post.post_id },
+        w.p1.token,
+      );
+      await expectNoContent(response);
+      expect(await ids(w.from, w.reader)).toEqual([
+        quote.post_id,
+        post.post_id,
+      ]);
+
+      // A removed original drops out at read time (PST-RPT-012).
+      await expectNoContent(
+        await w.at.posts.remove({ post_id: post.post_id }, w.o.token),
+      );
+      expect(await ids(w.from, w.reader)).toEqual([quote.post_id]);
+    } finally {
+      cast.cleanup();
+    }
+  });
+
+  test(`timeline (${scenario.name}) counts a post the reader already holds as seen, and skips the original owner and the repeater (PST-RPT-010, PST-RPT-011)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await repeatWorld(cast, request, scenario);
+      const post = await say(w.at, w.o, "Original");
+      // The reader follows the owner first, so the backfill holds the post.
+      await follow(cast, w, w.reader, w.o);
+      await follow(cast, w, w.reader, w.p1);
+      await follow(cast, w, w.o, w.p1);
+
+      await repeat(w, w.p1, post);
+      const quote = await marker(w, w.p1, post);
+      await awaitIds(w.from, w.reader, [quote.post_id, post.post_id]);
+      const items = await page(w.from, w.reader);
+      expect(items[1]!.repeated_by).toBeUndefined();
+
+      // The original owner follows the repeater and gets the quote, but the
+      // Repeat adds no entry: their own post shows once, without repeated_by.
+      await awaitIds(w.at, w.o, [quote.post_id, post.post_id]);
+      expect((await page(w.at, w.o))[1]!.repeated_by).toBeUndefined();
+
+      // The repeater's own Timeline holds no entry for the Repeat.
+      expect(await ids(w.at, w.p1)).toEqual([quote.post_id]);
+    } finally {
+      cast.cleanup();
+    }
+  });
+
+  test(`timeline (${scenario.name}) leaves out a Repeat of an owner the reader muted or blocked, and hides one delivered before a mute (PST-RPT-010, PST-RPT-013)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await repeatWorld(cast, request, scenario);
+      const muter = await cast.user(scenario.follower, "Muter");
+      const blocker = await cast.user(scenario.follower, "Blocker");
+      const post = await say(w.at, w.o, "Original");
+      for (const reader of [w.reader, muter, blocker]) {
+        await follow(cast, w, reader, w.p1);
+      }
+      await expectNoContent(
+        await w.from.blocks.mute({ user: w.o.handle }, muter.token),
+      );
+      await expectNoContent(
+        await w.from.blocks.block({ user: w.o.handle }, blocker.token),
+      );
+
+      await repeat(w, w.p1, post);
+      const quote = await marker(w, w.p1, post);
+      // The marker arrives, and the Repeat does not.
+      await awaitIds(w.from, w.reader, [quote.post_id, post.post_id]);
+      await awaitIds(w.from, muter, [quote.post_id]);
+      await awaitIds(w.from, blocker, [quote.post_id]);
+
+      // A mute after delivery hides the item at read time.
+      await expectNoContent(
+        await w.from.blocks.mute({ user: w.o.handle }, w.reader.token),
+      );
+      expect(await ids(w.from, w.reader)).toEqual([quote.post_id]);
+    } finally {
+      cast.cleanup();
+    }
+  });
+
+  test(`timeline (${scenario.name}) deletes a repeat entry when the reader unfollows the repeater, and keeps a third user's repeat entry when the reader unfollows the owner (PST-TL-007)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await repeatWorld(cast, request, scenario);
+      const post = await say(w.at, w.o, "Original");
+      await follow(cast, w, w.reader, w.p1);
+      await repeat(w, w.p1, post);
+      await awaitIds(w.from, w.reader, [post.post_id]);
+      await expectNoContent(
+        await w.from.follows.unfollow({ user: w.p1.handle }, w.reader.token),
+      );
+      expect(await ids(w.from, w.reader)).toEqual([]);
+
+      // The owner's newer posts push the original out of the backfill, which
+      // takes the latest 20, so the reader holds it only as a repeat entry.
+      const other = await cast.user(scenario.follower, "Other Reader");
+      const old = await say(w.at, w.o, "Old original");
+      insertHubPosts(w.o.did, w.o.tenant, 22);
+      await follow(cast, w, other, w.p1);
+      await repeat(w, w.p1, old);
+      await awaitIds(w.from, other, [old.post_id]);
+      await follow(cast, w, other, w.o);
+      expect(await ids(w.from, other)).toContain(old.post_id);
+      await expectNoContent(
+        await w.from.follows.unfollow({ user: w.o.handle }, other.token),
+      );
+      await awaitIds(w.from, other, [old.post_id]);
+      expect((await page(w.from, other))[0]!.repeated_by?.handle).toBe(
+        w.p1.handle,
       );
     } finally {
       cast.cleanup();
