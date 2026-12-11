@@ -50,7 +50,8 @@ const MaxTimelineEntries = 1000
 
 // AddTimelinePost inserts one Timeline entry for reader and then trims the
 // Timeline to its newest MaxTimelineEntries (PST-TL-005). A repeat inserts
-// nothing. It runs in the caller's transaction.
+// nothing, and it replaces a repeat entry of the same post (PST-RPT-011). It
+// runs in the caller's transaction.
 func AddTimelinePost(
 	ctx context.Context, q *sqlc.Queries, reader pgtype.UUID, author User,
 	postID string, createdAt time.Time,
@@ -62,6 +63,30 @@ func AddTimelinePost(
 	})
 	if err != nil {
 		return fmt.Errorf("insert timeline entry: %w", err)
+	}
+	if inserted == 0 {
+		return nil
+	}
+	return trimTimeline(ctx, q, reader)
+}
+
+// AddTimelineRepeat inserts a repeat entry for reader: the original post of
+// owner, shown at the Repeat's time with repeater named. An existing entry of
+// either kind keeps the post as seen (PST-RPT-010).
+func AddTimelineRepeat(
+	ctx context.Context, q *sqlc.Queries, reader pgtype.UUID, repeater, owner User,
+	originalPostID string, repeatedAt time.Time,
+) error {
+	inserted, err := q.InsertHubTimelineRepeatEntry(ctx,
+		sqlc.InsertHubTimelineRepeatEntryParams{
+			ReaderHubUserDid: reader, AuthorHubUserDid: owner.DID,
+			AuthorHandle: owner.Handle, AuthorTenantID: owner.TenantID,
+			PostID: originalPostID, EntryAt: dbvalue.Timestamp(repeatedAt),
+			RepeaterHubUserDid: repeater.DID, RepeaterHandle: dbvalue.Text(repeater.Handle),
+			RepeaterTenantID: dbvalue.Text(repeater.TenantID),
+		})
+	if err != nil {
+		return fmt.Errorf("insert timeline repeat entry: %w", err)
 	}
 	if inserted == 0 {
 		return nil

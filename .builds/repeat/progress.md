@@ -1,7 +1,7 @@
 # Repeat build progress
 
 branch: repeat
-current: T06
+current: T07
 phase: implement
 
 ## Tasks
@@ -16,7 +16,7 @@ T05 done Playwright: Test the repeat and undo-repeat APIs
 
 ### M2 Repeats in Timelines and profiles
 
-T06 todo Workers: Deliver Repeats to followers' Timelines
+T06 done Workers: Deliver Repeats to followers' Timelines
 T07 todo Hub API: Show Repeats in the Timeline and the profile Posts tab
 T08 todo Playwright: Test Repeats in the Timeline and Posts APIs
 

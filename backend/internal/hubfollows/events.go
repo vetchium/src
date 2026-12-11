@@ -36,6 +36,15 @@ type TimelinePost struct {
 	Version   int64
 	CreatedAt time.Time
 	Author    User
+	// RepeatOf is set for a Repeat: PostID is the Repeat's and Author is the
+	// repeater (PST-RPT-009).
+	RepeatOf *RepeatOf
+}
+
+// RepeatOf names the original post of a Repeat and its owner.
+type RepeatOf struct {
+	Owner  User
+	PostID string
 }
 
 // EnqueueTimelinePost enqueues hub-timeline-post-added to each follower's
@@ -49,6 +58,14 @@ func EnqueueTimelinePost(
 		AuthorTenantID:   directoryspec.TenantID(post.Author.TenantID),
 		PostID:           hubposts.PostID(post.PostID),
 		PostCreatedAt:    post.CreatedAt,
+	}
+	if post.RepeatOf != nil {
+		payload.RepeatOf = &federationspec.HubTimelineRepeatOf{
+			OwnerHubUserDID: hub.HubUserDID(dbvalue.FormatUUID(post.RepeatOf.Owner.DID)),
+			OwnerHandle:     hub.HubHandle(post.RepeatOf.Owner.Handle),
+			OwnerTenantID:   directoryspec.TenantID(post.RepeatOf.Owner.TenantID),
+			PostID:          hubposts.PostID(post.RepeatOf.PostID),
+		}
 	}
 	outgoing := make([]events.Outgoing, len(followers))
 	for index, follower := range followers {
@@ -105,10 +122,36 @@ func applyTimelinePostAdded(ctx context.Context, tx pgx.Tx, event events.Event) 
 		row.FollowState != sqlc.VetchiumHubFollowStatePending {
 		return nil
 	}
-	return AddTimelinePost(ctx, q, reader, User{
+	authorUser := User{
 		DID: author, Handle: string(payload.AuthorHandle),
 		TenantID: string(payload.AuthorTenantID),
-	}, string(payload.PostID), payload.PostCreatedAt)
+	}
+	if payload.RepeatOf == nil {
+		return AddTimelinePost(ctx, q, reader, authorUser,
+			string(payload.PostID), payload.PostCreatedAt)
+	}
+	owner, err := dbvalue.ParseUUID(string(payload.RepeatOf.OwnerHubUserDID))
+	if err != nil {
+		return err
+	}
+	// The reader sees their own post through their own Timeline, and a muted
+	// or blocked owner stays out of it (PST-RPT-010).
+	if owner == reader {
+		return nil
+	}
+	hidden, err := q.ListHubMutedOrBlockedAmong(ctx, sqlc.ListHubMutedOrBlockedAmongParams{
+		ReaderHubUserDid: reader, Dids: []pgtype.UUID{owner},
+	})
+	if err != nil {
+		return fmt.Errorf("read muted or blocked owner: %w", err)
+	}
+	if len(hidden) > 0 {
+		return nil
+	}
+	return AddTimelineRepeat(ctx, q, reader, authorUser, User{
+		DID: owner, Handle: string(payload.RepeatOf.OwnerHandle),
+		TenantID: string(payload.RepeatOf.OwnerTenantID),
+	}, string(payload.RepeatOf.PostID), payload.PostCreatedAt)
 }
 
 // applyFollowEnded clears the follower when the event is newer than the last

@@ -34,9 +34,10 @@ func fanOutBudget(timer time.Duration) time.Duration {
 	return timer * 3 / 4
 }
 
-// fanOutHubPosts sends hub-timeline-post-added for each new live post or
-// quote to the author's followers (PST-TL-003). It keeps committing while
-// posts are pending and its time budget lasts, and always makes one commit.
+// fanOutHubPosts sends hub-timeline-post-added for each new live post,
+// quote, or Repeat to the author's followers (PST-TL-003). It keeps
+// committing while posts are pending and its time budget lasts, and always
+// makes one commit.
 // Each commit shares at most 1,000 events among the oldest and the newest
 // pending posts, so a crash resumes at each post's cursor.
 func (w *Worker) fanOutHubPosts(ctx context.Context) error {
@@ -143,12 +144,24 @@ func (w *Worker) commitFanOutPost(
 		return nil
 	}
 	if len(item.followers) > 0 {
-		if err := hubfollows.EnqueueTimelinePost(ctx, q, hubfollows.TimelinePost{
+		timelinePost := hubfollows.TimelinePost{
 			PostID: post.PostID, Version: post.Version, CreatedAt: post.CreatedAt.Time,
 			Author: hubfollows.User{
 				DID: post.AuthorHubUserDid, Handle: post.AuthorHandle, TenantID: w.tenantID,
 			},
-		}, item.followers); err != nil {
+		}
+		if post.Kind == sqlc.VetchiumHubPostKindRepeat {
+			// A Repeat's quote target columns name the original and its
+			// owner (PST-RPT-009).
+			timelinePost.RepeatOf = &hubfollows.RepeatOf{
+				Owner: hubfollows.User{
+					DID: post.QuoteOwnerDid, Handle: post.QuoteOwnerAddress.String,
+					TenantID: post.QuoteOwnerTenantID.String,
+				},
+				PostID: post.QuoteTargetID.String,
+			}
+		}
+		if err := hubfollows.EnqueueTimelinePost(ctx, q, timelinePost, item.followers); err != nil {
 			return err
 		}
 		if err := q.SetHubPostFanoutCursor(ctx, sqlc.SetHubPostFanoutCursorParams{
