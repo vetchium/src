@@ -559,6 +559,9 @@ test("the post page composer tells of the reply and links to it (PST-UI-030)", a
     .locator(`a[href$="/posts/${post.post_id}"]`)
     .first()
     .click();
+  // The card's reply box has the same name, and the Timeline stays on screen
+  // while the post page loads; fill only once the post page's tabs show.
+  await expect(page.getByRole("tab", { name: /^Replies/ })).toBeVisible();
 
   const field = page.getByRole("textbox", {
     name: `Reply to ${owner.user.displayName}`,
@@ -568,11 +571,8 @@ test("the post page composer tells of the reply and links to it (PST-UI-030)", a
     .locator("form")
     .filter({ has: field })
     .getByRole("button", { name: "Reply" });
-  // The page can still replace the form while it loads.
-  await expect(async () => {
-    await field.fill(words);
-    await expect(send).toBeEnabled({ timeout: 1_000 });
-  }).toPass({ timeout: 15_000 });
+  await field.fill(words);
+  await expect(send).toBeEnabled();
   await send.click();
   await expect(page.getByText("Reply posted")).toBeVisible();
   await expect(page.getByText(words, { exact: true })).toBeVisible();
@@ -624,4 +624,38 @@ test("a card's reply box grows on a key press, not on focus, and shrinks when em
     "tagName",
     "INPUT",
   );
+});
+
+test("an answer to the viewer's sub-reply reads Replying to you (PST-UI-025)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const a = await session(request, await hubUser("sgp"));
+  const viewer = await session(request, await hubUser("sgp"));
+  await follow(viewer, owner);
+  const post = await createPost(owner, `You post ${randomUUID()}`);
+  const top = await say(a, post, `Top ${randomUUID()}`);
+  const mine = await say(viewer, post, `Mine ${randomUUID()}`, top);
+  const answer = await say(a, post, `Answer ${randomUUID()}`, top, mine);
+  await awaitSubReply(viewer, post, top, answer.body ?? "");
+  await awaitOnTimeline(viewer, post);
+  await signIn(page, viewer.user);
+  await openTimeline(page);
+  await postCard(page, post)
+    .locator(`a[href$="/posts/${post.post_id}"]`)
+    .first()
+    .click();
+  await expect(page).toHaveURL(
+    `${HUB_PORTAL}/u/${owner.user.handle}/posts/${post.post_id}`,
+  );
+
+  const answered = replyCard(page, answer);
+  await expect(answered.getByText(answer.body ?? "")).toBeVisible();
+  await expect(
+    answered.getByText("Replying to you", { exact: true }),
+  ).toBeVisible();
+  await expect(replyCard(page, mine).getByText(/^Replying to /)).toHaveCount(0);
 });
