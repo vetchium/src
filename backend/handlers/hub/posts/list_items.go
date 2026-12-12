@@ -8,9 +8,6 @@ import (
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	hubspec "github.com/vetchium/src/typespec/hub"
 	postsspec "github.com/vetchium/src/typespec/hub/posts"
-	profilespec "github.com/vetchium/src/typespec/hub/profile"
-	"github.com/vetchium/src/typespec/problem"
-	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
@@ -124,46 +121,15 @@ func visibleRefs(
 	return visible
 }
 
-// profileHandle finds the permanent handle of the profile owner, which a
-// Repeat's repeated_by names. The address may be an alias.
-func profileHandle(
-	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID, target owner,
-	address profilespec.ProfileAddress, items []postsspec.MeshPostListItem,
-) (hubspec.HubHandle, problem.Body, error) {
-	if target.handle != "" {
-		return hubspec.HubHandle(target.handle), nil, nil
-	}
-	if target.local {
-		handle, err := s.Queries.GetHubProfileViewer(ctx, target.did)
-		return hubspec.HubHandle(handle), nil, err
-	}
-	for _, item := range items {
-		if item.Post != nil {
-			return item.Post.Owner.Handle, nil, nil
-		}
-	}
-	viewerDID, viewerHandle, err := viewerFields(ctx, s, viewer)
-	if err != nil {
-		return "", nil, err
-	}
-	outcome, err := s.Profiles.RelayRead(ctx, profilespec.RelayReadProfileRequest{
-		ViewerHubUserDID: viewerDID, ViewerHandle: viewerHandle, Address: address,
-	})
-	if err != nil || outcome.Profile == nil {
-		return "", hubproblem.HubPostUnavailableError, nil
-	}
-	return outcome.Profile.Handle, nil, nil
-}
-
 // readListItems fills response.Posts from list items: each Repeat is read as
 // its original from the original's tenant through the fan-out helper
 // (PST-RPT-014). A page can be short; only the next key ends the list. It
 // returns where the posts' owners live, for the embed reads.
 func readListItems(
 	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID, target owner,
-	address profilespec.ProfileAddress, items []postsspec.MeshPostListItem,
+	ownerHandle hubspec.HubHandle, items []postsspec.MeshPostListItem,
 	response *postsspec.ListPostsResponse,
-) (map[string]userLocation, problem.Body, error) {
+) (map[string]userLocation, error) {
 	profile := userLocation{
 		did:    hubspec.HubUserDID(dbvalue.FormatUUID(target.did)),
 		tenant: directoryspec.TenantID(target.tenantID),
@@ -171,28 +137,26 @@ func readListItems(
 	refs := repeatRefs(items)
 	found := map[postsspec.PostID]postsspec.Post{}
 	hidden := map[pgtype.UUID]bool{}
-	repeater := hubspec.HubHandle("")
 	if len(refs) > 0 {
 		dids, err := repeatOwnerDIDs(refs)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		if hidden, err = hiddenOwners(ctx, s, viewer, dids); err != nil {
-			return nil, nil, err
+		// The repeater's own tab lists every Repeat, so they can undo it
+		// (PST-RPT-014).
+		if viewer != target.did {
+			if hidden, err = hiddenOwners(ctx, s, viewer, dids); err != nil {
+				return nil, err
+			}
 		}
 		if visible := visibleRefs(refs, hidden); len(visible) > 0 {
 			// A region that did not answer leaves its originals out.
 			if found, _, err = readQuotePosts(ctx, s, viewer, visible); err != nil {
-				return nil, nil, err
-			}
-			var details problem.Body
-			if repeater, details, err = profileHandle(
-				ctx, s, viewer, target, address, items); err != nil || details != nil {
-				return nil, details, err
+				return nil, err
 			}
 		}
 	}
 	var known map[string]userLocation
-	response.Posts, known = shapeListPosts(items, found, hidden, repeater, profile)
-	return known, nil, nil
+	response.Posts, known = shapeListPosts(items, found, hidden, ownerHandle, profile)
+	return known, nil
 }

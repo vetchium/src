@@ -11,8 +11,10 @@ import { useRepeatMutation, useUndoRepeatMutation } from "./queries";
 /**
  * The re-share icon and its menu (PST-UI-019): Repeat or Undo repeat saves at
  * once and says what happened; Quote opens the quote dialog. Every tier may
- * repeat, so only a block by the owner disables the icon. Quote stays
- * disabled on the viewer's own post, Repeat does not (PST-RPT-002).
+ * repeat, so only a block by the owner disables the icon. A viewer who
+ * repeated the post can always undo it: the icon stays enabled and the menu
+ * offers only Undo repeat. Quote stays disabled on the viewer's own post,
+ * Repeat does not (PST-RPT-002).
  */
 export function ReshareMenu({
   post,
@@ -33,11 +35,12 @@ export function ReshareMenu({
   const error = repeat.error ?? undo.error;
   const pending = repeat.isPending || undo.isPending;
   const undoing = post.viewer_repeated;
+  const disabledReason = undoing ? undefined : blockedReason;
   return (
     <>
       <Dropdown
         trigger={["click"]}
-        disabled={blockedReason !== undefined}
+        disabled={disabledReason !== undefined}
         menu={{
           items: [
             {
@@ -45,12 +48,16 @@ export function ReshareMenu({
               label: t(undoing ? "posts.repeat.undo" : "posts.repeat.button"),
               disabled: pending,
             },
-            {
-              key: "quote",
-              label: t("posts.quote.button"),
-              disabled: quoteReason !== undefined,
-              title: quoteReason,
-            },
+            ...(blockedReason !== undefined
+              ? []
+              : [
+                  {
+                    key: "quote",
+                    label: t("posts.quote.button"),
+                    disabled: quoteReason !== undefined,
+                    title: quoteReason,
+                  },
+                ]),
           ],
           onClick: ({ key }) => {
             if (key === "quote") {
@@ -72,7 +79,7 @@ export function ReshareMenu({
           },
         }}
       >
-        <Tooltip title={blockedReason ?? t("posts.repeat.menu")}>
+        <Tooltip title={disabledReason ?? t("posts.repeat.menu")}>
           <span>
             <Button
               type="text"
@@ -80,7 +87,7 @@ export function ReshareMenu({
               icon={<RetweetOutlined />}
               aria-label={t("posts.repeat.menu")}
               aria-haspopup="menu"
-              disabled={blockedReason !== undefined}
+              disabled={disabledReason !== undefined}
             />
           </span>
         </Tooltip>

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import type { Post } from "typespec/hub/posts/posts";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
 import { HubBlocksAPI } from "../lib/hub-blocks.ts";
@@ -128,8 +128,8 @@ async function awaitRepeatOnTimeline(
     .toBe(true);
 }
 
-const reshare = (page: Page) =>
-  page.getByRole("button", { name: "Repeat or quote" });
+const reshare = (scope: Page | Locator) =>
+  scope.getByRole("button", { name: "Repeat or quote" });
 
 test.describe.configure({ timeout: 90_000 });
 
@@ -278,4 +278,114 @@ test("a repeat count of 0 shows nothing (PST-UI-021)", async ({
   await page.goto(postURL(post));
   await expect(page.getByText(post.body)).toBeVisible();
   await expect(page.getByText(/\d+ repeats?$/)).toHaveCount(0);
+});
+
+test("a repeater whom the owner blocked can still undo the Repeat, and the menu offers only Undo repeat (PST-UI-019)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const post = await createPost(owner, `Original ${randomUUID()}`);
+  const viewer = await session(request, await hubUser("sgp"));
+  const repeated = await viewer.repeats.repeat(
+    { owner: owner.user.handle, post_id: post.post_id },
+    viewer,
+  );
+  expect(repeated.status(), await repeated.text()).toBe(201);
+  const blocked = await owner.blocks.block(
+    { user: viewer.user.handle },
+    owner.token,
+  );
+  expect(blocked.status(), await blocked.text()).toBe(204);
+
+  await signIn(page, viewer.user);
+  // The block reaches the viewer's tenant by event, so the page may need a
+  // moment to learn of it. The menu then drops Quote.
+  await expect(async () => {
+    await page.goto(postURL(post));
+    await expect(page.getByText(post.body)).toBeVisible({ timeout: 2_000 });
+    await reshare(page).click({ timeout: 2_000 });
+    await expect(page.getByRole("menuitem", { name: "Quote" })).toHaveCount(0, {
+      timeout: 2_000,
+    });
+  }).toPass({ timeout: 30_000 });
+  await expect(
+    page.getByRole("menuitem", { name: "Repeat", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Undo repeat" }).click();
+  await expect(page.getByText("Repeat undone")).toBeVisible();
+  // With no live Repeat, the block disables the icon again.
+  await expect(reshare(page)).toBeDisabled();
+});
+
+test("the repeater sees a Repeat of a muted owner on their own Posts tab and can undo it there (PST-RPT-014, PST-UI-019)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const post = await createPost(owner, `Original ${randomUUID()}`);
+  const repeater = await session(request, await hubUser("sgp"));
+  const repeated = await repeater.repeats.repeat(
+    { owner: owner.user.handle, post_id: post.post_id },
+    repeater,
+  );
+  expect(repeated.status(), await repeated.text()).toBe(201);
+  const muted = await repeater.blocks.mute(
+    { user: owner.user.handle },
+    repeater.token,
+  );
+  expect(muted.status(), await muted.text()).toBe(204);
+
+  await signIn(page, repeater.user);
+  await page.goto(`${HUB_PORTAL}/u/${repeater.user.handle}`);
+  await page.getByRole("tab", { name: "Posts" }).click();
+  await expect(page.getByText("You repeated")).toBeVisible();
+  const card = page.locator(".ant-card").filter({ hasText: post.body });
+  await reshare(card).click();
+  await page.getByRole("menuitem", { name: "Undo repeat" }).click();
+  await expect(page.getByText("Repeat undone")).toBeVisible();
+
+  await page.reload();
+  await page.getByRole("tab", { name: "Posts" }).click();
+  await expect(page.getByText("No posts yet.")).toBeVisible();
+});
+
+test("a Posts tab page of dropped Repeats shows no empty text while Load more is offered (PST-RPT-014)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  test.setTimeout(180_000);
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const repeater = await session(request, await hubUser("sgp"));
+  const viewer = await session(request, await hubUser("sgp"));
+  // One more than a page of 20, so the first page holds only Repeats of the
+  // owner the viewer muted and still carries a next key.
+  for (let index = 0; index < 21; index++) {
+    const post = await createPost(owner, `Original ${index} ${randomUUID()}`);
+    const repeated = await repeater.repeats.repeat(
+      { owner: owner.user.handle, post_id: post.post_id },
+      repeater,
+    );
+    expect(repeated.status(), await repeated.text()).toBe(201);
+  }
+  const muted = await viewer.blocks.mute(
+    { user: owner.user.handle },
+    viewer.token,
+  );
+  expect(muted.status(), await muted.text()).toBe(204);
+
+  await signIn(page, viewer.user);
+  await page.goto(`${HUB_PORTAL}/u/${repeater.user.handle}`);
+  await page.getByRole("tab", { name: "Posts" }).click();
+  await expect(page.getByRole("button", { name: "Load more" })).toBeVisible();
+  await expect(page.getByText("No posts yet.")).toHaveCount(0);
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(page.getByText("No posts yet.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
 });
