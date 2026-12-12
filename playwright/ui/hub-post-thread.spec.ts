@@ -4,6 +4,7 @@ import type { Post } from "typespec/hub/posts/posts";
 import type { Reply } from "typespec/hub/posts/replies";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
 import { followSettled, HubFollowsAPI } from "../lib/hub-follows.ts";
+import { newTabLink, openPostFromCard } from "../lib/hub-post-link.ts";
 import {
   expectPost,
   expectReplies,
@@ -235,12 +236,12 @@ test("from the Timeline a viewer replies inline to a reply and to a sub-reply, a
   await signIn(page, viewer.user);
   await openTimeline(page);
 
-  // The card shows the 2 newest replies with their first sub-reply, and the
-  // reply that did not fit is counted on the link to the post page.
+  // The card shows the newest replies with their 2 newest sub-replies, newest
+  // first (PST-THR-012).
   const card = postCard(page, post);
   await expect(card.getByText(ownerWords)).toBeVisible();
   await expect(card.getByText(subB.body ?? "")).toBeVisible();
-  await expect(card.getByText("Sub A")).toHaveCount(0);
+  await expect(card.getByText(/^Sub [AB] /)).toHaveText([/^Sub A /, /^Sub B /]);
   await expect(
     replyCard(page, ownerReply).getByText("Author", { exact: true }),
   ).toBeVisible();
@@ -249,18 +250,6 @@ test("from the Timeline a viewer replies inline to a reply and to a sub-reply, a
   ).toHaveCount(0);
   // A sub-reply of the top-level reply itself names no one.
   await expect(replyCard(page, subB)).not.toContainText("Replying to");
-
-  // Reply to another user's top-level reply, inline.
-  const first = `Viewer to A ${randomUUID()}`;
-  await replyButton(replyCard(page, topA)).click();
-  await answerInline(
-    replyCard(page, topA),
-    `Replying to ${a.user.displayName}`,
-    first,
-  );
-  await expect(card.getByText(first)).toBeVisible();
-  const mine = await awaitSubReply(viewer, post, topA, first);
-  expect(mine.reply_to_handle).toBeUndefined();
 
   // Reply to a sub-reply, inline; the new reply names who it answers.
   const second = `Viewer to B ${randomUUID()}`;
@@ -284,6 +273,18 @@ test("from the Timeline a viewer replies inline to a reply and to a sub-reply, a
   const stored = await awaitSubReply(viewer, post, topA, second);
   expect(stored.reply_to_handle).toBe(b.user.handle);
 
+  // Reply to another user's top-level reply, inline.
+  const first = `Viewer to A ${randomUUID()}`;
+  await replyButton(replyCard(page, topA)).click();
+  await answerInline(
+    replyCard(page, topA),
+    `Replying to ${a.user.displayName}`,
+    first,
+  );
+  await expect(card.getByText(first)).toBeVisible();
+  const mine = await awaitSubReply(viewer, post, topA, first);
+  expect(mine.reply_to_handle).toBeUndefined();
+
   // Reply to the viewer's own reply: "Adding to your reply". The answer
   // names no one, because its author is its target's author (PST-UI-025).
   const third = `Viewer to self ${randomUUID()}`;
@@ -295,7 +296,7 @@ test("from the Timeline a viewer replies inline to a reply and to a sub-reply, a
   await expect(answer.getByText(/^Replying to/)).toHaveCount(0);
 });
 
-test("the card shows View all replies, which opens the post page (PST-THR-012)", async ({
+test("the card previews 10 replies with 2 newest sub-replies and Load more replies opens the post page in a new tab (PST-THR-012)", async ({
   page,
   request,
   hubUser,
@@ -306,26 +307,117 @@ test("the card shows View all replies, which opens the post page (PST-THR-012)",
   const viewer = await session(request, await hubUser("sgp"));
   await follow(viewer, owner);
   const post = await createPost(owner, `Many replies ${randomUUID()}`);
-  for (let n = 1; n <= 4; n++) await say(a, post, `Reply ${n} ${randomUUID()}`);
-  await awaitTopReplies(viewer, post, 4);
+  const tops: Reply[] = [];
+  for (let n = 1; n <= 12; n++) {
+    tops.push(await say(a, post, `Reply ${n} ${randomUUID()}`));
+  }
+  const parent = tops[11]!;
+  for (let n = 1; n <= 3; n++) {
+    await say(a, post, `Under ${n} ${randomUUID()}`, parent);
+  }
+  await awaitTopReplies(viewer, post, 12);
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
 
   const card = postCard(page, post);
+  const more = card.getByRole("link", { name: "Load more replies" });
   await expect(async () => {
     await page.reload();
-    await expect(
-      card.getByRole("link", { name: "View all replies" }),
-    ).toBeVisible({ timeout: 2_000 });
+    await expect(more).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
-  await expect(card.getByText(/^Reply 4 /)).toBeVisible();
-  await expect(card.getByText(/^Reply 1 /)).toHaveCount(0);
-  await card.getByRole("link", { name: "View all replies" }).click();
-  await expect(page).toHaveURL(
+  // The 10 newest replies show, newest first; the 2 oldest do not.
+  await expect(card.getByText(/^Reply \d+ /)).toHaveCount(10);
+  await expect(card.getByText(/^Reply 12 /)).toBeVisible();
+  await expect(card.getByText(/^Reply 3 /)).toBeVisible();
+  await expect(card.getByText(/^Reply [12] /)).toHaveCount(0);
+  // The 2 newest sub-replies show, newest first.
+  await expect(card.getByText(/^Under \d /)).toHaveText([
+    /^Under 3 /,
+    /^Under 2 /,
+  ]);
+  await expect(more).toHaveAttribute("target", "_blank");
+  await expect(more).toHaveAttribute("rel", /noopener/);
+  await expect(more).toHaveAttribute(
+    "href",
+    `/u/${owner.user.handle}/posts/${post.post_id}`,
+  );
+  const popup = page.context().waitForEvent("page");
+  await more.click();
+  await expect(await popup).toHaveURL(
     `${HUB_PORTAL}/u/${owner.user.handle}/posts/${post.post_id}`,
   );
-  await expect(page.getByText(/^Reply 1 /)).toBeVisible();
+});
+
+test("reply and sub-reply author names use a smaller font than the post author, on a card and on the post page (PST-UI-032)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const a = await session(request, await hubUser("sgp"));
+  const viewer = await session(request, await hubUser("sgp"));
+  await follow(viewer, owner);
+  const post = await createPost(owner, `Font post ${randomUUID()}`);
+  const top = await say(a, post, `Font top ${randomUUID()}`);
+  const sub = await say(a, post, `Font sub ${randomUUID()}`, top);
+  await awaitTopReplies(viewer, post, 1);
+  await awaitOnTimeline(viewer, post);
+  await signIn(page, viewer.user);
+  await openTimeline(page);
+
+  const size = async (link: Locator): Promise<number> =>
+    link
+      .locator(".ant-typography")
+      .first()
+      .evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize));
+  const nameIn = (scope: Locator, who: Session): Locator =>
+    scope
+      .getByRole("link", { name: who.user.displayName, exact: true })
+      .first();
+  const card = postCard(page, post);
+  await expect(replyCard(page, sub)).toBeVisible();
+  const postSize = await size(nameIn(card, owner));
+  expect(await size(nameIn(replyCard(page, top), a))).toBeLessThan(postSize);
+  expect(await size(nameIn(replyCard(page, sub), a))).toBeLessThan(postSize);
+
+  await openPostFromCard(page, newTabLink(card));
+  await expect(replyCard(page, sub)).toBeVisible();
+  const pagePostSize = await size(
+    nameIn(page.locator(".ant-card").first(), owner),
+  );
+  expect(await size(nameIn(replyCard(page, top), a))).toBeLessThan(
+    pagePostSize,
+  );
+  expect(await size(nameIn(replyCard(page, sub), a))).toBeLessThan(
+    pagePostSize,
+  );
+});
+
+test("a card whose replies all fit shows no Load more replies (PST-THR-012)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const a = await session(request, await hubUser("sgp"));
+  const viewer = await session(request, await hubUser("sgp"));
+  await follow(viewer, owner);
+  const post = await createPost(owner, `Few replies ${randomUUID()}`);
+  const top = await say(a, post, `Reply 1 ${randomUUID()}`);
+  await say(a, post, `Under 1 ${randomUUID()}`, top);
+  await awaitTopReplies(viewer, post, 1);
+  await awaitOnTimeline(viewer, post);
+  await signIn(page, viewer.user);
+  await openTimeline(page);
+
+  const card = postCard(page, post);
+  await expect(card.getByText(/^Under 1 /)).toBeVisible();
+  await expect(
+    card.getByRole("link", { name: "Load more replies" }),
+  ).toHaveCount(0);
 });
 
 test("the owner replies from the card of a post with replies off, and another user sees the reason (PST-UI-009, PST-UI-027)", async ({
@@ -408,10 +500,10 @@ test("the post page has the composer above the tabs, counts in the tabs, and the
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
-  await postCard(page, post)
-    .locator(`a[href$="/posts/${post.post_id}"]`)
-    .first()
-    .click();
+  await openPostFromCard(
+    page,
+    postCard(page, post).locator(`a[href$="/posts/${post.post_id}"]`).first(),
+  );
   await expect(page).toHaveURL(
     `${HUB_PORTAL}/u/${owner.user.handle}/posts/${post.post_id}`,
   );
@@ -455,10 +547,10 @@ test("on the post page a viewer replies to a sub-reply inline (PST-UI-024, PST-U
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
-  await postCard(page, post)
-    .locator(`a[href$="/posts/${post.post_id}"]`)
-    .first()
-    .click();
+  await openPostFromCard(
+    page,
+    postCard(page, post).locator(`a[href$="/posts/${post.post_id}"]`).first(),
+  );
 
   const words = `On the page ${randomUUID()}`;
   await replyButton(replyCard(page, sub)).click();
@@ -495,14 +587,15 @@ test("a reply to a sub-reply shows at once on the card and on the post page (PST
   await signIn(page, viewer.user);
   await openTimeline(page);
 
-  // The card lists the first sub-reply only and stays that way.
+  // The card lists the 2 newest sub-replies only and stays that way.
   const card = postCard(page, post);
-  await expect(card.getByText(subs[0]!.body ?? "")).toBeVisible();
+  await expect(card.getByText(subs[3]!.body ?? "")).toBeVisible();
+  await expect(card.getByText(subs[2]!.body ?? "")).toBeVisible();
   await expect(card.getByText(subs[1]!.body ?? "")).toHaveCount(0);
   const onCard = `Viewer on card ${randomUUID()}`;
-  await replyButton(replyCard(page, subs[0]!)).click();
+  await replyButton(replyCard(page, subs[3]!)).click();
   await answerInline(
-    replyCard(page, subs[0]!),
+    replyCard(page, subs[3]!),
     `Replying to ${a.user.displayName}`,
     onCard,
   );
@@ -516,7 +609,7 @@ test("a reply to a sub-reply shows at once on the card and on the post page (PST
   await expect(card.getByText(subs[1]!.body ?? "")).toHaveCount(0);
   // The card holds the reply once the lists reload, too.
   await expect(card.getByText(onCard, { exact: true })).toHaveCount(1);
-  await card.getByRole("link", { name: "View all replies" }).click();
+  await openPostFromCard(page, newTabLink(card));
 
   // The post page lists 3 sub-replies; the reply to the second shows after
   // them without opening the list of all.
@@ -555,10 +648,10 @@ test("the post page composer tells of the reply and links to it (PST-UI-030)", a
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
-  await postCard(page, post)
-    .locator(`a[href$="/posts/${post.post_id}"]`)
-    .first()
-    .click();
+  await openPostFromCard(
+    page,
+    postCard(page, post).locator(`a[href$="/posts/${post.post_id}"]`).first(),
+  );
   // The card's reply box has the same name, and the Timeline stays on screen
   // while the post page loads; fill only once the post page's tabs show.
   await expect(page.getByRole("tab", { name: /^Replies/ })).toBeVisible();
@@ -644,10 +737,10 @@ test("an answer to the viewer's sub-reply reads Replying to you (PST-UI-025)", a
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
-  await postCard(page, post)
-    .locator(`a[href$="/posts/${post.post_id}"]`)
-    .first()
-    .click();
+  await openPostFromCard(
+    page,
+    postCard(page, post).locator(`a[href$="/posts/${post.post_id}"]`).first(),
+  );
   await expect(page).toHaveURL(
     `${HUB_PORTAL}/u/${owner.user.handle}/posts/${post.post_id}`,
   );

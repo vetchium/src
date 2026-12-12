@@ -6,6 +6,7 @@ import type { OrgOpening } from "typespec/orgs/openings/types";
 import { hubUserDIDForHandle, insertHubPosts } from "../lib/admin-db.ts";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
 import { HubBlocksAPI } from "../lib/hub-blocks.ts";
+import { newTabLink } from "../lib/hub-post-link.ts";
 import {
   expectNoContent,
   expectPost,
@@ -150,6 +151,8 @@ test("a free-tier user quotes a post from its card and sees the embed", async ({
 
   const dialog = await openQuoteDialog(page, "Quote this post");
   await expect(dialog.getByText(post.body)).toBeVisible();
+  // The preview has no new-tab icon (PST-UI-031).
+  await expect(newTabLink(dialog)).toHaveCount(0);
   const submit = dialog.getByRole("button", { name: "Post quote" });
   await expect(submit).toBeDisabled();
   const words = `My view ${randomUUID()}`;
@@ -380,9 +383,15 @@ test("a quote of a quote embeds one level and shows its target as a link", async
     "href",
     `/u/${owner.user.handle}/posts/${post.post_id}`,
   );
+  // The embed has no "Open original post" link; its icon opens the original
+  // (PST-UI-031).
   await expect(
     embed.getByRole("link", { name: "Open original post" }),
-  ).toHaveAttribute("href", `/u/${quoter.user.handle}/posts/${inner.post_id}`);
+  ).toHaveCount(0);
+  await expect(newTabLink(embed)).toHaveAttribute(
+    "href",
+    `/u/${quoter.user.handle}/posts/${inner.post_id}`,
+  );
 });
 
 test("a click on a quoted post opens the original (PST-UI-023)", async ({
@@ -404,12 +413,24 @@ test("a click on a quoted post opens the original (PST-UI-023)", async ({
     .click();
   await expect(page).toHaveURL(postURL(post));
 
+  // The icon opens the original in a new tab and leaves this tab alone.
   await page.goBack();
-  await page
-    .getByRole("group", { name: "Quoted item" })
-    .getByRole("link", { name: "Open original post" })
-    .click();
-  await expect(page).toHaveURL(postURL(post));
+  const embed = page.getByRole("group", { name: "Quoted item" });
+  const icon = newTabLink(embed);
+  await expect(icon).toHaveAttribute("target", "_blank");
+  await expect(icon).toHaveAttribute("rel", /noopener/);
+  await expect(icon).toHaveAttribute(
+    "href",
+    `/u/${owner.user.handle}/posts/${post.post_id}`,
+  );
+  const popup = page.context().waitForEvent("page");
+  await icon.click();
+  await expect(await popup).toHaveURL(postURL(post));
+  await expect(page).toHaveURL(postURL(quote));
+  // The time is plain text, not a link.
+  await expect(
+    embed.getByRole("link", { name: /ago|now|minute|second/ }),
+  ).toHaveCount(0);
 });
 
 test("an embed whose target was removed shows the unavailable text", async ({
@@ -437,9 +458,7 @@ test("an embed whose target was removed shows the unavailable text", async ({
   await expect(embed).toContainText(
     "It was removed, or its region did not answer. Try again later.",
   );
-  await expect(
-    embed.getByRole("link", { name: "Open original post" }),
-  ).toHaveCount(0);
+  await expect(newTabLink(embed)).toHaveCount(0);
   await expect(embed).not.toContainText(post.body);
 });
 

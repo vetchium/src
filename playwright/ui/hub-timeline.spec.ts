@@ -5,6 +5,7 @@ import { hubUserDIDForHandle } from "../lib/admin-db.ts";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
 import { setHubHome } from "../lib/hub-applicant.ts";
 import { followSettled, HubFollowsAPI } from "../lib/hub-follows.ts";
+import { newTabLink, openPostFromCard } from "../lib/hub-post-link.ts";
 import {
   expectPost,
   expectTimeline,
@@ -162,14 +163,34 @@ test("a followed user's new post shows in the feed after the workers run, and it
   await expect(cards.first()).toContainText(words);
   await expect(cards.nth(1)).toContainText(before.body);
 
-  await cards
-    .first()
-    .getByRole("link", { name: /now|second|minute|ago/ })
-    .click();
+  // The time is plain text. Its icon link opens the post page in a new tab
+  // (PST-UI-031).
+  const card = cards.first();
+  await expect(
+    card.getByRole("link", { name: /now|second|minute|ago/ }),
+  ).toHaveCount(0);
+  await expect(card.locator("time")).toBeVisible();
+  const icon = newTabLink(card);
+  await expect(icon).toHaveAttribute("target", "_blank");
+  await expect(icon).toHaveAttribute("rel", /noopener/);
+  await expect(icon).toHaveAttribute(
+    "href",
+    `/u/${author.user.handle}/posts/${after.post_id}`,
+  );
+  const popup = page.context().waitForEvent("page");
+  await icon.click();
+  await expect(await popup).toHaveURL(
+    `${HUB_PORTAL}/u/${author.user.handle}/posts/${after.post_id}`,
+  );
+  await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
+
+  await openPostFromCard(page, newTabLink(cards.first()));
   await expect(page).toHaveURL(
     `${HUB_PORTAL}/u/${author.user.handle}/posts/${after.post_id}`,
   );
   await expect(page.getByText(words)).toBeVisible();
+  // The post page's own post has no icon.
+  await expect(newTabLink(page)).toHaveCount(0);
 });
 
 test("Load more shows the rest when the Timeline holds more than 20 entries", async ({

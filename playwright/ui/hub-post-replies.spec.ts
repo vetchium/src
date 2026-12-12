@@ -329,7 +329,7 @@ test("Load more pages the sub-replies of one reply", async ({
   const { owner, post } = await ownerWithPost(request, ownerUser);
   const replier = await session(request, replierUser);
   const top = await say(replier, owner, post, "Parent");
-  for (let n = 1; n <= 21; n++) {
+  for (let n = 1; n <= 24; n++) {
     await say(replier, owner, post, `Sub ${n}`, top.reply_id);
   }
   await signIn(page, replierUser);
@@ -337,10 +337,10 @@ test("Load more pages the sub-replies of one reply", async ({
 
   const subs = page.getByText(/^Sub \d+$/);
   await expect(subs).toHaveCount(3);
-  await page.getByRole("button", { name: "Show 18 more replies" }).click();
+  await page.getByRole("button", { name: "Show 21 more replies" }).click();
   await expect(subs).toHaveCount(20);
   await page.getByRole("button", { name: "Load more" }).click();
-  await expect(subs).toHaveCount(21);
+  await expect(subs).toHaveCount(24);
   await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
   await page.getByRole("button", { name: "Hide replies" }).click();
   await expect(subs).toHaveCount(3);
