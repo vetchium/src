@@ -23,6 +23,7 @@ export const en = {
     menu: "Navigation",
     openMenu: "Open navigation",
     timeline: "Timeline",
+    following: "Following",
     posts: "Posts",
     jobs: "Jobs",
     home: "Home",
@@ -276,6 +277,7 @@ export const en = {
       "You followed 200 users in the last 24 hours, the most allowed. Try again later.",
     followUnavailable:
       "The region of this user did not answer. Try again later.",
+    userSearchUnavailable: "This region did not answer. Try again later.",
   },
   profile: {
     documentTitle: "My profile | Vetchium",
@@ -597,6 +599,21 @@ export const en = {
       unfollowLabel: "Unfollow @{{handle}}",
     },
   },
+  followingPage: {
+    documentTitle: "Following | Vetchium",
+    title: "Following",
+    description:
+      "Find people to follow, and manage the people whose posts you see on your Timeline.",
+    listTitle: "People you follow",
+    search: {
+      title: "Find people",
+      region: "Region",
+      label: "Name or address",
+      placeholder: "Search by name or address",
+      hint: "Type at least 2 characters",
+      empty: "No users match",
+    },
+  },
   timeline: {
     documentTitle: "Timeline | Vetchium",
     loading: "Loading your Timeline",
@@ -610,6 +627,7 @@ export const en = {
     documentTitle: "Post by {{name}} | Vetchium",
     pictureAlt: "Profile picture of {{name}}",
     edited: "edited",
+    openInNewTab: "Open the post in a new tab",
     replyCount_one: "{{count}} reply",
     replyCount_other: "{{count}} replies",
     reshareCount_one: "{{count}} repeat or quote",
@@ -696,7 +714,6 @@ export const en = {
       nested: "Quotes a post by {{name}}",
       nestedOpening: "Quotes an Opening",
       openIt: "Open it",
-      openOriginal: "Open original post",
       unavailableHelp:
         "It was removed, or its region did not answer. Try again later.",
     },
@@ -722,7 +739,7 @@ export const en = {
       hidden: "Hidden by the post author",
       hiddenLabel: "Hidden",
       unavailable: "This reply is not available",
-      viewAll: "View all replies",
+      loadMoreReplies: "Load more replies",
       posted: "Reply posted",
       viewIt: "View it",
       showMore_one: "Show {{count}} more reply",

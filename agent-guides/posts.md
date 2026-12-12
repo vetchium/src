@@ -28,7 +28,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
 ## General
 
 - **PST-GEN-001** Only an authenticated Hub user reads or writes posts,
-  replies, quotes, follows, blocks, and mutes. There is no anonymous read.
+  replies, quotes, follows, blocks, mutes, and user search. There is no
+  anonymous read.
 - **PST-GEN-002** Render words as plain text. Keep internal whitespace and line
   breaks. Trim surrounding whitespace. Refuse U+0000 as `validation-failed`.
 - **PST-GEN-003** A post body and a reply body each hold 1 to 512 Unicode code
@@ -39,8 +40,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-GEN-005** A post or reply is never hard-deleted on request. Removal
   clears the words and changes the state (PST-POS-007, PST-RPL-011).
 - **PST-GEN-006** No notifications, mentions, media, reactions, follow
-  requests, private accounts, Org follows, user search, follow suggestions,
-  or tag pages in this build.
+  requests, private accounts, Org follows, search across all regions at
+  once, follow suggestions, or tag pages in this build.
 
 ## IDs
 
@@ -264,17 +265,19 @@ mesh reads, commands, events, workers, and Hub portal screens.
   hub-api sets it from the viewer's relationship copies (PST-REL-008).
 - **PST-THR-011** `newest_first` lists newest first with the same pages; a key
   of one order is invalid for the other. Not with `from_reply_id`.
-- **PST-THR-012** A post card outside the post page shows the 2 newest
-  top-level replies when `reply_count` is above 0, each with its first
-  sub-reply (PST-THR-013, `sub_reply_limit` 1). When `reply_count` is above
-  the number of replies the card shows, "View all replies" opens the post
-  page. The link shows no number: `reply_count` includes replies the viewer
-  cannot see.
+- **PST-THR-012** A post card outside the post page shows the 10 newest
+  top-level replies when `reply_count` is above 0, each with its 2 newest
+  sub-replies (`limit` 10, `newest_first`, `sub_reply_limit` 2). It shows
+  them in the list order and never loads a second page. When `reply_count` is
+  above the number of replies the card shows, the link "Load more replies"
+  with a new-tab icon opens the post page in a new tab. The link shows no
+  number: `reply_count` includes replies the viewer cannot see.
 - **PST-THR-013** `list-replies` takes `sub_reply_limit`, 0 to 3, default 0,
   only for a top-level list (`validation-failed` naming `sub_reply_limit`
   with `parent_reply_id`). Each top-level item carries `sub_replies`: its
-  first sub-replies by the PST-THR-002 order, at most `sub_reply_limit`,
-  omitted when none. They follow PST-THR-003, PST-THR-004, PST-THR-005, and
+  first sub-replies in the order of the list, at most `sub_reply_limit`,
+  omitted when none. Without `newest_first` they are the oldest, oldest
+  first. With `newest_first` they are the newest, newest first. They follow PST-THR-003, PST-THR-004, PST-THR-005, and
   PST-THR-010. The post owner's tenant reads them in one statement for the
   whole page (PST-RD-002). The viewer's mute filter can leave fewer.
 - **PST-THR-014** A reply item with a reply target carries `reply_to_handle`
@@ -338,6 +341,36 @@ mesh reads, commands, events, workers, and Hub portal screens.
   viewer's tenant reads the quote posts from each quoter's tenant in parallel
   through the fan-out helper (PST-RD-001). The response marks a page
   `partial` when a region did not answer.
+
+## User search
+
+- **PST-SRC-001** `/api/hub/users/search` finds Hub users in one region. It
+  takes `region` (a tenant ID), `query`, an optional `limit` (default 20,
+  maximum 50), and an optional `pagination_key`. `query` holds 2 to 64
+  Unicode code points after trimming. Refuse U+0000 as `validation-failed`.
+- **PST-SRC-002** A `region` that is not in the region catalog
+  (`signupRegionsFile`) returns `validation-failed` naming `region`.
+- **PST-SRC-003** The region's tenant matches its `active` Hub users whose
+  display name, handle, or active alias contains the query, ignoring case.
+  `%`, `_`, and `\` in the query match only themselves. It leaves out the
+  viewer.
+- **PST-SRC-004** Results list prefix matches first: a display name, handle,
+  or active alias that starts with the query. Then they list by lowercased
+  display name, then handle. The keyset is (prefix rank, lowercased display
+  name, handle). Index `hub_users` on (lowercased display name, handle).
+- **PST-SRC-005** For the viewer's own region, hub-api reads its own
+  database. For another region, it asks that region through the relay
+  (`/mesh/users/search`, peer `/api/mesh/users/search`) with the viewer's DID
+  and handle (PST-RD-003) and a 2-second deadline. A region that does not
+  answer returns `hub-user-search-unavailable` (`503`). A directory outage
+  does not stop the search, because the region comes from the request.
+- **PST-SRC-006** Each result has the handle, the active alias, the display
+  name, and the picture URL, and the viewer's relationship to the user from
+  the viewer's own tenant: `follow`, `blocked`, `muted`, and
+  `blocked_by_them` (PST-REL-009). The mesh response carries each user's DID
+  so hub-api can join the relationship rows. The browser never gets a DID.
+- **PST-SRC-007** Search across all regions at once is deferred
+  (`docs/todo.md`). The global directory keeps no display names.
 
 ## Repeats
 
@@ -686,8 +719,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
 | Route | Click path from Home | Shows and does |
 | --- | --- | --- |
 | `/timeline` | Sidebar "Posts", then "Timeline" | The composer on Silver+ or the upgrade prompt below Silver, the feed with Load more, repeat entries headed by the repeater's name, the re-share menu on each post, each card's reply preview with Reply on every reply and the card's reply box, and an empty state |
-| `/u/:address` | Own: Home "View as others see it". Another user: the author link on a post, reply, quote, or blocks list row | The follower range. For another user: Follow or Unfollow and a menu with Block, Unblock, Mute, Unmute. Tabs Profile, Posts, Replies, kept in `?tab=`, and for the owner Following (the users the caller follows with Unfollow and Load more). The owner on Silver+ gets a composer on Posts. |
-| `/u/:address/posts/:postId` | Sidebar "Timeline", then a post's time | A breadcrumb to Timeline and no level-1 heading, the post with its tags and embed, the author's actions menu (Edit, Turn on or off replies, Remove), the reply composer under the post, tabs "Replies (n)" and "Quotes (n)", kept in `?tab=`: replies with Load more, the first 3 sub-replies of each reply open, Reply on every reply, and Hide and Unhide for the owner; quote posts with Load more and a partial-page notice |
+| `/following` | Sidebar "Posts", then "Following" | User search with a region select and Follow, Unfollow, and the PST-UI-011 to PST-UI-013 states on each result, with Load more; then the users the caller follows with Unfollow and Load more (PST-UI-033) |
+| `/u/:address` | Own: Home "View as others see it". Another user: the author link on a post, reply, quote, blocks list row, or Following page row | The follower range. For another user: Follow or Unfollow and a menu with Block, Unblock, Mute, Unmute. Tabs Profile, Posts, Replies, kept in `?tab=`, and for the owner Following (the users the caller follows with Unfollow and Load more). The owner on Silver+ gets a composer on Posts. |
+| `/u/:address/posts/:postId` | Sidebar "Timeline", then a post's new-tab icon, which opens a new tab | A breadcrumb to Timeline and no level-1 heading, the post with its tags and embed, the author's actions menu (Edit, Turn on or off replies, Remove), the reply composer under the post, tabs "Replies (n)" and "Quotes (n)", kept in `?tab=`: replies with Load more, the first 3 sub-replies of each reply open, Reply on every reply, and Hide and Unhide for the owner; quote posts with Load more and a partial-page notice |
 | `/u/:address/posts/:postId/replies/:replyId` | Home "View as others see it", the Replies tab, then a reply | The thread from the reply (PST-THR-009), scrolled to it, with the reply highlighted and a "Show all replies" link |
 | `/settings/blocks` | Sidebar "Posts", then "Blocks and mutes" | Blocked and muted users with Unblock and Unmute |
 | `/org/:domain/openings/:number` | Home ideal-job match or sidebar "Openings", then an Opening | A Quote button that opens the quote composer |
@@ -707,7 +741,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-UI-007** A reply that stays `202` after the polls shows that the post
   author's region has not answered. The composer keeps the words and the key,
   so Reply again replays.
-- **PST-UI-008** The sidebar entry "Timeline", under the "Posts" group with "Blocks and mutes", opens `/timeline`. The sidebar
+- **PST-UI-008** The sidebar group "Posts" holds "Timeline", "Following",
+  and "Blocks and mutes", in that order. "Timeline" opens `/timeline`. The sidebar
   selects it on the signed-in user's own profile and
   post pages, and selects nothing on another user's pages.
 - **PST-UI-009** The author's post actions menu has "Turn off replies" or
@@ -764,16 +799,15 @@ mesh reads, commands, events, workers, and Hub portal screens.
   the handle until the card arrives (PST-THR-006).
 - **PST-UI-021** One number beside the re-share icon is the repeat count plus
   the quote count, hidden at 0. No separate repeat or quote count shows. The
-  reply and re-share numbers are plain text: a post's time opens the post page,
-  which lists both. The viewer's own Repeat or Undo repeat changes the number
+  reply and re-share numbers are plain text: a post's new-tab icon opens the
+  post page, which lists both. The viewer's own Repeat or Undo repeat changes the number
   at once, for as long as that post card stays on screen and the server
   answers the old repeat count. The next screen reads the server again.
 - **PST-UI-022** While `viewer_repeated` is true the re-share icon is filled
   green and its label and tooltip say the viewer repeated the post.
-- **PST-UI-023** A click anywhere on a quoted post, or on its time, opens the
-  original. The quote dialog's preview does not. A quoted post also shows the
-  link "Open original post". A quote inside it shows "Quotes a post by
-  <name>" and the link "Open it". An unavailable quoted post adds "It was
+- **PST-UI-023** A click anywhere on a quoted post opens the original in the
+  same tab. The quote dialog's preview does not. A quote inside it shows
+  "Quotes a post by <name>" and the link "Open it". An unavailable quoted post adds "It was
   removed, or its region did not answer. Try again later."
 - **PST-UI-024** Every reply and sub-reply, on a post card and on the post
   page, shows Reply while the viewer may reply (PST-RPL-003, PST-UI-012).
@@ -802,3 +836,31 @@ mesh reads, commands, events, workers, and Hub portal screens.
   replaces it. A reply posted from the post page composer shows "Reply
   posted" with a link to its reply link. The post page composer uses the
   card box's label (PST-UI-027).
+- **PST-UI-031** A post's time is plain text on every post card and quoted
+  post, never a link. A small new-tab icon link beside the time opens the
+  post page in a new tab (`target="_blank"`, `rel="opener"`, so the new tab
+  gets a copy of session storage and keeps a sign-in without "Remember me").
+  Its accessible name and tooltip say "Open the post in a new tab". It is
+  the only link to the post page on a card. The post page's own post and the
+  quote dialog's preview show no icon. A repeat entry's icon opens the
+  original. Reply times keep their links (PST-UI-029).
+- **PST-UI-032** A reply's and a sub-reply's author name uses the small font
+  size (`fontSizeSM`), below the post author's name, on a post card and on
+  the post page.
+- **PST-UI-033** `/following` has the title "Following", one sentence, a
+  search card, then the following list with `following_count`.
+  - The search card has a region select and a search box. The select lists
+    the regions of the region table by hosting country (`ui.md`) and starts
+    on the session's region. The search box searches from the second
+    character, and keeps the region and the words in `?region=` and `?q=`.
+  - With fewer than 2 characters, the card shows "Type at least 2
+    characters". No results shows "No users match". A
+    `hub-user-search-unavailable` answer shows "This region did not answer.
+    Try again later."
+  - Each result shows the picture, the display name, and the address,
+    linking to the profile, and the follow control of PST-UI-011 to
+    PST-UI-013 from the result's relationship fields.
+  - A follow or an unfollow from a result changes that result's control at
+    once and refreshes the following list.
+  - The following list is the profile's Following tab, which stays on the
+    owner's profile.

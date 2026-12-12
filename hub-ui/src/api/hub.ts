@@ -64,6 +64,10 @@ import type {
   ListFollowingResponse,
 } from "typespec/hub/follows/follows";
 import type {
+  SearchUsersRequest,
+  SearchUsersResponse,
+} from "typespec/hub/follows/search";
+import type {
   AwaitingConversationCounts,
   DeleteMessageRequest,
   GetConversationRequest,
@@ -501,6 +505,8 @@ export const hubAPI = {
     apiRequest<void>(`${base}/follows/unfollow`, { body }),
   listFollowing: (body: ListFollowingRequest) =>
     apiRequest<ListFollowingResponse>(`${base}/follows/list`, { body }),
+  searchUsers: (body: SearchUsersRequest) =>
+    apiRequest<SearchUsersResponse>(`${base}/users/search`, { body }),
   muteUser: (body: BlockUserRequest) =>
     apiRequest<void>(`${base}/mutes/mute`, { body }),
   unmuteUser: (body: BlockUserRequest) =>

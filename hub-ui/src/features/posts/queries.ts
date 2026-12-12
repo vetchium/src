@@ -213,8 +213,8 @@ export function useProfileCards(handles: readonly string[]) {
 const repliesQueryKey = [...postsQueryKey, "replies"] as const;
 
 /**
- * The 2 newest top-level replies of a post, each with its first sub-reply, for
- * its card (PST-THR-012).
+ * The 10 newest top-level replies of a post, each with its 2 newest
+ * sub-replies, for its card (PST-THR-012).
  */
 export function useLatestRepliesQuery(
   owner: string,
@@ -228,8 +228,8 @@ export function useLatestRepliesQuery(
         owner,
         post_id: postID,
         newest_first: true,
-        limit: 2,
-        sub_reply_limit: 1,
+        limit: 10,
+        sub_reply_limit: 2,
       }),
     retry: false,
     enabled,

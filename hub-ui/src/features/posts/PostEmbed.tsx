@@ -9,7 +9,7 @@ import type {
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
 import { OpeningCard } from "../openings/OpeningCard";
 import { useDisplayName } from "./names";
-import { QuietLink } from "./QuietLink";
+import { OpenPostInNewTab } from "./OpenPostInNewTab";
 import { relativeTime } from "./time";
 
 function targetPath(target: QuoteTarget): string {
@@ -61,15 +61,16 @@ export function EmbeddedPostBody({
           src={post.owner.picture_url}
           alt={t("posts.pictureAlt", { name: post.owner.display_name })}
         />
-        <Link to={path}>
+        <Link to={`/u/${post.owner.handle}`}>
           <Typography.Text strong>{post.owner.display_name}</Typography.Text>
         </Link>
         <Typography.Text
           type="secondary"
           style={{ fontSize: token.fontSizeSM }}
         >
-          {preview ? time : <QuietLink to={path}>{time}</QuietLink>}
+          {time}
         </Typography.Text>
+        {preview ? null : <OpenPostInNewTab path={path} />}
       </Flex>
       <Typography.Paragraph
         style={{
@@ -132,11 +133,6 @@ export function PostEmbed({
       {embed?.state === "post" ? (
         <Flex vertical gap="small">
           <EmbeddedPostBody post={embed.post} preview={preview} />
-          {original ? (
-            <Link to={`/u/${original.owner.handle}/posts/${original.post_id}`}>
-              {t("posts.embed.openOriginal")}
-            </Link>
-          ) : null}
         </Flex>
       ) : (
         <Flex vertical>

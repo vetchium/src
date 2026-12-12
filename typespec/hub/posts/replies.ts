@@ -33,7 +33,8 @@ export interface Reply {
   /** The permanent handle of the author of the sub-reply this one answers
    * (PST-THR-014). */
   reply_to_handle?: HubHandle;
-  /** The first sub-replies of a top-level reply (PST-THR-013). */
+  /** The first sub-replies of a top-level reply in the order of the list: the
+   * oldest, or with `newest_first` the newest (PST-THR-013). */
   sub_replies?: Reply[];
 }
 
@@ -128,8 +129,9 @@ export interface ListRepliesRequest {
   newest_first?: boolean;
   pagination_key?: PaginationKey;
   limit?: number;
-  /** How many first sub-replies each top-level item carries, 0 to 3, not
-   * with `parent_reply_id` (PST-THR-013). */
+  /** How many first sub-replies each top-level item carries, 0 to 3, the
+   * oldest or with `newest_first` the newest, not with `parent_reply_id`
+   * (PST-THR-013). */
   sub_reply_limit?: number;
 }
 

@@ -9,6 +9,7 @@ import {
   expectState,
   HubFollowsAPI,
 } from "../lib/hub-follows.ts";
+import { newTabLink, openPostFromCard } from "../lib/hub-post-link.ts";
 import { chooseMenuItem, expectMenuItem } from "../lib/hub-post-menu.ts";
 import {
   expectPost,
@@ -206,7 +207,10 @@ test("a user follows from a profile reached through Timeline, sees the range, an
   await navigation(page, "Timeline").click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
   // The post's time opens its page; the reply count is not a control.
-  await page.locator(`a[href$="/posts/${post.post_id}"]`).click();
+  await openPostFromCard(
+    page,
+    page.locator(`a[href$="/posts/${post.post_id}"]`),
+  );
   await expect(page).toHaveURL(new RegExp(`/posts/${post.post_id}$`));
   await page.getByRole("link", { name: other.user.displayName }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${other.user.handle}`);

@@ -1,4 +1,7 @@
 import {
+  type InfiniteData,
+  keepPreviousData,
+  type QueryClient,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -10,8 +13,14 @@ import type { PaginationKey } from "typespec/common/pagination";
 import {
   normalizeBlockUserRequest,
   type RelationshipFollow,
+  type RelationshipState,
 } from "typespec/hub/blocks/blocks";
 import { normalizeFollowUserRequest } from "typespec/hub/follows/follows";
+import {
+  minSearchQueryCodePoints,
+  normalizeSearchUsersRequest,
+  type SearchUsersResponse,
+} from "typespec/hub/follows/search";
 import { hubAPI } from "../../api/hub";
 import { useIdempotencyKey } from "../../api/idempotency";
 import { blocksQueryKey, relationshipQueryKey } from "../blocks/queries";
@@ -43,6 +52,77 @@ export function useRelationshipStateQuery(address: string, enabled: boolean) {
         Date.now(),
       ),
   });
+}
+
+/** The user searches the Following page keeps; a block, a mute, a follow, or
+ * an unfollow refreshes them with the other relationship reads. */
+export const userSearchQueryKey = [...relationshipQueryKey, "search"] as const;
+
+/** Whether a search text is long enough to send (PST-SRC-001). */
+export function isSearchable(query: string): boolean {
+  return [...query.trim()].length >= minSearchQueryCodePoints;
+}
+
+/**
+ * The users of one region that match `query`, prefix matches first, 20 a page
+ * (PST-SRC-001). It sends nothing for a text under 2 characters and keeps the
+ * previous results on screen while the next search loads. A result whose
+ * follow is pending is read again on the schedule of PST-UI-011.
+ */
+export function useUserSearchQuery(region: string, query: string) {
+  const [pollInterval] = useState(pendingPollTracker);
+  const text = query.trim();
+  return useInfiniteQuery({
+    queryKey: [...userSearchQueryKey, region, text],
+    queryFn: ({ pageParam }) =>
+      hubAPI.searchUsers(
+        normalizeSearchUsersRequest({
+          region,
+          query: text,
+          limit: pageSize,
+          ...(pageParam !== undefined && { pagination_key: pageParam }),
+        }),
+      ),
+    initialPageParam: undefined as PaginationKey | undefined,
+    getNextPageParam: (page) => page.next_pagination_key,
+    enabled: isSearchable(text),
+    placeholderData: keepPreviousData,
+    retry: false,
+    refetchInterval: (state) =>
+      pollInterval(
+        state.state.data?.pages
+          .flatMap((page) => page.users)
+          .find((user) => user.relationship.follow === "pending")?.handle ??
+          null,
+        Date.now(),
+      ),
+  });
+}
+
+/**
+ * Shows a follow or an unfollow on every cached search result for `handle` at
+ * once, before the searches read again. A follow also ends a mute.
+ */
+function patchSearchResults(
+  queryClient: QueryClient,
+  handle: string,
+  patch: Partial<RelationshipState>,
+) {
+  queryClient.setQueriesData<InfiniteData<SearchUsersResponse>>(
+    { queryKey: userSearchQueryKey },
+    (data) =>
+      data && {
+        ...data,
+        pages: data.pages.map((page) => ({
+          ...page,
+          users: page.users.map((user) =>
+            user.handle === handle
+              ? { ...user, relationship: { ...user.relationship, ...patch } }
+              : user,
+          ),
+        })),
+      },
+  );
 }
 
 /** The caller's follows, newest first, and how many there are (PST-FOL-012). */
@@ -95,6 +175,7 @@ function useRelationshipInvalidation() {
  */
 export function useFollowMutation() {
   const invalidate = useRelationshipInvalidation();
+  const queryClient = useQueryClient();
   const key = useIdempotencyKey();
   const lastUser = useRef<string | null>(null);
   const answeredPending = useRef(false);
@@ -140,15 +221,24 @@ export function useFollowMutation() {
       answeredPending.current = true;
       return "pending" as const;
     },
+    onSuccess: (result, { address }) =>
+      patchSearchResults(queryClient, address, {
+        follow: result,
+        muted: false,
+      }),
     onSettled: invalidate,
   });
 }
 
 export function useUnfollowMutation() {
   const invalidate = useRelationshipInvalidation();
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (address: string) =>
       hubAPI.unfollowUser(normalizeFollowUserRequest({ user: address })),
-    onSuccess: invalidate,
+    onSuccess: (_, address) => {
+      patchSearchResults(queryClient, address, { follow: "none" });
+      return invalidate();
+    },
   });
 }

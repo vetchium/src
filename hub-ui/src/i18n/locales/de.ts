@@ -25,6 +25,7 @@ export const de = {
     menu: "Navigation",
     openMenu: "Navigation öffnen",
     timeline: "Timeline",
+    following: "Gefolgt",
     posts: "Beiträge",
     jobs: "Stellen",
     home: "Startseite",
@@ -300,6 +301,8 @@ export const de = {
       "Sie sind in den letzten 24 Stunden 200 Nutzern gefolgt, dem Maximum. Versuchen Sie es später erneut.",
     followUnavailable:
       "Die Region dieses Nutzers hat nicht geantwortet. Versuchen Sie es später erneut.",
+    userSearchUnavailable:
+      "Diese Region hat nicht geantwortet. Versuchen Sie es später erneut.",
   },
   profile: {
     documentTitle: "Mein Profil | Vetchium",
@@ -633,6 +636,21 @@ export const de = {
       unfollowLabel: "@{{handle}} nicht mehr folgen",
     },
   },
+  followingPage: {
+    documentTitle: "Gefolgt | Vetchium",
+    title: "Gefolgt",
+    description:
+      "Finden Sie Personen zum Folgen und verwalten Sie die Personen, deren Beiträge Sie in Ihrer Timeline sehen.",
+    listTitle: "Personen, denen Sie folgen",
+    search: {
+      title: "Personen finden",
+      region: "Region",
+      label: "Name oder Adresse",
+      placeholder: "Nach Name oder Adresse suchen",
+      hint: "Geben Sie mindestens 2 Zeichen ein",
+      empty: "Keine passenden Nutzer",
+    },
+  },
   timeline: {
     documentTitle: "Timeline | Vetchium",
     loading: "Ihre Timeline wird geladen",
@@ -646,6 +664,7 @@ export const de = {
     documentTitle: "Beitrag von {{name}} | Vetchium",
     pictureAlt: "Profilbild von {{name}}",
     edited: "bearbeitet",
+    openInNewTab: "Beitrag in einem neuen Tab öffnen",
     replyCount_one: "{{count}} Antwort",
     replyCount_other: "{{count}} Antworten",
     reshareCount_one: "{{count}} Wiederholung oder Zitat",
@@ -734,7 +753,6 @@ export const de = {
       nested: "Zitiert einen Beitrag von {{name}}",
       nestedOpening: "Zitiert eine Stelle",
       openIt: "Öffnen",
-      openOriginal: "Originalbeitrag öffnen",
       unavailableHelp:
         "Er wurde entfernt, oder seine Region hat nicht geantwortet. Versuchen Sie es später erneut.",
     },
@@ -762,7 +780,7 @@ export const de = {
       hidden: "Vom Autor des Beitrags ausgeblendet",
       hiddenLabel: "Ausgeblendet",
       unavailable: "Diese Antwort ist nicht verfügbar",
-      viewAll: "Alle Antworten ansehen",
+      loadMoreReplies: "Weitere Antworten laden",
       posted: "Antwort gesendet",
       viewIt: "Ansehen",
       showMore_one: "{{count}} weitere Antwort anzeigen",

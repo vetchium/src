@@ -275,6 +275,17 @@ test("a follower's Timeline shows the repeater's name, its link opens the repeat
   await expect(
     card.getByLabel("1 repeat or quote", { exact: true }),
   ).toHaveText("1");
+  // A repeat entry's icon opens the original (PST-UI-031).
+  const icon = card.getByRole("link", { name: "Open the post in a new tab" });
+  await expect(icon).toHaveAttribute(
+    "href",
+    `/u/${author.user.handle}/posts/${post.post_id}`,
+  );
+  const popup = page.context().waitForEvent("page");
+  await icon.click();
+  await expect(await popup).toHaveURL(
+    `${HUB_PORTAL}/u/${author.user.handle}/posts/${post.post_id}`,
+  );
   await card
     .getByRole("link", { name: `${repeater.user.displayName} repeated` })
     .click();

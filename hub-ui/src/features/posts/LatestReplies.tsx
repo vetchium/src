@@ -1,7 +1,7 @@
+import { ExportOutlined } from "@ant-design/icons";
 import { Flex, Input, Typography, theme } from "antd";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
 import type { Post } from "typespec/hub/posts/posts";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
 import { useMyInfoQuery } from "../profile/queries";
@@ -77,8 +77,9 @@ function ReplyBox({
 }
 
 /**
- * The newest replies of a post under its card, each with its first sub-reply,
- * then the reply box (PST-THR-012, PST-UI-027). The reply icon passes
+ * The 10 newest replies of a post under its card, each with its 2 newest
+ * sub-replies, then the link "Load more replies" to the post page in a new tab
+ * and the reply box (PST-THR-012, PST-UI-027). The reply icon passes
  * `focusToken`, which opens the box.
  */
 export function LatestReplies({
@@ -142,9 +143,13 @@ export function LatestReplies({
         </Flex>
       ) : null}
       {showAll ? (
-        <Link to={`/u/${ctx.owner}/posts/${post.post_id}`}>
-          {t("posts.thread.viewAll")}
-        </Link>
+        <a
+          href={`/u/${ctx.owner}/posts/${post.post_id}`}
+          target="_blank"
+          rel="noopener opener"
+        >
+          {t("posts.thread.loadMoreReplies")} <ExportOutlined />
+        </a>
       ) : null}
       {note ? (
         <Typography.Text type="secondary">{note.text}</Typography.Text>

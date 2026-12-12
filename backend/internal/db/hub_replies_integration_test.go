@@ -610,6 +610,85 @@ func TestHubPostSubRepliesAreRankedPerParentInOneRead(t *testing.T) {
 	same("owner", read(owner, 3)[tops[0]], []string{kids[0], kids[1], kids[3]})
 }
 
+func TestHubPostNewestSubRepliesAreNewestFirstPerParentInOneRead(t *testing.T) {
+	h := newRepliesHarness(t)
+	owner, replier, hider, stranger := h.user("owner"), h.user("replier"),
+		h.user("hider"), h.user("stranger")
+	h.setPlan(owner, "hub-silver-tier")
+	postID, _ := h.create(owner, "post")
+	base := time.Now().Add(-time.Hour)
+
+	tops := []string{h.newID(), h.newID()}
+	for i, id := range tops {
+		h.copyRow(postID, id, "", replier, base.Add(time.Duration(i)*time.Minute))
+	}
+	// Under tops[0], oldest to newest: live, live, hidden (by hider), live.
+	kids := make([]string, 4)
+	for i := range kids {
+		kids[i] = h.newID()
+		author := replier
+		if i == 2 {
+			author = hider
+		}
+		h.copyRow(postID, kids[i], tops[0], author, base.Add(time.Duration(10+i)*time.Minute))
+	}
+	lone := h.newID()
+	h.copyRow(postID, lone, tops[1], replier, base.Add(30*time.Minute))
+	if _, err := h.tx.Exec(h.ctx,
+		`UPDATE vetchium.hub_post_replies SET state = 'hidden_by_owner' WHERE post_id = $1 AND reply_id = $2`,
+		postID, kids[2]); err != nil {
+		t.Fatal(err)
+	}
+
+	read := func(viewer pgtype.UUID, per int32) map[string][]string {
+		rows, err := h.q.ListHubPostNewestSubReplies(h.ctx,
+			sqlc.ListHubPostNewestSubRepliesParams{
+				PostID: postID, ParentReplyIds: tops, ViewerHubUserDid: viewer,
+				OwnerHubUserDid: owner, PerParent: per,
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string][]string{}
+		for _, row := range rows {
+			got[row.ParentReplyID.String] = append(got[row.ParentReplyID.String], row.ReplyID)
+		}
+		return got
+	}
+	same := func(name string, got, want []string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s = %v, want %v", name, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%s = %v, want %v", name, got, want)
+			}
+		}
+	}
+
+	// A stranger does not see the hidden row, so the 2 newest shown rows
+	// are the fourth and the second, newest first.
+	got := read(stranger, 2)
+	same("stranger newest two", got[tops[0]], []string{kids[3], kids[1]})
+	same("stranger second parent", got[tops[1]], []string{lone})
+	same("limit 1", read(stranger, 1)[tops[0]], []string{kids[3]})
+	// The hidden row's author and the post owner see it in place.
+	same("hider", read(hider, 2)[tops[0]], []string{kids[3], kids[2]})
+	same("owner", read(owner, 3)[tops[0]], []string{kids[3], kids[2], kids[1]})
+	// The oldest query keeps returning the oldest first.
+	oldest, err := h.q.ListHubPostSubReplies(h.ctx, sqlc.ListHubPostSubRepliesParams{
+		PostID: postID, ParentReplyIds: tops, ViewerHubUserDid: stranger,
+		OwnerHubUserDid: owner, PerParent: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(oldest) < 2 || oldest[0].ReplyID != kids[0] || oldest[1].ReplyID != kids[1] {
+		t.Fatalf("oldest two = %v", oldest)
+	}
+}
+
 func TestHubPostReplyTargetIsStoredWithTheHandle(t *testing.T) {
 	h := newRepliesHarness(t)
 	owner, replier := h.user("owner"), h.user("replier")

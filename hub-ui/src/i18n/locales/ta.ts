@@ -25,6 +25,7 @@ export const ta = {
     menu: "வழிசெலுத்தல்",
     openMenu: "வழிசெலுத்தலைத் திறக்கவும்",
     timeline: "காலவரிசை",
+    following: "பின்தொடர்பவை",
     posts: "பதிவுகள்",
     jobs: "வேலைகள்",
     home: "முகப்பு",
@@ -273,6 +274,7 @@ export const ta = {
     followLimitDaily:
       "கடந்த 24 மணி நேரத்தில் அனுமதிக்கப்பட்ட அதிகபட்சமான 200 பயனர்களைப் பின்தொடர்ந்துள்ளீர்கள். பிறகு மீண்டும் முயலுங்கள்.",
     followUnavailable: "இந்தப் பயனரின் பகுதி பதிலளிக்கவில்லை. பிறகு மீண்டும் முயலுங்கள்.",
+    userSearchUnavailable: "இந்தப் பகுதி பதிலளிக்கவில்லை. பிறகு மீண்டும் முயலுங்கள்.",
   },
   profile: {
     documentTitle: "என் சுயவிவரம் | Vetchium",
@@ -596,6 +598,21 @@ export const ta = {
       unfollowLabel: "@{{handle}} ஐப் பின்தொடர்வதை நிறுத்து",
     },
   },
+  followingPage: {
+    documentTitle: "பின்தொடர்பவை | Vetchium",
+    title: "பின்தொடர்பவை",
+    description:
+      "பின்தொடர வேண்டியவர்களைக் கண்டறியுங்கள்; உங்கள் காலவரிசையில் இடுகைகளைப் பார்க்கும் நபர்களை நிர்வகியுங்கள்.",
+    listTitle: "நீங்கள் பின்தொடர்பவர்கள்",
+    search: {
+      title: "நபர்களைத் தேடுங்கள்",
+      region: "பகுதி",
+      label: "பெயர் அல்லது முகவரி",
+      placeholder: "பெயர் அல்லது முகவரியால் தேடுங்கள்",
+      hint: "குறைந்தது 2 எழுத்துகளை உள்ளிடுங்கள்",
+      empty: "பொருந்தும் பயனர்கள் இல்லை",
+    },
+  },
   timeline: {
     documentTitle: "காலவரிசை | Vetchium",
     loading: "உங்கள் காலவரிசை ஏற்றப்படுகிறது",
@@ -609,6 +626,7 @@ export const ta = {
     documentTitle: "{{name}} இடுகை | Vetchium",
     pictureAlt: "{{name}} சுயவிவரப் படம்",
     edited: "திருத்தப்பட்டது",
+    openInNewTab: "இடுகையை புதிய தாவலில் திற",
     replyCount_one: "{{count}} பதில்",
     replyCount_other: "{{count}} பதில்கள்",
     reshareCount_one: "{{count}} மீள்பகிர்வு அல்லது மேற்கோள்",
@@ -695,7 +713,6 @@ export const ta = {
       nested: "{{name}} எழுதிய இடுகையை மேற்கோள் காட்டுகிறது",
       nestedOpening: "ஒரு வேலைவாய்ப்பை மேற்கோள் காட்டுகிறது",
       openIt: "திற",
-      openOriginal: "மூல இடுகையைத் திற",
       unavailableHelp:
         "அது அகற்றப்பட்டது, அல்லது அதன் பகுதி பதிலளிக்கவில்லை. பிறகு முயலவும்.",
     },
@@ -721,7 +738,7 @@ export const ta = {
       hidden: "பதிவின் ஆசிரியர் மறைத்தார்",
       hiddenLabel: "மறைக்கப்பட்டது",
       unavailable: "இந்தப் பதில் கிடைக்கவில்லை",
-      viewAll: "அனைத்து பதில்களையும் காண்க",
+      loadMoreReplies: "மேலும் பதில்களை ஏற்று",
       posted: "பதில் இடப்பட்டது",
       viewIt: "பார்",
       showMore_one: "மேலும் {{count}} பதிலைக் காட்டு",
