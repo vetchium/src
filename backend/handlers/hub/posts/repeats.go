@@ -101,10 +101,17 @@ func Repeat(s *hubruntime.Server) http.HandlerFunc {
 						},
 					}, true, nil
 				}
+				// The existing Repeat is read under the lock and before the
+				// cap: a concurrent Repeat of the same post, with another key,
+				// has then committed, and the cap must not refuse it.
+				refused, err := lockPoster(ctx, q, identity.UserDID)
+				if err != nil || refused != nil {
+					return handlerauth.Result[postsspec.RepeatPostResponse]{}, refused, err
+				}
 				if result, found, err := existing(); err != nil || found {
 					return result, nil, err
 				}
-				refused, err := admitPost(ctx, s, q, identity.UserDID)
+				refused, err = checkPostCap(ctx, s, q, identity.UserDID)
 				if err != nil || refused != nil {
 					return handlerauth.Result[postsspec.RepeatPostResponse]{}, refused, err
 				}
