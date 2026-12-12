@@ -277,7 +277,9 @@ test("a replier the owner blocked is told on the post page and sees no composer 
     await expect(told).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await expect(page.locator("#reply-body-post")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Quote" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Repeat or quote" }),
+  ).toBeDisabled();
   expect(
     await threadOf(await session(request, replierUser), owner, post),
   ).toEqual([]);

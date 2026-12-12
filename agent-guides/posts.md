@@ -1,7 +1,7 @@
 # Posts
 
-Applies to Hub timeline posts, replies, quotes, tags, follows, the Timeline
-feed, and blocks and mutes between Hub users: contracts, tables, handlers,
+Applies to Hub timeline posts, replies, quotes, repeats, tags, follows, the
+Timeline feed, and blocks and mutes between Hub users: contracts, tables, handlers,
 mesh reads, commands, events, workers, and Hub portal screens.
 
 ## Terms
@@ -9,6 +9,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
 | Term | Meaning |
 | --- | --- |
 | Post | A top-level timeline post (`kind` `post`) or a quote post (`kind` `quote`) |
+| Repeat | A `hub_posts` row with `kind` `repeat` and no words that shares a post with the repeater's followers. It is not a Post. |
+| Original | The post a Repeat shares |
 | Reply | Text below a post. A sub-reply is a reply below a top-level reply. |
 | Words | The body text a Hub user writes |
 | Structure | The rows that order replies under a post. The post owner's tenant keeps them. |
@@ -18,7 +20,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
 | Relationship row | The row in user A's home tenant that holds whether another user B follows A and whether A blocks B |
 | Relationship copy | The row in user A's home tenant that holds A's follow state toward B and whether B blocks A |
 | Timeline | The feed of the signed-in user's own posts and the posts of users they follow |
-| Timeline entry | A reference to one post in one reader's Timeline: author, post ID, post time. No words. |
+| Timeline entry | A reference to one post in one reader's Timeline: author, post ID, entry time, and the repeater when a Repeat delivered it. No words. |
+| Direct entry | A Timeline entry with no repeater |
+| Repeat entry | A Timeline entry that a Repeat delivered |
 | Follower range | The approximate follower count shown on a profile |
 
 ## General
@@ -56,6 +60,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
 | Reply words, revisions, state | Reply author's home tenant | Reply copy in the post owner's tenant |
 | Reply structure, hidden state | Post owner's home tenant | None |
 | Quote index (`hub_post_quotes`) | Target post owner's tenant | None |
+| Repeat row | Repeater's home tenant | None |
+| Repeat index (`hub_post_repeats`), repeat count | Original owner's tenant | None |
 | B follows A, A blocks B (relationship row) | A's home tenant | Relationship copy in B's home tenant |
 | Follower count | The followed user's home tenant | None |
 | Timeline entries | The reader's home tenant | None |
@@ -79,8 +85,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   top-level post. Put `hub_plan_oid = ANY(...)` in the insert statement.
   Refuse with `hub-plan-required`.
 - **PST-POS-002** Every tier creates a quote post (PST-QTE-001).
-- **PST-POS-003** A Hub user creates at most 100 posts (top-level and quote,
-  any state) in a rolling 24 hours. Lock the `hub_users` row, count, and
+- **PST-POS-003** A Hub user creates at most 100 posts (top-level, quote, and
+  Repeat, any state) in a rolling 24 hours. Lock the `hub_users` row, count, and
   insert in one transaction. Refuse with `hub-post-limit-reached` (`429`).
 - **PST-POS-013** `create` and `create-quote` take an `Idempotency-Key`
   (`handlerauth.RunIdempotent`, 24-hour replay, bound to the author's DID).
@@ -109,8 +115,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-POS-009** A post read returns `post_id`, owner card fields from the
   owner's tenant (handle, active alias, display name, picture URL), `kind`,
   body, `tags` (omitted when none), `allow_replies`, reply count, quote count,
-  `edited` (`revision > 1`), `created_at`, the quote target, and
-  `blocked_by_owner` (PST-REL-008).
+  repeat count, `edited` (`revision > 1`), `created_at`, the quote target,
+  `blocked_by_owner` (PST-REL-008), and `viewer_repeated` (PST-RPT-008).
 - **PST-POS-010** A removed or taken-down post returns `hub-post-not-found`.
 - **PST-POS-011** Profile posts list newest first by `(created_at, post_id)`,
   default limit 20, maximum 50. Only live posts.
@@ -191,7 +197,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   step in each commit and audits it. Steps, in order: enqueue
   `hub-post-removed` to at most 100 distinct reply authors and record the
   last one; delete at most 1,000 structure rows that have no child row; delete
-  at most 1,000 quote rows; mark the post done (`cleanup_done_at`). The
+  at most 1,000 quote rows; delete at most 1,000 repeat index rows; mark the
+  post done (`cleanup_done_at`). The
   receiver sets that author's `pending` and `live` replies on the post to
   `post_removed` and clears the operation ID.
 - **PST-RPL-014** Count rule: the reply count and the parent's child count go
@@ -302,6 +309,88 @@ mesh reads, commands, events, workers, and Hub portal screens.
   viewer's tenant reads the quote posts from each quoter's tenant in parallel
   through the fan-out helper (PST-RD-001). The response marks a page
   `partial` when a region did not answer.
+
+## Repeats
+
+- **PST-RPT-001** Every tier repeats. A Repeat is a `hub_posts` row with
+  `kind` `repeat`, `body` and `tag_oids` `NULL`, `allow_replies` false, and
+  the original in the quote target columns with `quote_target_type`
+  `timeline_post`. It counts toward PST-POS-003. It is never frozen.
+- **PST-RPT-002** The original is a live post or quote post of any Hub user,
+  the repeater included. A reply, an Opening, and a Repeat are not originals.
+- **PST-RPT-003** `/api/hub/posts/repeat` takes `owner` (an address) and
+  `post_id`, and an `Idempotency-Key` as PST-POS-013 says. The repeater's
+  hub-api reads the original from its owner's tenant as PST-QTE-003 says, or
+  from its own database when it homes the owner. It refuses an original that
+  is not live (`hub-post-not-found`) and, for another user's post, a block by
+  the owner (`hub-post-repeat-refused`, `403`). An unavailable region returns
+  `hub-post-unavailable`. The repeat of an own post reads locally and checks
+  no block.
+- **PST-RPT-004** A user has at most one live Repeat of a post, kept by a
+  partial unique index on (`author_hub_user_did`, `quote_target_id`) where
+  `kind` is `repeat` and `state` is `live`. A repeat of a post the caller
+  already repeats answers `200` with the existing `repeat_post_id` and writes
+  nothing. Otherwise, in one transaction: the PST-POS-003 lock and count, the
+  insert, the audit event `hub.post.repeated`, and `hub-post-repeated`; the
+  answer is `201`. A Repeat adds no Timeline entry for the repeater.
+- **PST-RPT-005** `/api/hub/posts/undo-repeat` takes the original's
+  `post_id`. The repeater's tenant removes the live Repeat as PST-POS-007
+  says, audits `hub.post.unrepeated`, and enqueues `hub-post-unrepeated`, in
+  one transaction. Without a live Repeat it is a no-op `204`. A new Repeat
+  after an undo is a new row.
+- **PST-RPT-006** `get`, `get-many`, `edit`, `remove`, `set-replies`, reply,
+  quote target, and embed reads treat a Repeat's ID as missing
+  (`hub-post-not-found` or `unavailable`). Only undo-repeat removes a Repeat.
+- **PST-RPT-007** `hub-post-repeated` and `hub-post-unrepeated` use aggregate
+  type `hub_post`, the Repeat's ID, and the Repeat's `version`. They share a
+  watermark. Their origin is the repeater, named in the payload field
+  `repeater_hub_user_did`. The receivers run in the original owner's tenant
+  and lock the original first (PST-QTE-013). `hub-post-repeated` records
+  nothing when the original is missing or not live, or when its owner now
+  blocks a repeater other than the owner. Otherwise it inserts the
+  `hub_post_repeats` row and adds 1 to `repeat_count`. `hub-post-unrepeated`
+  deletes the row and reduces `repeat_count` when a row was deleted.
+- **PST-RPT-008** Every post read and embed carries `repeat_count`. A `Post`
+  carries `viewer_repeated`: the viewer's own tenant holds a live Repeat of it
+  by the viewer. No one lists who repeated a post.
+- **PST-RPT-009** A live Repeat fans out to the repeater's followers as
+  PST-TL-003 says. Its `hub-timeline-post-added` names the repeater as author
+  and the Repeat's ID and `created_at` as `post_id` and `post_created_at`,
+  and adds `repeat_of`: the original owner's DID, handle, and tenant, and the
+  original's post ID. An undone Repeat stops its fan-out (PST-TL-003); entries
+  it already delivered stay.
+- **PST-RPT-010** The receiver of a Repeat's event first applies PST-TL-005
+  to the repeater. It then adds nothing when the reader is the original
+  owner, when the reader muted or blocked the original owner, when the
+  original owner blocked the reader (`blocked_by_remote` on the reader's
+  relationship copy), or when the reader's Timeline already holds an entry
+  for the original: the post counts as seen. Otherwise it inserts a repeat entry: the original's post ID and
+  owner, `entry_at` the Repeat's `created_at`, and the repeater's DID,
+  handle, and tenant. A later Repeat of the same original changes nothing. A
+  quote of the original is a new post and arrives as PST-TL-005 says.
+- **PST-RPT-011** A direct entry for a post (a fan-out event or the follow
+  backfill) replaces a repeat entry for the same post: it clears the
+  repeater and sets `entry_at` to the post's `created_at`.
+- **PST-RPT-012** A removed original drops out of every Timeline and Posts
+  tab at read time (PST-TL-006). Its Repeats stay `live` in the repeaters'
+  tenants until undone or purged.
+- **PST-RPT-013** `/api/hub/timeline/list` leaves out a repeat entry whose
+  original owner the reader muted or blocked, or who blocked the reader
+  (`blocked_by_remote`), from the reader's own tenant.
+  Each repeat entry's item carries `repeated_by`: the repeater's handle and
+  `repeated_at`.
+- **PST-RPT-014** `/api/hub/posts/list` lists the owner's live posts,
+  quotes, and Repeats by `created_at` (PST-POS-011). The owner's tenant
+  answers a Repeat as a reference to its original. The viewer's hub-api reads
+  the originals through the fan-out helper (PST-RD-001) and returns each as
+  the original `Post` with `repeated_by` the profile owner. It leaves out an
+  original that is unavailable, whose owner the viewer muted or blocked, or
+  whose owner blocked the viewer. This filter does not apply when the viewer
+  is the profile owner: the repeater's own tab lists every live Repeat, so
+  they can undo it. The mesh list response carries the owner's permanent
+  handle (`owner_handle`), which `repeated_by` names when the viewer reached
+  the owner by an alias. A page can be short, and can be empty with a next
+  key; the list ends only when the next key is absent.
 
 ## Relationships, blocks, and mutes
 
@@ -439,7 +528,7 @@ mesh reads, commands, events, workers, and Hub portal screens.
   Otherwise it sets `is_follower`, `followed_at`, and `follower_seq`, adds 1
   to the follower count when `is_follower` was false, audits, and answers the
   followed user's latest 20 live posts and quote posts as (post ID,
-  `created_at`) and `follower_seq`. A `follow_seq` at or below `follower_seq`
+  `created_at`) and `follower_seq`. It never answers a Repeat. A `follow_seq` at or below `follower_seq`
   from a user who is not a follower answers `following` false.
 - **PST-FOL-006** The `Settle` hook changes the copy only when it is still
   `pending` with the payload's `follow_seq`: success sets `following` and
@@ -483,9 +572,11 @@ mesh reads, commands, events, workers, and Hub portal screens.
 
 ## Timeline
 
-- **PST-TL-001** The Timeline lists the reader's own live posts and quotes
-  and those of the users the reader follows, newest first by
-  `(post_created_at, post_id)`, default limit 20, maximum 50. No replies.
+- **PST-TL-001** The Timeline lists the reader's own live posts and quotes,
+  those of the users the reader follows, and the originals those users
+  repeated (PST-RPT-010), newest first by `(entry_at, post_id)`, default
+  limit 20, maximum 50. No replies. A direct entry's `entry_at` is the post's
+  `created_at`; a repeat entry's is the Repeat's `created_at`.
 - **PST-TL-002** `create` and `create-quote` insert the author's own Timeline
   entry in the post's transaction.
 - **PST-TL-003** A new live post or quote sets `fanout_done_at` `NULL`. The
@@ -499,25 +590,30 @@ mesh reads, commands, events, workers, and Hub portal screens.
   under its share sets `fanout_done_at`. A post that is no longer live sets
   `fanout_done_at` without enqueuing.
 - **PST-TL-004** `hub-timeline-post-added` carries the author's DID, handle,
-  and tenant, the post ID, and `post_created_at`. It uses aggregate type
+  and tenant, the post ID, `post_created_at`, and for a Repeat `repeat_of`
+  (PST-RPT-009). It uses aggregate type
   `hub_post`, the post ID, and the post's `version`. Its origin is the
   author, named in the payload field `author_hub_user_did`.
 - **PST-TL-005** The receiver inserts the entry only when the reader's copy
   for the author is `following` or `pending`: the authority fans out only to
   accepted followers, so a post that arrives while the copy is `pending` was
-  made after the accept and before the settle (PST-FOL-006). A repeat is a
-  no-op. Then it deletes the
-  reader's entries beyond the newest 1,000.
+  made after the accept and before the settle (PST-FOL-006). A second event
+  for the same post is a no-op. A direct entry replaces a repeat entry for the
+  same post (PST-RPT-011). Then it deletes the reader's entries beyond the
+  newest 1,000 by `entry_at`.
 - **PST-TL-006** `/api/hub/timeline/list` reads the reader's entries, then
   reads the posts from each author's tenant in parallel through the fan-out
   helper (PST-RD-001) with `/mesh/posts/get-many`. A post that is removed or
   in a region that does not answer is left out with no notice. A page can be
   short; the list ends only when the next key is absent. The response has
   `following_count`.
-- **PST-TL-007** Unfollow, block, and the block receiver delete the other
-  user's entries from the reader's Timeline (PST-FOL-007, PST-REL-006).
+- **PST-TL-007** Unfollow, block, the block receiver, a settle that ends the
+  follow, and the pending-follow reaper delete the entries that came through
+  the other user from the reader's Timeline: direct entries of that author and
+  repeat entries of that repeater (PST-FOL-007, PST-REL-006). A repeat entry
+  of the other user's post that a third user repeated stays.
 - **PST-TL-008** The daily `trim-hub-timelines` job deletes entries with
-  `post_created_at` more than 90 days old and `hub_follow_log` rows more than
+  `entry_at` more than 90 days old and `hub_follow_log` rows more than
   24 hours old, at most 1,000 rows of one table in each commit, and audits
   each commit.
 - **PST-TL-009** Fan-out sends one event per follower. A shared stream for
@@ -550,7 +646,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-RET-001** The daily `purge-hub-posts` job works on rows whose
   `created_at` is more than 5 years old, by the database clock. In order: it
   deletes post revisions; it retires live posts as a removal does
-  (PST-POS-007) and enqueues `hub-post-unquoted` for each timeline quote; it
+  (PST-POS-007) and enqueues `hub-post-unquoted` for each timeline quote and
+  `hub-post-unrepeated` for each Repeat; it
   deletes posts whose cleanup is done (PST-RPL-013); it deletes reply
   revisions and reply texts. Each commit changes at most 1,000 rows of one
   table and writes one audit event.
@@ -559,7 +656,7 @@ mesh reads, commands, events, workers, and Hub portal screens.
 
 | Route | Click path from Home | Shows and does |
 | --- | --- | --- |
-| `/timeline` | Sidebar "Posts", then "Timeline" | The composer on Silver+ or the upgrade prompt below Silver, the feed with Load more, and an empty state |
+| `/timeline` | Sidebar "Posts", then "Timeline" | The composer on Silver+ or the upgrade prompt below Silver, the feed with Load more, repeat entries headed "Repeated by @handle", the re-share menu on each post, and an empty state |
 | `/u/:address` | Own: Home "View as others see it". Another user: the author link on a post, reply, quote, or blocks list row | The follower range. For another user: Follow or Unfollow and a menu with Block, Unblock, Mute, Unmute. Tabs Profile, Posts, Replies, kept in `?tab=`, and for the owner Following (the users the caller follows with Unfollow and Load more). The owner on Silver+ gets a composer on Posts. |
 | `/u/:address/posts/:postId` | Sidebar "Timeline", then a post's time | A breadcrumb to Timeline and no level-1 heading, the post with its tags and embed, the author's actions menu (Edit, Turn on or off replies, Remove), replies with Load more, sub-replies, the reply composer, and Hide and Unhide for the owner |
 | `/u/:address/posts/:postId/replies/:replyId` | Home "View as others see it", the Replies tab, then a reply | The thread from the reply (PST-THR-009), scrolled to it, with the reply highlighted and a "Show all replies" link |
@@ -625,3 +722,15 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `hub-follow-conflict`), then rotates. A network error keeps it. The limit
   message names 5,000 users followed or 200 follows in 24 hours, by the
   problem's `limit`.
+- **PST-UI-019** The re-share icon on a post card opens a menu: "Repeat", or
+  "Undo repeat" when `viewer_repeated` is true, and "Quote". Repeat and Undo
+  repeat save at once and say what happened. Quote opens the quote dialog and
+  is disabled on the viewer's own post with the PST-UI-010 reason. When
+  `blocked_by_owner` is true the icon is disabled with the PST-UI-012 text,
+  except when `viewer_repeated` is true: the icon stays enabled and the menu
+  offers only "Undo repeat". An embed has no icon.
+- **PST-UI-020** An item with `repeated_by` shows "Repeated by @handle" above
+  the original, linking to the repeater's profile, or "You repeated" for the
+  viewer's own Repeat.
+- **PST-UI-021** The repeat count shows beside the quote count as plain text
+  when above 0.

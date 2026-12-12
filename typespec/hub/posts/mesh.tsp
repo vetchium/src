@@ -11,6 +11,7 @@ import "../../directory/directory.tsp";
 import "../types.tsp";
 import "./posts.tsp";
 import "./quotes.tsp";
+import "./repeats.tsp";
 import "./replies.tsp";
 
 using TypeSpec.Http;
@@ -18,9 +19,10 @@ using TypeSpec.Http;
 namespace Vetchium.Hub.Posts;
 
 /** A post as the owner's tenant serves it to another tenant. It has no
- * `blocked_by_owner`: the viewer's hub-api adds it (PST-REL-008). */
+ * `blocked_by_owner`, `viewer_repeated`, or `repeated_by`: the viewer's
+ * hub-api adds them (PST-REL-008, PST-RPT-008, PST-RPT-013). */
 model MeshPost {
-  ...OmitProperties<Post, "blocked_by_owner">;
+  ...OmitProperties<Post, "blocked_by_owner" | "viewer_repeated" | "repeated_by">;
   owner_hub_user_did: Vetchium.Hub.HubUserDID;
 }
 
@@ -38,9 +40,38 @@ model MeshListPostsRequest {
   limit?: int32;
 }
 
+/** A Repeat in the repeater's tenant. It holds no words: it names the
+ * original, which the viewer's hub-api reads from the original's tenant
+ * (PST-RPT-014). */
+model MeshRepeatItem {
+  repeat_post_id: PostID;
+  created_at: utcDateTime;
+  original_owner_hub_user_did: Vetchium.Hub.HubUserDID;
+  original_owner_handle: Vetchium.Hub.HubHandle;
+  original_owner_tenant_id: Vetchium.Directory.TenantID;
+  original_post_id: PostID;
+}
+
+model MeshPostListItemPost {
+  type: "post";
+  post: MeshPost;
+}
+
+model MeshPostListItemRepeat {
+  type: "repeat";
+  repeat: MeshRepeatItem;
+}
+
+/** Discriminated on `type`. */
+alias MeshPostListItem = MeshPostListItemPost | MeshPostListItemRepeat;
+
 model MeshListPostsResponse {
-  /** Live posts, newest first. */
-  posts: MeshPost[];
+  /** The owner's permanent handle, which a Repeat's `repeated_by` names when
+   * the viewer reached the owner by an alias (PST-RPT-014). */
+  owner_handle: Vetchium.Hub.HubHandle;
+
+  /** Live posts, quotes, and Repeats, newest first (PST-RPT-014). */
+  items: MeshPostListItem[];
 
   next_pagination_key?: Vetchium.PaginationKey;
 }

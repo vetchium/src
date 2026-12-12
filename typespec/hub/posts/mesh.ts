@@ -17,8 +17,10 @@ import {
 
 export const maxGetMany = 50;
 
-/** The viewer's hub-api adds `blocked_by_owner` (PST-REL-008). */
-export interface MeshPost extends Omit<Post, "blocked_by_owner"> {
+/** The viewer's hub-api adds `blocked_by_owner` (PST-REL-008),
+ * `viewer_repeated` (PST-RPT-008), and `repeated_by` (PST-RPT-013). */
+export interface MeshPost
+  extends Omit<Post, "blocked_by_owner" | "viewer_repeated" | "repeated_by"> {
   owner_hub_user_did: HubUserDID;
 }
 
@@ -42,8 +44,29 @@ export function validateMeshListPostsRequest(
   return [...fields, ...validatePage(request.pagination_key, request.limit)];
 }
 
+/** A Repeat in the repeater's tenant. It holds no words: it names the
+ * original, which the viewer's hub-api reads from the original's tenant
+ * (PST-RPT-014). */
+export interface MeshRepeatItem {
+  repeat_post_id: PostID;
+  created_at: string;
+  original_owner_hub_user_did: HubUserDID;
+  original_owner_handle: HubHandle;
+  original_owner_tenant_id: TenantID;
+  original_post_id: PostID;
+}
+
+/** Discriminated on `type`. */
+export type MeshPostListItem =
+  | { type: "post"; post: MeshPost }
+  | { type: "repeat"; repeat: MeshRepeatItem };
+
 export interface MeshListPostsResponse {
-  posts: MeshPost[];
+  /** The owner's permanent handle, which a Repeat's `repeated_by` names when
+   * the viewer reached the owner by an alias (PST-RPT-014). */
+  owner_handle: HubHandle;
+  /** Live posts, quotes, and Repeats, newest first (PST-RPT-014). */
+  items: MeshPostListItem[];
   next_pagination_key?: PaginationKey;
 }
 

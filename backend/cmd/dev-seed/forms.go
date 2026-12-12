@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/vetchium/src/typespec/common"
@@ -11,6 +13,7 @@ import (
 	orgapplications "github.com/vetchium/src/typespec/orgs/applications"
 	"github.com/vetchium/src/typespec/orgs/hiring"
 	"github.com/vetchium/src/typespec/orgs/openings"
+	orgsproblem "github.com/vetchium/src/typespec/problem/orgs"
 )
 
 // engineeringQuestions covers every question type. The last question is
@@ -207,14 +210,13 @@ func (s *orgApplicationSeed) scheduleSoon(ctx context.Context, number orgapplica
 func (s *orgApplicationSeed) completeWithFeedback(
 	ctx context.Context, number orgapplications.ApplicationNumber, start time.Time,
 ) error {
-	if err := sleepUntil(ctx, start); err != nil {
-		return err
-	}
-	if err := s.act(ctx, "record-interview-outcome", number, func(v orgapplications.ApplicationVersion) any {
-		return orgapplications.RecordInterviewOutcomeRequest{
-			OpeningNumber: s.opening, ApplicationNumber: number, Version: v,
-			InterviewNumber: 1, Outcome: orgapplications.OutcomeCompleted,
-		}
+	if err := afterInterviewStart(ctx, start, func() error {
+		return s.act(ctx, "record-interview-outcome", number, func(v orgapplications.ApplicationVersion) any {
+			return orgapplications.RecordInterviewOutcomeRequest{
+				OpeningNumber: s.opening, ApplicationNumber: number, Version: v,
+				InterviewNumber: 1, Outcome: orgapplications.OutcomeCompleted,
+			}
+		})
 	}); err != nil {
 		return err
 	}
@@ -254,6 +256,35 @@ func (s *orgApplicationSeed) completeWithFeedback(
 		}
 	}
 	return nil
+}
+
+// interviewStartSlack bounds how long the seed retries an interview outcome
+// refused as not yet started. The API judges the start by the database
+// clock, which can trail this host's clock by more than sleepUntil's slack.
+const interviewStartSlack = 10 * time.Second
+
+// afterInterviewStart waits for start, then runs record until the API stops
+// refusing it as an interview that has not started, or interviewStartSlack
+// passes.
+func afterInterviewStart(ctx context.Context, start time.Time, record func() error) error {
+	if err := sleepUntil(ctx, start); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(interviewStartSlack)
+	for {
+		err := record()
+		var status *statusError
+		notStarted := errors.As(err, &status) && status.status == http.StatusConflict &&
+			strings.Contains(status.text, orgsproblem.InterviewStateConflictError.Type)
+		if !notStarted || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
 
 func sleepUntil(ctx context.Context, at time.Time) error {

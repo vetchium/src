@@ -105,16 +105,6 @@ func ownerHome(
 	return home.HomeTenantID, true
 }
 
-func meshPosts(
-	did hubspec.HubUserDID, posts []postsspec.Post,
-) []postsspec.MeshPost {
-	items := make([]postsspec.MeshPost, len(posts))
-	for index, post := range posts {
-		items[index] = postsspec.MeshPost{Post: post, OwnerHubUserDID: did}
-	}
-	return items
-}
-
 // serveList answers a list of a user this tenant homes.
 func serveList(
 	s *meshapi.Server, w http.ResponseWriter, r *http.Request,
@@ -125,7 +115,7 @@ func serveList(
 		s.ValidationFailed(r.Context(), w, []string{"owner_hub_user_did"})
 		return
 	}
-	posts, next, err := postReader(s).List(
+	items, next, err := postReader(s).List(
 		r.Context(), owner, request.PaginationKey, request.EffectiveLimit(),
 	)
 	switch {
@@ -139,9 +129,19 @@ func serveList(
 		s.InternalError(r.Context(), w, "list posts", err)
 		return
 	}
+	handle, err := s.Queries.GetHubProfileViewer(r.Context(), owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		s.Problem(r.Context(), w, hubproblem.ProfileNotFoundError)
+		return
+	}
+	if err != nil {
+		s.InternalError(r.Context(), w, "read owner handle", err)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	s.JSON(r.Context(), w, http.StatusOK, postsspec.MeshListPostsResponse{
-		Posts:             meshPosts(request.OwnerHubUserDID, posts),
+		OwnerHandle:       hubspec.HubHandle(handle),
+		Items:             items,
 		NextPaginationKey: next,
 	})
 }

@@ -87,6 +87,14 @@ model HubRelationshipChangedPayload {
   follower_seq: int64;
 }
 
+/** The original post a Repeat shows (PST-RPT-009). */
+model HubTimelineRepeatOf {
+  owner_hub_user_did: Vetchium.Hub.HubUserDID;
+  owner_handle: Vetchium.Hub.HubHandle;
+  owner_tenant_id: Vetchium.Directory.TenantID;
+  post_id: Vetchium.Hub.Posts.PostID;
+}
+
 /**
  * The payload of the `hub-timeline-post-added` event. Its origin is the
  * author's tenant; the destination is one follower. Aggregate type
@@ -101,4 +109,9 @@ model HubTimelinePostAddedPayload {
   author_tenant_id: Vetchium.Directory.TenantID;
   post_id: Vetchium.Hub.Posts.PostID;
   post_created_at: utcDateTime;
+
+  /** Set when the post is a Repeat: `post_id` and `post_created_at` are the
+   * Repeat's, the author is the repeater, and this names the original
+   * (PST-RPT-009). */
+  repeat_of?: HubTimelineRepeatOf;
 }

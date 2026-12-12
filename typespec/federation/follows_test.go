@@ -123,4 +123,19 @@ func TestTimelinePostAddedPayload(t *testing.T) {
 	if got := (HubTimelinePostAddedPayload{}).Validate(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("fields: %v", got)
 	}
+	valid.RepeatOf = &HubTimelineRepeatOf{
+		OwnerHubUserDID: followDID, OwnerHandle: "abcde000-123456789ab",
+		OwnerTenantID: "usa1", PostID: valid.PostID,
+	}
+	if got := valid.Validate(); len(got) != 0 {
+		t.Fatalf("valid repeat rejected: %v", got)
+	}
+	valid.RepeatOf = &HubTimelineRepeatOf{}
+	want = []string{
+		"repeat_of.owner_hub_user_did", "repeat_of.owner_handle",
+		"repeat_of.owner_tenant_id", "repeat_of.post_id",
+	}
+	if got := valid.Validate(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("repeat fields: %v", got)
+	}
 }

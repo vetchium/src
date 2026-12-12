@@ -1,6 +1,8 @@
 package posts
 
 import (
+	"time"
+
 	"github.com/vetchium/src/typespec/common"
 	"github.com/vetchium/src/typespec/directory"
 	"github.com/vetchium/src/typespec/hub"
@@ -11,11 +13,14 @@ const MaxGetMany = 50
 
 // MeshPost is a post as the owner's tenant serves it to another tenant.
 // The nil BlockedByOwner shadows the embedded field, so the mesh never
-// carries it: the viewer's hub-api adds it (PST-REL-008).
+// carries it: the viewer's hub-api adds it (PST-REL-008). The same holds for
+// ViewerRepeated and RepeatedBy (PST-RPT-008, PST-RPT-013).
 type MeshPost struct {
 	Post
 	OwnerHubUserDID hub.HubUserDID `json:"owner_hub_user_did"`
 	BlockedByOwner  *struct{}      `json:"blocked_by_owner,omitempty"`
+	ViewerRepeated  *struct{}      `json:"viewer_repeated,omitempty"`
+	RepeatedBy      *struct{}      `json:"repeated_by,omitempty"`
 }
 
 // MeshListPostsRequest carries the viewer fields from the local Hub API
@@ -48,8 +53,51 @@ func (r MeshListPostsRequest) Validate() []string {
 	return append(fields, ValidPage(r.PaginationKey, r.Limit)...)
 }
 
+// MeshRepeatItem is a Repeat in the repeater's tenant. It holds no words: it
+// names the original, which the viewer's hub-api reads from the original's
+// tenant (PST-RPT-014).
+type MeshRepeatItem struct {
+	RepeatPostID            PostID             `json:"repeat_post_id"`
+	CreatedAt               time.Time          `json:"created_at"`
+	OriginalOwnerHubUserDID hub.HubUserDID     `json:"original_owner_hub_user_did"`
+	OriginalOwnerHandle     hub.HubHandle      `json:"original_owner_handle"`
+	OriginalOwnerTenantID   directory.TenantID `json:"original_owner_tenant_id"`
+	OriginalPostID          PostID             `json:"original_post_id"`
+}
+
+type MeshPostListItemType string
+
+const (
+	MeshPostListItemPost   MeshPostListItemType = "post"
+	MeshPostListItemRepeat MeshPostListItemType = "repeat"
+)
+
+// MeshPostListItem is discriminated on Type. Post is set only for `post` and
+// Repeat only for `repeat`.
+type MeshPostListItem struct {
+	Type   MeshPostListItemType `json:"type"`
+	Post   *MeshPost            `json:"post,omitempty"`
+	Repeat *MeshRepeatItem      `json:"repeat,omitempty"`
+}
+
+func (i MeshPostListItem) Valid() bool {
+	switch i.Type {
+	case MeshPostListItemPost:
+		return i.Post != nil && i.Repeat == nil
+	case MeshPostListItemRepeat:
+		return i.Repeat != nil && i.Post == nil
+	default:
+		return false
+	}
+}
+
 type MeshListPostsResponse struct {
-	Posts             []MeshPost            `json:"posts"`
+	// OwnerHandle is the owner's permanent handle, which a Repeat's
+	// repeated_by names when the viewer reached the owner by an alias.
+	OwnerHandle hub.HubHandle `json:"owner_handle"`
+	// Items holds the owner's live posts, quotes, and Repeats, newest first
+	// (PST-RPT-014).
+	Items             []MeshPostListItem    `json:"items"`
 	NextPaginationKey *common.PaginationKey `json:"next_pagination_key,omitempty"`
 }
 

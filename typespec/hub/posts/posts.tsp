@@ -14,6 +14,7 @@ import "../../problem/hub/subscriptions.tsp";
 import "../types.tsp";
 import "../profile/public.tsp";
 import "./quotes.tsp";
+import "./repeats.tsp";
 
 using TypeSpec.Http;
 
@@ -57,6 +58,9 @@ model EmbeddedPost {
 
   reply_count: int32;
   quote_count: int32;
+
+  /** Live Repeats of this post, counted in the owner's tenant (PST-RPT-008). */
+  repeat_count: int32;
   revision: int32;
   edited: boolean;
   created_at: utcDateTime;
@@ -71,8 +75,22 @@ model EmbeddedPost {
   quote_target?: QuoteTarget;
 }
 
+/** The user who repeated the post an item shows (PST-RPT-013). */
+model RepeatedBy {
+  handle: Vetchium.Hub.HubHandle;
+  repeated_at: utcDateTime;
+}
+
 model Post {
   ...EmbeddedPost;
+
+  /** The viewer's own tenant holds a live Repeat of this post by the viewer
+   * (PST-RPT-008). */
+  viewer_repeated: boolean;
+
+  /** Set on a Timeline or Posts-tab item that is a Repeat of this post
+   * (PST-RPT-013). */
+  repeated_by?: RepeatedBy;
 
   /** The target of a quote, read at response time (PST-QTE-009). Absent
    * when `kind` is `post`. */

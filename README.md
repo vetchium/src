@@ -14,7 +14,7 @@ regions; the user picks the region at sign-in.
 
 ## Requirements
 
-Docker with Compose, GNU Make, Go 1.27.4, Node.js 22.13 or newer. Optional:
+Docker with Compose, GNU Make, Go 1.27.5, Node.js 22.13 or newer. Optional:
 [Tilt](https://tilt.dev).
 
 ## Run locally
@@ -123,7 +123,8 @@ with three tags, and an untagged post. The first Silver user's second post
 takes no replies, and the same user closes the third to replies after one
 reply. The seed adds replies in the same region and
 across two regions, a hidden reply, quotes of a post and of a published
-Opening, one block, and one mute. Free users and Silver authors follow each
+Opening, Repeats (same region, of the author's own post, of a quote post, from
+the next region, and one undone), one block, and one mute. Free users and Silver authors follow each
 other's posts, and two users follow a Silver author of the next region, so
 every seeded user's Timeline shows followed posts. The fan-out job delivers
 posts written after a follow within a minute.
@@ -132,7 +133,7 @@ The workers job `reap-hub-pending-replies` deletes stale pending replies,
 and `reap-hub-pending-follows` ends follows pending for 30 days.
 `clean-removed-hub-posts` cleans the rows of removed posts. `purge-hub-posts`
 deletes every post more than five years after creation. `fan-out-hub-posts`
-sends each new post and quote to its author's followers' Timelines, and
+sends each new post, quote, and Repeat to its author's followers' Timelines, and
 `trim-hub-timelines` deletes Timeline entries older than 90 days.
 `reap-hub-relationships` removes the follow and block rows and copies of idle
 pairs after 30 days. Each job has

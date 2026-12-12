@@ -330,3 +330,37 @@ func TestCleanRemovedHubPostsResumesAfterTheCursorIntegration(t *testing.T) {
 		t.Fatalf("events = %s", got)
 	}
 }
+
+func TestCleanRemovedHubPostsDeletesRepeatRowsIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	owner := f.newUser()
+	post := f.newPost(owner, true)
+	other := f.newPost(owner, true)
+	for _, target := range []string{post, other} {
+		f.exec(`INSERT INTO vetchium.hub_post_repeats (target_post_id,
+                repeater_hub_user_did, repeater_handle, repeater_tenant_id,
+                repeat_post_id)
+            SELECT $1, $2, 'repeater', 'sgp',
+                substr(md5($1 || i::text), 1, 20) || substr(md5(i::text || $1), 1, 20)
+            FROM generate_series(1, 1500) AS i`, target, owner)
+	}
+	if err := f.worker().cleanRemovedHubPosts(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{post, other} {
+		if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_post_repeats
+            WHERE target_post_id = $1`, target); got != "0" {
+			t.Fatalf("repeat rows of %s = %s", target, got)
+		}
+		if got := f.scalar(`SELECT (cleanup_done_at IS NOT NULL)::text
+            FROM vetchium.hub_posts WHERE post_id = $1`, target); got != "true" {
+			t.Fatalf("cleanup done of %s = %s", target, got)
+		}
+	}
+	// 1,500 rows take two bounded commits, then the commit that marks done.
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.audit_events
+        WHERE action = 'hub.post.cleanup-committed' AND entity_id = $1
+          AND payload ->> 'step' = 'repeats'`, post); got != "2" {
+		t.Fatalf("repeat cleanup commits = %s", got)
+	}
+}

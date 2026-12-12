@@ -28,11 +28,13 @@ func TestPostKindsAreCommandAndEventKinds(t *testing.T) {
 		t.Fatalf("command kind = %q", HubPostReplyRegisterKind)
 	}
 	events := map[EventKind]string{
-		HubReplyEditedKind:  "hub-reply-edited",
-		HubReplyRemovedKind: "hub-reply-removed",
-		HubPostRemovedKind:  "hub-post-removed",
-		HubPostQuotedKind:   "hub-post-quoted",
-		HubPostUnquotedKind: "hub-post-unquoted",
+		HubReplyEditedKind:    "hub-reply-edited",
+		HubReplyRemovedKind:   "hub-reply-removed",
+		HubPostRemovedKind:    "hub-post-removed",
+		HubPostQuotedKind:     "hub-post-quoted",
+		HubPostUnquotedKind:   "hub-post-unquoted",
+		HubPostRepeatedKind:   "hub-post-repeated",
+		HubPostUnrepeatedKind: "hub-post-unrepeated",
 	}
 	for kind, want := range events {
 		if !IsEventKind(kind) || string(kind) != want {
@@ -134,5 +136,37 @@ func TestHubPostQuoteEventPayloads(t *testing.T) {
 	want = []string{"target_post_id", "quote_post_id", "quoter_hub_user_did"}
 	if got := (HubPostUnquotedPayload{}).Validate(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("empty unquoted: %v", got)
+	}
+}
+
+func TestRepeatEventPayloads(t *testing.T) {
+	t.Parallel()
+	repeated := HubPostRepeatedPayload{
+		OriginalPostID: postID, RepeatPostID: postID,
+		RepeaterHubUserDID: "01987aef-1234-7abc-8abc-123456789abc",
+		RepeaterHandle:     "abcde000-123456789ab",
+		CreatedAt:          time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+	}
+	if got := repeated.Validate(); len(got) != 0 {
+		t.Fatalf("valid repeated refused: %v", got)
+	}
+	want := []string{
+		"original_post_id", "repeat_post_id", "repeater_hub_user_did",
+		"repeater_handle", "created_at",
+	}
+	if got := (HubPostRepeatedPayload{}).Validate(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("empty repeated: %v", got)
+	}
+
+	unrepeated := HubPostUnrepeatedPayload{
+		OriginalPostID: postID, RepeatPostID: postID,
+		RepeaterHubUserDID: repeated.RepeaterHubUserDID,
+	}
+	if got := unrepeated.Validate(); len(got) != 0 {
+		t.Fatalf("valid unrepeated refused: %v", got)
+	}
+	want = []string{"original_post_id", "repeat_post_id", "repeater_hub_user_did"}
+	if got := (HubPostUnrepeatedPayload{}).Validate(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("empty unrepeated: %v", got)
 	}
 }

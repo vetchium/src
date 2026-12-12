@@ -15,8 +15,9 @@ export const HubPostReplyRegisterKind: CommandKind = "hub-post-reply-register";
 export const AggregateHubReply: AggregateType = "hub_reply";
 
 /**
- * Versions hub-post-removed by the post's version and hub-post-quoted and
- * hub-post-unquoted by the quote post's version.
+ * Versions hub-post-removed by the post's version, hub-post-quoted and
+ * hub-post-unquoted by the quote post's version, and hub-post-repeated and
+ * hub-post-unrepeated by the Repeat's version.
  */
 export const AggregateHubPost: AggregateType = "hub_post";
 
@@ -179,5 +180,52 @@ export function validateHubPostUnquotedPayload(
   if (!isPostID(payload.quote_post_id)) fields.push("quote_post_id");
   if (!isHubUserDID(payload.quoter_hub_user_did))
     fields.push("quoter_hub_user_did");
+  return fields;
+}
+
+/**
+ * The event the repeater's tenant enqueues for the original owner's tenant
+ * (PST-RPT-007). It shares a watermark with hub-post-unrepeated.
+ */
+export const HubPostRepeatedKind: EventKind = "hub-post-repeated";
+
+export interface HubPostRepeatedPayload {
+  original_post_id: PostID;
+  repeat_post_id: PostID;
+  repeater_hub_user_did: HubUserDID;
+  repeater_handle: HubHandle;
+  created_at: string;
+}
+
+export function validateHubPostRepeatedPayload(
+  payload: HubPostRepeatedPayload,
+): string[] {
+  const fields: string[] = [];
+  if (!isPostID(payload.original_post_id)) fields.push("original_post_id");
+  if (!isPostID(payload.repeat_post_id)) fields.push("repeat_post_id");
+  if (!isHubUserDID(payload.repeater_hub_user_did))
+    fields.push("repeater_hub_user_did");
+  if (!isHubHandle(payload.repeater_handle)) fields.push("repeater_handle");
+  if (!isTimestamp(payload.created_at)) fields.push("created_at");
+  return fields;
+}
+
+/** The event the repeater's tenant enqueues after it removes a Repeat. */
+export const HubPostUnrepeatedKind: EventKind = "hub-post-unrepeated";
+
+export interface HubPostUnrepeatedPayload {
+  original_post_id: PostID;
+  repeat_post_id: PostID;
+  repeater_hub_user_did: HubUserDID;
+}
+
+export function validateHubPostUnrepeatedPayload(
+  payload: HubPostUnrepeatedPayload,
+): string[] {
+  const fields: string[] = [];
+  if (!isPostID(payload.original_post_id)) fields.push("original_post_id");
+  if (!isPostID(payload.repeat_post_id)) fields.push("repeat_post_id");
+  if (!isHubUserDID(payload.repeater_hub_user_did))
+    fields.push("repeater_hub_user_did");
   return fields;
 }

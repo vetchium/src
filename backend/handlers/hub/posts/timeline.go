@@ -51,7 +51,7 @@ func encodeTimelineKey(
 	s *hubruntime.Server, viewer pgtype.UUID, last sqlc.ListHubTimelineEntriesRow,
 ) (common.PaginationKey, error) {
 	payload, err := json.Marshal(timelinePosition{
-		At: last.PostCreatedAt.Time.UTC(), PostID: last.PostID,
+		At: last.EntryAt.Time.UTC(), PostID: last.PostID,
 	})
 	if err != nil {
 		return "", err
@@ -71,10 +71,37 @@ func timelineRefs(rows []sqlc.ListHubTimelineEntriesRow) []postsspec.MeshQuoteRe
 			QuoterHandle:     hubspec.HubHandle(row.AuthorHandle),
 			QuoterTenantID:   directoryspec.TenantID(row.AuthorTenantID),
 			QuotePostID:      postsspec.PostID(row.PostID),
-			CreatedAt:        row.PostCreatedAt.Time,
+			CreatedAt:        row.EntryAt.Time,
 		}
 	}
 	return refs
+}
+
+// visibleTimelineRows drops the repeat entries whose original owner the
+// reader muted or blocked, from the reader's own tenant (PST-RPT-013).
+func visibleTimelineRows(
+	rows []sqlc.ListHubTimelineEntriesRow, hidden map[pgtype.UUID]bool,
+) []sqlc.ListHubTimelineEntriesRow {
+	visible := make([]sqlc.ListHubTimelineEntriesRow, 0, len(rows))
+	for _, row := range rows {
+		if row.RepeaterHubUserDid.Valid && hidden[row.AuthorHubUserDid] {
+			continue
+		}
+		visible = append(visible, row)
+	}
+	return visible
+}
+
+// timelineRepeatedBy names the repeater of a repeat entry and the Repeat's
+// time, which is the entry's entry_at (PST-RPT-013). A direct entry has none.
+func timelineRepeatedBy(row sqlc.ListHubTimelineEntriesRow) *postsspec.RepeatedBy {
+	if !row.RepeaterHubUserDid.Valid {
+		return nil
+	}
+	return &postsspec.RepeatedBy{
+		Handle:     hubspec.HubHandle(row.RepeaterHandle.String),
+		RepeatedAt: row.EntryAt.Time.UTC(),
+	}
 }
 
 // readTimelinePosts reads the posts of rows from each author's tenant and
@@ -85,6 +112,17 @@ func readTimelinePosts(
 	rows []sqlc.ListHubTimelineEntriesRow,
 ) ([]postsspec.Post, error) {
 	posts := []postsspec.Post{}
+	owners := []pgtype.UUID{}
+	for _, row := range rows {
+		if row.RepeaterHubUserDid.Valid {
+			owners = append(owners, row.AuthorHubUserDid)
+		}
+	}
+	hidden, err := hiddenOwners(ctx, s, viewer, owners)
+	if err != nil {
+		return nil, err
+	}
+	rows = visibleTimelineRows(rows, hidden)
 	if len(rows) == 0 {
 		return posts, nil
 	}
@@ -96,11 +134,12 @@ func readTimelinePosts(
 		return nil, err
 	}
 	known := map[string]userLocation{}
-	for _, ref := range refs {
+	for index, ref := range refs {
 		post, ok := found[ref.QuotePostID]
 		if !ok {
 			continue
 		}
+		post.RepeatedBy = timelineRepeatedBy(rows[index])
 		posts = append(posts, post)
 		known[string(ref.QuoterHandle)] = userLocation{
 			did: ref.QuoterHubUserDID, tenant: ref.QuoterTenantID,

@@ -6,6 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { getProblemType } from "@vetchium/portal-ui/api";
 import { useRef } from "react";
 import type { IdempotencyKey } from "typespec/common/idempotency";
 import type { PaginationKey } from "typespec/common/pagination";
@@ -22,6 +23,10 @@ import {
   type CreateQuoteRequest,
   normalizeCreateQuoteRequest,
 } from "typespec/hub/posts/quotes";
+import {
+  normalizeRepeatPostRequest,
+  type RepeatPostRequest,
+} from "typespec/hub/posts/repeats";
 import {
   type EditReplyRequest,
   type HideReplyRequest,
@@ -448,6 +453,41 @@ export function useCreateQuoteMutation() {
       draft.done();
       return invalidate();
     },
+  });
+}
+
+/**
+ * Repeats a post to the caller's followers (PST-RPT-003). One Idempotency-Key
+ * lasts per original until a definite answer: a success or any problem
+ * answers the same under the same key, so the next Repeat starts fresh. A
+ * network error keeps the key and its retry replays the first request.
+ */
+export function useRepeatMutation() {
+  const invalidate = usePostsInvalidation();
+  const draft = useDraftKey();
+  return useMutation({
+    mutationFn: async (request: RepeatPostRequest) => {
+      const normalized = normalizeRepeatPostRequest(request);
+      try {
+        return await hubAPI.repeatPost(normalized, draft.keyFor(normalized));
+      } catch (error) {
+        if (getProblemType(error) !== undefined) draft.done();
+        throw error;
+      }
+    },
+    onSuccess: () => {
+      draft.done();
+      return invalidate();
+    },
+  });
+}
+
+/** Removes the caller's Repeat of a post (PST-RPT-005). */
+export function useUndoRepeatMutation() {
+  const invalidate = usePostsInvalidation();
+  return useMutation({
+    mutationFn: (postID: string) => hubAPI.undoRepeat({ post_id: postID }),
+    onSuccess: invalidate,
   });
 }
 

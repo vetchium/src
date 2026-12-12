@@ -45,7 +45,9 @@ import {
   expectList,
   expectPost,
   expectProblem,
+  expectRepeat,
   HubPostsAPI,
+  HubRepeatsAPI,
   type KeyedCaller,
   type PostOperation,
 } from "../lib/hub-posts.ts";
@@ -1133,14 +1135,15 @@ test("mesh post list and get-many serve a verified viewer and refuse an unverifi
       path: "/api/mesh/posts/list",
     });
     expect(peerList.status, JSON.stringify(peerList.body)).toBe(200);
+    const peerItems = (peerList.body as MeshListPostsResponse).items;
     expect(
-      (peerList.body as MeshListPostsResponse).posts.map(
-        (item) => item.post_id,
+      peerItems.map((item) =>
+        item.type === "post" ? item.post.post_id : item.type,
       ),
     ).toEqual([post.post_id]);
-    expect((peerList.body as MeshListPostsResponse).posts[0]).toMatchObject({
-      owner_hub_user_did: author.did,
-      body: "mesh words",
+    expect(peerItems[0]).toMatchObject({
+      type: "post",
+      post: { owner_hub_user_did: author.did, body: "mesh words" },
     });
 
     const peerMany = meshPeerRequest("usa1", "sgp", many, apiCoverage, {
@@ -1160,7 +1163,7 @@ test("mesh post list and get-many serve a verified viewer and refuse an unverifi
       apiCoverage,
     );
     expect(relayList.status, JSON.stringify(relayList.body)).toBe(200);
-    expect((relayList.body as MeshListPostsResponse).posts).toHaveLength(1);
+    expect((relayList.body as MeshListPostsResponse).items).toHaveLength(1);
     // The viewer is homed on the relay's tenant: a post of theirs that does
     // not exist is not-found there, not not-homed.
     const relayMany = meshRelayRequest(
@@ -1429,3 +1432,136 @@ test("mesh post list relay reports unavailable when the owner's region cannot re
     cast.cleanup();
   }
 });
+
+const repeatListScenarios = [
+  { name: "same region", owner: "sgp", repeater: "sgp", viewer: "sgp" },
+  { name: "cross region", owner: "sgp", repeater: "usa1", viewer: "usa1" },
+] as const;
+
+for (const scenario of repeatListScenarios) {
+  test(`list (${scenario.name}) shows a Repeat as its original at the Repeat time, leaves out an undone Repeat, a removed original, and an owner the viewer muted (PST-RPT-012, PST-RPT-013, PST-RPT-014)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    const at = new HubPostsAPI(new HubAPI(request, scenario.owner));
+    const from = new HubPostsAPI(new HubAPI(request, scenario.repeater));
+    const repeats = new HubRepeatsAPI(new HubAPI(request, scenario.repeater));
+    const seen = new HubPostsAPI(new HubAPI(request, scenario.viewer));
+    const blocks = new HubBlocksAPI(new HubAPI(request, scenario.viewer));
+    try {
+      const owner = await cast.silver(scenario.owner, "Original Owner");
+      // Only sgp offers Silver, so a cross-region repeater posts nothing.
+      const canPost = scenario.repeater === "sgp";
+      const repeater = canPost
+        ? await cast.silver(scenario.repeater, "Repeater")
+        : await cast.user(scenario.repeater, "Repeater");
+      const viewer = await cast.user(scenario.viewer, "List Viewer");
+      const theirs = await created(at, owner, "Owner post");
+      const gone = await created(at, owner, "Owner post to remove");
+      const own = canPost
+        ? await created(from, repeater, "Repeater post")
+        : undefined;
+      const ownIDs = own ? [own.post_id] : [];
+      const ids = async (token = viewer.token): Promise<Post[]> =>
+        (await expectList(await seen.list({ owner: repeater.handle }, token)))
+          .posts;
+
+      expect((await ids()).map((post) => post.post_id)).toEqual(ownIDs);
+
+      await expectRepeat(
+        await repeats.repeat(
+          { owner: owner.handle, post_id: theirs.post_id },
+          repeater,
+        ),
+        201,
+      );
+      await expectRepeat(
+        await repeats.repeat(
+          { owner: owner.handle, post_id: gone.post_id },
+          repeater,
+        ),
+        201,
+      );
+      if (own) {
+        await expectRepeat(
+          await repeats.repeat(
+            { owner: repeater.handle, post_id: own.post_id },
+            repeater,
+          ),
+          201,
+        );
+      }
+
+      // Newest Repeat first: the repeater's own post, then the two
+      // originals, then the post itself.
+      let posts = await ids();
+      expect(posts.map((post) => post.post_id)).toEqual([
+        ...ownIDs,
+        gone.post_id,
+        theirs.post_id,
+        ...ownIDs,
+      ]);
+      expect(posts.map((post) => post.owner.handle)).toEqual([
+        ...(own ? [repeater.handle] : []),
+        owner.handle,
+        owner.handle,
+        ...(own ? [repeater.handle] : []),
+      ]);
+      expect(posts.map((post) => post.repeated_by?.handle)).toEqual([
+        ...(own ? [repeater.handle] : []),
+        repeater.handle,
+        repeater.handle,
+        ...(own ? [undefined] : []),
+      ]);
+      const times = posts
+        .filter((post) => post.repeated_by !== undefined)
+        .map((post) => Date.parse(post.repeated_by!.repeated_at));
+      for (let index = 1; index < times.length; index++) {
+        expect(times[index - 1]!).toBeGreaterThanOrEqual(times[index]!);
+      }
+      expect(times.at(-1)!).toBeGreaterThan(Date.parse(theirs.created_at));
+
+      // A removed original is left out at read time.
+      const removed = await at.remove({ post_id: gone.post_id }, owner.token);
+      expect(removed.status(), await removed.text()).toBe(204);
+      posts = await ids();
+      expect(posts.map((post) => post.post_id)).toEqual([
+        ...ownIDs,
+        theirs.post_id,
+        ...ownIDs,
+      ]);
+
+      // An undone Repeat is gone.
+      const undone = await repeats.undoRepeat(
+        { post_id: theirs.post_id },
+        repeater.token,
+      );
+      expect(undone.status(), await undone.text()).toBe(204);
+      posts = await ids();
+      expect(posts.map((post) => post.post_id)).toEqual([...ownIDs, ...ownIDs]);
+
+      // A viewer who muted the original's owner does not see that owner's
+      // Repeats; a Repeat of the repeater's own post stays.
+      await expectRepeat(
+        await repeats.repeat(
+          { owner: owner.handle, post_id: theirs.post_id },
+          repeater,
+        ),
+        201,
+      );
+      expect((await ids()).map((post) => post.post_id)).toEqual([
+        theirs.post_id,
+        ...ownIDs,
+        ...ownIDs,
+      ]);
+      const muted = await blocks.mute({ user: owner.handle }, viewer.token);
+      expect(muted.status(), await muted.text()).toBe(204);
+      expect((await ids()).map((post) => post.post_id)).toEqual([
+        ...ownIDs,
+        ...ownIDs,
+      ]);
+    } finally {
+      cast.cleanup();
+    }
+  });
+}

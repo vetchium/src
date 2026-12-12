@@ -8,16 +8,20 @@ import {
   AggregateHubReply,
   HubPostQuotedKind,
   HubPostRemovedKind,
+  HubPostRepeatedKind,
   HubPostReplyRegisterKind,
   type HubPostReplyRegisterPayload,
   HubPostUnquotedKind,
+  HubPostUnrepeatedKind,
   HubReplyEditedKind,
   HubReplyRemovedKind,
   normalizeHubPostReplyRegisterPayload,
   validateHubPostQuotedPayload,
   validateHubPostRemovedPayload,
+  validateHubPostRepeatedPayload,
   validateHubPostReplyRegisterPayload,
   validateHubPostUnquotedPayload,
+  validateHubPostUnrepeatedPayload,
   validateHubReplyEditedPayload,
   validateHubReplyRemovedPayload,
 } from "./posts.ts";
@@ -41,6 +45,8 @@ test("post kinds are command and event kinds", () => {
     HubPostRemovedKind,
     HubPostQuotedKind,
     HubPostUnquotedKind,
+    HubPostRepeatedKind,
+    HubPostUnrepeatedKind,
   ]) {
     assert.equal(isEventKind(kind), true);
   }
@@ -174,5 +180,46 @@ test("quote event payloads carry the quoter DID", () => {
       quoter_hub_user_did: "x",
     }),
     ["target_post_id", "quote_post_id", "quoter_hub_user_did"],
+  );
+});
+
+test("repeat event payloads carry the repeater DID", () => {
+  const repeated = {
+    original_post_id: id,
+    repeat_post_id: id,
+    repeater_hub_user_did: payload.replier_hub_user_did,
+    repeater_handle: payload.replier_handle,
+    created_at: "2026-01-02T03:04:05Z",
+  };
+  assert.deepEqual(validateHubPostRepeatedPayload(repeated), []);
+  assert.deepEqual(
+    validateHubPostRepeatedPayload({
+      original_post_id: "x",
+      repeat_post_id: "x",
+      repeater_hub_user_did: "x",
+      repeater_handle: "x",
+      created_at: "no",
+    }),
+    [
+      "original_post_id",
+      "repeat_post_id",
+      "repeater_hub_user_did",
+      "repeater_handle",
+      "created_at",
+    ],
+  );
+  const unrepeated = {
+    original_post_id: id,
+    repeat_post_id: id,
+    repeater_hub_user_did: repeated.repeater_hub_user_did,
+  };
+  assert.deepEqual(validateHubPostUnrepeatedPayload(unrepeated), []);
+  assert.deepEqual(
+    validateHubPostUnrepeatedPayload({
+      original_post_id: "x",
+      repeat_post_id: "x",
+      repeater_hub_user_did: "x",
+    }),
+    ["original_post_id", "repeat_post_id", "repeater_hub_user_did"],
   );
 });

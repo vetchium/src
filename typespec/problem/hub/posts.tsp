@@ -85,6 +85,17 @@ alias HubPostQuoteRefusedErrorResponse = Response<
   typeof HubPostQuoteRefusedError
 >;
 
+const HubPostRepeatRefusedError = #{
+  type: "vetchium-problem-details/hub-post-repeat-refused",
+  title: "Hub post repeat refused",
+  status: 403,
+  detail: "You cannot repeat this post",
+};
+alias HubPostRepeatRefusedErrorResponse = Response<
+  403,
+  typeof HubPostRepeatRefusedError
+>;
+
 const HubPostQuoteOwnPostError = #{
   type: "vetchium-problem-details/hub-post-quote-own-post",
   title: "You can't quote your own post",

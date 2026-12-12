@@ -23,6 +23,7 @@ import (
 	"github.com/vetchium/src/typespec/orgs"
 
 	"backend/internal/db/sqlc"
+	"backend/internal/dbvalue"
 )
 
 // ErrInvalidKey reports a pagination key this package did not issue.
@@ -138,6 +139,7 @@ func post(
 		Tags:         tagsOf(row.TagOids),
 		ReplyCount:   row.ReplyCount,
 		QuoteCount:   row.QuoteCount,
+		RepeatCount:  row.RepeatCount,
 		Revision:     row.Revision,
 		Edited:       row.Revision > 1,
 		CreatedAt:    row.CreatedAt.Time.UTC(),
@@ -268,8 +270,9 @@ func (r Reader) Posts(ctx context.Context, refs []PostRef) (Batch, error) {
 			PostID: row.PostID, Kind: row.Kind, Body: row.Body,
 			AllowReplies: row.AllowReplies, TagOids: row.TagOids,
 			ReplyCount: row.ReplyCount,
-			QuoteCount: row.QuoteCount, Revision: row.Revision,
-			Version: row.Version, CreatedAt: row.CreatedAt,
+			QuoteCount: row.QuoteCount, RepeatCount: row.RepeatCount,
+			Revision: row.Revision,
+			Version:  row.Version, CreatedAt: row.CreatedAt,
 			EditedAt: row.EditedAt, QuoteTargetType: row.QuoteTargetType,
 			QuoteOwnerPrincipalType: row.QuoteOwnerPrincipalType,
 			QuoteOwnerDid:           row.QuoteOwnerDid,
@@ -307,13 +310,15 @@ func decodeKey(key common.PaginationKey) (cursor, error) {
 	return c, nil
 }
 
-// List reads one page of the live posts of an author this tenant homes,
-// newest first (PST-POS-011). It returns pgx.ErrNoRows when the tenant does
+// List reads one page of the live posts, quotes, and Repeats of an author
+// this tenant homes, newest first (PST-POS-011, PST-RPT-014). A Repeat is a
+// `repeat` item that names its original, which the viewer's hub-api reads
+// from the original's tenant. It returns pgx.ErrNoRows when the tenant does
 // not home the author and ErrInvalidKey for a key it did not issue.
 func (r Reader) List(
 	ctx context.Context, did pgtype.UUID, key *common.PaginationKey,
 	limit int32,
-) ([]postsspec.Post, *common.PaginationKey, error) {
+) ([]postsspec.MeshPostListItem, *common.PaginationKey, error) {
 	params := sqlc.ListHubPostsByAuthorParams{
 		AuthorHubUserDid: did, PageLimit: limit + 1,
 	}
@@ -333,7 +338,8 @@ func (r Reader) List(
 	if err != nil {
 		return nil, nil, err
 	}
-	posts := []postsspec.Post{}
+	ownerDID := hubspec.HubUserDID(dbvalue.FormatUUID(did))
+	items := []postsspec.MeshPostListItem{}
 	var next *common.PaginationKey
 	for index, row := range rows {
 		if index == int(limit) {
@@ -347,7 +353,33 @@ func (r Reader) List(
 			next = &encoded
 			break
 		}
-		posts = append(posts, post(card, sqlc.GetHubPostsByIDsRow(row)))
+		if row.Kind == sqlc.VetchiumHubPostKindRepeat {
+			items = append(items, repeatItem(row))
+			continue
+		}
+		items = append(items, postsspec.MeshPostListItem{
+			Type: postsspec.MeshPostListItemPost,
+			Post: &postsspec.MeshPost{
+				Post:            post(card, sqlc.GetHubPostsByIDsRow(row)),
+				OwnerHubUserDID: ownerDID,
+			},
+		})
 	}
-	return posts, next, nil
+	return items, next, nil
+}
+
+// repeatItem shapes a Repeat row from its stored target reference.
+func repeatItem(row sqlc.ListHubPostsByAuthorRow) postsspec.MeshPostListItem {
+	return postsspec.MeshPostListItem{
+		Type: postsspec.MeshPostListItemRepeat,
+		Repeat: &postsspec.MeshRepeatItem{
+			RepeatPostID: postsspec.PostID(row.PostID),
+			CreatedAt:    row.CreatedAt.Time.UTC(),
+			OriginalOwnerHubUserDID: hubspec.HubUserDID(
+				dbvalue.FormatUUID(row.QuoteOwnerDid)),
+			OriginalOwnerHandle:   hubspec.HubHandle(row.QuoteOwnerAddress.String),
+			OriginalOwnerTenantID: directoryspec.TenantID(row.QuoteOwnerTenantID.String),
+			OriginalPostID:        postsspec.PostID(row.QuoteTargetID.String),
+		},
+	}
 }

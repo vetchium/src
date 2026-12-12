@@ -28,7 +28,11 @@ function QuotesList({ target }: { target: Post }) {
         </Typography.Text>
       ) : null}
       {list.map((quote) => (
-        <PostCard key={quote.post_id} post={quote} showEmbed={false} />
+        <PostCard
+          key={`${quote.post_id}:${quote.repeated_by?.repeated_at ?? ""}`}
+          post={quote}
+          showEmbed={false}
+        />
       ))}
       {quotes.hasNextPage ? (
         <Flex justify="center">

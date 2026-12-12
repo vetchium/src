@@ -413,7 +413,9 @@ test("a blocked user is told on the profile, the post page, and the thread, with
   await page.goto(`${HUB_PORTAL}/u/${owner.user.handle}/posts/${post.post_id}`);
   await expect(page.getByText(blockedLine)).toBeVisible();
   await expect(page.locator("#reply-body-post")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Quote" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Repeat or quote" }),
+  ).toBeDisabled();
   await expect(
     page.getByRole("button", { name: "Reply to this post" }),
   ).toBeDisabled();

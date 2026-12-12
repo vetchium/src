@@ -29,7 +29,7 @@ const (
 // cleanRemovedHubPosts finishes the removal of each removed post that has no
 // `cleanup_done_at` (PST-RPL-013). Each commit does one bounded step: it
 // enqueues hub-post-removed to at most 100 reply authors and records the last
-// one, or deletes at most 1,000 structure rows, or at most 1,000 quote rows.
+// one, or deletes at most 1,000 structure rows, or at most 1,000 quote rows, or at most 1,000 Repeat index rows.
 // A crash resumes at the next step. The commit that finds nothing left marks
 // the post done.
 func (w *Worker) cleanRemovedHubPosts(ctx context.Context) error {
@@ -91,7 +91,7 @@ func (w *Worker) cleanHubPostPage(ctx context.Context, postID string) (bool, err
 }
 
 // cleanHubPostStep runs the next step of one post's cleanup in q and names
-// it: "authors", "replies", "quotes", or "done".
+// it: "authors", "replies", "quotes", "repeats", or "done".
 func (w *Worker) cleanHubPostStep(
 	ctx context.Context, q *sqlc.Queries, post sqlc.GetHubPostForCleanupRow,
 ) (string, int64, error) {
@@ -146,7 +146,7 @@ func (w *Worker) cleanHubPostStep(
 	if replies > 0 {
 		return "replies", replies, nil
 	}
-	// A removed target shows no quotes, so its index rows go too.
+	// A removed target shows no quotes or Repeats, so its index rows go too.
 	quotes, err := q.DeleteHubPostQuotesPage(ctx, sqlc.DeleteHubPostQuotesPageParams{
 		TargetPostID: post.PostID, Batch: hubPostCleanupRowsPerCommit,
 	})
@@ -155,6 +155,16 @@ func (w *Worker) cleanHubPostStep(
 	}
 	if quotes > 0 {
 		return "quotes", quotes, nil
+	}
+	repeats, err := q.DeleteHubPostRepeatsForCleanup(ctx,
+		sqlc.DeleteHubPostRepeatsForCleanupParams{
+			TargetPostID: post.PostID, Batch: hubPostCleanupRowsPerCommit,
+		})
+	if err != nil {
+		return "", 0, err
+	}
+	if repeats > 0 {
+		return "repeats", repeats, nil
 	}
 	rows, err := q.MarkHubPostCleanupDone(ctx, post.PostID)
 	if err != nil {

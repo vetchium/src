@@ -103,7 +103,9 @@ Each item: what is not done, and what must be decided first.
   reactions, media in posts, mentions, and notifications; Admin takedown,
   reports, and appeals (the schema keeps `taken_down`); direct messages, Org
   timeline posts, and public post pages; reading old post revisions; replies
-  and reposts without words in the Timeline.
+  in the Timeline.
+- Repeats, not built: a list of who repeated a post, Repeat notifications,
+  Repeats of Openings, and view-based "seen" for Timeline items.
 - Hub post discovery: follows and the Timeline feed exist, but a Hub user
   still finds a user to follow only through a reply, a quote, a profile
   address, or the blocks list. User search and follow suggestions are

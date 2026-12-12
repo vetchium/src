@@ -69,6 +69,7 @@ WITH target AS (
     FROM vetchium.hub_posts AS p
     WHERE p.post_id = sqlc.arg(post_id)
       AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
+      AND p.kind <> 'repeat'
       AND p.state = 'live'
       AND p.revision = sqlc.arg(revision)::integer
       AND p.created_at > now() - interval '30 minutes'
@@ -120,7 +121,8 @@ SELECT p.kind, p.state, p.revision, p.version,
 FROM vetchium.hub_posts AS p
 JOIN vetchium.hub_users AS u ON u.hub_user_did = p.author_hub_user_did
 WHERE p.post_id = sqlc.arg(post_id)
-  AND p.author_hub_user_did = sqlc.arg(author_hub_user_did);
+  AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
+  AND p.kind <> 'repeat';
 
 -- Removal clears the words and the revisions in one statement (PST-POS-007).
 -- name: RemoveHubPost :one
@@ -129,6 +131,7 @@ WITH target AS (
     FROM vetchium.hub_posts AS p
     WHERE p.post_id = sqlc.arg(post_id)
       AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
+      AND p.kind <> 'repeat'
       AND p.state = 'live'
     FOR UPDATE
 ), removed AS (
@@ -168,6 +171,7 @@ WITH updated AS (
     SET allow_replies = sqlc.arg(allow_replies), version = p.version + 1
     WHERE p.post_id = sqlc.arg(post_id)
       AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
+      AND p.kind <> 'repeat'
       AND p.state = 'live'
     RETURNING p.post_id, p.author_hub_user_did, p.allow_replies, p.version
 ), audit AS (
@@ -189,7 +193,7 @@ SELECT (SELECT count(*) FROM updated)::bigint AS updated_rows,
 
 -- name: ListHubPostsByAuthor :many
 SELECT p.post_id, p.kind, p.body, p.allow_replies, p.tag_oids,
-    p.reply_count, p.quote_count, p.revision, p.version,
+    p.reply_count, p.quote_count, p.repeat_count, p.revision, p.version,
     p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
     p.quote_owner_tenant_id, p.quote_target_id
@@ -208,13 +212,14 @@ LIMIT sqlc.arg(page_limit);
 
 -- name: GetHubPostsByIDs :many
 SELECT p.post_id, p.kind, p.body, p.allow_replies, p.tag_oids,
-    p.reply_count, p.quote_count, p.revision, p.version,
+    p.reply_count, p.quote_count, p.repeat_count, p.revision, p.version,
     p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
     p.quote_owner_tenant_id, p.quote_target_id
 FROM vetchium.hub_posts AS p
 WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.post_id = ANY(sqlc.arg(post_ids)::text[])
+  AND p.kind <> 'repeat'
   AND p.state = 'live';
 
 -- Card fields of one active user (PST-POS-009). The picture is the active
@@ -249,12 +254,13 @@ WHERE u.handle = ANY(sqlc.arg(handles)::text[])
 -- (PST-QTE-009). The caller matches each post to the owner it asked about.
 -- name: GetHubLivePostsByIDs :many
 SELECT p.post_id, p.author_hub_user_did, p.kind, p.body, p.allow_replies,
-    p.tag_oids, p.reply_count, p.quote_count, p.revision,
+    p.tag_oids, p.reply_count, p.quote_count, p.repeat_count, p.revision,
     p.version, p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
     p.quote_owner_tenant_id, p.quote_target_id
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = ANY(sqlc.arg(post_ids)::text[])
+  AND p.kind <> 'repeat'
   AND p.state = 'live';
 
 -- Card fields of the active users this tenant homes, by DID (PST-POS-009).

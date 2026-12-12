@@ -234,6 +234,7 @@ SELECT p.post_id, p.author_hub_user_did, p.state, p.allow_replies,
     p.reply_count
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
+  AND p.kind <> 'repeat'
 FOR UPDATE;
 
 -- name: GetHubPostReplyForUpdate :one

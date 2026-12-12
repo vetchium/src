@@ -44,7 +44,12 @@ export function TimelinePage() {
           }
         />
       ) : (
-        list.map((post) => <PostCard key={post.post_id} post={post} />)
+        list.map((post) => (
+          <PostCard
+            key={`${post.post_id}:${post.repeated_by?.repeated_at ?? ""}`}
+            post={post}
+          />
+        ))
       )}
       {timeline.hasNextPage ? (
         <Flex justify="center">

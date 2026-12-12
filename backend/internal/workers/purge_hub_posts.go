@@ -9,6 +9,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/hubquotes"
+	"backend/internal/hubrepeats"
 )
 
 // hubPostPurgeBatch bounds the rows one commit changes (PST-RET-001).
@@ -74,7 +75,8 @@ func (w *Worker) purgeHubPosts(ctx context.Context) error {
 }
 
 // retireHubPosts removes one batch of old live posts and enqueues
-// hub-post-unquoted for each quote of a timeline post (PST-QTE-006).
+// hub-post-unquoted for each quote of a timeline post (PST-QTE-006) and
+// hub-post-unrepeated for each Repeat (PST-RET-001).
 func retireHubPosts(
 	ctx context.Context, q *sqlc.Queries, cutoff pgtype.Timestamptz,
 ) (int64, error) {
@@ -87,6 +89,17 @@ func retireHubPosts(
 	for _, post := range retired {
 		if !post.QuoteTargetType.Valid || post.QuoteTargetType.VetchiumHubQuoteTargetType !=
 			sqlc.VetchiumHubQuoteTargetTypeTimelinePost {
+			continue
+		}
+		if post.Kind == sqlc.VetchiumHubPostKindRepeat {
+			if err := hubrepeats.EnqueueUnrepeated(ctx, q, hubrepeats.Unrepeated{
+				OriginalOwnerDID: post.QuoteOwnerDid,
+				OriginalPostID:   post.QuoteTargetID.String,
+				RepeatPostID:     post.PostID,
+				RepeaterDID:      post.AuthorHubUserDid, Version: post.Version,
+			}); err != nil {
+				return 0, err
+			}
 			continue
 		}
 		if err := hubquotes.EnqueueUnquoted(ctx, q, hubquotes.Unquoted{

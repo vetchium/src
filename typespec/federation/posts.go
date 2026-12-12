@@ -18,8 +18,8 @@ const HubPostReplyRegisterKind CommandKind = "hub-post-reply-register"
 const AggregateHubReply AggregateType = "hub_reply"
 
 // AggregateHubPost versions hub-post-removed events by the post's version and
-// hub-post-quoted events by the quote post's version. Its aggregate id is the
-// post ID.
+// hub-post-quoted events by the quote post's version, and hub-post-repeated
+// events by the Repeat's version. Its aggregate id is the post ID.
 const AggregateHubPost AggregateType = "hub_post"
 
 type HubPostReplyRegisterPayload struct {
@@ -209,6 +209,66 @@ func (p HubPostUnquotedPayload) Validate() []string {
 	}
 	if !hub.IsHubUserDID(p.QuoterHubUserDID) {
 		fields = append(fields, "quoter_hub_user_did")
+	}
+	return fields
+}
+
+// HubPostRepeatedKind is the event the repeater's tenant enqueues for the
+// original owner's tenant, which counts the Repeat (PST-RPT-007). Aggregate
+// type AggregateHubPost, aggregate id the Repeat's post ID, version the
+// Repeat's version. It shares a watermark with HubPostUnrepeatedKind.
+const HubPostRepeatedKind EventKind = "hub-post-repeated"
+
+type HubPostRepeatedPayload struct {
+	OriginalPostID hubposts.PostID `json:"original_post_id"`
+	RepeatPostID   hubposts.PostID `json:"repeat_post_id"`
+	// RepeaterHubUserDID is the event's origin: the repeater.
+	RepeaterHubUserDID hub.HubUserDID `json:"repeater_hub_user_did"`
+	RepeaterHandle     hub.HubHandle  `json:"repeater_handle"`
+	CreatedAt          time.Time      `json:"created_at"`
+}
+
+func (p HubPostRepeatedPayload) Validate() []string {
+	fields := []string{}
+	if !hubposts.IsPostID(p.OriginalPostID) {
+		fields = append(fields, "original_post_id")
+	}
+	if !hubposts.IsPostID(p.RepeatPostID) {
+		fields = append(fields, "repeat_post_id")
+	}
+	if !hub.IsHubUserDID(p.RepeaterHubUserDID) {
+		fields = append(fields, "repeater_hub_user_did")
+	}
+	if !hub.IsHubHandle(p.RepeaterHandle) {
+		fields = append(fields, "repeater_handle")
+	}
+	if p.CreatedAt.IsZero() {
+		fields = append(fields, "created_at")
+	}
+	return fields
+}
+
+// HubPostUnrepeatedKind is the event the repeater's tenant enqueues after it
+// removes a Repeat (PST-RPT-005). Aggregate as for HubPostRepeatedKind.
+const HubPostUnrepeatedKind EventKind = "hub-post-unrepeated"
+
+type HubPostUnrepeatedPayload struct {
+	OriginalPostID hubposts.PostID `json:"original_post_id"`
+	RepeatPostID   hubposts.PostID `json:"repeat_post_id"`
+	// RepeaterHubUserDID is the event's origin: the repeater.
+	RepeaterHubUserDID hub.HubUserDID `json:"repeater_hub_user_did"`
+}
+
+func (p HubPostUnrepeatedPayload) Validate() []string {
+	fields := []string{}
+	if !hubposts.IsPostID(p.OriginalPostID) {
+		fields = append(fields, "original_post_id")
+	}
+	if !hubposts.IsPostID(p.RepeatPostID) {
+		fields = append(fields, "repeat_post_id")
+	}
+	if !hub.IsHubUserDID(p.RepeaterHubUserDID) {
+		fields = append(fields, "repeater_hub_user_did")
 	}
 	return fields
 }

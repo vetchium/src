@@ -29,7 +29,7 @@ func (h *postsHarness) timelineEntryWithID(reader, author pgtype.UUID, id string
 	rows, err := h.q.InsertHubTimelineEntry(h.ctx, sqlc.InsertHubTimelineEntryParams{
 		ReaderHubUserDid: reader, AuthorHubUserDid: author,
 		AuthorHandle: "author-handle", AuthorTenantID: "tenant-b",
-		PostID: id, PostCreatedAt: pgtype.Timestamptz{Time: at, Valid: true},
+		PostID: id, EntryAt: pgtype.Timestamptz{Time: at, Valid: true},
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -73,8 +73,8 @@ func TestHubTimelineInsertTwiceIsOneRow(t *testing.T) {
 	rows, err := h.q.InsertHubTimelineEntries(h.ctx, sqlc.InsertHubTimelineEntriesParams{
 		ReaderHubUserDid: reader, AuthorHubUserDid: author,
 		AuthorHandle: "author-handle", AuthorTenantID: "tenant-b",
-		PostIds:        []string{id, other},
-		PostCreatedAts: []pgtype.Timestamptz{{Time: now, Valid: true}, {Time: now.Add(-time.Minute), Valid: true}},
+		PostIds:  []string{id, other},
+		EntryAts: []pgtype.Timestamptz{{Time: now, Valid: true}, {Time: now.Add(-time.Minute), Valid: true}},
 	})
 	if err != nil || rows != 1 {
 		t.Fatalf("backfill rows = %d, %v", rows, err)
@@ -155,7 +155,7 @@ func TestHubTimelineKeysetWithEqualTimestamps(t *testing.T) {
 			seen = append(seen, row.PostID)
 		}
 		last := rows[len(rows)-1]
-		before.BeforeCreatedAt = last.PostCreatedAt
+		before.BeforeCreatedAt = last.EntryAt
 		before.BeforePostID = pgtype.Text{String: last.PostID, Valid: true}
 	}
 	if len(seen) != 4 || seen[3] != oldID {
@@ -318,5 +318,171 @@ func TestHubPostFanOutQueues(t *testing.T) {
 	}
 	if rows := mine(); len(rows) != 1 || rows[0].PostID != second {
 		t.Fatalf("after done = %+v", rows)
+	}
+}
+
+func (h *postsHarness) repeatEntry(reader, author, repeater pgtype.UUID, id string, at time.Time) int64 {
+	h.t.Helper()
+	rows, err := h.q.InsertHubTimelineRepeatEntry(h.ctx, sqlc.InsertHubTimelineRepeatEntryParams{
+		ReaderHubUserDid: reader, AuthorHubUserDid: author,
+		AuthorHandle: "author-handle", AuthorTenantID: "tenant-b",
+		PostID: id, EntryAt: pgtype.Timestamptz{Time: at, Valid: true},
+		RepeaterHubUserDid: repeater,
+		RepeaterHandle:     pgtype.Text{String: "repeater", Valid: true},
+		RepeaterTenantID:   pgtype.Text{String: "tenant-c", Valid: true},
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return rows
+}
+
+func (h *postsHarness) entry(reader pgtype.UUID, id string) (repeater pgtype.UUID, at time.Time) {
+	h.t.Helper()
+	if err := h.tx.QueryRow(h.ctx, `SELECT repeater_hub_user_did, entry_at
+        FROM vetchium.hub_timeline_entries
+        WHERE reader_hub_user_did = $1 AND post_id = $2`, reader, id).Scan(&repeater, &at); err != nil {
+		h.t.Fatal(err)
+	}
+	return repeater, at
+}
+
+func TestHubTimelineDirectEntryReplacesRepeatEntry(t *testing.T) {
+	h := newPostsHarness(t)
+	reader, author, repeater := h.user("tl-r8"), h.user("tl-a8"), h.user("tl-p8")
+	id, err := postid.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeatedAt := time.Now().UTC().Truncate(time.Microsecond)
+	postedAt := repeatedAt.Add(-time.Hour)
+	if rows := h.repeatEntry(reader, author, repeater, id, repeatedAt); rows != 1 {
+		t.Fatalf("repeat entry rows = %d", rows)
+	}
+	if got, at := h.entry(reader, id); got != repeater || !at.Equal(repeatedAt) {
+		t.Fatalf("repeat entry = %v %v", got, at)
+	}
+	// A direct insert replaces it: no repeater, entry_at the post's time.
+	if rows := h.timelineEntryWithID(reader, author, id, postedAt); rows != 1 {
+		t.Fatalf("direct insert rows = %d", rows)
+	}
+	if got, at := h.entry(reader, id); got.Valid || !at.Equal(postedAt) {
+		t.Fatalf("direct entry = %v %v", got, at)
+	}
+	// A repeat insert over an existing entry changes nothing.
+	if rows := h.repeatEntry(reader, author, repeater, id, repeatedAt); rows != 0 {
+		t.Fatalf("repeat over direct rows = %d", rows)
+	}
+	if got, at := h.entry(reader, id); got.Valid || !at.Equal(postedAt) {
+		t.Fatalf("entry after repeat = %v %v", got, at)
+	}
+	// So does a second repeat entry, and a repeat of a repeat entry.
+	other := postidMust(t)
+	h.repeatEntry(reader, author, repeater, other, repeatedAt)
+	if rows := h.repeatEntry(reader, author, h.user("tl-p8b"), other, repeatedAt.Add(time.Minute)); rows != 0 {
+		t.Fatalf("second repeat rows = %d", rows)
+	}
+	if got, at := h.entry(reader, other); got != repeater || !at.Equal(repeatedAt) {
+		t.Fatalf("first repeat lost: %v %v", got, at)
+	}
+	// The backfill replaces a repeat entry too.
+	rows, err := h.q.InsertHubTimelineEntries(h.ctx, sqlc.InsertHubTimelineEntriesParams{
+		ReaderHubUserDid: reader, AuthorHubUserDid: author,
+		AuthorHandle: "author-handle", AuthorTenantID: "tenant-b",
+		PostIds:  []string{other},
+		EntryAts: []pgtype.Timestamptz{{Time: postedAt, Valid: true}},
+	})
+	if err != nil || rows != 1 {
+		t.Fatalf("backfill rows = %d, %v", rows, err)
+	}
+	if got, at := h.entry(reader, other); got.Valid || !at.Equal(postedAt) {
+		t.Fatalf("backfilled entry = %v %v", got, at)
+	}
+}
+
+func TestHubTimelineDirectEntryKeepsRepeatEntryOfAnotherAuthor(t *testing.T) {
+	h := newPostsHarness(t)
+	reader, author, stranger, repeater := h.user("tl-r10"), h.user("tl-a10"), h.user("tl-s10"), h.user("tl-p10")
+	id := postidMust(t)
+	repeatedAt := time.Now().UTC().Truncate(time.Microsecond)
+	h.repeatEntry(reader, author, repeater, id, repeatedAt)
+	// A direct entry that names another author does not replace the entry.
+	if rows := h.timelineEntryWithID(reader, stranger, id, repeatedAt.Add(-time.Hour)); rows != 0 {
+		t.Fatalf("direct insert of another author rows = %d", rows)
+	}
+	rows, err := h.q.InsertHubTimelineEntries(h.ctx, sqlc.InsertHubTimelineEntriesParams{
+		ReaderHubUserDid: reader, AuthorHubUserDid: stranger,
+		AuthorHandle: "author-handle", AuthorTenantID: "tenant-b",
+		PostIds:  []string{id},
+		EntryAts: []pgtype.Timestamptz{{Time: repeatedAt.Add(-time.Hour), Valid: true}},
+	})
+	if err != nil || rows != 0 {
+		t.Fatalf("backfill of another author rows = %d, %v", rows, err)
+	}
+	if got, at := h.entry(reader, id); got != repeater || !at.Equal(repeatedAt) {
+		t.Fatalf("repeat entry changed: %v %v", got, at)
+	}
+}
+
+func postidMust(t *testing.T) string {
+	t.Helper()
+	id, err := postid.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestHubTimelineDeleteByAuthorKeepsAThirdUsersRepeat(t *testing.T) {
+	h := newPostsHarness(t)
+	reader, a, b := h.user("tl-r9"), h.user("tl-a9"), h.user("tl-b9")
+	now := time.Now().UTC()
+	direct := h.timelineEntry(reader, a, now)
+	// a repeated b's post; b repeated a's post (a third user's Repeat of a's
+	// post stays when a goes).
+	repeatedByA := postidMust(t)
+	h.repeatEntry(reader, b, a, repeatedByA, now.Add(-time.Second))
+	thirdUser := postidMust(t)
+	h.repeatEntry(reader, a, b, thirdUser, now.Add(-2*time.Second))
+	deleted, err := h.q.DeleteHubTimelineEntriesByAuthor(h.ctx, sqlc.DeleteHubTimelineEntriesByAuthorParams{
+		ReaderHubUserDid: reader, AuthorHubUserDid: a})
+	if err != nil || deleted != 2 {
+		t.Fatalf("deleted %d, %v", deleted, err)
+	}
+	rows, err := h.q.ListHubTimelineEntries(h.ctx, sqlc.ListHubTimelineEntriesParams{
+		ReaderHubUserDid: reader, PageLimit: 10})
+	if err != nil || len(rows) != 1 || rows[0].PostID != thirdUser || rows[0].PostID == direct {
+		t.Fatalf("remaining = %+v, %v", rows, err)
+	}
+	if !rows[0].RepeaterHubUserDid.Valid || rows[0].RepeaterHandle.String != "repeater" {
+		t.Fatalf("repeater columns = %+v", rows[0])
+	}
+}
+
+func TestHubTimelineOrdersAndTrimsByEntryAt(t *testing.T) {
+	h := newPostsHarness(t)
+	reader, author, repeater := h.user("tl-r10"), h.user("tl-a10"), h.user("tl-p10")
+	base := time.Now().UTC().Add(-time.Hour)
+	oldPost := postidMust(t)
+	// An old post with a recent Repeat sorts by the Repeat's time.
+	h.repeatEntry(reader, author, repeater, oldPost, base.Add(10*time.Minute))
+	middle := h.timelineEntry(reader, author, base.Add(5*time.Minute))
+	oldest := h.timelineEntry(reader, author, base)
+	rows, err := h.q.ListHubTimelineEntries(h.ctx, sqlc.ListHubTimelineEntriesParams{
+		ReaderHubUserDid: reader, PageLimit: 10})
+	if err != nil || len(rows) != 3 || rows[0].PostID != oldPost || rows[1].PostID != middle || rows[2].PostID != oldest {
+		t.Fatalf("order = %+v, %v", rows, err)
+	}
+	if deleted, err := h.q.TrimHubTimeline(h.ctx, sqlc.TrimHubTimelineParams{
+		ReaderHubUserDid: reader, Keep: 2}); err != nil || deleted != 1 {
+		t.Fatalf("trim deleted %d, %v", deleted, err)
+	}
+	if n := h.timelineCount(reader); n != 2 {
+		t.Fatalf("count = %d", n)
+	}
+	rows, _ = h.q.ListHubTimelineEntries(h.ctx, sqlc.ListHubTimelineEntriesParams{
+		ReaderHubUserDid: reader, PageLimit: 10})
+	if len(rows) != 2 || rows[1].PostID != middle {
+		t.Fatalf("after trim = %+v", rows)
 	}
 }

@@ -245,3 +245,36 @@ func TestPurgeHubPostsCommitsInBatchesIntegration(t *testing.T) {
 		t.Fatalf("purged audit counts = %s, want [1000 1000 500]", got)
 	}
 }
+
+// An old Repeat's retirement tells the original owner's tenant, with
+// hub-post-unrepeated and not hub-post-unquoted.
+func TestPurgeHubPostsRetiredRepeatEnqueuesUnrepeatedIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	f.clearPurgeAudit()
+	t.Cleanup(f.clearPurgeAudit)
+	repeater, original := f.newUser(), f.newUser()
+	oldRepeat := f.newID()
+	target := f.newID()
+	f.exec(`INSERT INTO vetchium.hub_posts (post_id, author_hub_user_did, kind,
+            allow_replies, quote_target_type, quote_owner_principal_type,
+            quote_owner_did, quote_owner_address, quote_owner_tenant_id,
+            quote_target_id, created_at)
+        VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3,
+            'other', 'sgp', $4, now() - interval '`+oldAge+`')`,
+		oldRepeat, repeater, original, target)
+	t.Cleanup(func() {
+		f.exec(`DELETE FROM vetchium.federation_outbox WHERE aggregate_id = $1`, oldRepeat)
+	})
+	if err := f.worker().purgeHubPosts(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.federation_outbox
+        WHERE aggregate_id = $1 AND kind = 'hub-post-unrepeated'
+          AND destination_principal_did = $2`, oldRepeat, original); got != "1" {
+		t.Fatalf("unrepeated events = %s", got)
+	}
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.federation_outbox
+        WHERE aggregate_id = $1 AND kind = 'hub-post-unquoted'`, oldRepeat); got != "0" {
+		t.Fatalf("unquoted events = %s", got)
+	}
+}

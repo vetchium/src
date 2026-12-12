@@ -157,6 +157,31 @@ func (p HubRelationshipChangedPayload) Validate() []string {
 // AggregateHubPost, aggregate id the post ID, version the post's version.
 const HubTimelinePostAddedKind EventKind = "hub-timeline-post-added"
 
+// HubTimelineRepeatOf names the original post of a Repeat (PST-RPT-009).
+type HubTimelineRepeatOf struct {
+	OwnerHubUserDID hub.HubUserDID     `json:"owner_hub_user_did"`
+	OwnerHandle     hub.HubHandle      `json:"owner_handle"`
+	OwnerTenantID   directory.TenantID `json:"owner_tenant_id"`
+	PostID          hubposts.PostID    `json:"post_id"`
+}
+
+func (r HubTimelineRepeatOf) validate() []string {
+	fields := []string{}
+	if !hub.IsHubUserDID(r.OwnerHubUserDID) {
+		fields = append(fields, "repeat_of.owner_hub_user_did")
+	}
+	if !hub.IsHubHandle(r.OwnerHandle) {
+		fields = append(fields, "repeat_of.owner_handle")
+	}
+	if !directory.IsTenantID(r.OwnerTenantID) {
+		fields = append(fields, "repeat_of.owner_tenant_id")
+	}
+	if !hubposts.IsPostID(r.PostID) {
+		fields = append(fields, "repeat_of.post_id")
+	}
+	return fields
+}
+
 type HubTimelinePostAddedPayload struct {
 	// AuthorHubUserDID is the event's origin: the author.
 	AuthorHubUserDID hub.HubUserDID     `json:"author_hub_user_did"`
@@ -164,6 +189,10 @@ type HubTimelinePostAddedPayload struct {
 	AuthorTenantID   directory.TenantID `json:"author_tenant_id"`
 	PostID           hubposts.PostID    `json:"post_id"`
 	PostCreatedAt    time.Time          `json:"post_created_at"`
+	// RepeatOf is set when the post is a Repeat: PostID and PostCreatedAt are
+	// the Repeat's, the author is the repeater, and RepeatOf names the
+	// original (PST-RPT-009).
+	RepeatOf *HubTimelineRepeatOf `json:"repeat_of,omitempty"`
 }
 
 func (p HubTimelinePostAddedPayload) Validate() []string {
@@ -182,6 +211,9 @@ func (p HubTimelinePostAddedPayload) Validate() []string {
 	}
 	if p.PostCreatedAt.IsZero() {
 		fields = append(fields, "post_created_at")
+	}
+	if p.RepeatOf != nil {
+		fields = append(fields, p.RepeatOf.validate()...)
 	}
 	return fields
 }

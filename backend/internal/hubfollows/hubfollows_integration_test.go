@@ -1174,7 +1174,7 @@ func TestTimelinePostAddedTrimsToTheNewest1000Integration(t *testing.T) {
 	base := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
 	f.exec(`INSERT INTO vetchium.hub_timeline_entries
         (reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
-         post_id, post_created_at)
+         post_id, entry_at)
         SELECT $1, $2, 'author', 'sgp',
             substr(md5(g::text) || md5('x' || g::text), 1, 40),
             $3::timestamptz + g * interval '1 second'
@@ -1184,7 +1184,7 @@ func TestTimelinePostAddedTrimsToTheNewest1000Integration(t *testing.T) {
 		t.Fatalf("entries = %d", got)
 	}
 	oldest := f.scalar(`SELECT post_id FROM vetchium.hub_timeline_entries
-        WHERE reader_hub_user_did = $1 ORDER BY post_created_at, post_id LIMIT 1`,
+        WHERE reader_hub_user_did = $1 ORDER BY entry_at, post_id LIMIT 1`,
 		reader.DID)
 	newest := f.newPost(author, time.Now().UTC(), "live")
 	f.postAdded(reader, author, newest, time.Now().UTC().Truncate(time.Second), 1)
@@ -1896,5 +1896,149 @@ func TestReaperKeepsACopyWhileAFollowOperationIsPendingIntegration(t *testing.T)
 	f.reap(follower, followee)
 	if got := f.copyState(follower, followee); got != "gone" {
 		t.Fatalf("copy long after the operation expired = %s", got)
+	}
+}
+
+// repeatAdded delivers hub-timeline-post-added for a Repeat by repeater of
+// the original post of owner.
+func (f *fixture) repeatAdded(
+	reader, repeater, owner User, original string, at time.Time,
+) federationspec.EventDeliveryOutcome {
+	f.t.Helper()
+	repeatID := f.newPost(repeater, at, "live")
+	return f.deliver(federationspec.HubTimelinePostAddedKind, reader.DID,
+		federationspec.AggregateHubPost, repeatID, 1,
+		federationspec.HubTimelinePostAddedPayload{
+			AuthorHubUserDID: didOf(repeater),
+			AuthorHandle:     hub.HubHandle(repeater.Handle),
+			AuthorTenantID:   "sgp", PostID: hubposts.PostID(repeatID),
+			PostCreatedAt: at,
+			RepeatOf: &federationspec.HubTimelineRepeatOf{
+				OwnerHubUserDID: didOf(owner), OwnerHandle: hub.HubHandle(owner.Handle),
+				OwnerTenantID: "sgp", PostID: hubposts.PostID(original),
+			},
+		})
+}
+
+// entry reads the reader's Timeline entry for a post as
+// "owner|repeater|entry_at epoch"; the repeater is empty for a direct entry.
+func (f *fixture) entry(reader User, post string) string {
+	f.t.Helper()
+	var owner pgtype.UUID
+	var repeater pgtype.UUID
+	var entryAt time.Time
+	err := f.owner.QueryRow(f.ctx, `SELECT author_hub_user_did, repeater_hub_user_did,
+        entry_at FROM vetchium.hub_timeline_entries
+        WHERE reader_hub_user_did = $1 AND post_id = $2`, reader.DID, post).
+		Scan(&owner, &repeater, &entryAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ""
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return fmt.Sprintf("%s|%s|%d", dbvalue.FormatUUID(owner),
+		map[bool]string{true: dbvalue.FormatUUID(repeater)}[repeater.Valid],
+		entryAt.Unix())
+}
+
+func TestTimelineRepeatEntriesFollowTheSeenAndSkipRulesIntegration(t *testing.T) {
+	f := newFixture(t)
+	reader, repeater, other, owner := f.newUser(), f.newUser(), f.newUser(), f.newUser()
+	f.follow(reader, repeater)
+	f.follow(reader, other)
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+
+	// A follower of the repeater gets a repeat entry at the Repeat's time.
+	original := f.newPost(owner, base.Add(-24*time.Hour), "live")
+	repeatAt := base.Add(10 * time.Minute)
+	f.repeatAdded(reader, repeater, owner, original, repeatAt)
+	want := fmt.Sprintf("%s|%s|%d", dbvalue.FormatUUID(owner.DID),
+		dbvalue.FormatUUID(repeater.DID), repeatAt.Unix())
+	if got := f.entry(reader, original); got != want {
+		t.Fatalf("entry = %q, want %q", got, want)
+	}
+
+	// A second Repeat by another followee changes nothing.
+	f.repeatAdded(reader, other, owner, original, base.Add(20*time.Minute))
+	if got := f.entry(reader, original); got != want {
+		t.Fatalf("entry after a second Repeat = %q, want %q", got, want)
+	}
+
+	// A reader who already holds the post directly gets nothing new.
+	held := f.newPost(other, base, "live")
+	f.postAdded(reader, other, held, base, 1)
+	directWant := f.entry(reader, held)
+	f.repeatAdded(reader, repeater, other, held, base.Add(30*time.Minute))
+	if got := f.entry(reader, held); got != directWant || strings.Contains(got, "||") == false {
+		t.Fatalf("entry of a held post = %q, want %q", got, directWant)
+	}
+
+	// The original owner gets nothing, even when the owner follows the
+	// repeater.
+	f.follow(owner, repeater)
+	f.repeatAdded(owner, repeater, owner, original, repeatAt)
+	if got := f.entry(owner, original); got != "" {
+		t.Fatalf("owner entry = %q, want none", got)
+	}
+
+	// A reader who muted or blocked the original owner gets nothing.
+	muter, blocker := f.newUser(), f.newUser()
+	f.follow(muter, repeater)
+	f.follow(blocker, repeater)
+	f.exec(`INSERT INTO vetchium.hub_user_mutes
+        (muter_hub_user_did, muted_hub_user_did, muted_handle, muted_tenant_id)
+        VALUES ($1, $2, $3, 'sgp')`, muter.DID, owner.DID, owner.Handle)
+	f.block(blocker, owner)
+	f.repeatAdded(muter, repeater, owner, original, repeatAt)
+	f.repeatAdded(blocker, repeater, owner, original, repeatAt)
+	if got := f.entry(muter, original) + f.entry(blocker, original); got != "" {
+		t.Fatalf("entries of muted or blocked owner = %q, want none", got)
+	}
+}
+
+func TestDirectEventReplacesARepeatEntryIntegration(t *testing.T) {
+	f := newFixture(t)
+	reader, repeater, owner := f.newUser(), f.newUser(), f.newUser()
+	f.follow(reader, repeater)
+	f.follow(reader, owner)
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	original := f.newPost(owner, base, "live")
+	f.repeatAdded(reader, repeater, owner, original, base.Add(10*time.Minute))
+	if got := f.entry(reader, original); !strings.Contains(got, dbvalue.FormatUUID(repeater.DID)) {
+		t.Fatalf("repeat entry = %q", got)
+	}
+	f.postAdded(reader, owner, original, base, 1)
+	want := fmt.Sprintf("%s||%d", dbvalue.FormatUUID(owner.DID), base.Unix())
+	if got := f.entry(reader, original); got != want {
+		t.Fatalf("entry after the direct event = %q, want %q", got, want)
+	}
+}
+
+func TestUnfollowDeletesRepeatEntriesOfTheRepeaterOnlyIntegration(t *testing.T) {
+	f := newFixture(t)
+	reader, repeater, owner := f.newUser(), f.newUser(), f.newUser()
+	f.follow(reader, repeater)
+	f.follow(reader, owner)
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	original := f.newPost(owner, base.Add(-time.Hour), "live")
+	f.repeatAdded(reader, repeater, owner, original, base)
+
+	// Unfollowing the original owner keeps the repeat entry of the third
+	// user (PST-TL-007).
+	f.inTx(func(q *sqlc.Queries) error {
+		_, err := Unfollow(f.ctx, q, "sgp", reader.DID, owner.DID)
+		return err
+	})
+	if got := f.entry(reader, original); got == "" {
+		t.Fatal("unfollowing the owner deleted the repeater's entry")
+	}
+	// Unfollowing the repeater deletes it.
+	f.inTx(func(q *sqlc.Queries) error {
+		_, err := Unfollow(f.ctx, q, "sgp", reader.DID, repeater.DID)
+		return err
+	})
+	if got := f.entry(reader, original); got != "" {
+		t.Fatalf("entry after unfollowing the repeater = %q", got)
 	}
 }

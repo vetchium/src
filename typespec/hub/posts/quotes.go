@@ -71,6 +71,7 @@ type EmbeddedPost struct {
 	Tags         []common.OpeningTagOID `json:"tags,omitempty"`
 	ReplyCount   int32                  `json:"reply_count"`
 	QuoteCount   int32                  `json:"quote_count"`
+	RepeatCount  int32                  `json:"repeat_count"`
 	Revision     int32                  `json:"revision"`
 	Edited       bool                   `json:"edited"`
 	CreatedAt    time.Time              `json:"created_at"`
@@ -85,7 +86,7 @@ func (p Post) Embedded() EmbeddedPost {
 	return EmbeddedPost{
 		PostID: p.PostID, Owner: p.Owner, Kind: p.Kind, Body: p.Body,
 		AllowReplies: p.AllowReplies, Tags: p.Tags,
-		ReplyCount: p.ReplyCount, QuoteCount: p.QuoteCount,
+		ReplyCount: p.ReplyCount, QuoteCount: p.QuoteCount, RepeatCount: p.RepeatCount,
 		Revision: p.Revision, Edited: p.Edited, CreatedAt: p.CreatedAt,
 		EditedAt: p.EditedAt, BlockedByOwner: p.BlockedByOwner,
 		QuoteTarget: p.QuoteTarget,
