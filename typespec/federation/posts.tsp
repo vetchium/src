@@ -39,9 +39,8 @@ model HubPostReplyRegisterResult {
 /**
  * The deterministic rejections of `hub-post-reply-register`: a post that is
  * not live, a locked post or a `nobody` reply policy, a replier the post
- * owner blocked, a parent reply or answered sub-reply that is not in the post or not live,
- * and a
- * replier the sending tenant does not home.
+ * owner blocked, a parent reply or answered sub-reply that is not in the post
+ * or not live, and a replier the sending tenant does not home.
  */
 alias HubPostReplyRegisterRejections =
   | Vetchium.Problem.HubPostNotFoundErrorResponse
@@ -99,7 +98,6 @@ model HubPostQuotedPayload {
 
   /** The origin: the quoter, whom the sending tenant must home. */
   quoter_hub_user_did: Vetchium.Hub.HubUserDID;
-
   quoter_handle: Vetchium.Hub.HubHandle;
   created_at: utcDateTime;
 }
@@ -125,7 +123,6 @@ model HubPostRepeatedPayload {
 
   /** The origin: the repeater, whom the sending tenant must home. */
   repeater_hub_user_did: Vetchium.Hub.HubUserDID;
-
   repeater_handle: Vetchium.Hub.HubHandle;
   created_at: utcDateTime;
 }

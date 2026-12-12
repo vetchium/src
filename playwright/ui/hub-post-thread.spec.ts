@@ -284,22 +284,18 @@ test("from the Timeline a viewer replies inline to a reply and to a sub-reply, a
   const stored = await awaitSubReply(viewer, post, topA, second);
   expect(stored.reply_to_handle).toBe(b.user.handle);
 
-  // Reply to the viewer's own reply: "Adding to your reply", then the answer
-  // reads "Replying to you".
+  // Reply to the viewer's own reply: "Adding to your reply". The answer
+  // names no one, because its author is its target's author (PST-UI-025).
   const third = `Viewer to self ${randomUUID()}`;
   const own = card.locator(".ant-card").filter({ hasText: second }).last();
   await own.getByRole("button", { name: /^Reply to / }).click();
   await answerInline(own, "Adding to your reply", third);
-  await expect(
-    card
-      .locator(".ant-card")
-      .filter({ hasText: third })
-      .last()
-      .getByText("Replying to you", { exact: true }),
-  ).toBeVisible();
+  const answer = card.locator(".ant-card").filter({ hasText: third }).last();
+  await expect(answer).toBeVisible();
+  await expect(answer.getByText(/^Replying to/)).toHaveCount(0);
 });
 
-test("the card shows View N more replies, which opens the post page (PST-THR-012)", async ({
+test("the card shows View all replies, which opens the post page (PST-THR-012)", async ({
   page,
   request,
   hubUser,
@@ -320,12 +316,12 @@ test("the card shows View N more replies, which opens the post page (PST-THR-012
   await expect(async () => {
     await page.reload();
     await expect(
-      card.getByRole("link", { name: "View 2 more replies" }),
+      card.getByRole("link", { name: "View all replies" }),
     ).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   await expect(card.getByText(/^Reply 4 /)).toBeVisible();
   await expect(card.getByText(/^Reply 1 /)).toHaveCount(0);
-  await card.getByRole("link", { name: "View 2 more replies" }).click();
+  await card.getByRole("link", { name: "View all replies" }).click();
   await expect(page).toHaveURL(
     `${HUB_PORTAL}/u/${owner.user.handle}/posts/${post.post_id}`,
   );
@@ -476,4 +472,156 @@ test("on the post page a viewer replies to a sub-reply inline (PST-UI-024, PST-U
   await expect(
     added.getByText(`Replying to ${a.user.displayName}`, { exact: true }),
   ).toBeVisible();
+});
+
+test("a reply to a sub-reply shows at once on the card and on the post page (PST-UI-030)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const a = await session(request, await hubUser("sgp"));
+  const viewer = await session(request, await hubUser("sgp"));
+  await follow(viewer, owner);
+  const post = await createPost(owner, `Show at once ${randomUUID()}`);
+  const top = await say(a, post, `Top ${randomUUID()}`);
+  const subs: Reply[] = [];
+  for (let n = 1; n <= 4; n++) {
+    subs.push(await say(a, post, `Sub ${n} ${randomUUID()}`, top));
+  }
+  await awaitTopReplies(viewer, post, 1);
+  await awaitOnTimeline(viewer, post);
+  await signIn(page, viewer.user);
+  await openTimeline(page);
+
+  // The card lists the first sub-reply only and stays that way.
+  const card = postCard(page, post);
+  await expect(card.getByText(subs[0]!.body ?? "")).toBeVisible();
+  await expect(card.getByText(subs[1]!.body ?? "")).toHaveCount(0);
+  const onCard = `Viewer on card ${randomUUID()}`;
+  await replyButton(replyCard(page, subs[0]!)).click();
+  await answerInline(
+    replyCard(page, subs[0]!),
+    `Replying to ${a.user.displayName}`,
+    onCard,
+  );
+  const shownOnCard = card.locator(".ant-card").filter({ hasText: onCard });
+  await expect(shownOnCard.last()).toBeVisible();
+  await expect(
+    shownOnCard
+      .last()
+      .getByText(`Replying to ${a.user.displayName}`, { exact: true }),
+  ).toBeVisible();
+  await expect(card.getByText(subs[1]!.body ?? "")).toHaveCount(0);
+  // The card holds the reply once the lists reload, too.
+  await expect(card.getByText(onCard, { exact: true })).toHaveCount(1);
+  await card.getByRole("link", { name: "View all replies" }).click();
+
+  // The post page lists 3 sub-replies; the reply to the second shows after
+  // them without opening the list of all.
+  await expect(page.getByText(/^Sub \d /)).toHaveCount(3);
+  const onPage = `Viewer on page ${randomUUID()}`;
+  await replyButton(replyCard(page, subs[1]!)).click();
+  await answerInline(
+    replyCard(page, subs[1]!),
+    `Replying to ${a.user.displayName}`,
+    onPage,
+  );
+  const shownOnPage = page.locator(".ant-card").filter({ hasText: onPage });
+  await expect(shownOnPage.last()).toBeVisible();
+  await expect(
+    shownOnPage
+      .last()
+      .getByText(`Replying to ${a.user.displayName}`, { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/^Sub \d /)).toHaveCount(3);
+  // Opening the full list keeps the reply once.
+  await page.getByRole("button", { name: /^Show \d+ more repl/ }).click();
+  await expect(page.getByText(/^Sub \d /)).toHaveCount(4);
+  await expect(page.getByText(onPage, { exact: true })).toHaveCount(1);
+});
+
+test("the post page composer tells of the reply and links to it (PST-UI-030)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const viewer = await session(request, await hubUser("sgp"));
+  await follow(viewer, owner);
+  const post = await createPost(owner, `Composer post ${randomUUID()}`);
+  await awaitOnTimeline(viewer, post);
+  await signIn(page, viewer.user);
+  await openTimeline(page);
+  await postCard(page, post)
+    .locator(`a[href$="/posts/${post.post_id}"]`)
+    .first()
+    .click();
+
+  const field = page.getByRole("textbox", {
+    name: `Reply to ${owner.user.displayName}`,
+  });
+  const words = `From the composer ${randomUUID()}`;
+  const send = page
+    .locator("form")
+    .filter({ has: field })
+    .getByRole("button", { name: "Reply" });
+  // The page can still replace the form while it loads.
+  await expect(async () => {
+    await field.fill(words);
+    await expect(send).toBeEnabled({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+  await send.click();
+  await expect(page.getByText("Reply posted")).toBeVisible();
+  await expect(page.getByText(words, { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "View it" }).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/u/${owner.user.handle}/posts/${post.post_id}/replies/`),
+  );
+});
+
+test("a card's reply box grows on a key press, not on focus, and shrinks when empty focus leaves (PST-UI-027)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const viewer = await session(request, await hubUser("sgp"));
+  await follow(viewer, owner);
+  const post = await createPost(owner, `Keyboard post ${randomUUID()}`);
+  await awaitOnTimeline(viewer, post);
+  await signIn(page, viewer.user);
+  await openTimeline(page);
+
+  const card = postCard(page, post);
+  const name = `Reply to ${owner.user.displayName}`;
+  const box = card.getByRole("textbox", { name });
+  await box.focus();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveJSProperty("tagName", "INPUT");
+  await page.keyboard.press("Tab");
+  await expect(box).toHaveJSProperty("tagName", "INPUT");
+
+  // A letter opens the form and is the first letter of the reply.
+  await box.focus();
+  await page.keyboard.type("Hi there");
+  const open = card.getByRole("textbox", { name });
+  await expect(open).toHaveJSProperty("tagName", "TEXTAREA");
+  await expect(open).toHaveValue("Hi there");
+
+  // Leaving a form with words keeps it; leaving an empty one shrinks it.
+  await open.press("Tab");
+  await open.press("Tab");
+  await expect(open).toHaveJSProperty("tagName", "TEXTAREA");
+  await open.fill("");
+  await open.focus();
+  await open.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(card.getByRole("textbox", { name })).toHaveJSProperty(
+    "tagName",
+    "INPUT",
+  );
 });

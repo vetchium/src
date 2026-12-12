@@ -349,7 +349,8 @@ func validThreadItem(
 		(item.State == postsspec.ThreadReplyPlaceholder) == (item.Body == nil) &&
 		(item.ParentReplyID == nil) == (parent == nil) &&
 		(item.ParentReplyID == nil || *item.ParentReplyID == *parent) &&
-		(item.ReplyToHandle == nil || hubspec.IsHubHandle(*item.ReplyToHandle))
+		(item.ReplyToHandle == nil ||
+			(item.ParentReplyID != nil && hubspec.IsHubHandle(*item.ReplyToHandle)))
 }
 
 func validReply(

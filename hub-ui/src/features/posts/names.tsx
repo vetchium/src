@@ -46,7 +46,14 @@ export function PostNames({
 
 const emptyCards: ReadonlyMap<string, ProfileCard> = new Map();
 
-/** The display name of a handle, or the handle until its card arrives. */
+/** A name from the cards, or `@handle` until the card arrives (PST-THR-006). */
+export function nameOf(
+  cards: ReadonlyMap<string, ProfileCard>,
+  handle: string,
+): string {
+  return cards.get(handle)?.display_name ?? `@${handle}`;
+}
+
 export function useDisplayName(handle: string): string {
-  return useContext(NamesContext).get(handle)?.display_name ?? handle;
+  return nameOf(useContext(NamesContext), handle);
 }

@@ -2,16 +2,29 @@ import { Alert, Button, Flex, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Post } from "typespec/hub/posts/posts";
+import type { Reply } from "typespec/hub/posts/replies";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
 import { useLocateReply, useProfileCards, useRepliesQuery } from "./queries";
-import { ReplyBranch, replyHandles, startOf, ThreadLine } from "./ReplyThread";
+import {
+  ReplyBranch,
+  replyHandles,
+  startOf,
+  ThreadLine,
+  withPosted,
+} from "./ReplyThread";
 import { type ReplyContext, replyContextOf } from "./replyContext";
 
 /** The first sub-replies each reply of the post page carries (PST-UI-028). */
 const pageSubReplies = 3;
 
 /** One list of top-level replies with Load more. */
-function ReplyList({ ctx }: { ctx: ReplyContext }) {
+function ReplyList({
+  ctx,
+  posted,
+}: {
+  ctx: ReplyContext;
+  posted: readonly Reply[];
+}) {
   const { t } = useTranslation();
   const query = useRepliesQuery(
     ctx.owner,
@@ -20,7 +33,8 @@ function ReplyList({ ctx }: { ctx: ReplyContext }) {
     startOf(ctx, undefined),
     pageSubReplies,
   );
-  const replies = query.data?.pages.flatMap((page) => page.replies) ?? [];
+  const loaded = query.data?.pages.flatMap((page) => page.replies) ?? [];
+  const replies = withPosted(loaded, posted);
   const cards = useProfileCards(replyHandles(replies));
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
   return (
@@ -64,10 +78,13 @@ export function Thread({
   post,
   viewer,
   focusID,
+  posted,
 }: {
   post: Post;
   viewer: string | undefined;
   focusID: string | undefined;
+  /** Top-level replies posted from the composer (PST-UI-030). */
+  posted: readonly Reply[];
 }) {
   const { t } = useTranslation();
   const owner = post.owner.handle;
@@ -102,7 +119,7 @@ export function Thread({
         <Typography.Text>{t("posts.thread.loading")}</Typography.Text>
       ) : (
         <ThreadLine>
-          <ReplyList ctx={ctx} />
+          <ReplyList ctx={ctx} posted={posted} />
         </ThreadLine>
       )}
     </Flex>

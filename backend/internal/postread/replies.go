@@ -94,8 +94,9 @@ func (r Reader) livePost(
 // homes, oldest first (PST-THR-002), or newest first (PST-THR-011). The page
 // starts after key, or at the reply from (PST-THR-009), which must be in the
 // same list; otherwise it returns ErrReplyNotFound. A top-level page carries
-// the first subReplyLimit sub-replies of each reply (PST-THR-013). A row the viewer may not see is left out, so a
-// page can be short; the next key follows the last row read.
+// the first subReplyLimit sub-replies of each reply (PST-THR-013). A row the
+// viewer may not see is left out, so a page can be short; the next key follows
+// the last row read.
 func (r Reader) Thread(
 	ctx context.Context, owner pgtype.UUID, postID string,
 	parent, from *postsspec.PostID, viewer pgtype.UUID,

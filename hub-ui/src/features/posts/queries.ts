@@ -1,5 +1,6 @@
 import {
   type InfiniteData,
+  keepPreviousData,
   type QueryClient,
   useInfiniteQuery,
   useMutation,
@@ -204,6 +205,7 @@ export function useProfileCards(handles: readonly string[]) {
       );
     },
     retry: false,
+    placeholderData: keepPreviousData,
     enabled: unique.length > 0,
   });
 }
@@ -334,13 +336,14 @@ export function useReplyMutation() {
         release();
       }
     },
-    onSuccess: async () => {
+    // The reload is not awaited, so the form closes when the reply answers.
+    onSuccess: () => {
       draft.done();
-      await queryClient.invalidateQueries({ queryKey: postsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: postsQueryKey });
     },
-    onError: async (error) => {
+    onError: (error) => {
       if (error instanceof OperationStillPendingError) return;
-      await queryClient.invalidateQueries({ queryKey: postsQueryKey });
+      void queryClient.invalidateQueries({ queryKey: postsQueryKey });
     },
   });
 }
@@ -351,11 +354,6 @@ function isPending(
   return "operation_id" in result;
 }
 
-/**
- * The post owner's tenant learns of an edit or a removal after the author's
- * tenant answers, so a thread read right after the write can still show the
- * old words. These writes patch the cached threads instead of reloading them.
- */
 /**
  * Applies `patch` to one reply wherever the cache holds it: in a thread list,
  * in the first sub-replies of a top-level reply, and in a card's preview. A
@@ -378,6 +376,11 @@ function mapReplies(
   });
 }
 
+/**
+ * The post owner's tenant learns of an edit or a removal after the author's
+ * tenant answers, so a thread read right after the write can still show the
+ * old words. These writes patch the cached threads instead of reloading them.
+ */
 function patchThreads(
   queryClient: QueryClient,
   replyID: string,

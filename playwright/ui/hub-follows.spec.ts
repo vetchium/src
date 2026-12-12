@@ -437,7 +437,10 @@ test("a thread shows the line in place of a sub-reply composer and Edit below a 
   const top = await replyTo(author, post, topWords);
   const subWords = `Sub ${randomUUID()}`;
   await replyTo(me, post, subWords, top.reply_id);
-  await awaitReplies(owner, post, 2);
+  const third = await session(request, await hubUser("sgp"));
+  const thirdWords = `Third ${randomUUID()}`;
+  const thirdSub = await replyTo(third, post, thirdWords, top.reply_id);
+  await awaitReplies(owner, post, 3);
   const blocked = await author.blocks.block(
     { user: me.user.handle },
     author.token,
@@ -457,6 +460,14 @@ test("a thread shows the line in place of a sub-reply composer and Edit below a 
   await expect(card.getByText(blockedLine)).toHaveCount(2);
   // The viewer may still remove the reply.
   await expectMenuItem(card, "Reply actions", "Remove", true);
+  // A third user's sub-reply under the blocker's reply has no Reply, and the
+  // line stays out because its own author did not block the viewer.
+  const thirdCard = page.locator(`#reply-${thirdSub.reply_id}`);
+  await expect(thirdCard.getByText(thirdWords)).toBeVisible();
+  await expect(thirdCard.getByText(blockedLine)).toHaveCount(0);
+  await expect(
+    thirdCard.getByRole("button", { name: /^Reply to / }),
+  ).toHaveCount(0);
 });
 
 test("a follow answered with 202 shows Follow pending (PST-UI-011)", async ({

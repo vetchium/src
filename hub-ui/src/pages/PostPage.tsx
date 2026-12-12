@@ -26,6 +26,7 @@ import {
   MaxBodyLength,
   type Post,
 } from "typespec/hub/posts/posts";
+import type { Reply } from "typespec/hub/posts/replies";
 import { isProfileAddress } from "typespec/hub/profile/public";
 import { HubPostNotFoundError } from "typespec/problem/hub/posts";
 import { isProblem } from "../api/client";
@@ -137,6 +138,7 @@ function PostView() {
   const { data: me } = useMyInfoQuery();
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
+  const [composed, setComposed] = useState<Reply[]>([]);
   const [search, setSearch] = useSearchParams();
   const tab = search.get("tab") === "quotes" ? "quotes" : "replies";
   if (!valid) return <NotFound />;
@@ -189,6 +191,8 @@ function PostView() {
             <PostReplyComposer
               ctx={replyContextOf(post.data, me?.handle)}
               allowReplies={post.data.allow_replies}
+              ownerName={post.data.owner.display_name}
+              onPosted={(reply) => setComposed((now) => [...now, reply])}
             />
           </PostCard>
         )}
@@ -206,6 +210,9 @@ function PostView() {
                   post={post.data}
                   viewer={me?.handle}
                   focusID={replyID}
+                  posted={composed.filter(
+                    (reply) => reply.post_id === post.data.post_id,
+                  )}
                 />
               ),
             },

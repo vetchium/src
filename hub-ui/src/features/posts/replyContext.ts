@@ -2,10 +2,9 @@ import type { Post } from "typespec/hub/posts/posts";
 
 /** What a reply item and its form need to know about the post and the viewer. */
 export interface ReplyContext {
+  /** The post owner's permanent handle; the Author tag takes it (PST-UI-026). */
   owner: string;
   postID: string;
-  /** The post owner's permanent handle, for the Author tag (PST-UI-026). */
-  postOwnerHandle: string;
   /** The handle of the signed-in user. */
   viewer: string | undefined;
   isPostOwner: boolean;
@@ -27,7 +26,6 @@ export function replyContextOf(
   return {
     owner: post.owner.handle,
     postID: post.post_id,
-    postOwnerHandle: post.owner.handle,
     viewer,
     isPostOwner,
     canReply: post.allow_replies || isPostOwner,

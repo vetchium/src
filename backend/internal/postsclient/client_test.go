@@ -173,6 +173,12 @@ func TestListRepliesBoundsTheSubRepliesOfATopLevelPage(t *testing.T) {
 	for name, response := range map[string]postsspec.MeshListRepliesResponse{
 		"more than asked":      answer(item(subID, id, id), item(id, id, id)),
 		"under another parent": answer(item(subID, id, subID)),
+		"a top-level reply that answers a sub-reply": func() postsspec.MeshListRepliesResponse {
+			top := item(id, id, "")
+			answered := hubspec.HubHandle(handle)
+			top.ReplyToHandle = &answered
+			return postsspec.MeshListRepliesResponse{Replies: []postsspec.MeshReply{top}}
+		}(),
 		"a sub-reply with a sub": func() postsspec.MeshListRepliesResponse {
 			sub := item(subID, id, id)
 			sub.SubReplies = []postsspec.MeshReply{item(id, id, subID)}

@@ -267,8 +267,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-THR-012** A post card outside the post page shows the 2 newest
   top-level replies when `reply_count` is above 0, each with its first
   sub-reply (PST-THR-013, `sub_reply_limit` 1). When `reply_count` is above
-  the number of replies the card shows, "View N more replies" opens the post
-  page, where N is the difference.
+  the number of replies the card shows, "View all replies" opens the post
+  page. The link shows no number: `reply_count` includes replies the viewer
+  cannot see.
 - **PST-THR-013** `list-replies` takes `sub_reply_limit`, 0 to 3, default 0,
   only for a top-level list (`validation-failed` naming `sub_reply_limit`
   with `parent_reply_id`). Each top-level item carries `sub_replies`: its
@@ -782,15 +783,22 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-UI-025** The form's context line names who the reply answers:
   "Replying to <name>", or "Adding to your reply" under the viewer's own
   reply. A reply item with `reply_to_handle` shows "Replying to <name>", or
-  "Replying to you" when the handle is the viewer's. Names come from
-  `read-cards` (PST-THR-006).
+  "Replying to you" when the handle is the viewer's. A reply whose author is
+  its target's author shows no such line. Names come from `read-cards`
+  (PST-THR-006).
 - **PST-UI-026** A reply by the post owner shows the tag "Author".
 - **PST-UI-027** A post card has a one-line reply box under its replies while
   the viewer may reply. It shows "Reply to <name>", or "Add to your post" on
-  the viewer's own post, and grows into the reply form on focus. The reply
-  icon focuses it.
+  the viewer's own post. A click, or a key press while it has focus, grows it
+  into the reply form; the reply icon does the same. An empty form shrinks
+  back when focus leaves it.
 - **PST-UI-028** The post page lists the first 3 sub-replies of each reply
   (`sub_reply_limit` 3). "Show N more replies" lists every sub-reply of that
   reply with Load more, where N is `child_count` less the shown ones.
 - **PST-UI-029** A reply's time on the post page links to its reply link
   (PST-TAB-002 path), as on a post card.
+- **PST-UI-030** A reply the viewer posts shows at once below the item they
+  answered, on a post card and on the post page, until a list that holds it
+  replaces it. A reply posted from the post page composer shows "Reply
+  posted" with a link to its reply link. The post page composer uses the
+  card box's label (PST-UI-027).

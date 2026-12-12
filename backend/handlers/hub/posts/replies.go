@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -113,29 +114,82 @@ func readReply(
 	return *outcome.Value, nil, nil
 }
 
-// checkReply reads one reply the new reply builds on, the parent
-// (PST-RPL-004) or the answered sub-reply (PST-RPL-017), and asks that
-// reply's author's tenant whether that author blocked the replier. Every
-// failure fails closed. It returns the reply, whose author the pending reply
-// keeps for a later edit check (PST-RPL-016).
-func checkReply(
+// readResult is one reply read from the post owner's tenant.
+type readResult struct {
+	found   postsspec.MeshGetReplyResponse
+	details problem.Body
+	err     error
+}
+
+// checkReplies reads the parent (PST-RPL-004) and, when answerID is set, the
+// answered sub-reply (PST-RPL-017) at the same time, then asks each author's
+// tenant whether that author blocked the replier. Authors who are the same
+// user are asked once. Every failure fails closed, and the parent decides
+// first. It returns both replies, whose authors the pending reply keeps for a
+// later edit check (PST-RPL-016).
+func checkReplies(
 	ctx context.Context, s *hubruntime.Server, target owner,
-	postID, replyID postsspec.PostID, refuse refusal, replier pgtype.UUID,
-	replierHandle hubspec.HubHandle,
-) (problem.Body, postsspec.MeshGetReplyResponse, error) {
+	postID, parentID postsspec.PostID, answerID *postsspec.PostID,
+	replier pgtype.UUID, replierHandle hubspec.HubHandle,
+) (problem.Body, postsspec.MeshGetReplyResponse, postsspec.MeshGetReplyResponse, error) {
 	replierDID := hubspec.HubUserDID(dbvalue.FormatUUID(replier))
 	ownerDID := hubspec.HubUserDID(dbvalue.FormatUUID(target.did))
-	found, details, err := readReply(
-		ctx, s, target, postID, replyID, replier, replierHandle)
-	if details != nil || err != nil {
-		return details, found, err
+	read := func(id postsspec.PostID) readResult {
+		found, details, err := readReply(
+			ctx, s, target, postID, id, replier, replierHandle)
+		return readResult{found: found, details: details, err: err}
 	}
-	details, err = refuse(found, ownerDID, replierDID, func(
+	var parent, answered readResult
+	var reads sync.WaitGroup
+	if answerID != nil {
+		reads.Add(1)
+		go func() {
+			defer reads.Done()
+			answered = read(*answerID)
+		}()
+	}
+	parent = read(parentID)
+	reads.Wait()
+	if parent.details != nil || parent.err != nil {
+		return parent.details, parent.found, answered.found, parent.err
+	}
+	blocked := onceForEachAuthor(func(
 		author hubspec.HubUserDID, tenant directoryspec.TenantID,
 	) (bool, error) {
 		return authorBlocked(ctx, s, author, tenant, replierDID, replierHandle)
 	})
-	return details, found, err
+	details, err := parentRefusal(parent.found, ownerDID, replierDID, blocked)
+	if details != nil || err != nil || answerID == nil {
+		return details, parent.found, answered.found, err
+	}
+	if answered.details != nil || answered.err != nil {
+		return answered.details, parent.found, answered.found, answered.err
+	}
+	details, err = answerRefusal(parentID)(
+		answered.found, ownerDID, replierDID, blocked)
+	return details, parent.found, answered.found, err
+}
+
+// onceForEachAuthor asks the block question once for each author, so a
+// parent and an answered sub-reply by the same user cost one check.
+func onceForEachAuthor(
+	blocked func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error),
+) func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error) {
+	type answer struct {
+		blocked bool
+		err     error
+	}
+	asked := map[hubspec.HubUserDID]answer{}
+	return func(
+		author hubspec.HubUserDID, tenant directoryspec.TenantID,
+	) (bool, error) {
+		if known, ok := asked[author]; ok {
+			return known.blocked, known.err
+		}
+		isBlocked, err := blocked(author, tenant)
+		asked[author] = answer{blocked: isBlocked, err: err}
+		return isBlocked, err
+	}
 }
 
 // refusal decides whether a reply may build on a reply the post owner's
@@ -286,11 +340,11 @@ func Reply(s *hubruntime.Server) http.HandlerFunc {
 				target.handle = string(post.Owner.Handle)
 			}
 			if request.ParentReplyID != nil {
-				details, parent, err := checkReply(
+				details, parent, answered, err := checkReplies(
 					ctx, s, target, request.PostID, *request.ParentReplyID,
-					parentRefusal, identity.UserDID, replierHandle)
+					request.ReplyToReplyID, identity.UserDID, replierHandle)
 				if err != nil {
-					s.InternalError(ctx, w, "check parent reply", err)
+					s.InternalError(ctx, w, "check parent and answered reply", err)
 					return
 				}
 				if details != nil {
@@ -302,24 +356,12 @@ func Reply(s *hubruntime.Server) http.HandlerFunc {
 					s.InternalError(ctx, w, "parse parent author", err)
 					return
 				}
-			}
-			if request.ReplyToReplyID != nil {
-				details, answered, err := checkReply(
-					ctx, s, target, request.PostID, *request.ReplyToReplyID,
-					answerRefusal(*request.ParentReplyID), identity.UserDID,
-					replierHandle)
-				if err != nil {
-					s.InternalError(ctx, w, "check reply target", err)
-					return
-				}
-				if details != nil {
-					s.Problem(ctx, w, details)
-					return
-				}
-				targetAuthor, err = dbvalue.ParseUUID(string(answered.AuthorHubUserDID))
-				if err != nil {
-					s.InternalError(ctx, w, "parse target author", err)
-					return
+				if request.ReplyToReplyID != nil {
+					targetAuthor, err = dbvalue.ParseUUID(string(answered.AuthorHubUserDID))
+					if err != nil {
+						s.InternalError(ctx, w, "parse target author", err)
+						return
+					}
 				}
 			}
 		}

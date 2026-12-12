@@ -1,7 +1,10 @@
-import { Flex, Typography } from "antd";
+import { Alert, Flex, Typography } from "antd";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
+import type { Reply } from "typespec/hub/posts/replies";
 import { ReplyForm } from "./ReplyForm";
-import type { ReplyContext } from "./replyContext";
+import { type ReplyContext, replyLinkPath } from "./replyContext";
 
 /** The id of the post page's reply field, which the reply icon focuses. */
 export const postReplyFieldID = "reply-body-post";
@@ -23,21 +26,55 @@ export function useReplyNote(
   return undefined;
 }
 
-/** The reply composer under the post on the post page. */
+/**
+ * The reply composer under the post on the post page. A posted reply is told
+ * with a link to it, because it can sit far down the list (PST-UI-030).
+ */
 export function PostReplyComposer({
   ctx,
   allowReplies,
+  ownerName,
+  onPosted,
 }: {
   ctx: ReplyContext;
   allowReplies: boolean;
+  ownerName: string;
+  onPosted: (posted: Reply) => void;
 }) {
+  const { t } = useTranslation();
   const note = useReplyNote(ctx, allowReplies);
+  const [posted, setPosted] = useState<Reply>();
+  const label = ctx.isPostOwner
+    ? t("posts.reply.boxOwn")
+    : t("posts.reply.boxReply", { name: ownerName });
   return (
     <Flex vertical gap="small">
       {note ? (
         <Typography.Text type="secondary">{note.text}</Typography.Text>
       ) : null}
-      {note?.blocks ? null : <ReplyForm ctx={ctx} id={postReplyFieldID} />}
+      {note?.blocks ? null : (
+        <ReplyForm
+          ctx={ctx}
+          id={postReplyFieldID}
+          context={label}
+          onPosted={(reply) => {
+            setPosted(reply);
+            onPosted(reply);
+          }}
+        />
+      )}
+      {posted ? (
+        <Alert
+          type="success"
+          showIcon
+          title={t("posts.thread.posted")}
+          action={
+            <Link to={replyLinkPath(ctx, posted.reply_id)}>
+              {t("posts.thread.viewIt")}
+            </Link>
+          }
+        />
+      ) : null}
     </Flex>
   );
 }

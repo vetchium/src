@@ -12,8 +12,9 @@ import { ReplyBranch, replyHandles } from "./ReplyThread";
 import { type ReplyContext, replyContextOf } from "./replyContext";
 
 /**
- * The one-line box under a card's replies. It grows into the reply form on
- * focus, and the reply icon focuses it (PST-UI-027).
+ * The one-line box under a card's replies. A click, a key press, or the reply
+ * icon grows it into the reply form; an empty form shrinks back when focus
+ * leaves it (PST-UI-027).
  */
 function ReplyBox({
   post,
@@ -26,6 +27,8 @@ function ReplyBox({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  // The key that opened the box is the first letter of the reply.
+  const [seed, setSeed] = useState("");
   const id = useId();
   useEffect(() => {
     if (focusToken > 0) setOpen(true);
@@ -40,8 +43,16 @@ function ReplyBox({
         ctx={ctx}
         id={`reply-box-${id}`}
         context={label}
+        initialBody={seed}
         autoFocus
-        onDone={() => setOpen(false)}
+        onLeaveEmpty={() => {
+          setOpen(false);
+          setSeed("");
+        }}
+        onDone={() => {
+          setOpen(false);
+          setSeed("");
+        }}
       />
     );
   }
@@ -49,7 +60,18 @@ function ReplyBox({
     <Input
       placeholder={label}
       aria-label={label}
-      onFocus={() => setOpen(true)}
+      onClick={() => setOpen(true)}
+      onKeyDown={(event) => {
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.key.length === 1) {
+          event.preventDefault();
+          setSeed(event.key);
+          setOpen(true);
+        } else if (event.key === "Enter") {
+          event.preventDefault();
+          setOpen(true);
+        }
+      }}
     />
   );
 }
@@ -80,17 +102,19 @@ export function LatestReplies({
     (reply) => reply.state !== "placeholder",
   );
   const cards = useProfileCards(replyHandles(replies));
-  // reply_count counts sub-replies too, so the page holds what the card
-  // does not show.
-  const shown = replies.reduce(
-    (sum, reply) =>
-      sum +
-      1 +
-      (reply.sub_replies ?? []).filter((sub) => sub.state !== "placeholder")
-        .length,
-    0,
-  );
-  const hidden = query.isSuccess ? Math.max(0, post.reply_count - shown) : 0;
+  const [posted, setPosted] = useState<string[]>([]);
+  // reply_count counts sub-replies too, so the page holds what the card does
+  // not show, posted replies included (PST-THR-012).
+  const shownIDs = new Set([
+    ...replies.flatMap((reply) => [
+      reply.reply_id,
+      ...(reply.sub_replies ?? [])
+        .filter((sub) => sub.state !== "placeholder")
+        .map((sub) => sub.reply_id),
+    ]),
+    ...posted,
+  ]);
+  const showAll = query.isSuccess && post.reply_count > shownIDs.size;
   return (
     <Flex vertical gap="small">
       {replies.length > 0 || query.isError ? (
@@ -112,13 +136,14 @@ export function LatestReplies({
               manage={false}
               compact
               canExpand={false}
+              onPosted={(added) => setPosted((now) => [...now, added.reply_id])}
             />
           ))}
         </Flex>
       ) : null}
-      {hidden > 0 ? (
+      {showAll ? (
         <Link to={`/u/${ctx.owner}/posts/${post.post_id}`}>
-          {t("posts.thread.viewMore", { count: hidden })}
+          {t("posts.thread.viewAll")}
         </Link>
       ) : null}
       {note ? (

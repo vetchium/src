@@ -1,7 +1,8 @@
 import { Alert, Button, Flex, Form, Input, Typography } from "antd";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isBody, MaxBodyLength } from "typespec/hub/posts/posts";
+import type { Reply } from "typespec/hub/posts/replies";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
 import { OperationStillPendingError } from "../applications/actions";
 import { useReplyMutation } from "./queries";
@@ -18,7 +19,10 @@ export function ReplyForm({
   parentReplyID,
   replyToReplyID,
   context,
+  initialBody = "",
   autoFocus = false,
+  onLeaveEmpty,
+  onPosted,
   onDone,
 }: {
   ctx: ReplyContext;
@@ -26,20 +30,35 @@ export function ReplyForm({
   id: string;
   parentReplyID?: string;
   replyToReplyID?: string;
-  /** Who the reply answers (PST-UI-025). Without it the field has a label. */
-  context?: string;
+  /** Who the reply answers (PST-UI-025, PST-UI-027); it names the field. */
+  context: string;
+  initialBody?: string;
   autoFocus?: boolean;
-  /** Called after a reply posts and on Cancel; Cancel shows only with it. */
-  onDone?: (posted: boolean) => void;
+  /** Called when focus leaves the form while the field is empty. */
+  onLeaveEmpty?: () => void;
+  /** Called with each reply the form posts. */
+  onPosted?: (posted: Reply) => void;
+  /** Called with the posted reply, and without one on Cancel; Cancel shows
+   * only with it. */
+  onDone?: (posted?: Reply) => void;
 }) {
   const { t } = useTranslation();
   const reply = useReplyMutation();
-  const [body, setBody] = useState("");
+  const [body, setBody] = useState(initialBody);
+  const placed = useRef(false);
   const size = [...body].length;
-  const label = t("posts.thread.composerLabel");
   return (
     <Form
       layout="vertical"
+      onBlur={(event) => {
+        if (
+          onLeaveEmpty &&
+          body.trim() === "" &&
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          onLeaveEmpty();
+        }
+      }}
       onFinish={() =>
         reply.mutate(
           {
@@ -54,31 +73,35 @@ export function ReplyForm({
             body,
           },
           {
-            onSuccess: () => {
+            onSuccess: (posted) => {
               setBody("");
-              onDone?.(true);
+              onPosted?.(posted);
+              onDone?.(posted);
             },
           },
         )
       }
     >
       <Flex vertical gap="small">
-        {context !== undefined ? (
-          <Typography.Text strong>{context}</Typography.Text>
-        ) : null}
-        <Form.Item
-          label={context === undefined ? label : undefined}
-          htmlFor={id}
-          style={{ marginBottom: 0 }}
-        >
+        <Typography.Text strong>{context}</Typography.Text>
+        <Form.Item htmlFor={id} style={{ marginBottom: 0 }}>
           <Input.TextArea
             id={id}
             autoFocus={autoFocus}
             value={body}
             rows={3}
-            aria-label={context ?? label}
+            aria-label={context}
             aria-describedby={`${id}-counter`}
             onChange={(event) => setBody(event.target.value)}
+            onFocus={(event) => {
+              // Typing goes on after a seeded first letter; only the first
+              // focus places the caret.
+              if (autoFocus && !placed.current) {
+                placed.current = true;
+                const end = event.target.value.length;
+                event.target.setSelectionRange(end, end);
+              }
+            }}
           />
         </Form.Item>
         <Typography.Text
@@ -97,7 +120,7 @@ export function ReplyForm({
             {t("posts.thread.submit")}
           </Button>
           {onDone ? (
-            <Button onClick={() => onDone(false)}>{t("common.cancel")}</Button>
+            <Button onClick={() => onDone()}>{t("common.cancel")}</Button>
           ) : null}
         </Flex>
         {reply.error instanceof OperationStillPendingError ? (

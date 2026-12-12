@@ -20,6 +20,7 @@ import type { ProfileCard } from "typespec/hub/profile/cards";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
 import { DotList } from "../../components/common/DotList";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
+import { nameOf } from "./names";
 import { QuietLink } from "./QuietLink";
 import {
   useEditReplyMutation,
@@ -43,11 +44,6 @@ export function replyHandles(replies: readonly Reply[]): string[] {
       ...(reply.reply_to_handle ? [reply.reply_to_handle] : []),
       ...replyHandles(reply.sub_replies ?? []),
     ]);
-}
-
-/** A name from the cards, or `@handle` until the card arrives (PST-THR-006). */
-export function nameOf(cards: Cards, handle: string): string {
-  return cards.get(handle)?.display_name ?? `@${handle}`;
 }
 
 function EditReplyForm({
@@ -204,8 +200,8 @@ export function ReplyItem({
   parentBlocked: boolean;
   manage: boolean;
   compact: boolean;
-  /** Called after a reply to this item posted. */
-  onReplied?: () => void;
+  /** Called with the reply posted under this item. */
+  onReplied?: (posted: Reply) => void;
   /** Sub-replies, under the form. */
   children?: ReactNode;
 }) {
@@ -234,10 +230,12 @@ export function ReplyItem({
     ctx.blockedByOwner || reply.blocked_by_author || parentBlocked;
   const mayAnswer = ctx.canReply && reply.state === "live";
   // The line above the thread already says the post owner blocked the viewer;
-  // a reply says it only for its own author's block (PST-UI-012).
+  // a reply says it only for its own author's block, and for Edit below a
+  // blocker's reply. A block by the author above hides Reply without text
+  // (PST-UI-012).
   const refused =
     !ctx.blockedByOwner &&
-    ((mayAnswer && replyBlocked) || (editable && frozen));
+    ((mayAnswer && reply.blocked_by_author) || (editable && frozen));
   const menuItems = [
     ...(canEdit ? [{ key: "edit", label: t("posts.edit.button") }] : []),
     ...(canHide ? [{ key: "hide", label: t("posts.thread.hide") }] : []),
@@ -282,8 +280,8 @@ export function ReplyItem({
                   <Link to={`/u/${reply.author_handle}`}>
                     <Typography.Text strong>{name}</Typography.Text>
                   </Link>
-                  {reply.author_handle === ctx.postOwnerHandle ? (
-                    <Tag>{t("posts.thread.author")}</Tag>
+                  {reply.author_handle === ctx.owner ? (
+                    <Tag color="blue">{t("posts.thread.author")}</Tag>
                   ) : null}
                   <QuietLink to={replyLinkPath(ctx, reply.reply_id)}>
                     <time dateTime={reply.created_at}>
@@ -299,7 +297,7 @@ export function ReplyItem({
                     </Tag>
                   ) : null}
                 </DotList>
-                {target !== undefined ? (
+                {target !== undefined && target !== reply.author_handle ? (
                   <Typography.Text
                     type="secondary"
                     style={{ fontSize: token.fontSizeSM }}
@@ -369,7 +367,7 @@ export function ReplyItem({
                 autoFocus
                 onDone={(posted) => {
                   setComposing(false);
-                  if (posted) onReplied?.();
+                  if (posted) onReplied?.(posted);
                 }}
               />
             ) : null}
@@ -391,6 +389,18 @@ export function startOf(ctx: ReplyContext, parent: string | undefined) {
   return ctx.focusParent === parent ? ctx.focusID : undefined;
 }
 
+/**
+ * A list followed by the replies the viewer posted that it does not hold yet
+ * (PST-UI-030).
+ */
+export function withPosted(
+  replies: readonly Reply[],
+  posted: readonly Reply[],
+): Reply[] {
+  const held = new Set(replies.map((reply) => reply.reply_id));
+  return [...replies, ...posted.filter((reply) => !held.has(reply.reply_id))];
+}
+
 /** Every sub-reply of one reply, with Load more (PST-UI-028). */
 function SubReplyList({
   ctx,
@@ -399,6 +409,8 @@ function SubReplyList({
   parentBlocked,
   manage,
   compact,
+  posted,
+  onReplied,
 }: {
   ctx: ReplyContext;
   cards: Cards;
@@ -406,6 +418,8 @@ function SubReplyList({
   parentBlocked: boolean;
   manage: boolean;
   compact: boolean;
+  posted: readonly Reply[];
+  onReplied: (posted: Reply) => void;
 }) {
   const { t } = useTranslation();
   const query = useRepliesQuery(
@@ -423,7 +437,7 @@ function SubReplyList({
       {query.isPending ? (
         <Typography.Text>{t("posts.thread.loading")}</Typography.Text>
       ) : null}
-      {replies.map((reply) => (
+      {withPosted(replies, posted).map((reply) => (
         <ReplyItem
           key={reply.reply_id}
           reply={reply}
@@ -433,6 +447,7 @@ function SubReplyList({
           parentBlocked={parentBlocked}
           manage={manage}
           compact={compact}
+          onReplied={onReplied}
         />
       ))}
       {query.hasNextPage ? (
@@ -451,8 +466,8 @@ function SubReplyList({
 
 /**
  * A top-level reply with its first sub-replies. On the post page "Show N more
- * replies" lists them all (PST-UI-028); a reply on a card lists them all too,
- * so the new reply shows at once.
+ * replies" lists them all (PST-UI-028). A reply posted under the branch shows
+ * at its end at once, in either view (PST-UI-030).
  */
 export function ReplyBranch({
   reply,
@@ -461,6 +476,7 @@ export function ReplyBranch({
   manage,
   compact,
   canExpand,
+  onPosted,
 }: {
   reply: Reply;
   ctx: ReplyContext;
@@ -468,9 +484,14 @@ export function ReplyBranch({
   manage: boolean;
   compact: boolean;
   canExpand: boolean;
+  /** Called with each reply posted under this branch. */
+  onPosted?: (posted: Reply) => void;
 }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
+  const [posted, setPosted] = useState<Reply[]>([]);
+  const postedCards = useProfileCards(replyHandles(posted));
+  const named: Cards = new Map([...cards, ...(postedCards.data ?? [])]);
   const holdsFocus = ctx.focusParent === reply.reply_id;
   useEffect(() => {
     if (holdsFocus) setExpanded(true);
@@ -478,7 +499,12 @@ export function ReplyBranch({
   const first = (reply.sub_replies ?? []).filter(
     (sub) => sub.state !== "placeholder",
   );
-  const more = Math.max(0, reply.child_count - first.length);
+  const shown = withPosted(first, posted);
+  const more = Math.max(0, reply.child_count - shown.length);
+  const addPosted = (added: Reply) => {
+    setPosted((now) => withPosted(now, [added]));
+    onPosted?.(added);
+  };
   const toggle = (
     <div>
       <Button
@@ -498,38 +524,41 @@ export function ReplyBranch({
     <ReplyItem
       reply={reply}
       ctx={ctx}
-      cards={cards}
+      cards={named}
       top
       parentBlocked={false}
       manage={manage}
       compact={compact}
-      onReplied={() => setExpanded(true)}
+      onReplied={addPosted}
     >
       {canExpand && expanded ? toggle : null}
       {expanded ? (
         <ThreadLine>
           <SubReplyList
             ctx={ctx}
-            cards={cards}
+            cards={named}
             parent={reply.reply_id}
             parentBlocked={reply.blocked_by_author}
             manage={manage}
             compact={compact}
+            posted={posted}
+            onReplied={addPosted}
           />
         </ThreadLine>
-      ) : first.length > 0 ? (
+      ) : shown.length > 0 ? (
         <ThreadLine>
           <Flex vertical gap="small">
-            {first.map((sub) => (
+            {shown.map((sub) => (
               <ReplyItem
                 key={sub.reply_id}
                 reply={sub}
                 ctx={ctx}
-                cards={cards}
+                cards={named}
                 top={false}
                 parentBlocked={reply.blocked_by_author}
                 manage={manage}
                 compact={compact}
+                onReplied={addPosted}
               />
             ))}
           </Flex>

@@ -122,7 +122,7 @@ Silver Hub users also have timeline posts: an open post with one tag, a post
 with three tags, and an untagged post. The first Silver user's second post
 takes no replies, and the same user closes the third to replies after one
 reply. The seed adds replies in the same region and
-across two regions, a hidden reply, quotes of a post and of a published
+across two regions, an answer to a sub-reply, a hidden reply, quotes of a post and of a published
 Opening, Repeats (same region, of the author's own post, of a quote post, from
 the next region, and one undone), one block, and one mute. Free users and Silver authors follow each
 other's posts, and two users follow a Silver author of the next region, so

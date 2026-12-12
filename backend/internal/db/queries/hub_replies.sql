@@ -407,17 +407,15 @@ LIMIT sqlc.arg(page_limit);
 SELECT s.reply_id, s.parent_reply_id, s.reply_to_handle,
     s.author_hub_user_did, s.author_handle, s.author_tenant_id, s.body,
     s.revision, s.state, s.child_count, s.child_row_count, s.created_at
-FROM (
+FROM unnest(sqlc.arg(parent_reply_ids)::text[]) AS p(id)
+CROSS JOIN LATERAL (
+    -- One bounded read of hub_post_replies_children_idx per parent.
     SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
         r.author_hub_user_did, r.author_handle, r.author_tenant_id, r.body,
-        r.revision, r.state, r.child_count, r.child_row_count, r.created_at,
-        row_number() OVER (
-            PARTITION BY r.parent_reply_id
-            ORDER BY r.created_at ASC, r.reply_id ASC
-        ) AS position
+        r.revision, r.state, r.child_count, r.child_row_count, r.created_at
     FROM vetchium.hub_post_replies AS r
     WHERE r.post_id = sqlc.arg(post_id)
-      AND r.parent_reply_id = ANY(sqlc.arg(parent_reply_ids)::text[])
+      AND r.parent_reply_id = p.id
       AND (
             r.state = 'live'
             OR (
@@ -429,8 +427,9 @@ FROM (
                 )
             )
         )
+    ORDER BY r.created_at ASC, r.reply_id ASC
+    LIMIT sqlc.arg(per_parent)::integer
 ) AS s
-WHERE s.position <= sqlc.arg(per_parent)::integer
 ORDER BY s.parent_reply_id, s.created_at ASC, s.reply_id ASC;
 
 -- name: GetHubPostReply :one

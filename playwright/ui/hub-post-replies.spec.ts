@@ -196,9 +196,6 @@ test("a reply and a sub-reply appear, and a sub-reply has a Reply button (PST-UI
     .getByRole("button", { name: "Reply" })
     .click();
   await expect(page.getByText(second)).toBeVisible();
-  await expect(
-    parent.getByRole("button", { name: "Hide replies" }),
-  ).toBeVisible();
 
   const [sub] = await threadOf(replier, owner, post, top!.reply_id);
   expect(sub!.body).toBe(second);

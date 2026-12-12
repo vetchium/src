@@ -366,3 +366,43 @@ func TestEditRefusedWhenThePostOwnerOrTheParentAuthorBlockedTheEditor(t *testing
 		}
 	}
 }
+
+func TestOnceForEachAuthorAsksOncePerAuthor(t *testing.T) {
+	t.Parallel()
+	calls := map[hubspec.HubUserDID]int{}
+	ask := onceForEachAuthor(func(
+		author hubspec.HubUserDID, _ directoryspec.TenantID,
+	) (bool, error) {
+		calls[author]++
+		return author == "blocker", nil
+	})
+	for _, author := range []hubspec.HubUserDID{"blocker", "blocker", "other"} {
+		blocked, err := ask(author, "tenant")
+		if err != nil || blocked != (author == "blocker") {
+			t.Fatalf("ask(%s) = %v, %v", author, blocked, err)
+		}
+	}
+	if calls["blocker"] != 1 || calls["other"] != 1 {
+		t.Fatalf("calls = %v, want one for each author", calls)
+	}
+}
+
+func TestOnceForEachAuthorKeepsAFailure(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	failure := errors.New("mesh down")
+	ask := onceForEachAuthor(func(
+		hubspec.HubUserDID, directoryspec.TenantID,
+	) (bool, error) {
+		calls++
+		return false, failure
+	})
+	for range 2 {
+		if _, err := ask("author", "tenant"); !errors.Is(err, failure) {
+			t.Fatalf("err = %v, want the failure", err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1", calls)
+	}
+}
