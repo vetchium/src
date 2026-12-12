@@ -23,6 +23,7 @@ export const en = {
     menu: "Navigation",
     openMenu: "Open navigation",
     timeline: "Timeline",
+    following: "Following",
     posts: "Posts",
     jobs: "Jobs",
     home: "Home",
@@ -276,6 +277,7 @@ export const en = {
       "You followed 200 users in the last 24 hours, the most allowed. Try again later.",
     followUnavailable:
       "The region of this user did not answer. Try again later.",
+    userSearchUnavailable: "This region did not answer. Try again later.",
   },
   profile: {
     documentTitle: "My profile | Vetchium",
@@ -595,6 +597,21 @@ export const en = {
       empty:
         "You don't follow anyone yet. Open a profile from a post or reply and choose Follow.",
       unfollowLabel: "Unfollow @{{handle}}",
+    },
+  },
+  followingPage: {
+    documentTitle: "Following | Vetchium",
+    title: "Following",
+    description:
+      "Find people to follow, and manage the people whose posts you see on your Timeline.",
+    listTitle: "People you follow",
+    search: {
+      title: "Find people",
+      region: "Region",
+      label: "Name or address",
+      placeholder: "Search by name or address",
+      hint: "Type at least 2 characters",
+      empty: "No users match",
     },
   },
   timeline: {

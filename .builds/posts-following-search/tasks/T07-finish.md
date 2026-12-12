@@ -42,3 +42,5 @@ commit script.
 ## Carried over
 
 From T05: `503` `hub-user-search-unavailable` has no Playwright test: the CI stack has no catalog region that never answers and stopping a mesh-api would disturb parallel specs. Go tests cover the relay failure (`backend/handlers/hub/follows/search_test.go`).
+
+From T06: the ux.md screenshot check ran on the CI stack (light, dark, 390px, German), not the dev stack. `playwright/ui/hub-foundation.spec.ts` menu counts rose from 11 to 12 for the new "Following" entry.

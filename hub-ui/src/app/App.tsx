@@ -74,6 +74,11 @@ const PostPage = lazy(() =>
     default: PostPage,
   })),
 );
+const FollowingPage = lazy(() =>
+  import("../pages/FollowingPage").then(({ FollowingPage }) => ({
+    default: FollowingPage,
+  })),
+);
 const BlocksPage = lazy(() =>
   import("../pages/BlocksPage").then(({ BlocksPage }) => ({
     default: BlocksPage,
@@ -292,6 +297,14 @@ export function App() {
             element={
               <Page>
                 <TimelinePage />
+              </Page>
+            }
+          />
+          <Route
+            path="following"
+            element={
+              <Page>
+                <FollowingPage />
               </Page>
             }
           />

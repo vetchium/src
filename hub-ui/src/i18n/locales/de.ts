@@ -25,6 +25,7 @@ export const de = {
     menu: "Navigation",
     openMenu: "Navigation öffnen",
     timeline: "Timeline",
+    following: "Gefolgt",
     posts: "Beiträge",
     jobs: "Stellen",
     home: "Startseite",
@@ -300,6 +301,8 @@ export const de = {
       "Sie sind in den letzten 24 Stunden 200 Nutzern gefolgt, dem Maximum. Versuchen Sie es später erneut.",
     followUnavailable:
       "Die Region dieses Nutzers hat nicht geantwortet. Versuchen Sie es später erneut.",
+    userSearchUnavailable:
+      "Diese Region hat nicht geantwortet. Versuchen Sie es später erneut.",
   },
   profile: {
     documentTitle: "Mein Profil | Vetchium",
@@ -631,6 +634,21 @@ export const de = {
       empty:
         "Sie folgen noch niemandem. Öffnen Sie ein Profil über einen Beitrag oder eine Antwort und wählen Sie Folgen.",
       unfollowLabel: "@{{handle}} nicht mehr folgen",
+    },
+  },
+  followingPage: {
+    documentTitle: "Gefolgt | Vetchium",
+    title: "Gefolgt",
+    description:
+      "Finden Sie Personen zum Folgen und verwalten Sie die Personen, deren Beiträge Sie in Ihrer Timeline sehen.",
+    listTitle: "Personen, denen Sie folgen",
+    search: {
+      title: "Personen finden",
+      region: "Region",
+      label: "Name oder Adresse",
+      placeholder: "Nach Name oder Adresse suchen",
+      hint: "Geben Sie mindestens 2 Zeichen ein",
+      empty: "Keine passenden Nutzer",
     },
   },
   timeline: {
