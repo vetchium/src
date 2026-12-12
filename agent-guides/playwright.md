@@ -89,6 +89,7 @@ Commands are in [`verification.md`](verification.md).
 - Fails on any response the contract does not declare: an unknown operation
   (any status, `404` included), an undeclared status or problem type, or a
   problem response without a type. Missing coverage is listed, not failed.
+- A browser error response whose body is lost to navigation is not recorded.
 - `429` and `500` are excluded. Exempt a declared variant only via
   `PLAYWRIGHT_UNTESTABLE_VARIANTS` in `scripts/api-coverage-report.ts`.
 

@@ -117,8 +117,10 @@ async function observeBrowserResponse(
       const type = problemType(body);
       if (type !== undefined) observation.problemType = type;
     } catch {
-      // The page may close or navigate before an optional response body is
-      // available.
+      // The page may close or navigate before the body arrives. An error
+      // recorded without its problem type would be reported as a contract
+      // mismatch, so only a success is kept.
+      if (response.status() >= 400) return;
     }
   }
   observations.push(observation);
