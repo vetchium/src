@@ -27,7 +27,7 @@ export function PostsTab({
       ) : null}
       {muted ? (
         <Alert type="info" showIcon title={t("posts.muted")} />
-      ) : posts.isSuccess && list.length === 0 ? (
+      ) : posts.isSuccess && list.length === 0 && !posts.hasNextPage ? (
         <Typography.Text type="secondary">{t("posts.empty")}</Typography.Text>
       ) : (
         list.map((post) => (
