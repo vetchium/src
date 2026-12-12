@@ -373,11 +373,16 @@ test("a quote of a quote embeds one level and shows its target as a link", async
   const embed = page.getByRole("group", { name: "Quoted item" });
   await expect(embed).toContainText(inner.body);
   await expect(embed).not.toContainText(post.body);
-  const link = embed.getByRole("link", { name: "Quoted post" });
-  await expect(link).toHaveAttribute(
+  await expect(embed).toContainText(
+    `Quotes a post by ${owner.user.displayName}`,
+  );
+  await expect(embed.getByRole("link", { name: "Open it" })).toHaveAttribute(
     "href",
     `/u/${owner.user.handle}/posts/${post.post_id}`,
   );
+  await expect(
+    embed.getByRole("link", { name: "Open original post" }),
+  ).toHaveAttribute("href", `/u/${quoter.user.handle}/posts/${inner.post_id}`);
 });
 
 test("a click on a quoted post opens the original (PST-UI-023)", async ({
@@ -396,6 +401,13 @@ test("a click on a quoted post opens the original (PST-UI-023)", async ({
   await page
     .getByRole("group", { name: "Quoted item" })
     .getByText(post.body)
+    .click();
+  await expect(page).toHaveURL(postURL(post));
+
+  await page.goBack();
+  await page
+    .getByRole("group", { name: "Quoted item" })
+    .getByRole("link", { name: "Open original post" })
     .click();
   await expect(page).toHaveURL(postURL(post));
 });
@@ -422,6 +434,12 @@ test("an embed whose target was removed shows the unavailable text", async ({
   await page.reload();
   const embed = page.getByRole("group", { name: "Quoted item" });
   await expect(embed).toContainText("This post is not available");
+  await expect(embed).toContainText(
+    "It was removed, or its region did not answer. Try again later.",
+  );
+  await expect(
+    embed.getByRole("link", { name: "Open original post" }),
+  ).toHaveCount(0);
   await expect(embed).not.toContainText(post.body);
 });
 

@@ -249,7 +249,7 @@ test("the icon is disabled for a viewer the owner blocked (PST-UI-019)", async (
   }).toPass({ timeout: 30_000 });
 });
 
-test("a follower's Timeline shows Repeated by, its link opens the repeater's profile, and the re-share count shows as plain text (PST-UI-020, PST-UI-021, PST-RPT-010)", async ({
+test("a follower's Timeline shows the repeater's name, its link opens the repeater's profile, and the re-share count shows as plain text (PST-UI-020, PST-UI-021, PST-RPT-010)", async ({
   page,
   request,
   hubUser,
@@ -276,7 +276,7 @@ test("a follower's Timeline shows Repeated by, its link opens the repeater's pro
     card.getByLabel("1 repeat or quote", { exact: true }),
   ).toHaveText("1");
   await card
-    .getByRole("link", { name: `Repeated by @${repeater.user.handle}` })
+    .getByRole("link", { name: `${repeater.user.displayName} repeated` })
     .click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${repeater.user.handle}`);
 });

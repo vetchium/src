@@ -8,6 +8,7 @@ import type {
 } from "typespec/hub/posts/quotes";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
 import { OpeningCard } from "../openings/OpeningCard";
+import { useDisplayName } from "./names";
 import { QuietLink } from "./QuietLink";
 import { relativeTime } from "./time";
 
@@ -17,8 +18,25 @@ function targetPath(target: QuoteTarget): string {
     : `/org/${encodeURIComponent(target.org_domain)}/openings/${target.opening_number}`;
 }
 
-/** A post inside an embed, as X shows a quoted post: a small header of
- * avatar, name, and time, then the words, with no embed of its own. */
+function NestedQuote({ target }: { target: QuoteTarget }) {
+  const { t } = useTranslation();
+  const name = useDisplayName(
+    target.type === "timeline_post" ? target.owner : "",
+  );
+  return (
+    <Flex gap="small" wrap align="baseline">
+      <Typography.Text type="secondary">
+        {target.type === "timeline_post"
+          ? t("posts.embed.nested", { name })
+          : t("posts.embed.nestedOpening")}
+      </Typography.Text>
+      <Link to={targetPath(target)}>{t("posts.embed.openIt")}</Link>
+    </Flex>
+  );
+}
+
+/** A post inside an embed: a small header of avatar, name, and time, then
+ * the words, with no embed of its own. */
 export function EmbeddedPostBody({
   post,
   preview = false,
@@ -64,9 +82,7 @@ export function EmbeddedPostBody({
       </Typography.Paragraph>
       {post.quote_target ? (
         // One level only: a quote inside an embed is a link (PST-QTE-010).
-        <Link to={targetPath(post.quote_target)}>
-          {t("posts.embed.nested")}
-        </Link>
+        <NestedQuote target={post.quote_target} />
       ) : null}
     </Flex>
   );
@@ -114,11 +130,23 @@ export function PostEmbed({
       styles={{ root: { borderRadius: token.borderRadiusLG } }}
     >
       {embed?.state === "post" ? (
-        <EmbeddedPostBody post={embed.post} preview={preview} />
+        <Flex vertical gap="small">
+          <EmbeddedPostBody post={embed.post} preview={preview} />
+          {original ? (
+            <Link to={`/u/${original.owner.handle}/posts/${original.post_id}`}>
+              {t("posts.embed.openOriginal")}
+            </Link>
+          ) : null}
+        </Flex>
       ) : (
-        <Typography.Text type="secondary">
-          {t("posts.embed.unavailable")}
-        </Typography.Text>
+        <Flex vertical>
+          <Typography.Text type="secondary">
+            {t("posts.embed.unavailable")}
+          </Typography.Text>
+          <Typography.Text type="secondary">
+            {t("posts.embed.unavailableHelp")}
+          </Typography.Text>
+        </Flex>
       )}
     </Card>
   );

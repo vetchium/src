@@ -2,6 +2,7 @@ import { Button, Empty, Flex, Skeleton, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import { planIncludes, SilverTier } from "typespec/hub/subscriptions/plans";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
+import { PostNames } from "../features/posts/names";
 import { OwnerComposer } from "../features/posts/OwnerComposer";
 import { PostCard } from "../features/posts/PostCard";
 import { useTimelineQuery } from "../features/posts/queries";
@@ -23,44 +24,46 @@ export function TimelinePage() {
     subscription.data !== undefined &&
     planIncludes(subscription.data.plan_oid, SilverTier);
   return (
-    <Flex vertical gap="large">
-      <title>{t("timeline.documentTitle")}</title>
-      <OwnerComposer />
-      {timeline.isError ? <APIErrorAlert error={timeline.error} /> : null}
-      {timeline.isPending ? (
-        <Skeleton active aria-label={t("timeline.loading")} />
-      ) : null}
-      {timeline.isSuccess && list.length === 0 && !timeline.hasNextPage ? (
-        <Empty
-          description={
-            <Flex vertical>
-              <Typography.Text>{t("timeline.empty.title")}</Typography.Text>
-              {canPost ? (
-                <Typography.Text type="secondary">
-                  {t("timeline.empty.composer")}
-                </Typography.Text>
-              ) : null}
-            </Flex>
-          }
-        />
-      ) : (
-        list.map((post) => (
-          <PostCard
-            key={`${post.post_id}:${post.repeated_by?.repeated_at ?? ""}`}
-            post={post}
+    <PostNames posts={list}>
+      <Flex vertical gap="large">
+        <title>{t("timeline.documentTitle")}</title>
+        <OwnerComposer />
+        {timeline.isError ? <APIErrorAlert error={timeline.error} /> : null}
+        {timeline.isPending ? (
+          <Skeleton active aria-label={t("timeline.loading")} />
+        ) : null}
+        {timeline.isSuccess && list.length === 0 && !timeline.hasNextPage ? (
+          <Empty
+            description={
+              <Flex vertical>
+                <Typography.Text>{t("timeline.empty.title")}</Typography.Text>
+                {canPost ? (
+                  <Typography.Text type="secondary">
+                    {t("timeline.empty.composer")}
+                  </Typography.Text>
+                ) : null}
+              </Flex>
+            }
           />
-        ))
-      )}
-      {timeline.hasNextPage ? (
-        <Flex justify="center">
-          <Button
-            loading={timeline.isFetchingNextPage}
-            onClick={() => void timeline.fetchNextPage()}
-          >
-            {t("posts.more")}
-          </Button>
-        </Flex>
-      ) : null}
-    </Flex>
+        ) : (
+          list.map((post) => (
+            <PostCard
+              key={`${post.post_id}:${post.repeated_by?.repeated_at ?? ""}`}
+              post={post}
+            />
+          ))
+        )}
+        {timeline.hasNextPage ? (
+          <Flex justify="center">
+            <Button
+              loading={timeline.isFetchingNextPage}
+              onClick={() => void timeline.fetchNextPage()}
+            >
+              {t("posts.more")}
+            </Button>
+          </Flex>
+        ) : null}
+      </Flex>
+    </PostNames>
   );
 }

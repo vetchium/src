@@ -614,9 +614,10 @@ export const en = {
     replyCount_other: "{{count}} replies",
     reshareCount_one: "{{count}} repeat or quote",
     reshareCount_other: "{{count}} repeats and quotes",
-    repeatedBy: "Repeated by @{{handle}}",
+    repeatedBy: "{{name}} repeated",
     repeatedByYou: "You repeated",
-    repliesTab: "Replies",
+    repliesTab: "Replies ({{count}})",
+    quotesTab: "Quotes ({{count}})",
     repeat: {
       menu: "Repeat or quote",
       menuRepeated: "Repeat or quote (you repeated this)",
@@ -643,6 +644,7 @@ export const en = {
       off: "Replies are off",
     },
     repliesClosed: "The author turned off replies",
+    repliesOff: "You turned off replies. Only you can reply.",
     loading: "Loading posts",
     empty: "No posts yet.",
     more: "Load more",
@@ -675,9 +677,9 @@ export const en = {
       description: "The author removed this post, or it never existed.",
     },
     reply: {
-      title: "Reply to @{{handle}}",
       button: "Reply to this post",
-      label: "Your reply",
+      boxReply: "Reply to {{name}}",
+      boxOwn: "Add to your post",
     },
     quote: {
       own: "You cannot quote your own post",
@@ -691,7 +693,12 @@ export const en = {
     embed: {
       label: "Quoted item",
       unavailable: "This post is not available",
-      nested: "Quoted post",
+      nested: "Quotes a post by {{name}}",
+      nestedOpening: "Quotes an Opening",
+      openIt: "Open it",
+      openOriginal: "Open original post",
+      unavailableHelp:
+        "It was removed, or its region did not answer. Try again later.",
     },
     quotes: {
       title: "Quotes",
@@ -699,7 +706,6 @@ export const en = {
       partial: "Some items are not available now. Try again later.",
     },
     thread: {
-      more: "Load more replies",
       loading: "Loading replies",
       loadingTab: "Loading replies",
       empty: "No replies yet.",
@@ -717,9 +723,16 @@ export const en = {
       hidden: "Hidden by the post author",
       hiddenLabel: "Hidden",
       unavailable: "This reply is not available",
-      showReplies_one: "Show {{count}} reply",
-      showReplies_other: "Show {{count}} replies",
+      viewMore_one: "View {{count}} more reply",
+      viewMore_other: "View {{count}} more replies",
+      showMore_one: "Show {{count}} more reply",
+      showMore_other: "Show {{count}} more replies",
       hideReplies: "Hide replies",
+      replyTo: "Reply to {{name}}",
+      replyingTo: "Replying to {{name}}",
+      replyingToYou: "Replying to you",
+      addingToYours: "Adding to your reply",
+      author: "Author",
       postRemoved: "The post was removed",
       replyGone: "This reply is not available.",
       stillPending:

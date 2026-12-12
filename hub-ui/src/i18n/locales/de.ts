@@ -650,9 +650,10 @@ export const de = {
     replyCount_other: "{{count}} Antworten",
     reshareCount_one: "{{count}} Wiederholung oder Zitat",
     reshareCount_other: "{{count}} Wiederholungen und Zitate",
-    repeatedBy: "Wiederholt von @{{handle}}",
+    repeatedBy: "{{name}} hat wiederholt",
     repeatedByYou: "Sie haben wiederholt",
-    repliesTab: "Antworten",
+    repliesTab: "Antworten ({{count}})",
+    quotesTab: "Zitate ({{count}})",
     repeat: {
       menu: "Wiederholen oder zitieren",
       menuRepeated: "Wiederholen oder zitieren (bereits wiederholt)",
@@ -679,6 +680,7 @@ export const de = {
       off: "Antworten sind ausgeschaltet",
     },
     repliesClosed: "Der Autor hat Antworten ausgeschaltet",
+    repliesOff: "Sie haben Antworten ausgeschaltet. Nur Sie können antworten.",
     loading: "Beiträge werden geladen",
     empty: "Noch keine Beiträge.",
     more: "Mehr laden",
@@ -713,9 +715,9 @@ export const de = {
         "Der Autor hat diesen Beitrag entfernt, oder er existiert nicht.",
     },
     reply: {
-      title: "Antwort an @{{handle}}",
       button: "Auf diesen Beitrag antworten",
-      label: "Deine Antwort",
+      boxReply: "Antwort an {{name}}",
+      boxOwn: "Zu Ihrem Beitrag ergänzen",
     },
     quote: {
       own: "Du kannst deinen eigenen Beitrag nicht zitieren",
@@ -729,7 +731,12 @@ export const de = {
     embed: {
       label: "Zitiertes Element",
       unavailable: "Dieser Beitrag ist nicht verfügbar",
-      nested: "Zitierter Beitrag",
+      nested: "Zitiert einen Beitrag von {{name}}",
+      nestedOpening: "Zitiert eine Stelle",
+      openIt: "Öffnen",
+      openOriginal: "Originalbeitrag öffnen",
+      unavailableHelp:
+        "Er wurde entfernt, oder seine Region hat nicht geantwortet. Versuchen Sie es später erneut.",
     },
     quotes: {
       title: "Zitate",
@@ -738,7 +745,6 @@ export const de = {
         "Einige Elemente sind jetzt nicht verfügbar. Versuchen Sie es später erneut.",
     },
     thread: {
-      more: "Weitere Antworten laden",
       loading: "Antworten werden geladen",
       loadingTab: "Antworten werden geladen",
       empty: "Noch keine Antworten.",
@@ -757,9 +763,16 @@ export const de = {
       hidden: "Vom Autor des Beitrags ausgeblendet",
       hiddenLabel: "Ausgeblendet",
       unavailable: "Diese Antwort ist nicht verfügbar",
-      showReplies_one: "{{count}} Antwort anzeigen",
-      showReplies_other: "{{count}} Antworten anzeigen",
+      viewMore_one: "{{count}} weitere Antwort ansehen",
+      viewMore_other: "{{count}} weitere Antworten ansehen",
+      showMore_one: "{{count}} weitere Antwort anzeigen",
+      showMore_other: "{{count}} weitere Antworten anzeigen",
       hideReplies: "Antworten ausblenden",
+      replyTo: "Antwort an {{name}}",
+      replyingTo: "Antwort an {{name}}",
+      replyingToYou: "Antwort an Sie",
+      addingToYours: "Zu Ihrer Antwort ergänzen",
+      author: "Autor",
       postRemoved: "Der Beitrag wurde entfernt",
       replyGone: "Diese Antwort ist nicht verfügbar.",
       stillPending:

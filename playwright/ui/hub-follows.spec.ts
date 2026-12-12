@@ -451,10 +451,7 @@ test("a thread shows the line in place of a sub-reply composer and Edit below a 
   await expect(page.locator("#reply-body-post")).toBeVisible();
   const card = page.locator(".ant-card").filter({ hasText: topWords }).first();
   await expect(card.getByText(blockedLine).first()).toBeVisible();
-  await expect(
-    card.getByRole("button", { name: "Reply", exact: true }),
-  ).toHaveCount(0);
-  await card.getByRole("button", { name: /Show 1 reply|1 reply/ }).click();
+  await expect(card.getByRole("button", { name: /^Reply to / })).toHaveCount(0);
   await expect(card.getByText(subWords)).toBeVisible();
   await expectMenuItem(card, "Reply actions", "Edit", false);
   await expect(card.getByText(blockedLine)).toHaveCount(2);

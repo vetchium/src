@@ -7,8 +7,10 @@ import { DotList } from "../../components/common/DotList";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
 import { useMyInfoQuery } from "../profile/queries";
 import { LatestReplies } from "./LatestReplies";
+import { useDisplayName } from "./names";
 import { PostEmbed } from "./PostEmbed";
 import { PostOwnerMenu } from "./PostOwnerMenu";
+import { postReplyFieldID } from "./PostReplyComposer";
 import { PostTags } from "./PostTags";
 import { QuietLink } from "./QuietLink";
 import { ReplyButton } from "./ReplyButton";
@@ -96,11 +98,15 @@ export function PostCard({
   // The re-share button does both, so its one number counts both.
   const reshareCount =
     shownRepeatCount(post.repeat_count, pendingRepeat) + post.quote_count;
+  // The author keeps replying with replies off (PST-UI-009, PST-RPL-003).
   const replyReason = post.blocked_by_owner
     ? t("follows.blockedByThem")
-    : post.allow_replies
+    : post.allow_replies || me?.handle === post.owner.handle
       ? undefined
       : t("posts.repliesClosed");
+  // On a card the icon opens the reply box; the post page has the composer.
+  const [focusToken, setFocusToken] = useState(0);
+  const repeater = useDisplayName(post.repeated_by?.handle ?? "");
   return (
     <Card size="small">
       <Flex gap="middle" align="start">
@@ -117,7 +123,7 @@ export function PostCard({
                 t("posts.repeatedByYou")
               ) : (
                 <QuietLink to={`/u/${post.repeated_by.handle}`}>
-                  {t("posts.repeatedBy", { handle: post.repeated_by.handle })}
+                  {t("posts.repeatedBy", { name: repeater })}
                 </QuietLink>
               )}
             </Small>
@@ -166,7 +172,14 @@ export function PostCard({
               count={post.reply_count}
               label={t("posts.replyCount", { count: post.reply_count })}
             >
-              <ReplyButton post={post} disabledReason={replyReason} />
+              <ReplyButton
+                disabledReason={replyReason}
+                onReply={() =>
+                  link
+                    ? setFocusToken((token) => token + 1)
+                    : document.getElementById(postReplyFieldID)?.focus()
+                }
+              />
             </ActionSlot>
             <ActionSlot
               count={reshareCount}
@@ -184,7 +197,7 @@ export function PostCard({
               />
             </ActionSlot>
           </Flex>
-          {link ? <LatestReplies post={post} /> : null}
+          {link ? <LatestReplies post={post} focusToken={focusToken} /> : null}
           {children}
         </Flex>
       </Flex>

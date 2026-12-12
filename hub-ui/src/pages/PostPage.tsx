@@ -31,10 +31,13 @@ import { HubPostNotFoundError } from "typespec/problem/hub/posts";
 import { isProblem } from "../api/client";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { NoIndex } from "../components/common/NoIndex";
+import { PostNames } from "../features/posts/names";
 import { PostCard } from "../features/posts/PostCard";
+import { PostReplyComposer } from "../features/posts/PostReplyComposer";
 import { PostTagsField } from "../features/posts/PostTagsField";
 import { QuotesList } from "../features/posts/QuotesList";
 import { useEditPostMutation, usePostQuery } from "../features/posts/queries";
+import { replyContextOf } from "../features/posts/replyContext";
 import { Thread } from "../features/posts/Thread";
 import { useMyInfoQuery } from "../features/profile/queries";
 
@@ -157,57 +160,63 @@ function PostView() {
     );
   }
   return (
-    <Flex vertical gap="middle">
-      <title>
-        {t("posts.documentTitle", { name: post.data.owner.display_name })}
-      </title>
-      <Breadcrumb
-        items={[
-          {
-            title: <Link to="/timeline">{t("navigation.timeline")}</Link>,
-          },
-          { title: t("posts.title") },
-        ]}
-      />
-      {editing ? (
-        <Card size="small">
-          <EditForm post={post.data} onDone={() => setEditing(false)} />
-        </Card>
-      ) : (
-        <PostCard
-          post={post.data}
-          link={false}
-          onEdit={() => setEditing(true)}
-          onRemoved={() =>
-            void navigate(`/u/${post.data.owner.handle}`, { replace: true })
-          }
+    <PostNames posts={[post.data]}>
+      <Flex vertical gap="middle">
+        <title>
+          {t("posts.documentTitle", { name: post.data.owner.display_name })}
+        </title>
+        <Breadcrumb
+          items={[
+            {
+              title: <Link to="/timeline">{t("navigation.timeline")}</Link>,
+            },
+            { title: t("posts.title") },
+          ]}
         />
-      )}
-      <Tabs
-        activeKey={tab}
-        onChange={(key) =>
-          setSearch(key === "quotes" ? { tab: key } : {}, { replace: true })
-        }
-        items={[
-          {
-            key: "replies",
-            label: t("posts.repliesTab"),
-            children: (
-              <Thread
-                post={post.data}
-                owner={post.data.owner.handle}
-                viewer={me?.handle}
-                focusID={replyID}
-              />
-            ),
-          },
-          {
-            key: "quotes",
-            label: t("posts.quotes.title"),
-            children: <QuotesList target={post.data} />,
-          },
-        ]}
-      />
-    </Flex>
+        {editing ? (
+          <Card size="small">
+            <EditForm post={post.data} onDone={() => setEditing(false)} />
+          </Card>
+        ) : (
+          <PostCard
+            post={post.data}
+            link={false}
+            onEdit={() => setEditing(true)}
+            onRemoved={() =>
+              void navigate(`/u/${post.data.owner.handle}`, { replace: true })
+            }
+          >
+            <PostReplyComposer
+              ctx={replyContextOf(post.data, me?.handle)}
+              allowReplies={post.data.allow_replies}
+            />
+          </PostCard>
+        )}
+        <Tabs
+          activeKey={tab}
+          onChange={(key) =>
+            setSearch(key === "quotes" ? { tab: key } : {}, { replace: true })
+          }
+          items={[
+            {
+              key: "replies",
+              label: t("posts.repliesTab", { count: post.data.reply_count }),
+              children: (
+                <Thread
+                  post={post.data}
+                  viewer={me?.handle}
+                  focusID={replyID}
+                />
+              ),
+            },
+            {
+              key: "quotes",
+              label: t("posts.quotesTab", { count: post.data.quote_count }),
+              children: <QuotesList target={post.data} />,
+            },
+          ]}
+        />
+      </Flex>
+    </PostNames>
   );
 }

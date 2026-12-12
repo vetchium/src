@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Browser, Page } from "@playwright/test";
+import type { Browser, Locator, Page } from "@playwright/test";
 import type { Post } from "typespec/hub/posts/posts";
 import type { Reply } from "typespec/hub/posts/replies";
 import {
@@ -134,6 +134,11 @@ function card(page: Page, reply: Reply) {
   return page.locator(`#reply-${reply.reply_id}`);
 }
 
+/** The Reply button of one reply card, which sits before its sub-replies. */
+function replyButton(reply: Locator) {
+  return reply.getByRole("button", { name: /^Reply to / }).first();
+}
+
 /** The form that holds the composer textarea with this ID suffix. */
 function composer(page: Page, suffix: string) {
   return page
@@ -161,7 +166,7 @@ async function threadOf(
   ).replies;
 }
 
-test("a reply and a sub-reply appear, and a sub-reply has no Reply button", async ({
+test("a reply and a sub-reply appear, and a sub-reply has a Reply button (PST-UI-024)", async ({
   page,
   request,
   hubUser,
@@ -183,7 +188,8 @@ test("a reply and a sub-reply appear, and a sub-reply has no Reply button", asyn
 
   const [top] = await threadOf(replier, owner, post);
   const parent = card(page, top!);
-  await parent.getByRole("button", { name: "Reply", exact: true }).click();
+  await replyButton(parent).click();
+  await expect(parent.getByText("Adding to your reply")).toBeVisible();
   const second = `Second ${randomUUID()}`;
   await page.locator(`#reply-body-${top!.reply_id}`).fill(second);
   await composer(page, top!.reply_id)
@@ -196,9 +202,7 @@ test("a reply and a sub-reply appear, and a sub-reply has no Reply button", asyn
 
   const [sub] = await threadOf(replier, owner, post, top!.reply_id);
   expect(sub!.body).toBe(second);
-  await expect(
-    card(page, sub!).getByRole("button", { name: "Reply", exact: true }),
-  ).toHaveCount(0);
+  await expect(replyButton(card(page, sub!))).toBeVisible();
 });
 
 test("with replies off another user sees the notice and no composer (PST-UI-009)", async ({
@@ -242,6 +246,9 @@ test("with replies off the owner still sees the composer and replies (PST-UI-009
   await signIn(page, ownerUser);
   await page.goto(postURL(ownerUser, post));
   await expect(page.getByText("The author turned off replies")).toHaveCount(0);
+  await expect(
+    page.getByText("You turned off replies. Only you can reply."),
+  ).toBeVisible();
 
   const words = `Owner reply ${randomUUID()}`;
   await page.locator("#reply-body-post").fill(words);
@@ -321,15 +328,15 @@ test("Load more pages the sub-replies of one reply", async ({
   await signIn(page, replierUser);
   await page.goto(postURL(ownerUser, post));
 
-  await expect(page.getByText(/^Sub \d+$/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Show 21 replies" }).click();
   const subs = page.getByText(/^Sub \d+$/);
+  await expect(subs).toHaveCount(3);
+  await page.getByRole("button", { name: "Show 18 more replies" }).click();
   await expect(subs).toHaveCount(20);
   await page.getByRole("button", { name: "Load more" }).click();
   await expect(subs).toHaveCount(21);
   await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
   await page.getByRole("button", { name: "Hide replies" }).click();
-  await expect(subs).toHaveCount(0);
+  await expect(subs).toHaveCount(3);
 });
 
 test("a removed reply with sub-replies shows a placeholder and keeps the sub-replies", async ({
@@ -353,7 +360,6 @@ test("a removed reply with sub-replies shows a placeholder and keeps the sub-rep
 
   await expect(page.getByText("This reply is not available")).toBeVisible();
   await expect(page.getByText(top.body ?? "")).toHaveCount(0);
-  await page.getByRole("button", { name: "Show 1 reply" }).click();
   await expect(card(page, sub).getByText("Still here")).toBeVisible();
 });
 

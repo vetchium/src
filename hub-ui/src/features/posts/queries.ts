@@ -211,26 +211,24 @@ export function useProfileCards(handles: readonly string[]) {
 const repliesQueryKey = [...postsQueryKey, "replies"] as const;
 
 /**
- * The newest top-level replies of a post, for its card: 2 at first, then 10
- * older ones at a time (PST-THR-012).
+ * The 2 newest top-level replies of a post, each with its first sub-reply, for
+ * its card (PST-THR-012).
  */
 export function useLatestRepliesQuery(
   owner: string,
   postID: string,
   enabled: boolean,
 ) {
-  return useInfiniteQuery({
+  return useQuery({
     queryKey: [...repliesQueryKey, "latest", owner, postID],
-    queryFn: ({ pageParam }) =>
+    queryFn: () =>
       hubAPI.listReplies({
         owner,
         post_id: postID,
         newest_first: true,
-        limit: pageParam === undefined ? 2 : 10,
-        ...(pageParam !== undefined && { pagination_key: pageParam }),
+        limit: 2,
+        sub_reply_limit: 1,
       }),
-    initialPageParam: undefined as PaginationKey | undefined,
-    getNextPageParam: (page) => page.next_pagination_key,
     retry: false,
     enabled,
   });
@@ -247,7 +245,8 @@ export function useRepliesQuery(
   postID: string,
   parentReplyID: string | undefined,
   fromReplyID: string | undefined,
-  enabled = true,
+  /** First sub-replies each top-level item carries (PST-THR-013). */
+  subReplyLimit?: number,
 ) {
   return useInfiniteQuery({
     queryKey: [
@@ -257,12 +256,14 @@ export function useRepliesQuery(
       postID,
       parentReplyID ?? "",
       fromReplyID ?? "",
+      subReplyLimit ?? 0,
     ],
     queryFn: ({ pageParam }) =>
       hubAPI.listReplies({
         owner,
         post_id: postID,
         ...(parentReplyID !== undefined && { parent_reply_id: parentReplyID }),
+        ...(subReplyLimit !== undefined && { sub_reply_limit: subReplyLimit }),
         limit: pageSize,
         ...(pageParam !== undefined
           ? { pagination_key: pageParam }
@@ -271,7 +272,6 @@ export function useRepliesQuery(
     initialPageParam: undefined as PaginationKey | undefined,
     getNextPageParam: (page) => page.next_pagination_key,
     retry: false,
-    enabled,
   });
 }
 
@@ -356,25 +356,44 @@ function isPending(
  * tenant answers, so a thread read right after the write can still show the
  * old words. These writes patch the cached threads instead of reloading them.
  */
+/**
+ * Applies `patch` to one reply wherever the cache holds it: in a thread list,
+ * in the first sub-replies of a top-level reply, and in a card's preview. A
+ * `null` removes the reply.
+ */
+function mapReplies(
+  replies: Reply[],
+  replyID: string,
+  patch: (reply: Reply) => Reply | null,
+): Reply[] {
+  return replies.flatMap((reply) => {
+    if (reply.reply_id === replyID) {
+      const next = patch(reply);
+      return next === null ? [] : [next];
+    }
+    if (reply.sub_replies === undefined) return [reply];
+    return [
+      { ...reply, sub_replies: mapReplies(reply.sub_replies, replyID, patch) },
+    ];
+  });
+}
+
 function patchThreads(
   queryClient: QueryClient,
   replyID: string,
   patch: (reply: Reply) => Reply | null,
 ): void {
+  const inPage = (page: ListRepliesResponse): ListRepliesResponse => ({
+    ...page,
+    replies: mapReplies(page.replies, replyID, patch),
+  });
   queryClient.setQueriesData<InfiniteData<ListRepliesResponse>>(
     { queryKey: [...repliesQueryKey, "list"] },
-    (data) =>
-      data && {
-        ...data,
-        pages: data.pages.map((page) => ({
-          ...page,
-          replies: page.replies.flatMap((reply) => {
-            if (reply.reply_id !== replyID) return [reply];
-            const next = patch(reply);
-            return next === null ? [] : [next];
-          }),
-        })),
-      },
+    (data) => data && { ...data, pages: data.pages.map(inPage) },
+  );
+  queryClient.setQueriesData<ListRepliesResponse>(
+    { queryKey: [...repliesQueryKey, "latest"] },
+    (data) => data && inPage(data),
   );
 }
 
@@ -417,7 +436,20 @@ export function useRemoveReplyMutation() {
   return useMutation({
     mutationFn: (replyID: string) => hubAPI.removeReply({ reply_id: replyID }),
     onSuccess: (_, replyID) => {
-      patchThreads(queryClient, replyID, removedReply);
+      const removed: { parent?: string; gone: boolean } = { gone: false };
+      patchThreads(queryClient, replyID, (shown) => {
+        removed.parent = shown.parent_reply_id;
+        const next = removedReply(shown);
+        removed.gone = next === null;
+        return next;
+      });
+      // A sub-reply that leaves the list leaves its parent's count too.
+      if (removed.parent !== undefined && removed.gone) {
+        patchThreads(queryClient, removed.parent, (shown) => ({
+          ...shown,
+          child_count: Math.max(0, shown.child_count - 1),
+        }));
+      }
       return refreshOutsideThreads(queryClient);
     },
   });
