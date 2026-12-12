@@ -769,6 +769,46 @@ for (const scenario of scenarios) {
     }
   });
 
+  test(`timeline (${scenario.name}) leaves out a Repeat of an owner who blocked the reader, at fan-out and at read time (PST-RPT-010, PST-RPT-013)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await repeatWorld(cast, request, scenario);
+      const second = await cast.user(scenario.follower, "Second Reader");
+      const first = await say(w.at, w.o, "Original one");
+      // The second reader follows the owner too, so the block notice must
+      // end that follow before the next Repeat: it shows the notice arrived.
+      await follow(cast, w, w.reader, w.p1);
+      await follow(cast, w, second, w.p1);
+      await follow(cast, w, second, w.o);
+
+      await repeat(w, w.p1, first);
+      const marker1 = await marker(w, w.p1, first);
+      await awaitIds(w.from, w.reader, [marker1.post_id, first.post_id]);
+      await awaitIds(w.from, second, [marker1.post_id, first.post_id]);
+
+      // A block after delivery hides the delivered Repeat at read time.
+      await expectNoContent(
+        await w.at.blocks.block({ user: w.reader.handle }, w.o.token),
+      );
+      await expectNoContent(
+        await w.at.blocks.block({ user: second.handle }, w.o.token),
+      );
+      await awaitIds(w.from, w.reader, [marker1.post_id]);
+      await awaitIds(w.from, second, [marker1.post_id]);
+
+      // A Repeat made after the block is not delivered.
+      const next = await say(w.at, w.o, "Original two");
+      await repeat(w, w.p1, next);
+      const marker2 = await marker(w, w.p1, next);
+      await awaitIds(w.from, w.reader, [marker2.post_id, marker1.post_id]);
+      await awaitIds(w.from, second, [marker2.post_id, marker1.post_id]);
+    } finally {
+      cast.cleanup();
+    }
+  });
+
   test(`timeline (${scenario.name}) deletes a repeat entry when the reader unfollows the repeater, and keeps a third user's repeat entry when the reader unfollows the owner (PST-TL-007)`, async ({
     request,
   }) => {

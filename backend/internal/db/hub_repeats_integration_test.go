@@ -302,9 +302,30 @@ func TestHubMutedOrBlockedAmong(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An owner who blocked the reader counts; a copy without the block does not.
+	blocker, follower := h.user("rp-k6"), h.user("rp-f6")
+	for owner, blockedByRemote := range map[pgtype.UUID]bool{blocker: true, follower: false} {
+		if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_relationship_copies
+            (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id, blocked_by_remote)
+            VALUES ($1, $2, 'owner', 'tenant-b', $3)`, reader, owner, blockedByRemote); err != nil {
+			t.Fatal(err)
+		}
+	}
 	got, err := h.q.ListHubMutedOrBlockedAmong(h.ctx, sqlc.ListHubMutedOrBlockedAmongParams{
-		ReaderHubUserDid: reader, Dids: []pgtype.UUID{muted, blocked, other, stranger}})
-	if err != nil || len(got) != 2 || !slices.Contains(got, muted) || !slices.Contains(got, blocked) {
+		ReaderHubUserDid: reader,
+		Dids:             []pgtype.UUID{muted, blocked, other, stranger, blocker, follower}})
+	if err != nil || len(got) != 3 || !slices.Contains(got, muted) ||
+		!slices.Contains(got, blocked) || !slices.Contains(got, blocker) {
 		t.Fatalf("muted or blocked = %v, %v", got, err)
+	}
+}
+
+func TestHubPostLockForQuoteSkipsRepeats(t *testing.T) {
+	h := newRepeatsHarness(t)
+	repeater, owner := h.user("rp-r7"), h.user("rp-o7")
+	target := h.newID()
+	id, _ := h.repeat(repeater, owner, target)
+	if _, err := h.q.LockHubPostForQuote(h.ctx, id); err == nil {
+		t.Fatal("a Repeat was locked as a quote target")
 	}
 }

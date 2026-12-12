@@ -164,8 +164,9 @@ WHERE r.target_post_id = doomed.target_post_id
 -- Reader side
 -- ---------------------------------------------------------------------------
 
--- The users among dids whom the reader muted or blocked (PST-RPT-010,
--- PST-RPT-013).
+-- The users among dids whom the reader muted or blocked, or who blocked the
+-- reader (PST-RPT-010, PST-RPT-013). The reader's copy holds the owner's
+-- block as blocked_by_remote.
 -- name: ListHubMutedOrBlockedAmong :many
 SELECT m.muted_hub_user_did::uuid AS hub_user_did
 FROM vetchium.hub_user_mutes AS m
@@ -176,4 +177,10 @@ SELECT r.remote_hub_user_did
 FROM vetchium.hub_relationships AS r
 WHERE r.local_hub_user_did = sqlc.arg(reader_hub_user_did)
   AND r.is_blocked
-  AND r.remote_hub_user_did = ANY(sqlc.arg(dids)::uuid[]);
+  AND r.remote_hub_user_did = ANY(sqlc.arg(dids)::uuid[])
+UNION
+SELECT c.remote_hub_user_did
+FROM vetchium.hub_relationship_copies AS c
+WHERE c.local_hub_user_did = sqlc.arg(reader_hub_user_did)
+  AND c.blocked_by_remote
+  AND c.remote_hub_user_did = ANY(sqlc.arg(dids)::uuid[]);
