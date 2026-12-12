@@ -456,6 +456,11 @@ test("typing inside the words keeps the caret and every key, and the sidebar lin
   await navigation(page, "Following").click();
   await expect(box).toHaveValue("");
   await expect(page.getByText("Type at least 2 characters")).toBeVisible();
+
+  // Back returns to the search, and the page that stayed mounted reads it.
+  await page.goBack();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/following?region=sgp&q=abZYcd`);
+  await expect(box).toHaveValue("abZYcd");
 });
 
 test("Load more shows with more than 20 matches and loads the rest", async ({
