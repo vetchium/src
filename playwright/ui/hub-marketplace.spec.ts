@@ -30,6 +30,12 @@ import {
 
 test.describe.configure({ timeout: 180_000 });
 
+// The row, not the name alone: a toast can name the agency before the list
+// has loaded.
+function conversationRow(page: Page, agencyName: string) {
+  return page.getByRole("listitem").filter({ hasText: agencyName });
+}
+
 async function signIn(page: Page, user: HubTestUser) {
   await page.goto(`${HUB_PORTAL}/login?region=${user.tenant}`);
   await page.getByLabel("Email address").fill(user.email);
@@ -111,7 +117,7 @@ test("messages: the nav counts the waiting request and new unread messages; filt
     await expect(page).toHaveURL(
       `${HUB_PORTAL}/messages?filter=requests_received`,
     );
-    await page.getByText("Agency Alpha").click();
+    await conversationRow(page, "Agency Alpha").click();
     await expect(page).toHaveURL(
       `${HUB_PORTAL}/messages/o/${provider.org.domain}?filter=requests_received`,
     );
@@ -194,7 +200,7 @@ test("messages: the nav counts the waiting request and new unread messages; filt
       "aria-selected",
       "true",
     );
-    await page.getByText("Agency Alpha").first().click();
+    await conversationRow(page, "Agency Alpha").click();
     await expect(
       page.getByText("One more thing about the role."),
     ).toBeVisible();
@@ -239,7 +245,7 @@ test("apply from an accepted chat request preselects agency referral and submits
 
     // Open messages
     await page.goto(`${HUB_PORTAL}/messages`);
-    await page.getByText("Agency Alpha").first().click();
+    await conversationRow(page, "Agency Alpha").click();
     await page.getByRole("button", { name: "Accept" }).click();
 
     // Click "View and apply" from the suggestion card
@@ -372,7 +378,7 @@ test("preferences agency chat-requests switch leaves conversations open, and pro
 
     await signIn(page, user);
     await page.goto(`${HUB_PORTAL}/messages`);
-    await page.getByText("Agency Alpha").first().click();
+    await conversationRow(page, "Agency Alpha").click();
     await page.getByRole("button", { name: "Accept" }).click();
     await expect(page.getByPlaceholder("Write a reply")).toBeVisible();
 
@@ -410,7 +416,7 @@ test("preferences agency chat-requests switch leaves conversations open, and pro
 
     // 3. Open Messages: the existing conversation stays open for replies.
     await page.goto(`${HUB_PORTAL}/messages`);
-    await page.getByText("Agency Alpha").first().click();
+    await conversationRow(page, "Agency Alpha").click();
     await expect(page.getByPlaceholder("Write a reply")).toBeVisible();
     await expect(
       page.getByText("Conversation is read-only", { exact: true }),

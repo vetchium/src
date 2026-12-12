@@ -394,39 +394,40 @@ for (const scenario of scenarios) {
 
   // Another region can fail alone; in one region the reader's tenant fails
   // with the author's.
-  test(`timeline (${scenario.name}) leaves out the posts of a region that does not answer and shows them again when it returns`, async ({
-    request,
-  }) => {
-    test.skip(scenario.followee === scenario.follower);
-    const cast = new Cast(request);
-    let author: PostUser | undefined;
-    try {
-      const w = await world(cast, request, scenario);
-      author = w.a;
-      const a1 = await say(w.at, w.a, "A one");
-      const own = await ownEntry(w, "B own");
-      await followed(cast, w);
-      expect(await ids(w.from, w.b)).toEqual([own.post_id, a1.post_id]);
-
-      setHubHome(w.a.did, "gone");
+  if (scenario.followee !== scenario.follower) {
+    test(`timeline (${scenario.name}) leaves out the posts of a region that does not answer and shows them again when it returns`, async ({
+      request,
+    }) => {
+      const cast = new Cast(request);
+      let author: PostUser | undefined;
       try {
-        // No error and no notice: the reader sees what is reachable.
-        const page = await expectTimeline(
-          await w.from.posts.timeline({}, w.b.token),
-        );
-        expect(page.posts.map((post) => post.post_id)).toEqual([own.post_id]);
-        expect(page.following_count).toBe(1);
+        const w = await world(cast, request, scenario);
+        author = w.a;
+        const a1 = await say(w.at, w.a, "A one");
+        const own = await ownEntry(w, "B own");
+        await followed(cast, w);
+        expect(await ids(w.from, w.b)).toEqual([own.post_id, a1.post_id]);
+
+        setHubHome(w.a.did, "gone");
+        try {
+          // No error and no notice: the reader sees what is reachable.
+          const page = await expectTimeline(
+            await w.from.posts.timeline({}, w.b.token),
+          );
+          expect(page.posts.map((post) => post.post_id)).toEqual([own.post_id]);
+          expect(page.following_count).toBe(1);
+        } finally {
+          setHubHome(w.a.did, w.a.tenant);
+        }
+        await expect
+          .poll(() => ids(w.from, w.b), { timeout: 30_000, intervals: [500] })
+          .toEqual([own.post_id, a1.post_id]);
       } finally {
-        setHubHome(w.a.did, w.a.tenant);
+        if (author !== undefined) setHubHome(author.did, author.tenant);
+        cast.cleanup();
       }
-      await expect
-        .poll(() => ids(w.from, w.b), { timeout: 30_000, intervals: [500] })
-        .toEqual([own.post_id, a1.post_id]);
-    } finally {
-      if (author !== undefined) setHubHome(author.did, author.tenant);
-      cast.cleanup();
-    }
-  });
+    });
+  }
 
   test(`timeline (${scenario.name}) pages with a limit, keeps the key moving past a removed post, and ends only without a key`, async ({
     request,
