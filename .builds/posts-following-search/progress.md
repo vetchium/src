@@ -1,7 +1,7 @@
 # Post cards and Following page build progress
 
 branch: posts-following-search
-current: T05
+current: T06
 phase: implement
 
 ## Tasks
@@ -15,7 +15,7 @@ T02 done Hub UI: Open posts in a new tab and preview 10 replies on cards
 
 T03 done TypeSpec: Add the Hub user search contract
 T04 done Hub: Search Hub users in one region
-T05 todo Playwright: Test Hub user search
+T05 done Playwright: Test Hub user search
 T06 todo Hub UI: Add the Following page with user search
 T07 todo Posts: Finish the Following page build
 

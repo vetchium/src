@@ -40,3 +40,5 @@ targets green), and `.builds/posts-following-search/` is removed by the
 commit script.
 
 ## Carried over
+
+From T05: `503` `hub-user-search-unavailable` has no Playwright test: the CI stack has no catalog region that never answers and stopping a mesh-api would disturb parallel specs. Go tests cover the relay failure (`backend/handlers/hub/follows/search_test.go`).
