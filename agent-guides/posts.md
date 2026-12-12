@@ -733,7 +733,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-UI-021** One number beside the re-share icon is the repeat count plus
   the quote count, hidden at 0. No separate repeat or quote count shows. The
   reply and re-share numbers are plain text: a post's time opens the post page,
-  which lists both.
+  which lists both. The viewer's own Repeat or Undo repeat changes the number
+  at once, for as long as that post card stays on screen and the server
+  answers the old repeat count. The next screen reads the server again.
 - **PST-UI-022** While `viewer_repeated` is true the re-share icon is filled
   green and its label and tooltip say the viewer repeated the post.
 - **PST-UI-023** A click anywhere on a quoted post, or on its time, opens the

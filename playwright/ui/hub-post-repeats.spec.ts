@@ -169,6 +169,36 @@ test("the re-share icon opens a menu with Repeat and Quote, Repeat then offers U
   ).toBeVisible();
 });
 
+test("the re-share number follows Repeat and Undo repeat before the server's count does (PST-UI-021)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const post = await createPost(owner, `Counted ${randomUUID()}`);
+  // The count stays old, as it does until the owner's tenant hears of it.
+  await page.route("**/api/hub/posts/get", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), repeat_count: 0 },
+    });
+  });
+  await signIn(page, await hubUser("sgp"));
+  await page.goto(postURL(post));
+  const count = page.getByLabel("1 repeat or quote", { exact: true });
+
+  await reshare(page).click();
+  await page.getByRole("menuitem", { name: "Repeat", exact: true }).click();
+  await expect(count).toHaveText("1");
+
+  await reshare(page).click();
+  await page.getByRole("menuitem", { name: "Undo repeat" }).click();
+  await expect(page.getByText("Repeat undone")).toBeVisible();
+  await expect(count).toHaveCount(0);
+});
+
 test("Quote is disabled with its reason on your own post, and Repeat stays enabled (PST-UI-019, PST-RPT-002)", async ({
   page,
   request,

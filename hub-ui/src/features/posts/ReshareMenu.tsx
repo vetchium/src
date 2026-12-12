@@ -21,12 +21,15 @@ export function ReshareMenu({
   post,
   quoteReason,
   blockedReason,
+  onRepeatCounted,
 }: {
   post: Post;
   /** Why quoting is not possible (PST-UI-010). */
   quoteReason?: string;
   /** Why the whole icon is disabled (PST-UI-012). */
   blockedReason?: string;
+  /** Called once a Repeat (1) or an Undo repeat (-1) is saved. */
+  onRepeatCounted: (change: 1 | -1) => void;
 }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -70,14 +73,20 @@ export function ReshareMenu({
             }
             if (undoing) {
               undo.mutate(post.post_id, {
-                onSuccess: () => void message.success(t("posts.repeat.undone")),
+                onSuccess: () => {
+                  onRepeatCounted(-1);
+                  void message.success(t("posts.repeat.undone"));
+                },
               });
               return;
             }
             repeat.mutate(
               { owner: post.owner.handle, post_id: post.post_id },
               {
-                onSuccess: () => void message.success(t("posts.repeat.done")),
+                onSuccess: () => {
+                  onRepeatCounted(1);
+                  void message.success(t("posts.repeat.done"));
+                },
               },
             );
           },

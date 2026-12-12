@@ -101,6 +101,22 @@ function usePostsInvalidation() {
 }
 
 /**
+ * For a write the target's owner counts later (PST-RPT-007, PST-QTE-012): the
+ * reload right after it can still hold the old count, so it is left out of
+ * date and the next screen reads again.
+ */
+function useUncountedInvalidation() {
+  const queryClient = useQueryClient();
+  return async () => {
+    await queryClient.invalidateQueries({ queryKey: postsQueryKey });
+    await queryClient.invalidateQueries({
+      queryKey: postsQueryKey,
+      refetchType: "none",
+    });
+  };
+}
+
+/**
  * Holds one Idempotency-Key for one draft. A retry of the same request sends
  * the same key, so a lost answer does not post twice. A changed request or a
  * success takes a new key.
@@ -442,7 +458,7 @@ export function useAuthorRepliesQuery(owner: string) {
 
 /** A quote lands in the quoter's profile and the target's quote count. */
 export function useCreateQuoteMutation() {
-  const invalidate = usePostsInvalidation();
+  const invalidate = useUncountedInvalidation();
   const draft = useDraftKey();
   return useMutation({
     mutationFn: (request: CreateQuoteRequest) => {
@@ -463,7 +479,7 @@ export function useCreateQuoteMutation() {
  * network error keeps the key and its retry replays the first request.
  */
 export function useRepeatMutation() {
-  const invalidate = usePostsInvalidation();
+  const invalidate = useUncountedInvalidation();
   const draft = useDraftKey();
   return useMutation({
     mutationFn: async (request: RepeatPostRequest) => {
@@ -484,7 +500,7 @@ export function useRepeatMutation() {
 
 /** Removes the caller's Repeat of a post (PST-RPT-005). */
 export function useUndoRepeatMutation() {
-  const invalidate = usePostsInvalidation();
+  const invalidate = useUncountedInvalidation();
   return useMutation({
     mutationFn: (postID: string) => hubAPI.undoRepeat({ post_id: postID }),
     onSuccess: invalidate,

@@ -1,5 +1,5 @@
 import { Card, Flex, Tag, Typography, theme } from "antd";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Post } from "typespec/hub/posts/posts";
@@ -13,6 +13,11 @@ import { PostTags } from "./PostTags";
 import { QuietLink } from "./QuietLink";
 import { ReplyButton } from "./ReplyButton";
 import { ReshareMenu } from "./ReshareMenu";
+import {
+  countRepeat,
+  type PendingRepeatCount,
+  shownRepeatCount,
+} from "./repeatCount";
 import { relativeTime } from "./time";
 
 /** Timestamps and counts, one step below the body text by the theme token. */
@@ -86,8 +91,11 @@ export function PostCard({
   const quoteReason =
     me?.handle === post.owner.handle ? t("posts.quote.own") : undefined;
   // Replies need the author's consent and no block against the viewer.
+  // Kept only while this card is on screen; the next one reads the server.
+  const [pendingRepeat, setPendingRepeat] = useState<PendingRepeatCount>();
   // The re-share button does both, so its one number counts both.
-  const reshareCount = post.repeat_count + post.quote_count;
+  const reshareCount =
+    shownRepeatCount(post.repeat_count, pendingRepeat) + post.quote_count;
   const replyReason = post.blocked_by_owner
     ? t("follows.blockedByThem")
     : post.allow_replies
@@ -168,6 +176,11 @@ export function PostCard({
                 post={post}
                 quoteReason={quoteReason}
                 blockedReason={blockedReason}
+                onRepeatCounted={(change) =>
+                  setPendingRepeat((pending) =>
+                    countRepeat(post.repeat_count, pending, change),
+                  )
+                }
               />
             </ActionSlot>
           </Flex>

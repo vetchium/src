@@ -20,6 +20,7 @@
     "src/features/subscriptions/prices.ts",
     "src/features/openings/searchParams.ts",
     "src/features/follows/followKey.ts",
-    "src/features/follows/pollInterval.ts"
+    "src/features/follows/pollInterval.ts",
+    "src/features/posts/repeatCount.ts"
   ]
 }
