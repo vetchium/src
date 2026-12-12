@@ -867,13 +867,12 @@ func (s *marketplaceSeeder) seedProviderFeedback(
 	}, http.StatusOK, nil); err != nil {
 		return err
 	}
-	if err := sleepUntil(ctx, start); err != nil {
-		return err
-	}
-	if err := s.orgPostAs(ctx, provider, "staff1", "record-work-interview-outcome", work.RecordInterviewOutcomeRequest{
-		EngagementID: engagement, WorkID: item.WorkID,
-		InterviewNumber: 1, Outcome: orgapplications.OutcomeCompleted,
-	}, http.StatusOK, nil); err != nil {
+	if err := afterInterviewStart(ctx, start, func() error {
+		return s.orgPostAs(ctx, provider, "staff1", "record-work-interview-outcome", work.RecordInterviewOutcomeRequest{
+			EngagementID: engagement, WorkID: item.WorkID,
+			InterviewNumber: 1, Outcome: orgapplications.OutcomeCompleted,
+		}, http.StatusOK, nil)
+	}); err != nil {
 		return err
 	}
 	var detail work.WorkDetail
