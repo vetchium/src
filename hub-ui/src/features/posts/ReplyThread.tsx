@@ -278,7 +278,12 @@ export function ReplyItem({
               <>
                 <DotList>
                   <Link to={`/u/${reply.author_handle}`}>
-                    <Typography.Text strong>{name}</Typography.Text>
+                    <Typography.Text
+                      strong
+                      style={{ fontSize: token.fontSizeSM }}
+                    >
+                      {name}
+                    </Typography.Text>
                   </Link>
                   {reply.author_handle === ctx.owner ? (
                     <Tag color="blue">{t("posts.thread.author")}</Tag>

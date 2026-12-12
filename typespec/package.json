@@ -63,6 +63,7 @@
     "./hub/messages/messages": "./hub/messages/messages.ts",
     "./hub/blocks/blocks": "./hub/blocks/blocks.ts",
     "./hub/follows/follows": "./hub/follows/follows.ts",
+    "./hub/follows/search": "./hub/follows/search.ts",
     "./hub/posts/posts": "./hub/posts/posts.ts",
     "./hub/posts/mesh": "./hub/posts/mesh.ts",
     "./hub/posts/quotes": "./hub/posts/quotes.ts",

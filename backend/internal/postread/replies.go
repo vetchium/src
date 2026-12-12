@@ -94,7 +94,8 @@ func (r Reader) livePost(
 // homes, oldest first (PST-THR-002), or newest first (PST-THR-011). The page
 // starts after key, or at the reply from (PST-THR-009), which must be in the
 // same list; otherwise it returns ErrReplyNotFound. A top-level page carries
-// the first subReplyLimit sub-replies of each reply (PST-THR-013). A row the
+// the first subReplyLimit sub-replies of each reply: the oldest, or with
+// newestFirst the newest, in the order of the list (PST-THR-013). A row the
 // viewer may not see is left out, so a page can be short; the next key follows
 // the last row read.
 func (r Reader) Thread(
@@ -157,7 +158,7 @@ func (r Reader) Thread(
 	}
 	if parent == nil && subReplyLimit > 0 {
 		if err := r.attachSubReplies(
-			ctx, owner, postID, viewer, subReplyLimit, replies); err != nil {
+			ctx, owner, postID, viewer, newestFirst, subReplyLimit, replies); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -165,10 +166,11 @@ func (r Reader) Thread(
 }
 
 // attachSubReplies sets the first sub-replies of every top-level reply of the
-// page, read in one statement (PST-THR-013, PST-RD-002).
+// page, in the order of the list, read in one statement (PST-THR-013,
+// PST-RD-002).
 func (r Reader) attachSubReplies(
 	ctx context.Context, owner pgtype.UUID, postID string, viewer pgtype.UUID,
-	limit int32, replies []postsspec.MeshReply,
+	newestFirst bool, limit int32, replies []postsspec.MeshReply,
 ) error {
 	if len(replies) == 0 {
 		return nil
@@ -179,16 +181,13 @@ func (r Reader) attachSubReplies(
 		parentIDs[index] = string(reply.ReplyID)
 		position[parentIDs[index]] = index
 	}
-	rows, err := r.Queries.ListHubPostSubReplies(ctx, sqlc.ListHubPostSubRepliesParams{
-		PostID: postID, ParentReplyIds: parentIDs,
-		ViewerHubUserDid: viewer, OwnerHubUserDid: owner, PerParent: limit,
-	})
+	rows, err := r.subReplyRows(
+		ctx, owner, postID, viewer, newestFirst, limit, parentIDs)
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
-		sub, ok := ShapeReply(postID, owner, viewer,
-			sqlc.ListHubPostRepliesRow(row))
+		sub, ok := ShapeReply(postID, owner, viewer, row)
 		if !ok {
 			continue
 		}
@@ -196,6 +195,41 @@ func (r Reader) attachSubReplies(
 		replies[index].SubReplies = append(replies[index].SubReplies, sub)
 	}
 	return nil
+}
+
+func (r Reader) subReplyRows(
+	ctx context.Context, owner pgtype.UUID, postID string, viewer pgtype.UUID,
+	newestFirst bool, limit int32, parentIDs []string,
+) ([]sqlc.ListHubPostRepliesRow, error) {
+	if !newestFirst {
+		oldest, err := r.Queries.ListHubPostSubReplies(ctx,
+			sqlc.ListHubPostSubRepliesParams{
+				PostID: postID, ParentReplyIds: parentIDs,
+				ViewerHubUserDid: viewer, OwnerHubUserDid: owner,
+				PerParent: limit,
+			})
+		if err != nil {
+			return nil, err
+		}
+		rows := make([]sqlc.ListHubPostRepliesRow, len(oldest))
+		for index, row := range oldest {
+			rows[index] = sqlc.ListHubPostRepliesRow(row)
+		}
+		return rows, nil
+	}
+	newest, err := r.Queries.ListHubPostNewestSubReplies(ctx,
+		sqlc.ListHubPostNewestSubRepliesParams{
+			PostID: postID, ParentReplyIds: parentIDs,
+			ViewerHubUserDid: viewer, OwnerHubUserDid: owner, PerParent: limit,
+		})
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]sqlc.ListHubPostRepliesRow, len(newest))
+	for index, row := range newest {
+		rows[index] = sqlc.ListHubPostRepliesRow(row)
+	}
+	return rows, nil
 }
 
 func (r Reader) threadRows(

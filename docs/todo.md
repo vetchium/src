@@ -106,10 +106,15 @@ Each item: what is not done, and what must be decided first.
   in the Timeline.
 - Repeats, not built: a list of who repeated a post, Repeat notifications,
   Repeats of Openings, and view-based "seen" for Timeline items.
-- Hub post discovery: follows and the Timeline feed exist, but a Hub user
-  still finds a user to follow only through a reply, a quote, a profile
-  address, or the blocks list. User search and follow suggestions are
+- Hub user search covers one region at a time: the Following page asks the
+  user to pick a region (PST-SRC-001). Build search across all regions at
+  once. The global directory keeps only handles and aliases, not display
+  names, so this needs a global name index or a fan-out to every region
+  with a merged keyset (as MKT-DIR-002 does). Follow suggestions are also
   deferred.
+- Hub user search reads every `hub_users` row of a region, because a
+  substring match cannot use a btree index (PST-SRC-004). Profile it, then
+  add a `pg_trgm` index on display name, handle, and alias if needed.
 - Follows: no follow notifications, follow requests, private accounts, or
   following Orgs.
 - Follows: the Hub portal shows no notice when polling finds that a pending

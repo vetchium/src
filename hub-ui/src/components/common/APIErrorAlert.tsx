@@ -43,6 +43,7 @@ import {
   HubFollowConflictError,
   HubFollowRefusedError,
   HubFollowUnavailableError,
+  HubUserSearchUnavailableError,
   isHubFollowLimitReachedProblem,
 } from "typespec/problem/hub/follows";
 import {
@@ -150,6 +151,7 @@ export const problemKeys: Record<string, string> = {
   [HubFollowBlockedByYouError.type]: "errors.followBlockedByYou",
   [HubFollowConflictError.type]: "errors.followConflict",
   [HubFollowUnavailableError.type]: "errors.followUnavailable",
+  [HubUserSearchUnavailableError.type]: "errors.userSearchUnavailable",
 };
 
 export function APIErrorAlert({ error }: { error: unknown }) {

@@ -54,3 +54,10 @@ export const HubFollowUnavailableError: Readonly<Details> = {
   status: 503,
   detail: "The region of this user did not answer. Try again later",
 };
+
+export const HubUserSearchUnavailableError: Readonly<Details> = {
+  type: "vetchium-problem-details/hub-user-search-unavailable",
+  title: "The region did not answer",
+  status: 503,
+  detail: "The region you searched did not answer. Try again later",
+};

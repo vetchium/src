@@ -1526,6 +1526,94 @@ for (const scenario of scenarios) {
     }
   });
 
+  test(`list-replies (${scenario.name}) with newest_first returns the newest sub-replies newest first, the oldest ones without it, and leaves out a muted author (PST-THR-013)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await world(cast, request, scenario);
+      const viewer = await cast.user(scenario.replier, "Newest Viewer");
+      const mutedUser = await cast.user(scenario.replier, "Newest Muted");
+      const top1 = await say(cast, w, w.from.replies, w.replier, "Top one");
+      const top2 = await say(cast, w, w.from.replies, w.replier, "Top two");
+      const top3 = await say(cast, w, w.from.replies, w.replier, "Top three");
+      const subs: Reply[] = [];
+      for (const body of ["N1", "N2", "N3"]) {
+        subs.push(
+          await say(cast, w, w.from.replies, w.replier, body, top2.reply_id),
+        );
+      }
+      const [n1, n2, n3] = subs;
+      if (n1 === undefined || n2 === undefined || n3 === undefined) {
+        throw new Error("expected three sub-replies");
+      }
+      const ids = (replies?: Reply[]) =>
+        replies?.map((reply) => reply.reply_id);
+      const list = async (
+        user: PostUser,
+        api: HubRepliesAPI,
+        extra: Record<string, unknown>,
+      ) =>
+        expectReplies(
+          await api.list(
+            {
+              owner: w.owner.handle,
+              post_id: w.post.post_id,
+              limit: 10,
+              sub_reply_limit: 2,
+              ...extra,
+            },
+            user.token,
+          ),
+        );
+
+      const newest = await list(viewer, w.from.replies, {
+        newest_first: true,
+      });
+      expect(ids(newest.replies)).toEqual([
+        top3.reply_id,
+        top2.reply_id,
+        top1.reply_id,
+      ]);
+      expect(ids(newest.replies[1]?.sub_replies)).toEqual([
+        n3.reply_id,
+        n2.reply_id,
+      ]);
+      expect(newest.replies[0]?.sub_replies).toBeUndefined();
+      expect(newest.replies[1]?.child_count).toBe(3);
+
+      const oldest = await list(viewer, w.from.replies, {});
+      expect(ids(oldest.replies[1]?.sub_replies)).toEqual([
+        n1.reply_id,
+        n2.reply_id,
+      ]);
+
+      // The viewer's mute leaves the newest sub-reply out and the page short.
+      const muted = await say(
+        cast,
+        w,
+        w.from.replies,
+        mutedUser,
+        "N4 muted",
+        top2.reply_id,
+      );
+      await expectNoContent(
+        await w.from.blocks.mute({ user: mutedUser.handle }, viewer.token),
+      );
+      const filtered = await list(viewer, w.from.replies, {
+        newest_first: true,
+      });
+      expect(ids(filtered.replies[1]?.sub_replies)).toEqual([n3.reply_id]);
+      const owned = await list(w.owner, w.at.replies, { newest_first: true });
+      expect(ids(owned.replies[1]?.sub_replies)).toEqual([
+        muted.reply_id,
+        n3.reply_id,
+      ]);
+    } finally {
+      cast.cleanup();
+    }
+  });
+
   test(`edit-reply (${scenario.name}) changes the words in both tenants and refuses stale, late, foreign, and invalid edits`, async ({
     request,
   }) => {

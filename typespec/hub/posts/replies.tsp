@@ -59,8 +59,9 @@ model Reply {
    * answers (PST-THR-014). Never the author's DID. */
   reply_to_handle?: Vetchium.Hub.HubHandle;
 
-  /** The first sub-replies of a top-level reply, when the list asked for them
-   * (PST-THR-013). Omitted when none. */
+  /** The first sub-replies of a top-level reply, when the list asked for them,
+   * in the order of the list: the oldest, or with `newest_first` the newest,
+   * newest first (PST-THR-013). Omitted when none. */
   sub_replies?: Reply[];
 }
 
@@ -119,7 +120,8 @@ model ListRepliesRequest {
   @maxValue(50)
   limit?: int32;
 
-  /** Each top-level item carries this many of its first sub-replies. Default
+  /** Each top-level item carries this many of its first sub-replies, in the
+   * order of the list: the oldest, or with `newest_first` the newest. Default
    * 0. Not with `parent_reply_id` (PST-THR-013). */
   @minValue(0)
   @maxValue(3)

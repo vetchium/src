@@ -47,7 +47,8 @@ type Reply struct {
 	// ReplyToHandle is the permanent handle of the author of the sub-reply
 	// this one answers (PST-THR-014). Never a DID.
 	ReplyToHandle *hub.HubHandle `json:"reply_to_handle,omitempty"`
-	// SubReplies are the first sub-replies of a top-level reply
+	// SubReplies are the first sub-replies of a top-level reply in the
+	// order of the list: the oldest, or with newest_first the newest
 	// (PST-THR-013).
 	SubReplies []Reply `json:"sub_replies,omitempty"`
 }
@@ -160,7 +161,8 @@ type ListRepliesRequest struct {
 	PaginationKey *common.PaginationKey `json:"pagination_key,omitempty"`
 	Limit         *int32                `json:"limit,omitempty"`
 	// SubReplyLimit is how many first sub-replies each top-level item
-	// carries, 0 to MaxSubReplyLimit (PST-THR-013).
+	// carries, 0 to MaxSubReplyLimit, oldest or with newest_first newest
+	// (PST-THR-013).
 	SubReplyLimit *int32 `json:"sub_reply_limit,omitempty"`
 }
 

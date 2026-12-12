@@ -9,6 +9,7 @@ import {
   SearchOutlined,
   SettingOutlined,
   StopOutlined,
+  TeamOutlined,
   UserOutlined,
 } from "@ant-design/icons";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -37,6 +38,7 @@ import { ProfileAvatar } from "./ProfileAvatar";
 
 const navigationPaths = [
   "/timeline",
+  "/following",
   "/openings",
   "/applications",
   "/messages",
@@ -141,6 +143,11 @@ export function AppShell() {
           key: "/timeline",
           icon: <ReadOutlined />,
           label: t("navigation.timeline"),
+        },
+        {
+          key: "/following",
+          icon: <TeamOutlined />,
+          label: t("navigation.following"),
         },
         {
           key: "/settings/blocks",

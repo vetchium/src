@@ -12,6 +12,7 @@ import {
 } from "../lib/admin-db.ts";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
 import { HubBlocksAPI } from "../lib/hub-blocks.ts";
+import { newTabLink, openPostFromCard } from "../lib/hub-post-link.ts";
 import { chooseMenuItem, expectMenuItem } from "../lib/hub-post-menu.ts";
 import { expectPost, HubPostsAPI, routeTestKeys } from "../lib/hub-posts.ts";
 import { login } from "../lib/hub-signup.ts";
@@ -361,7 +362,7 @@ test("a Silver owner composes a post with two tags and replies off from Timeline
     allow_replies: false,
   });
 
-  await card.getByRole("link", { name: /now|second|minute|ago/ }).click();
+  await openPostFromCard(page, newTabLink(card));
   const tags = page.getByRole("list", { name: "Tags of this post" });
   await expect(tags.getByText("Go", { exact: true })).toBeVisible();
   await expect(tags.getByText("Rust", { exact: true })).toBeVisible();
@@ -646,10 +647,7 @@ test("a viewer in another region reads a remote owner's posts and post page", as
   await expect(page.getByRole("textbox", { name: "Write a post" })).toHaveCount(
     0,
   );
-  await page
-    .getByRole("link", { name: /ago|now|minute|second/ })
-    .first()
-    .click();
+  await openPostFromCard(page, newTabLink(page).first());
   await expect(page).toHaveURL(postURL(owner.handle, post));
   await expect(page.getByText(post.body ?? "")).toBeVisible();
 });

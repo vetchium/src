@@ -432,6 +432,40 @@ CROSS JOIN LATERAL (
 ) AS s
 ORDER BY s.parent_reply_id, s.created_at ASC, s.reply_id ASC;
 
+-- The newest sub-replies of every top-level reply of one page, newest first,
+-- in one statement (PST-THR-013, with newest_first). Only rows the viewer
+-- may see count toward the limit: live rows, and hidden rows for their author
+-- and the post owner. A sub-reply has no sub-replies, so a row that is not
+-- shown is left out (PST-THR-004). Returns the columns of ListHubPostReplies.
+-- name: ListHubPostNewestSubReplies :many
+SELECT s.reply_id, s.parent_reply_id, s.reply_to_handle,
+    s.author_hub_user_did, s.author_handle, s.author_tenant_id, s.body,
+    s.revision, s.state, s.child_count, s.child_row_count, s.created_at
+FROM unnest(sqlc.arg(parent_reply_ids)::text[]) AS p(id)
+CROSS JOIN LATERAL (
+    -- One bounded read of hub_post_replies_children_idx per parent.
+    SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
+        r.author_hub_user_did, r.author_handle, r.author_tenant_id, r.body,
+        r.revision, r.state, r.child_count, r.child_row_count, r.created_at
+    FROM vetchium.hub_post_replies AS r
+    WHERE r.post_id = sqlc.arg(post_id)
+      AND r.parent_reply_id = p.id
+      AND (
+            r.state = 'live'
+            OR (
+                r.state = 'hidden_by_owner'
+                AND (
+                    r.author_hub_user_did = sqlc.arg(viewer_hub_user_did)
+                    OR sqlc.arg(owner_hub_user_did)::uuid
+                        = sqlc.arg(viewer_hub_user_did)::uuid
+                )
+            )
+        )
+    ORDER BY r.created_at DESC, r.reply_id DESC
+    LIMIT sqlc.arg(per_parent)::integer
+) AS s
+ORDER BY s.parent_reply_id, s.created_at DESC, s.reply_id DESC;
+
 -- name: GetHubPostReply :one
 SELECT r.reply_id, r.parent_reply_id, r.author_hub_user_did, r.author_handle,
     r.author_tenant_id, r.body, r.revision, r.state, r.child_count,

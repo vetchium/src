@@ -5,6 +5,10 @@ import type {
   ListFollowingRequest,
   ListFollowingResponse,
 } from "typespec/hub/follows/follows";
+import type {
+  SearchUsersRequest,
+  SearchUsersResponse,
+} from "typespec/hub/follows/search";
 import { expect } from "./admin-fixtures.ts";
 import type { HubAPI } from "./hub-api.ts";
 
@@ -12,7 +16,8 @@ export type FollowOperation =
   | "/follows/follow"
   | "/follows/unfollow"
   | "/follows/list"
-  | "/relationships/state";
+  | "/relationships/state"
+  | "/users/search";
 
 /** Typed clients for the follow operations and the relationship state.
  * Malformed input goes through `raw` and `rawJSON`. */
@@ -37,6 +42,15 @@ export class HubFollowsAPI {
 
   state(body: FollowUserRequest, token: string): Promise<APIResponse> {
     return this.hub.post("/relationships/state", body, { token });
+  }
+
+  searchUsers(body: SearchUsersRequest, token: string): Promise<APIResponse> {
+    return this.hub.post("/users/search", body, { token });
+  }
+
+  /** A search body of any shape, for validation cases. */
+  searchUsersRaw(body: unknown, token?: string): Promise<APIResponse> {
+    return this.hub.post("/users/search", body, token ? { token } : {});
   }
 
   /** A body of any shape, for validation cases. */
@@ -126,4 +140,12 @@ export async function followSettled(
     return;
   }
   expect(response.status(), await response.text()).toBe(204);
+}
+
+export async function expectSearch(
+  response: APIResponse,
+): Promise<SearchUsersResponse> {
+  expect(response.status(), await response.text()).toBe(200);
+  expect(response.headers()["cache-control"]).toBe("no-store");
+  return (await response.json()) as SearchUsersResponse;
 }

@@ -6,8 +6,16 @@ import { ProfileAvatar } from "../../components/common/ProfileAvatar";
 import { useProfileCards } from "../posts/queries";
 import { useFollowingQuery, useUnfollowMutation } from "./queries";
 
-/** The users the signed-in user follows. Only the user sees it (PST-FOL-012). */
-export function FollowingTab() {
+/**
+ * The users the signed-in user follows. Only the user sees it (PST-FOL-012).
+ * The profile's tab explains the list; the Following page, whose own sentence
+ * does, shows how many users the list holds instead.
+ */
+export function FollowingTab({
+  variant = "tab",
+}: {
+  variant?: "tab" | "page";
+}) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const query = useFollowingQuery();
@@ -15,11 +23,18 @@ export function FollowingTab() {
   const users = query.data?.pages.flatMap((page) => page.users) ?? [];
   // Handles render at once; names and pictures follow when the cards arrive.
   const cards = useProfileCards(users.map((user) => user.handle)).data;
+  const count = query.data?.pages[0]?.following_count;
   return (
     <Flex vertical gap="middle">
-      <Typography.Text type="secondary">
-        {t("follows.page.description")}
-      </Typography.Text>
+      {variant === "tab" ? (
+        <Typography.Text type="secondary">
+          {t("follows.page.description")}
+        </Typography.Text>
+      ) : count !== undefined ? (
+        <Typography.Text type="secondary">
+          {t("follows.followingCount", { count })}
+        </Typography.Text>
+      ) : null}
       {query.isError ? <APIErrorAlert error={query.error} /> : null}
       <APIErrorAlert error={unfollow.error} />
       <List

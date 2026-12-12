@@ -59,3 +59,10 @@ var HubFollowUnavailableError = problem.Details{
 	Status: 503,
 	Detail: "The region of this user did not answer. Try again later",
 }
+
+var HubUserSearchUnavailableError = problem.Details{
+	Type:   "vetchium-problem-details/hub-user-search-unavailable",
+	Title:  "The region did not answer",
+	Status: 503,
+	Detail: "The region you searched did not answer. Try again later",
+}

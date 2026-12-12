@@ -77,3 +77,14 @@ alias HubFollowUnavailableErrorResponse = Response<
   503,
   typeof HubFollowUnavailableError
 >;
+
+const HubUserSearchUnavailableError = #{
+  type: "vetchium-problem-details/hub-user-search-unavailable",
+  title: "The region did not answer",
+  status: 503,
+  detail: "The region you searched did not answer. Try again later",
+};
+alias HubUserSearchUnavailableErrorResponse = Response<
+  503,
+  typeof HubUserSearchUnavailableError
+>;

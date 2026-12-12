@@ -8,6 +8,7 @@ import { ProfileAvatar } from "../../components/common/ProfileAvatar";
 import { useMyInfoQuery } from "../profile/queries";
 import { LatestReplies } from "./LatestReplies";
 import { useDisplayName } from "./names";
+import { OpenPostInNewTab } from "./OpenPostInNewTab";
 import { PostEmbed } from "./PostEmbed";
 import { PostOwnerMenu } from "./PostOwnerMenu";
 import { postReplyFieldID } from "./PostReplyComposer";
@@ -76,7 +77,7 @@ export function PostCard({
   post: Post;
   /** The quotes list sits under its target, so it passes false. */
   showEmbed?: boolean;
-  /** Links the time to the post page. The post page itself passes false. */
+  /** Shows the new-tab link to the post page. The post page passes false. */
   link?: boolean;
   /** The post page passes these so its owner menu can edit and leave. */
   onEdit?: () => void;
@@ -136,13 +137,13 @@ export function PostCard({
                 </Typography.Text>
               </Link>
               <Small>
+                <time dateTime={post.created_at}>{when}</time>
                 {link ? (
-                  <QuietLink to={postPath(post)}>
-                    <time dateTime={post.created_at}>{when}</time>
-                  </QuietLink>
-                ) : (
-                  <time dateTime={post.created_at}>{when}</time>
-                )}
+                  <>
+                    {" "}
+                    <OpenPostInNewTab path={postPath(post)} />
+                  </>
+                ) : null}
               </Small>
               {post.edited ? <Tag>{t("posts.edited")}</Tag> : null}
             </DotList>

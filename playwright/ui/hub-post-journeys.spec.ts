@@ -5,6 +5,7 @@ import type { Post } from "typespec/hub/posts/posts";
 import type { Reply } from "typespec/hub/posts/replies";
 import type { OrgOpening } from "typespec/orgs/openings/types";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
+import { newTabLink, openPostFromCard } from "../lib/hub-post-link.ts";
 import { chooseMenuItem, expectMenuItem } from "../lib/hub-post-menu.ts";
 import {
   expectPost,
@@ -159,7 +160,7 @@ test("a Silver user posts from the sidebar Timeline and opens the post", async (
   const card = page.locator(".ant-card").filter({ hasText: words });
   await expect(card).toBeVisible();
 
-  await card.getByRole("link", { name: /now|second|minute|ago/ }).click();
+  await openPostFromCard(page, newTabLink(card));
   await expect(page).toHaveURL(
     new RegExp(`/u/${me.user.handle}/posts/[0-9a-z]{40}$`),
   );
@@ -195,7 +196,7 @@ test("a Silver user reaches a post's Allow replies menu item from Home through t
   await openTimeline(page);
 
   const card = page.locator(".ant-card").filter({ hasText: words });
-  await card.getByRole("link", { name: /now|second|minute|ago/ }).click();
+  await openPostFromCard(page, newTabLink(card));
   await expectMenuItem(page, "Post actions", "Turn on replies", false);
   await chooseMenuItem(page, "Post actions", "Turn off replies");
   await expect(page.getByText("Replies are off")).toBeVisible();
@@ -274,8 +275,13 @@ test("a post owner reaches a replier from the thread, blocks them, and finds the
   await signIn(page, me.user);
   await openTimeline(page);
 
-  // The post's time opens its page; the reply count is not a control.
-  await page.locator(`a[href$="/posts/${post.post_id}"]`).click();
+  // The new-tab icon opens the post's page; the reply count is not a control.
+  await openPostFromCard(
+    page,
+    newTabLink(
+      page.locator(".ant-card").filter({ hasText: post.body }).first(),
+    ),
+  );
   await expect(page).toHaveURL(new RegExp(`/posts/${post.post_id}$`));
   await page.getByRole("link", { name: replier.user.displayName }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${replier.user.handle}`);
@@ -344,7 +350,7 @@ test("the quote count on a Timeline post opens its quotes", async ({
   await openTimeline(page);
 
   const card = page.locator(".ant-card").filter({ hasText: post.body }).last();
-  await card.locator(`a[href$="/posts/${post.post_id}"]`).first().click();
+  await openPostFromCard(page, newTabLink(card));
   await page.getByRole("tab", { name: "Quotes" }).click();
   await expect(page).toHaveURL(
     `${HUB_PORTAL}/u/${me.user.handle}/posts/${post.post_id}?tab=quotes`,
