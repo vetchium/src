@@ -222,6 +222,9 @@ test("one character shows the hint and sends no request, and a text no user has 
   hubUser,
 }) => {
   const me = await session(request, await hubUser("sgp"));
+  // A fake clock lets the test move past the typing pause on purpose, so the
+  // one-character text settles before the next key.
+  await page.clock.install();
   await signIn(page, me.user);
   const queries: string[] = [];
   page.on("request", (sent) => {
@@ -233,15 +236,22 @@ test("one character shows the hint and sends no request, and a text no user has 
 
   await search(page, "x");
   await expect(page.getByText("Type at least 2 characters")).toBeVisible();
+  // "x" settles: a search for it would be sent now, before "xq" is typed.
+  await page.clock.runFor(1_000);
+  // Real time again, for the query library's own timers.
+  await page.clock.resume();
 
-  // The debounced request for the 2-character text settles the page, so no
-  // request for the first character can still be on its way.
+  // Two letters can match other tests' users, so wait for the answer itself.
+  const answered = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/hub/users/search") &&
+      (response.request().postDataJSON() as { query: string }).query === "xq",
+  );
   await search(page, "xq");
-  await expect(page.getByText("No users match")).toBeVisible();
-  expect(queries.length).toBeGreaterThan(0);
-  for (const query of queries) {
-    expect([...query].length, query).toBeGreaterThanOrEqual(2);
-  }
+  expect((await answered).status()).toBe(200);
+  await expect(page.getByText("Type at least 2 characters")).toHaveCount(0);
+  // The answer for "xq" arrived, and a request for "x" would have gone first.
+  expect(queries).toEqual(["xq"]);
 
   await search(page, `${word()}-nobody`);
   await expect(page.getByText("No users match")).toBeVisible();
@@ -263,8 +273,12 @@ test("a region that does not answer is named (PST-UI-033)", async ({
   const me = await session(request, await hubUser("sgp"));
   await signIn(page, me.user);
   await openFollowing(page);
+  // The key presses follow the region change at once; the region must stay.
   await chooseRegion(page, "ind1");
   await search(page, "unreachable");
+  await expect(page).toHaveURL(
+    `${HUB_PORTAL}/following?region=ind1&q=unreachable`,
+  );
   await expect(
     page.getByText("This region did not answer. Try again later."),
   ).toBeVisible();
@@ -293,7 +307,12 @@ test("a failure other than an unreachable region names the problem (PST-UI-033)"
   await openFollowing(page);
   await search(page, "broken");
   await expect(page.getByText("No users match")).toHaveCount(0);
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText(
+    "Something went wrong. Please try again.",
+  );
+  await expect(
+    page.getByText("This region did not answer. Try again later."),
+  ).toHaveCount(0);
 });
 
 test("a result the viewer blocked, one that blocked the viewer, and a muted one show their states (PST-UI-011 to PST-UI-013)", async ({

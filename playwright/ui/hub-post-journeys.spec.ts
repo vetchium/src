@@ -276,7 +276,12 @@ test("a post owner reaches a replier from the thread, blocks them, and finds the
   await openTimeline(page);
 
   // The new-tab icon opens the post's page; the reply count is not a control.
-  await openPostFromCard(page, newTabLink(page));
+  await openPostFromCard(
+    page,
+    newTabLink(
+      page.locator(".ant-card").filter({ hasText: post.body }).first(),
+    ),
+  );
   await expect(page).toHaveURL(new RegExp(`/posts/${post.post_id}$`));
   await page.getByRole("link", { name: replier.user.displayName }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${replier.user.handle}`);

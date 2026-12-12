@@ -177,6 +177,17 @@ test("a followed user's new post shows in the feed after the workers run, and it
     "href",
     `/u/${author.user.handle}/posts/${after.post_id}`,
   );
+  // Hover and keyboard focus both show the tooltip (PST-UI-031).
+  await icon.hover();
+  await expect(page.getByRole("tooltip")).toHaveText(
+    "Open the post in a new tab",
+  );
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole("tooltip")).toBeHidden();
+  await icon.focus();
+  await expect(page.getByRole("tooltip")).toHaveText(
+    "Open the post in a new tab",
+  );
   const popup = page.context().waitForEvent("page");
   await icon.click();
   const opened = await popup;

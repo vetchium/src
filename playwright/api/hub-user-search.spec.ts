@@ -505,6 +505,7 @@ test("search refuses a bad query, region, limit, and key, bad JSON, and a missin
 // so sgp cannot get an answer from ind1.
 test("search of a region that does not answer is 503 hub-user-search-unavailable", async ({
   request,
+  apiCoverage,
 }) => {
   const cast = new Cast(request);
   try {
@@ -519,6 +520,27 @@ test("search of a region that does not answer is 503 hub-user-search-unavailable
       title: HubUserSearchUnavailableError.title,
       status: 503,
       detail: HubUserSearchUnavailableError.detail,
+    });
+
+    // The relay itself answers the same problem for the silent tenant.
+    const relayBody: RelaySearchUsersRequest = {
+      tenant: "ind1",
+      search: {
+        viewer_hub_user_did: viewer.did,
+        viewer_handle: viewer.handle,
+        query: token(),
+        limit: 20,
+      },
+    };
+    const relay = meshRelayRequest(
+      "sgp",
+      "/mesh/users/search",
+      relayBody,
+      apiCoverage,
+    );
+    expect(relay.status, JSON.stringify(relay.body)).toBe(503);
+    expect(relay.body).toMatchObject({
+      type: HubUserSearchUnavailableError.type,
     });
   } finally {
     cast.cleanup();
