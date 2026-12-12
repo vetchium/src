@@ -330,7 +330,7 @@ test("the owner's own post has a disabled Quote button, another user's post has 
   await expect(other.getByRole("menuitem", { name: "Quote" })).toBeEnabled();
 });
 
-test("a quote count of 0 is not shown and a higher count links to the quotes page, which has no Detach (PST-UI-010)", async ({
+test("a quote count of 0 is not shown a higher count is plain text, and the Quotes tab lists the quotes with no Detach (PST-UI-010)", async ({
   page,
   request,
   hubUser,
@@ -341,14 +341,17 @@ test("a quote count of 0 is not shown and a higher count links to the quotes pag
   const quoter = await session(request, await hubUser("sgp"));
   await signIn(page, owner.user);
   await page.goto(postURL(post));
-  await expect(page.getByText("0 quotes")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "0 quotes" })).toHaveCount(0);
+  await expect(page.getByLabel("0 repeats and quotes")).toHaveCount(0);
 
   const quote = await quoteOf(quoter, post, `Quote ${randomUUID()}`);
   await awaitQuoteCount(owner, post, 1);
   await page.reload();
-  await page.getByRole("link", { name: "1 quote" }).click();
-  await expect(page).toHaveURL(`${postURL(post)}/quotes`);
+  await expect(page.getByLabel("1 repeat or quote")).toHaveText("1");
+  await expect(
+    page.getByRole("link", { name: "1 repeat or quote" }),
+  ).toHaveCount(0);
+  await page.getByRole("tab", { name: "Quotes" }).click();
+  await expect(page).toHaveURL(`${postURL(post)}?tab=quotes`);
   await expect(page.getByText(quote.body)).toBeVisible();
   await expect(page.getByRole("button", { name: "Detach" })).toHaveCount(0);
 });
@@ -377,6 +380,26 @@ test("a quote of a quote embeds one level and shows its target as a link", async
   );
 });
 
+test("a click on a quoted post opens the original (PST-UI-023)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const quoter = await session(request, await hubUser("sgp"));
+  const post = await createPost(owner, `Source ${randomUUID()}`);
+  const quote = await quoteOf(quoter, post, `Comment ${randomUUID()}`);
+  await signIn(page, quoter.user);
+  await page.goto(postURL(quote));
+
+  await page
+    .getByRole("group", { name: "Quoted item" })
+    .getByText(post.body)
+    .click();
+  await expect(page).toHaveURL(postURL(post));
+});
+
 test("an embed whose target was removed shows the unavailable text", async ({
   page,
   request,
@@ -402,7 +425,7 @@ test("an embed whose target was removed shows the unavailable text", async ({
   await expect(embed).not.toContainText(post.body);
 });
 
-test("the quotes page pages with Load more", async ({
+test("the Quotes tab pages with Load more", async ({
   page,
   request,
   hubUser,
@@ -414,9 +437,11 @@ test("the quotes page pages with Load more", async ({
   for (let i = 1; i <= 21; i++) await quoteOf(quoter, post, `Quote ${i}`);
   await awaitQuoteCount(owner, post, 21);
   await signIn(page, owner.user);
-  await page.goto(`${postURL(post)}/quotes`);
+  await page.goto(`${postURL(post)}?tab=quotes`);
 
-  await expect(page.getByRole("heading", { name: "Quotes" })).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "Quotes", selected: true }),
+  ).toBeVisible();
   const quotes = page.getByText(/^Quote \d+$/);
   await expect(quotes).toHaveCount(20);
   await page.getByRole("button", { name: "Load more" }).click();
@@ -432,7 +457,7 @@ test("a partial page shows the notice", async ({ page, request, hubUser }) => {
   await page.route("**/api/hub/posts/list-quotes", (route) =>
     route.fulfill({ json: { posts: [], partial: true } }),
   );
-  await page.goto(`${postURL(post)}/quotes`);
+  await page.goto(`${postURL(post)}?tab=quotes`);
 
   await expect(
     page.getByText("Some items are not available now. Try again later."),

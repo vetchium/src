@@ -9,7 +9,8 @@ import { QuoteDialog } from "./QuoteComposer";
 import { useRepeatMutation, useUndoRepeatMutation } from "./queries";
 
 /**
- * The re-share icon and its menu (PST-UI-019): Repeat or Undo repeat saves at
+ * The re-share icon and its menu (PST-UI-019). The icon is filled green while
+ * the viewer has a Repeat of the post. Repeat or Undo repeat saves at
  * once and says what happened; Quote opens the quote dialog. Every tier may
  * repeat, so only a block by the owner disables the icon. A viewer who
  * repeated the post can always undo it: the icon stays enabled and the menu
@@ -36,6 +37,9 @@ export function ReshareMenu({
   const pending = repeat.isPending || undo.isPending;
   const undoing = post.viewer_repeated;
   const disabledReason = undoing ? undefined : blockedReason;
+  const menuLabel = t(
+    undoing ? "posts.repeat.menuRepeated" : "posts.repeat.menu",
+  );
   return (
     <>
       <Dropdown
@@ -79,13 +83,14 @@ export function ReshareMenu({
           },
         }}
       >
-        <Tooltip title={disabledReason ?? t("posts.repeat.menu")}>
+        <Tooltip title={disabledReason ?? menuLabel}>
           <span>
             <Button
-              type="text"
+              color={undoing ? "green" : "default"}
+              variant={undoing ? "filled" : "text"}
               size="small"
               icon={<RetweetOutlined />}
-              aria-label={t("posts.repeat.menu")}
+              aria-label={menuLabel}
               aria-haspopup="menu"
               disabled={disabledReason !== undefined}
             />
@@ -101,7 +106,7 @@ export function ReshareMenu({
           owner: post.owner.handle,
           post_id: post.post_id,
         }}
-        preview={<PostEmbed embed={{ state: "post", post }} />}
+        preview={<PostEmbed embed={{ state: "post", post }} preview />}
       />
       <Modal
         open={error !== null}

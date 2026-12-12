@@ -151,6 +151,11 @@ test("the re-share icon opens a menu with Repeat and Quote, Repeat then offers U
   await expect(page.getByRole("menuitem", { name: "Quote" })).toBeEnabled();
   await page.getByRole("menuitem", { name: "Repeat", exact: true }).click();
   await expect(page.getByText("Repeated", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: "Repeat or quote (you repeated this)",
+    }),
+  ).toBeVisible();
 
   await reshare(page).click();
   await expect(
@@ -214,7 +219,7 @@ test("the icon is disabled for a viewer the owner blocked (PST-UI-019)", async (
   }).toPass({ timeout: 30_000 });
 });
 
-test("a follower's Timeline shows Repeated by, its link opens the repeater's profile, and the repeat count shows as text (PST-UI-020, PST-UI-021, PST-RPT-010)", async ({
+test("a follower's Timeline shows Repeated by, its link opens the repeater's profile, and the re-share count shows as plain text (PST-UI-020, PST-UI-021, PST-RPT-010)", async ({
   page,
   request,
   hubUser,
@@ -237,7 +242,9 @@ test("a follower's Timeline shows Repeated by, its link opens the repeater's pro
   await page.getByRole("menuitem", { name: /Timeline$/ }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
   const card = page.locator(".ant-card").filter({ hasText: post.body });
-  await expect(card.getByText("1 repeat", { exact: true })).toBeVisible();
+  await expect(
+    card.getByLabel("1 repeat or quote", { exact: true }),
+  ).toHaveText("1");
   await card
     .getByRole("link", { name: `Repeated by @${repeater.user.handle}` })
     .click();

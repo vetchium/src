@@ -648,14 +648,14 @@ export const de = {
     edited: "bearbeitet",
     replyCount_one: "{{count}} Antwort",
     replyCount_other: "{{count}} Antworten",
-    quoteCount_one: "{{count}} Zitat",
-    quoteCount_other: "{{count}} Zitate",
-    repeatCount_one: "{{count}} Wiederholung",
-    repeatCount_other: "{{count}} Wiederholungen",
+    reshareCount_one: "{{count}} Wiederholung oder Zitat",
+    reshareCount_other: "{{count}} Wiederholungen und Zitate",
     repeatedBy: "Wiederholt von @{{handle}}",
     repeatedByYou: "Sie haben wiederholt",
+    repliesTab: "Antworten",
     repeat: {
       menu: "Wiederholen oder zitieren",
+      menuRepeated: "Wiederholen oder zitieren (bereits wiederholt)",
       button: "Wiederholen",
       undo: "Wiederholung rückgängig machen",
       done: "Wiederholt",
@@ -733,7 +733,6 @@ export const de = {
     },
     quotes: {
       title: "Zitate",
-      documentTitle: "Zitate eines Beitrags von {{name}} | Vetchium",
       empty: "Noch keine Zitate.",
       partial:
         "Einige Elemente sind jetzt nicht verfügbar. Versuchen Sie es später erneut.",

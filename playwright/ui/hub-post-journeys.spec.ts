@@ -274,7 +274,9 @@ test("a post owner reaches a replier from the thread, blocks them, and finds the
   await signIn(page, me.user);
   await openTimeline(page);
 
-  await page.getByRole("link", { name: "1 reply" }).click();
+  // The post's time opens its page; the reply count is not a control.
+  await page.locator(`a[href$="/posts/${post.post_id}"]`).click();
+  await expect(page).toHaveURL(new RegExp(`/posts/${post.post_id}$`));
   await page.getByRole("link", { name: replier.user.displayName }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${replier.user.handle}`);
   // Another user's profile belongs to no sidebar entry.
@@ -341,9 +343,11 @@ test("the quote count on a Timeline post opens its quotes", async ({
   await signIn(page, me.user);
   await openTimeline(page);
 
-  await page.getByRole("link", { name: "1 quote" }).click();
+  const card = page.locator(".ant-card").filter({ hasText: post.body }).last();
+  await card.locator(`a[href$="/posts/${post.post_id}"]`).first().click();
+  await page.getByRole("tab", { name: "Quotes" }).click();
   await expect(page).toHaveURL(
-    `${HUB_PORTAL}/u/${me.user.handle}/posts/${post.post_id}/quotes`,
+    `${HUB_PORTAL}/u/${me.user.handle}/posts/${post.post_id}?tab=quotes`,
   );
   await expect(page.getByText(words)).toBeVisible();
 });

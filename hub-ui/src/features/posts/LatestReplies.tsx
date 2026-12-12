@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import type { Post } from "typespec/hub/posts/posts";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
+import { QuietLink } from "./QuietLink";
 import { useLatestRepliesQuery, useProfileCards } from "./queries";
 import { relativeTime } from "./time";
 
@@ -48,13 +49,13 @@ export function LatestReplies({ post }: { post: Post }) {
                   <Typography.Text strong>{name}</Typography.Text>
                 </Link>
                 <Typography.Text style={{ fontSize: token.fontSizeSM }}>
-                  <Link
+                  <QuietLink
                     to={`/u/${post.owner.handle}/posts/${post.post_id}/replies/${reply.reply_id}`}
                   >
                     <time dateTime={reply.created_at}>
                       {relativeTime(i18n.language, reply.created_at)}
                     </time>
-                  </Link>
+                  </QuietLink>
                 </Typography.Text>
                 {reply.state === "hidden" ? (
                   <Tag>{t("posts.thread.hiddenLabel")}</Tag>

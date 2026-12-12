@@ -658,9 +658,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
 | --- | --- | --- |
 | `/timeline` | Sidebar "Posts", then "Timeline" | The composer on Silver+ or the upgrade prompt below Silver, the feed with Load more, repeat entries headed "Repeated by @handle", the re-share menu on each post, and an empty state |
 | `/u/:address` | Own: Home "View as others see it". Another user: the author link on a post, reply, quote, or blocks list row | The follower range. For another user: Follow or Unfollow and a menu with Block, Unblock, Mute, Unmute. Tabs Profile, Posts, Replies, kept in `?tab=`, and for the owner Following (the users the caller follows with Unfollow and Load more). The owner on Silver+ gets a composer on Posts. |
-| `/u/:address/posts/:postId` | Sidebar "Timeline", then a post's time | A breadcrumb to Timeline and no level-1 heading, the post with its tags and embed, the author's actions menu (Edit, Turn on or off replies, Remove), replies with Load more, sub-replies, the reply composer, and Hide and Unhide for the owner |
+| `/u/:address/posts/:postId` | Sidebar "Timeline", then a post's time | A breadcrumb to Timeline and no level-1 heading, the post with its tags and embed, the author's actions menu (Edit, Turn on or off replies, Remove), tabs Replies and Quotes, kept in `?tab=`: replies with Load more, sub-replies, the reply composer, and Hide and Unhide for the owner; quote posts with Load more and a partial-page notice |
 | `/u/:address/posts/:postId/replies/:replyId` | Home "View as others see it", the Replies tab, then a reply | The thread from the reply (PST-THR-009), scrolled to it, with the reply highlighted and a "Show all replies" link |
-| `/u/:address/posts/:postId/quotes` | Sidebar "Timeline", then a post's quote count | Quote posts with Load more and a partial-page notice |
 | `/settings/blocks` | Sidebar "Posts", then "Blocks and mutes" | Blocked and muted users with Unblock and Unmute |
 | `/org/:domain/openings/:number` | Home ideal-job match or sidebar "Openings", then an Opening | A Quote button that opens the quote composer |
 
@@ -687,8 +686,7 @@ mesh reads, commands, events, workers, and Hub portal screens.
   off, everyone but the author sees "The author turned off replies" in place
   of the reply composers; existing replies stay.
 - **PST-UI-010** The Quote button shows only on another user's post when
-  `blocked_by_owner` is false. A quote count of 0 is plain text; a higher
-  count links to the quotes page.
+  `blocked_by_owner` is false.
 - **PST-UI-011** The profile of another user shows Follow when `follow` is
   `none`, "Follow pending" with Unfollow when `pending`, and Unfollow when
   `following`. A `202` follow shows "Follow pending". "Follow pending" has the
@@ -732,5 +730,11 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-UI-020** An item with `repeated_by` shows "Repeated by @handle" above
   the original, linking to the repeater's profile, or "You repeated" for the
   viewer's own Repeat.
-- **PST-UI-021** The repeat count shows beside the quote count as plain text
-  when above 0.
+- **PST-UI-021** One number beside the re-share icon is the repeat count plus
+  the quote count, hidden at 0. No separate repeat or quote count shows. The
+  reply and re-share numbers are plain text: a post's time opens the post page,
+  which lists both.
+- **PST-UI-022** While `viewer_repeated` is true the re-share icon is filled
+  green and its label and tooltip say the viewer repeated the post.
+- **PST-UI-023** A click anywhere on a quoted post, or on its time, opens the
+  original. The quote dialog's preview does not.

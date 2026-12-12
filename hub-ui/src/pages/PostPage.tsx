@@ -8,11 +8,18 @@ import {
   Form,
   Input,
   Skeleton,
+  Tabs,
   Typography,
 } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import {
+  Link,
+  Navigate,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router";
 import {
   isBody,
   isPostID,
@@ -26,6 +33,7 @@ import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { NoIndex } from "../components/common/NoIndex";
 import { PostCard } from "../features/posts/PostCard";
 import { PostTagsField } from "../features/posts/PostTagsField";
+import { QuotesList } from "../features/posts/QuotesList";
 import { useEditPostMutation, usePostQuery } from "../features/posts/queries";
 import { Thread } from "../features/posts/Thread";
 import { useMyInfoQuery } from "../features/profile/queries";
@@ -126,6 +134,8 @@ function PostView() {
   const { data: me } = useMyInfoQuery();
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
+  const [search, setSearch] = useSearchParams();
+  const tab = search.get("tab") === "quotes" ? "quotes" : "replies";
   if (!valid) return <NotFound />;
   if (post.isPending) return <Skeleton active />;
   if (post.isError) {
@@ -142,7 +152,7 @@ function PostView() {
         replace
         to={`/u/${post.data.owner.handle}/posts/${post.data.post_id}${
           replyID === undefined ? "" : `/replies/${replyID}`
-        }`}
+        }${tab === "quotes" ? "?tab=quotes" : ""}`}
       />
     );
   }
@@ -173,11 +183,30 @@ function PostView() {
           }
         />
       )}
-      <Thread
-        post={post.data}
-        owner={post.data.owner.handle}
-        viewer={me?.handle}
-        focusID={replyID}
+      <Tabs
+        activeKey={tab}
+        onChange={(key) =>
+          setSearch(key === "quotes" ? { tab: key } : {}, { replace: true })
+        }
+        items={[
+          {
+            key: "replies",
+            label: t("posts.repliesTab"),
+            children: (
+              <Thread
+                post={post.data}
+                owner={post.data.owner.handle}
+                viewer={me?.handle}
+                focusID={replyID}
+              />
+            ),
+          },
+          {
+            key: "quotes",
+            label: t("posts.quotes.title"),
+            children: <QuotesList target={post.data} />,
+          },
+        ]}
       />
     </Flex>
   );

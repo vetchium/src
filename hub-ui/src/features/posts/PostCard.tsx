@@ -10,6 +10,7 @@ import { LatestReplies } from "./LatestReplies";
 import { PostEmbed } from "./PostEmbed";
 import { PostOwnerMenu } from "./PostOwnerMenu";
 import { PostTags } from "./PostTags";
+import { QuietLink } from "./QuietLink";
 import { ReplyButton } from "./ReplyButton";
 import { ReshareMenu } from "./ReshareMenu";
 import { relativeTime } from "./time";
@@ -18,7 +19,7 @@ import { relativeTime } from "./time";
 function Small({ children }: { children: ReactNode }) {
   const { token } = theme.useToken();
   return (
-    <Typography.Text style={{ fontSize: token.fontSizeSM }}>
+    <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
       {children}
     </Typography.Text>
   );
@@ -26,34 +27,26 @@ function Small({ children }: { children: ReactNode }) {
 
 /**
  * One fixed-width slot per action, so Reply is always first and the re-share menu second
- * whatever a viewer may do. The count shows only above zero and links to the
- * list it counts when there is one.
+ * whatever a viewer may do. The count shows only above zero and is not a
+ * control: the post page lists what it counts (PST-UI-021).
  */
 function ActionSlot({
   count,
   label,
-  to,
   children,
 }: {
   count: number;
   label: string;
-  to?: string;
   children: ReactNode;
 }) {
   return (
-    <Flex align="center" gap="small" style={{ width: 72 }}>
+    <Flex align="center" style={{ width: 72 }}>
       <Flex style={{ width: 24 }}>{children}</Flex>
       {count > 0 ? (
         <Small>
-          {to ? (
-            <Link to={to} aria-label={label}>
-              {count}
-            </Link>
-          ) : (
-            <Typography.Text type="secondary" aria-label={label}>
-              {count}
-            </Typography.Text>
-          )}
+          <Typography.Text type="secondary" aria-label={label}>
+            {count}
+          </Typography.Text>
         </Small>
       ) : null}
     </Flex>
@@ -74,7 +67,7 @@ export function PostCard({
   children,
 }: {
   post: Post;
-  /** The quotes page already names the target, so it passes false. */
+  /** The quotes list sits under its target, so it passes false. */
   showEmbed?: boolean;
   /** Links the time to the post page. The post page itself passes false. */
   link?: boolean;
@@ -93,6 +86,8 @@ export function PostCard({
   const quoteReason =
     me?.handle === post.owner.handle ? t("posts.quote.own") : undefined;
   // Replies need the author's consent and no block against the viewer.
+  // The re-share button does both, so its one number counts both.
+  const reshareCount = post.repeat_count + post.quote_count;
   const replyReason = post.blocked_by_owner
     ? t("follows.blockedByThem")
     : post.allow_replies
@@ -113,9 +108,9 @@ export function PostCard({
               {me?.handle === post.repeated_by.handle ? (
                 t("posts.repeatedByYou")
               ) : (
-                <Link to={`/u/${post.repeated_by.handle}`}>
+                <QuietLink to={`/u/${post.repeated_by.handle}`}>
                   {t("posts.repeatedBy", { handle: post.repeated_by.handle })}
-                </Link>
+                </QuietLink>
               )}
             </Small>
           ) : null}
@@ -128,9 +123,9 @@ export function PostCard({
               </Link>
               <Small>
                 {link ? (
-                  <Link to={postPath(post)}>
+                  <QuietLink to={postPath(post)}>
                     <time dateTime={post.created_at}>{when}</time>
-                  </Link>
+                  </QuietLink>
                 ) : (
                   <time dateTime={post.created_at}>{when}</time>
                 )}
@@ -162,14 +157,12 @@ export function PostCard({
             <ActionSlot
               count={post.reply_count}
               label={t("posts.replyCount", { count: post.reply_count })}
-              to={link ? postPath(post) : undefined}
             >
               <ReplyButton post={post} disabledReason={replyReason} />
             </ActionSlot>
             <ActionSlot
-              count={post.quote_count}
-              label={t("posts.quoteCount", { count: post.quote_count })}
-              to={`${postPath(post)}/quotes`}
+              count={reshareCount}
+              label={t("posts.reshareCount", { count: reshareCount })}
             >
               <ReshareMenu
                 post={post}
@@ -177,16 +170,6 @@ export function PostCard({
                 blockedReason={blockedReason}
               />
             </ActionSlot>
-            {post.repeat_count > 0 ? (
-              <Small>
-                <Typography.Text
-                  type="secondary"
-                  style={{ whiteSpace: "nowrap" }}
-                >
-                  {t("posts.repeatCount", { count: post.repeat_count })}
-                </Typography.Text>
-              </Small>
-            ) : null}
           </Flex>
           {link ? <LatestReplies post={post} /> : null}
           {children}

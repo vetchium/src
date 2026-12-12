@@ -205,7 +205,9 @@ test("a user follows from a profile reached through Timeline, sees the range, an
 
   await navigation(page, "Timeline").click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
-  await page.getByRole("link", { name: "1 reply" }).click();
+  // The post's time opens its page; the reply count is not a control.
+  await page.locator(`a[href$="/posts/${post.post_id}"]`).click();
+  await expect(page).toHaveURL(new RegExp(`/posts/${post.post_id}$`));
   await page.getByRole("link", { name: other.user.displayName }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${other.user.handle}`);
   await expect(page.getByText("No followers")).toBeVisible();
