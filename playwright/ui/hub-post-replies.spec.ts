@@ -197,8 +197,18 @@ test("a reply and a sub-reply appear, and a sub-reply has a Reply button (PST-UI
     .click();
   await expect(page.getByText(second)).toBeVisible();
 
-  const [sub] = await threadOf(replier, owner, post, top!.reply_id);
-  expect(sub!.body).toBe(second);
+  // The page shows the posted reply from the reply answer (PST-UI-030); the
+  // thread read can trail it.
+  let sub: Reply | undefined;
+  await expect
+    .poll(
+      async () => {
+        [sub] = await threadOf(replier, owner, post, top!.reply_id);
+        return sub?.body;
+      },
+      { timeout: 15_000, intervals: [250] },
+    )
+    .toBe(second);
   await expect(replyButton(card(page, sub!))).toBeVisible();
 });
 

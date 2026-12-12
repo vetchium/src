@@ -1786,7 +1786,7 @@ for (const scenario of scenarios) {
         parent_reply_id: top.reply_id,
       });
       // The answer holds no words.
-      expect(JSON.stringify(located)).not.toContain("top");
+      expect(located).not.toHaveProperty("body");
       await expectProblem(
         await locate(missingID),
         404,
