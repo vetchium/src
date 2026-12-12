@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
-import { HubUserSearchUnavailableError } from "typespec/problem/hub/follows";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
 import { HubBlocksAPI } from "../lib/hub-blocks.ts";
 import {
@@ -224,21 +223,29 @@ test("one character shows the hint and sends no request, and a text no user has 
 }) => {
   const me = await session(request, await hubUser("sgp"));
   await signIn(page, me.user);
-  const sent: string[] = [];
-  page.on("request", (sent_) => {
-    if (sent_.url().includes("/api/hub/users/search")) sent.push(sent_.url());
+  const queries: string[] = [];
+  page.on("request", (sent) => {
+    if (sent.url().includes("/api/hub/users/search")) {
+      queries.push((sent.postDataJSON() as { query: string }).query);
+    }
   });
   await openFollowing(page);
 
   await search(page, "x");
   await expect(page.getByText("Type at least 2 characters")).toBeVisible();
-  await page.waitForTimeout(800);
-  expect(sent).toHaveLength(0);
+
+  // The debounced request for the 2-character text settles the page, so no
+  // request for the first character can still be on its way.
+  await search(page, "xq");
+  await expect(page.getByText("No users match")).toBeVisible();
+  expect(queries.length).toBeGreaterThan(0);
+  for (const query of queries) {
+    expect([...query].length, query).toBeGreaterThanOrEqual(2);
+  }
 
   await search(page, `${word()}-nobody`);
   await expect(page.getByText("No users match")).toBeVisible();
   await expect(page.getByText("Type at least 2 characters")).toHaveCount(0);
-  expect(sent.length).toBeGreaterThan(0);
 
   // Clearing the box returns to the hint.
   await searchBox(page).clear();
@@ -246,7 +253,25 @@ test("one character shows the hint and sends no request, and a text no user has 
   await expect(page).toHaveURL(`${HUB_PORTAL}/following?region=sgp`);
 });
 
-test("a region that does not answer is named, and other failures name the problem (PST-UI-033)", async ({
+// ind1's coordinator link is deliberately broken in CI (config/ci/ind1.json),
+// so a search of the India region really gets hub-user-search-unavailable.
+test("a region that does not answer is named (PST-UI-033)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  await signIn(page, me.user);
+  await openFollowing(page);
+  await chooseRegion(page, "ind1");
+  await search(page, "unreachable");
+  await expect(
+    page.getByText("This region did not answer. Try again later."),
+  ).toBeVisible();
+  await expect(page.getByText("No users match")).toHaveCount(0);
+});
+
+test("a failure other than an unreachable region names the problem (PST-UI-033)", async ({
   page,
   request,
   hubUser,
@@ -255,18 +280,20 @@ test("a region that does not answer is named, and other failures name the proble
   await signIn(page, me.user);
   await page.route("**/api/hub/users/search", (route) =>
     route.fulfill({
-      status: 503,
+      status: 500,
       contentType: "application/problem+json",
-      body: JSON.stringify(HubUserSearchUnavailableError),
+      body: JSON.stringify({
+        type: "vetchium-problem-details/internal-server-error",
+        title: "Internal server error",
+        status: 500,
+        detail: "Something went wrong",
+      }),
     }),
   );
   await openFollowing(page);
-  await chooseRegion(page, "usa1");
-  await search(page, "unreachable");
-  await expect(
-    page.getByText("This region did not answer. Try again later."),
-  ).toBeVisible();
+  await search(page, "broken");
   await expect(page.getByText("No users match")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toBeVisible();
 });
 
 test("a result the viewer blocked, one that blocked the viewer, and a muted one show their states (PST-UI-011 to PST-UI-013)", async ({

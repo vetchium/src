@@ -321,16 +321,20 @@ test("the card previews 10 replies with 2 newest sub-replies and Load more repli
   await openTimeline(page);
 
   const card = postCard(page, post);
-  const more = card.getByRole("link", { name: "Load more replies" });
+  const more = card.getByRole("link", {
+    name: "Load more replies (opens in a new tab)",
+  });
   await expect(async () => {
     await page.reload();
     await expect(more).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
   // The 10 newest replies show, newest first; the 2 oldest do not.
-  await expect(card.getByText(/^Reply \d+ /)).toHaveCount(10);
-  await expect(card.getByText(/^Reply 12 /)).toBeVisible();
-  await expect(card.getByText(/^Reply 3 /)).toBeVisible();
-  await expect(card.getByText(/^Reply [12] /)).toHaveCount(0);
+  await expect(card.getByText(/^Reply \d+ /)).toHaveText(
+    Array.from(
+      { length: 10 },
+      (_, index) => new RegExp(`^Reply ${12 - index} `),
+    ),
+  );
   // The 2 newest sub-replies show, newest first.
   await expect(card.getByText(/^Under \d /)).toHaveText([
     /^Under 3 /,
@@ -352,6 +356,32 @@ test("the card previews 10 replies with 2 newest sub-replies and Load more repli
   // replies the card left out.
   await expect(opened.getByText(/^Reply 1 /)).toBeVisible();
   await opened.close();
+});
+
+test("a card whose 10 top-level replies have no sub-replies shows them all and no Load more replies (PST-THR-012)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const owner = await session(request, await hubUser("sgp"));
+  await upgrade(owner);
+  const a = await session(request, await hubUser("sgp"));
+  const viewer = await session(request, await hubUser("sgp"));
+  await follow(viewer, owner);
+  const post = await createPost(owner, `Ten replies ${randomUUID()}`);
+  for (let n = 1; n <= 10; n++) {
+    await say(a, post, `Reply ${n} ${randomUUID()}`);
+  }
+  await awaitTopReplies(viewer, post, 10);
+  await awaitOnTimeline(viewer, post);
+  await signIn(page, viewer.user);
+  await openTimeline(page);
+
+  const card = postCard(page, post);
+  await expect(card.getByText(/^Reply \d+ /)).toHaveCount(10);
+  await expect(
+    card.getByRole("link", { name: "Load more replies (opens in a new tab)" }),
+  ).toHaveCount(0);
 });
 
 test("reply and sub-reply author names use a smaller font than the post author, on a card and on the post page (PST-UI-032)", async ({
@@ -421,7 +451,7 @@ test("a card whose replies all fit shows no Load more replies (PST-THR-012)", as
   const card = postCard(page, post);
   await expect(card.getByText(/^Under 1 /)).toBeVisible();
   await expect(
-    card.getByRole("link", { name: "Load more replies" }),
+    card.getByRole("link", { name: "Load more replies (opens in a new tab)" }),
   ).toHaveCount(0);
 });
 
@@ -505,10 +535,7 @@ test("the post page has the composer above the tabs, counts in the tabs, and the
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
-  await openPostFromCard(
-    page,
-    postCard(page, post).locator(`a[href$="/posts/${post.post_id}"]`).first(),
-  );
+  await openPostFromCard(page, newTabLink(postCard(page, post)));
   await expect(page).toHaveURL(
     `${HUB_PORTAL}/u/${owner.user.handle}/posts/${post.post_id}`,
   );
@@ -552,10 +579,7 @@ test("on the post page a viewer replies to a sub-reply inline (PST-UI-024, PST-U
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
-  await openPostFromCard(
-    page,
-    postCard(page, post).locator(`a[href$="/posts/${post.post_id}"]`).first(),
-  );
+  await openPostFromCard(page, newTabLink(postCard(page, post)));
 
   const words = `On the page ${randomUUID()}`;
   await replyButton(replyCard(page, sub)).click();
@@ -653,10 +677,7 @@ test("the post page composer tells of the reply and links to it (PST-UI-030)", a
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
-  await openPostFromCard(
-    page,
-    postCard(page, post).locator(`a[href$="/posts/${post.post_id}"]`).first(),
-  );
+  await openPostFromCard(page, newTabLink(postCard(page, post)));
   // The card's reply box has the same name, and the Timeline stays on screen
   // while the post page loads; fill only once the post page's tabs show.
   await expect(page.getByRole("tab", { name: /^Replies/ })).toBeVisible();
@@ -742,10 +763,7 @@ test("an answer to the viewer's sub-reply reads Replying to you (PST-UI-025)", a
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
-  await openPostFromCard(
-    page,
-    postCard(page, post).locator(`a[href$="/posts/${post.post_id}"]`).first(),
-  );
+  await openPostFromCard(page, newTabLink(postCard(page, post)));
   await expect(page).toHaveURL(
     `${HUB_PORTAL}/u/${owner.user.handle}/posts/${post.post_id}`,
   );

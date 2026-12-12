@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { SearchedUser } from "typespec/hub/follows/search";
+import type {
+  PeerSearchUsersRequest,
+  PeerSearchUsersResponse,
+  RelaySearchUsersRequest,
+  SearchedUser,
+} from "typespec/hub/follows/search";
 import type { OperationStatus } from "typespec/hub/operations/operations";
 import { InvalidPaginationKeyError } from "typespec/problem/common";
 import {
@@ -7,6 +12,11 @@ import {
   ValidationFailedError,
 } from "typespec/problem/details";
 import { AuthenticationRequiredError } from "typespec/problem/hub/authentication";
+import { HubUserSearchUnavailableError } from "typespec/problem/hub/follows";
+import {
+  ProfileNotFoundError,
+  ProfileUnavailableError,
+} from "typespec/problem/hub/profile";
 import type { TestTenant } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
@@ -18,6 +28,7 @@ import {
   HubFollowsAPI,
 } from "../lib/hub-follows.ts";
 import { Cast, expectProblem, type PostUser } from "../lib/hub-posts.ts";
+import { meshPeerRequest, meshRelayRequest } from "../lib/mesh.ts";
 
 /** A lower-case word no other test's user carries, so a search finds only
  * this test's users. */
@@ -488,4 +499,234 @@ test("search refuses a bad query, region, limit, and key, bad JSON, and a missin
   } finally {
     cast.cleanup();
   }
+});
+
+// ind1's coordinator link is deliberately broken in CI (config/ci/ind1.json),
+// so sgp cannot get an answer from ind1.
+test("search of a region that does not answer is 503 hub-user-search-unavailable", async ({
+  request,
+}) => {
+  const cast = new Cast(request);
+  try {
+    const api = apis(request, "sgp");
+    const viewer = await cast.user("sgp", `${token()} Viewer`);
+    const response = await api.follows.searchUsers(
+      { region: "ind1", query: token() },
+      viewer.token,
+    );
+    await expectProblem(response, 503, HubUserSearchUnavailableError.type);
+    expect(await response.json()).toMatchObject({
+      title: HubUserSearchUnavailableError.title,
+      status: 503,
+      detail: HubUserSearchUnavailableError.detail,
+    });
+  } finally {
+    cast.cleanup();
+  }
+});
+
+test("mesh user search serves a verified viewer and refuses an unverified one", async ({
+  request,
+  apiCoverage,
+}) => {
+  const cast = new Cast(request);
+  try {
+    const word = token();
+    const viewer = await cast.user("usa1", `${word} Viewer`);
+    const remote = await cast.user("sgp", `${word} Remote`);
+    const local = await cast.user("usa1", `${word} Local`);
+    const search: PeerSearchUsersRequest = {
+      viewer_hub_user_did: viewer.did,
+      viewer_handle: viewer.handle,
+      query: word,
+      limit: 20,
+    };
+
+    const peer = meshPeerRequest("usa1", "sgp", search, apiCoverage, {
+      path: "/api/mesh/users/search",
+    });
+    expect(peer.status, JSON.stringify(peer.body)).toBe(200);
+    const peerBody = peer.body as PeerSearchUsersResponse;
+    expect(peerBody.users.map((user) => user.handle)).toEqual([remote.handle]);
+    expect(peerBody.has_more).toBe(false);
+
+    // The relay of the viewer's own tenant reads the other tenant's users
+    // through its peer listener, and its own users from its database.
+    for (const [tenant, expected] of [
+      ["sgp", remote.handle],
+      ["usa1", local.handle],
+    ] as const) {
+      const relayBody: RelaySearchUsersRequest = { tenant, search };
+      const relay = meshRelayRequest(
+        "usa1",
+        "/mesh/users/search",
+        relayBody,
+        apiCoverage,
+      );
+      expect(relay.status, JSON.stringify(relay.body)).toBe(200);
+      expect(
+        (relay.body as PeerSearchUsersResponse).users.map(
+          (user) => user.handle,
+        ),
+      ).toEqual([expected]);
+    }
+
+    // deu does not home the viewer, so sgp refuses and reveals no name.
+    const stranger = meshPeerRequest("deu", "sgp", search, apiCoverage, {
+      path: "/api/mesh/users/search",
+    });
+    expect(stranger.status, JSON.stringify(stranger.body)).toBe(404);
+    expect(stranger.body).toMatchObject({ type: ProfileNotFoundError.type });
+    expect(JSON.stringify(stranger.body)).not.toContain(remote.handle);
+    expect(JSON.stringify(stranger.body)).not.toContain("Remote");
+
+    // A viewer handle that does not match the viewer DID is refused too.
+    const mismatch = { ...search, viewer_handle: remote.handle };
+    const peerMismatch = meshPeerRequest("usa1", "sgp", mismatch, apiCoverage, {
+      path: "/api/mesh/users/search",
+    });
+    expect(peerMismatch.status, JSON.stringify(peerMismatch.body)).toBe(404);
+    expect(peerMismatch.body).toMatchObject({
+      type: ProfileNotFoundError.type,
+    });
+    const relayMismatch = meshRelayRequest(
+      "usa1",
+      "/mesh/users/search",
+      { tenant: "sgp", search: mismatch },
+      apiCoverage,
+    );
+    expect(relayMismatch.status, JSON.stringify(relayMismatch.body)).toBe(404);
+    expect(relayMismatch.body).toMatchObject({
+      type: ProfileNotFoundError.type,
+    });
+    expect(JSON.stringify(relayMismatch.body)).not.toContain("Remote");
+  } finally {
+    cast.cleanup();
+  }
+});
+
+test("mesh user search rejects malformed JSON, invalid fields, and a missing or wrong relay credential", async ({
+  request,
+  apiCoverage,
+}) => {
+  const cast = new Cast(request);
+  try {
+    const viewer = await cast.user("usa1");
+    const valid: PeerSearchUsersRequest = {
+      viewer_hub_user_did: viewer.did,
+      viewer_handle: viewer.handle,
+      query: token(),
+      limit: 20,
+    };
+    const relayPath = "/mesh/users/search";
+    const peerPath = "/api/mesh/users/search";
+
+    const relayMalformed = meshRelayRequest(
+      "usa1",
+      relayPath,
+      undefined,
+      apiCoverage,
+      { rawBody: "{not json" },
+    );
+    expect(relayMalformed.status).toBe(400);
+    expect(relayMalformed.body).toMatchObject({ type: InvalidJSONError.type });
+    const peerMalformed = meshPeerRequest(
+      "usa1",
+      "sgp",
+      undefined,
+      apiCoverage,
+      { path: peerPath, rawBody: "{not json" },
+    );
+    expect(peerMalformed.status).toBe(400);
+    expect(peerMalformed.body).toMatchObject({ type: InvalidJSONError.type });
+
+    const invalids: PeerSearchUsersRequest[] = [
+      { ...valid, query: "a" },
+      { ...valid, query: "x".repeat(65) },
+      { ...valid, limit: 0 },
+      { ...valid, limit: 51 },
+      { ...valid, viewer_handle: "Not A Handle" },
+      { ...valid, viewer_hub_user_did: "not-a-did" },
+      {
+        ...valid,
+        after: { prefix_rank: 2, sort_name: "a", handle: viewer.handle },
+      },
+      {
+        ...valid,
+        after: { prefix_rank: 0, sort_name: "", handle: viewer.handle },
+      },
+    ];
+    for (const invalid of invalids) {
+      const label = JSON.stringify(invalid);
+      const relayInvalid = meshRelayRequest(
+        "usa1",
+        relayPath,
+        { tenant: "usa1", search: invalid },
+        apiCoverage,
+      );
+      expect(relayInvalid.status, label).toBe(400);
+      expect(relayInvalid.body, label).toMatchObject({
+        type: ValidationFailedError.type,
+      });
+      const peerInvalid = meshPeerRequest("usa1", "sgp", invalid, apiCoverage, {
+        path: peerPath,
+      });
+      expect(peerInvalid.status, label).toBe(400);
+      expect(peerInvalid.body, label).toMatchObject({
+        type: ValidationFailedError.type,
+      });
+    }
+    const badTenant = meshRelayRequest(
+      "usa1",
+      relayPath,
+      { tenant: "Not A Tenant", search: valid },
+      apiCoverage,
+    );
+    expect(badTenant.status).toBe(400);
+    expect(badTenant.body).toMatchObject({ type: ValidationFailedError.type });
+
+    const body: RelaySearchUsersRequest = { tenant: "usa1", search: valid };
+    for (const authorization of [null, "Bearer wrong-credential"]) {
+      const refused = meshRelayRequest("usa1", relayPath, body, apiCoverage, {
+        authorization,
+      });
+      expect(refused.status, String(authorization)).toBe(401);
+      expect(refused.body).toMatchObject({
+        type: "vetchium-problem-details/mesh-relay-authentication-required",
+      });
+    }
+
+    // The handshake fails before any HTTP status exists without a
+    // certificate; a certificate that names no tenant homes no viewer.
+    expect(
+      meshPeerRequest("usa1", "sgp", valid, [], {
+        path: peerPath,
+        withoutCertificate: true,
+      }).status,
+    ).toBe(0);
+    const health = meshPeerRequest("usa1", "sgp", valid, apiCoverage, {
+      path: peerPath,
+      certificate: "health",
+    });
+    expect(health.status, JSON.stringify(health.body)).toBe(404);
+    expect(health.body).toMatchObject({ type: ProfileNotFoundError.type });
+  } finally {
+    cast.cleanup();
+  }
+});
+
+test("mesh user search of a tenant that cannot verify the viewer is 503", async ({
+  apiCoverage,
+}) => {
+  const body: PeerSearchUsersRequest = {
+    viewer_hub_user_did: `018f7e32-7b5a-7d31-8fd0-${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+    viewer_handle: `${randomUUID().replaceAll("-", "").slice(0, 8)}-0123456789a`,
+    query: token(),
+    limit: 20,
+  };
+  const peer = meshPeerRequest("sgp", "ind1", body, apiCoverage, {
+    path: "/api/mesh/users/search",
+  });
+  expect(peer.status, JSON.stringify(peer.body)).toBe(503);
+  expect(peer.body).toMatchObject({ type: ProfileUnavailableError.type });
 });

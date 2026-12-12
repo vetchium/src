@@ -206,11 +206,8 @@ test("a user follows from a profile reached through Timeline, sees the range, an
 
   await navigation(page, "Timeline").click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
-  // The post's time opens its page; the reply count is not a control.
-  await openPostFromCard(
-    page,
-    page.locator(`a[href$="/posts/${post.post_id}"]`),
-  );
+  // The new-tab icon opens the post's page; the reply count is not a control.
+  await openPostFromCard(page, newTabLink(page));
   await expect(page).toHaveURL(new RegExp(`/posts/${post.post_id}$`));
   await page.getByRole("link", { name: other.user.displayName }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${other.user.handle}`);

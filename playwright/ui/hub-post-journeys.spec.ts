@@ -275,11 +275,8 @@ test("a post owner reaches a replier from the thread, blocks them, and finds the
   await signIn(page, me.user);
   await openTimeline(page);
 
-  // The post's time opens its page; the reply count is not a control.
-  await openPostFromCard(
-    page,
-    page.locator(`a[href$="/posts/${post.post_id}"]`),
-  );
+  // The new-tab icon opens the post's page; the reply count is not a control.
+  await openPostFromCard(page, newTabLink(page));
   await expect(page).toHaveURL(new RegExp(`/posts/${post.post_id}$`));
   await page.getByRole("link", { name: replier.user.displayName }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/u/${replier.user.handle}`);
@@ -348,10 +345,7 @@ test("the quote count on a Timeline post opens its quotes", async ({
   await openTimeline(page);
 
   const card = page.locator(".ant-card").filter({ hasText: post.body }).last();
-  await openPostFromCard(
-    page,
-    card.locator(`a[href$="/posts/${post.post_id}"]`).first(),
-  );
+  await openPostFromCard(page, newTabLink(card));
   await page.getByRole("tab", { name: "Quotes" }).click();
   await expect(page).toHaveURL(
     `${HUB_PORTAL}/u/${me.user.handle}/posts/${post.post_id}?tab=quotes`,
