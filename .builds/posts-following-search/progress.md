@@ -1,14 +1,14 @@
 # Post cards and Following page build progress
 
 branch: posts-following-search
-current: T01
+current: T02
 phase: implement
 
 ## Tasks
 
 ### M1 Post cards and reply previews
 
-T01 todo Hub posts: Return the newest sub-replies with newest_first
+T01 done Hub posts: Return the newest sub-replies with newest_first
 T02 todo Hub UI: Open posts in a new tab and preview 10 replies on cards
 
 ### M2 User search and the Following page
