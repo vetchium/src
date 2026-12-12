@@ -92,6 +92,9 @@ func (i MeshPostListItem) Valid() bool {
 }
 
 type MeshListPostsResponse struct {
+	// OwnerHandle is the owner's permanent handle, which a Repeat's
+	// repeated_by names when the viewer reached the owner by an alias.
+	OwnerHandle hub.HubHandle `json:"owner_handle"`
 	// Items holds the owner's live posts, quotes, and Repeats, newest first
 	// (PST-RPT-014).
 	Items             []MeshPostListItem    `json:"items"`

@@ -203,6 +203,17 @@ const replayWindow = 24 * time.Hour
 func admitPost(
 	ctx context.Context, s *hubruntime.Server, q *sqlc.Queries, did pgtype.UUID,
 ) (*handlerauth.Problem, error) {
+	if refused, err := lockPoster(ctx, q, did); err != nil || refused != nil {
+		return refused, err
+	}
+	return checkPostCap(ctx, s, q, did)
+}
+
+// lockPoster takes the author's posting lock. A caller that must read state
+// the lock protects, before the cap, calls it and checkPostCap itself.
+func lockPoster(
+	ctx context.Context, q *sqlc.Queries, did pgtype.UUID,
+) (*handlerauth.Problem, error) {
 	if _, err := q.LockHubUserForPosting(ctx, did); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return &handlerauth.Problem{
@@ -212,6 +223,14 @@ func admitPost(
 		}
 		return nil, err
 	}
+	return nil, nil
+}
+
+// checkPostCap applies the 24-hour cap to an author whose lock the caller
+// holds.
+func checkPostCap(
+	ctx context.Context, s *hubruntime.Server, q *sqlc.Queries, did pgtype.UUID,
+) (*handlerauth.Problem, error) {
 	count, err := q.CountHubPostsSince(ctx, sqlc.CountHubPostsSinceParams{
 		AuthorHubUserDid: did,
 		Since:            dbvalue.Timestamp(s.CurrentTime().Add(-window)),
@@ -556,7 +575,7 @@ func List(s *hubruntime.Server) http.HandlerFunc {
 			Posts: []postsspec.Post{}, Muted: muted,
 		}
 		if !muted {
-			items, details, err := fill(
+			items, ownerHandle, details, err := fill(
 				ctx, s, identity.UserDID, target, request, &response,
 			)
 			if err != nil {
@@ -567,15 +586,11 @@ func List(s *hubruntime.Server) http.HandlerFunc {
 				s.Problem(ctx, w, details)
 				return
 			}
-			known, details, err := readListItems(
-				ctx, s, identity.UserDID, target, request.Owner, items, &response,
+			known, err := readListItems(
+				ctx, s, identity.UserDID, target, ownerHandle, items, &response,
 			)
 			if err != nil {
 				s.InternalError(ctx, w, "read listed posts", err)
-				return
-			}
-			if details != nil {
-				s.Problem(ctx, w, details)
 				return
 			}
 			if err := attachEmbeds(ctx, s, identity.UserDID, response.Posts,
@@ -590,17 +605,17 @@ func List(s *hubruntime.Server) http.HandlerFunc {
 }
 
 // fill reads one page of list items and sets the next key of response. It
-// returns the problem to write, or an error for a failure that is not a
-// declared problem.
+// returns the items, the owner's permanent handle, and the problem to write,
+// or an error for a failure that is not a declared problem.
 func fill(
 	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID,
 	target owner, request postsspec.ListPostsRequest,
 	response *postsspec.ListPostsResponse,
-) ([]postsspec.MeshPostListItem, problem.Body, error) {
+) ([]postsspec.MeshPostListItem, hubspec.HubHandle, problem.Body, error) {
 	if request.PaginationKey != nil {
 		inner, valid := verifyListKey(s, target.did, *request.PaginationKey)
 		if !valid {
-			return nil, problem.InvalidPaginationKeyError, nil
+			return nil, "", problem.InvalidPaginationKeyError, nil
 		}
 		request.PaginationKey = &inner
 	}
@@ -610,17 +625,25 @@ func fill(
 		)
 		switch {
 		case errors.Is(err, postread.ErrInvalidKey):
-			return nil, problem.InvalidPaginationKeyError, nil
+			return nil, "", problem.InvalidPaginationKeyError, nil
 		case errors.Is(err, pgx.ErrNoRows):
-			return nil, hubproblem.ProfileNotFoundError, nil
+			return nil, "", hubproblem.ProfileNotFoundError, nil
 		case err != nil:
-			return nil, nil, err
+			return nil, "", nil, err
 		}
-		return page, nil, wrapNext(s, target.did, next, response)
+		handle := hubspec.HubHandle(target.handle)
+		if handle == "" {
+			stored, err := s.Queries.GetHubProfileViewer(ctx, target.did)
+			if err != nil {
+				return nil, "", nil, err
+			}
+			handle = hubspec.HubHandle(stored)
+		}
+		return page, handle, nil, wrapNext(s, target.did, next, response)
 	}
 	viewerDID, viewerHandle, err := viewerFields(ctx, s, viewer)
 	if err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	outcome, err := s.Posts.List(ctx, postsspec.MeshListPostsRequest{
 		OwnerHubUserDID:  hubspec.HubUserDID(dbvalue.FormatUUID(target.did)),
@@ -628,19 +651,19 @@ func fill(
 		PaginationKey: request.PaginationKey, Limit: request.Limit,
 	})
 	if err != nil {
-		return nil, hubproblem.HubPostUnavailableError, nil
+		return nil, "", hubproblem.HubPostUnavailableError, nil
 	}
 	if outcome.Problem != nil {
 		switch outcome.Problem.Type {
 		case problem.InvalidPaginationKeyError.Type:
-			return nil, problem.InvalidPaginationKeyError, nil
+			return nil, "", problem.InvalidPaginationKeyError, nil
 		case hubproblem.ProfileNotFoundError.Type:
-			return nil, hubproblem.ProfileNotFoundError, nil
+			return nil, "", hubproblem.ProfileNotFoundError, nil
 		default:
-			return nil, hubproblem.HubPostUnavailableError, nil
+			return nil, "", hubproblem.HubPostUnavailableError, nil
 		}
 	}
-	return outcome.List.Items, nil, wrapNext(
+	return outcome.List.Items, outcome.List.OwnerHandle, nil, wrapNext(
 		s, target.did, outcome.List.NextPaginationKey, response)
 }
 

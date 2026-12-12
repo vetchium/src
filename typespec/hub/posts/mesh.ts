@@ -62,6 +62,9 @@ export type MeshPostListItem =
   | { type: "repeat"; repeat: MeshRepeatItem };
 
 export interface MeshListPostsResponse {
+  /** The owner's permanent handle, which a Repeat's `repeated_by` names when
+   * the viewer reached the owner by an alias (PST-RPT-014). */
+  owner_handle: HubHandle;
   /** Live posts, quotes, and Repeats, newest first (PST-RPT-014). */
   items: MeshPostListItem[];
   next_pagination_key?: PaginationKey;

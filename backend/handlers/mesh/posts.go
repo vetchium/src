@@ -129,8 +129,18 @@ func serveList(
 		s.InternalError(r.Context(), w, "list posts", err)
 		return
 	}
+	handle, err := s.Queries.GetHubProfileViewer(r.Context(), owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		s.Problem(r.Context(), w, hubproblem.ProfileNotFoundError)
+		return
+	}
+	if err != nil {
+		s.InternalError(r.Context(), w, "read owner handle", err)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	s.JSON(r.Context(), w, http.StatusOK, postsspec.MeshListPostsResponse{
+		OwnerHandle:       hubspec.HubHandle(handle),
 		Items:             items,
 		NextPaginationKey: next,
 	})

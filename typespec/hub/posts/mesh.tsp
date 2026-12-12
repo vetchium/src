@@ -66,6 +66,10 @@ model MeshPostListItemRepeat {
 alias MeshPostListItem = MeshPostListItemPost | MeshPostListItemRepeat;
 
 model MeshListPostsResponse {
+  /** The owner's permanent handle, which a Repeat's `repeated_by` names when
+   * the viewer reached the owner by an alias (PST-RPT-014). */
+  owner_handle: Vetchium.Hub.HubHandle;
+
   /** Live posts, quotes, and Repeats, newest first (PST-RPT-014). */
   items: MeshPostListItem[];
 

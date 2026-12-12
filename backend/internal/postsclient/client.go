@@ -262,7 +262,7 @@ func (c *Client) peer(
 }
 
 func validList(response *postsspec.MeshListPostsResponse) bool {
-	if response.Items == nil {
+	if response.Items == nil || !hubspec.IsHubHandle(response.OwnerHandle) {
 		return false
 	}
 	for _, item := range response.Items {
