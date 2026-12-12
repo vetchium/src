@@ -242,6 +242,10 @@ CREATE TABLE vetchium.hub_users (
     )
 );
 
+-- The keyset of user search (PST-SRC-004).
+CREATE INDEX hub_users_search_order_idx
+    ON vetchium.hub_users (lower(display_name), handle);
+
 CREATE TYPE vetchium.hub_subscription_notice_lead AS ENUM ('seven_day', 'one_day');
 
 -- One row per (user, period end, lead time) ever warned. The unique
@@ -4765,6 +4769,7 @@ DROP TABLE IF EXISTS vetchium.admin_permission_catalog;
 DROP TABLE IF EXISTS vetchium.admin_sessions;
 DROP TABLE IF EXISTS vetchium.admin_users;
 DROP TYPE IF EXISTS vetchium.admin_user_state;
+DROP INDEX IF EXISTS vetchium.hub_users_search_order_idx;
 DROP TABLE IF EXISTS vetchium.hub_users;
 DROP TYPE IF EXISTS vetchium.hub_subscription_source;
 DROP TYPE IF EXISTS vetchium.hub_billing_interval;

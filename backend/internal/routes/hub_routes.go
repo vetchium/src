@@ -90,6 +90,7 @@ func RegisterHubRoutes(mux *http.ServeMux, s *hubruntime.Server) {
 		"POST /api/hub/follows/follow":            hubfollows.Follow(s),
 		"POST /api/hub/follows/unfollow":          hubfollows.Unfollow(s),
 		"POST /api/hub/follows/list":              hubfollows.List(s),
+		"POST /api/hub/users/search":              hubfollows.SearchUsers(s),
 		"POST /api/hub/mutes/mute":                hubblocks.Mute(s),
 		"POST /api/hub/mutes/unmute":              hubblocks.Unmute(s),
 		"POST /api/hub/mutes/list":                hubblocks.ListMutes(s),

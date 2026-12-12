@@ -85,6 +85,9 @@ type UserSearchPosition struct {
 	Handle     hub.HubHandle `json:"handle"`
 }
 
+// Validate names the fields of a position the database cannot compare.
+func (p UserSearchPosition) Validate() []string { return p.validate("") }
+
 func (p UserSearchPosition) validate(prefix string) []string {
 	fields := []string{}
 	if p.PrefixRank < 0 || p.PrefixRank > 1 {
