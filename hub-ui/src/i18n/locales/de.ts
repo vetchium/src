@@ -781,6 +781,8 @@ export const de = {
       hiddenLabel: "Ausgeblendet",
       unavailable: "Diese Antwort ist nicht verfügbar",
       loadMoreReplies: "Weitere Antworten laden",
+      loadMoreRepliesLabel:
+        "Weitere Antworten laden (öffnet in einem neuen Tab)",
       posted: "Antwort gesendet",
       viewIt: "Ansehen",
       showMore_one: "{{count}} weitere Antwort anzeigen",

@@ -1,10 +1,10 @@
-import { ExportOutlined } from "@ant-design/icons";
 import { Flex, Input, Typography, theme } from "antd";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Post } from "typespec/hub/posts/posts";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
 import { useMyInfoQuery } from "../profile/queries";
+import { NewTabLink } from "./OpenPostInNewTab";
 import { useReplyNote } from "./PostReplyComposer";
 import { useLatestRepliesQuery, useProfileCards } from "./queries";
 import { ReplyForm } from "./ReplyForm";
@@ -143,13 +143,12 @@ export function LatestReplies({
         </Flex>
       ) : null}
       {showAll ? (
-        <a
+        <NewTabLink
           href={`/u/${ctx.owner}/posts/${post.post_id}`}
-          target="_blank"
-          rel="noopener opener"
+          label={t("posts.thread.loadMoreRepliesLabel")}
         >
-          {t("posts.thread.loadMoreReplies")} <ExportOutlined />
-        </a>
+          {t("posts.thread.loadMoreReplies")}{" "}
+        </NewTabLink>
       ) : null}
       {note ? (
         <Typography.Text type="secondary">{note.text}</Typography.Text>

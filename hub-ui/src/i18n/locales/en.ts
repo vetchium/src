@@ -740,6 +740,7 @@ export const en = {
       hiddenLabel: "Hidden",
       unavailable: "This reply is not available",
       loadMoreReplies: "Load more replies",
+      loadMoreRepliesLabel: "Load more replies (opens in a new tab)",
       posted: "Reply posted",
       viewIt: "View it",
       showMore_one: "Show {{count}} more reply",

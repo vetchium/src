@@ -739,6 +739,7 @@ export const ta = {
       hiddenLabel: "மறைக்கப்பட்டது",
       unavailable: "இந்தப் பதில் கிடைக்கவில்லை",
       loadMoreReplies: "மேலும் பதில்களை ஏற்று",
+      loadMoreRepliesLabel: "மேலும் பதில்களை ஏற்று (புதிய தாவலில் திறக்கும்)",
       posted: "பதில் இடப்பட்டது",
       viewIt: "பார்",
       showMore_one: "மேலும் {{count}} பதிலைக் காட்டு",

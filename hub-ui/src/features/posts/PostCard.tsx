@@ -138,8 +138,13 @@ export function PostCard({
               </Link>
               <Small>
                 <time dateTime={post.created_at}>{when}</time>
+                {link ? (
+                  <>
+                    {" "}
+                    <OpenPostInNewTab path={postPath(post)} />
+                  </>
+                ) : null}
               </Small>
-              {link ? <OpenPostInNewTab path={postPath(post)} /> : null}
               {post.edited ? <Tag>{t("posts.edited")}</Tag> : null}
             </DotList>
             {me?.handle === post.owner.handle ? (
