@@ -13,6 +13,7 @@ import {
   type ThreadReplyState,
   validateFrom,
   validateOrder,
+  validateSubReplyLimit,
 } from "./replies.ts";
 
 export const maxGetMany = 50;
@@ -139,8 +140,11 @@ export interface MeshGetManyPostsResponse {
 }
 
 /** The viewer's hub-api adds `blocked_by_author` (PST-THR-010). */
-export interface MeshReply extends Omit<Reply, "blocked_by_author"> {
+export interface MeshReply
+  extends Omit<Reply, "blocked_by_author" | "sub_replies"> {
   author_hub_user_did: HubUserDID;
+  /** The first sub-replies of a top-level reply (PST-THR-013). */
+  sub_replies?: MeshReply[];
 }
 
 function validateViewer(did: string, handle: string): string[] {
@@ -160,6 +164,7 @@ export interface MeshListRepliesRequest {
   viewer_handle: HubHandle;
   pagination_key?: PaginationKey;
   limit?: number;
+  sub_reply_limit?: number;
 }
 
 export function validateMeshListRepliesRequest(
@@ -178,6 +183,7 @@ export function validateMeshListRepliesRequest(
     ...fields,
     ...validateFrom(request.from_reply_id, request.pagination_key),
     ...validateOrder(request.newest_first, request.from_reply_id),
+    ...validateSubReplyLimit(request.sub_reply_limit, request.parent_reply_id),
     ...validateViewer(request.viewer_hub_user_did, request.viewer_handle),
     ...validatePage(request.pagination_key, request.limit),
   ];

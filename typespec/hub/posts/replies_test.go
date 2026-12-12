@@ -50,6 +50,70 @@ func TestReplyRequest(t *testing.T) {
 	}
 }
 
+func TestReplyRequestReplyTarget(t *testing.T) {
+	t.Parallel()
+	parent, target, badTarget := validID, validID, PostID("x")
+	base := ReplyRequest{Owner: ownerAddress, PostID: validID, Body: "hi"}
+	cases := []struct {
+		name   string
+		parent *PostID
+		target *PostID
+		want   []string
+	}{
+		{"sub-reply with target", &parent, &target, []string{}},
+		{"target without parent", nil, &target, []string{"reply_to_reply_id"}},
+		{"malformed target", &parent, &badTarget, []string{"reply_to_reply_id"}},
+		{"malformed target without parent", nil, &badTarget, []string{"reply_to_reply_id"}},
+		{"no target", &parent, nil, []string{}},
+	}
+	for _, c := range cases {
+		request := base
+		request.ParentReplyID, request.ReplyToReplyID = c.parent, c.target
+		if got := request.Validate(); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestListRepliesSubReplyLimit(t *testing.T) {
+	t.Parallel()
+	list := ListRepliesRequest{Owner: ownerAddress, PostID: validID}
+	if list.EffectiveSubReplyLimit() != 0 {
+		t.Fatal("the default sub-reply limit is 0")
+	}
+	parent := validID
+	for _, c := range []struct {
+		limit  int32
+		parent *PostID
+		want   []string
+	}{
+		{0, nil, []string{}}, {1, nil, []string{}}, {3, nil, []string{}},
+		{4, nil, []string{"sub_reply_limit"}},
+		{-1, nil, []string{"sub_reply_limit"}},
+		{1, &parent, []string{"sub_reply_limit"}},
+		{0, &parent, []string{"sub_reply_limit"}},
+	} {
+		limit := c.limit
+		request := list
+		request.SubReplyLimit, request.ParentReplyID = &limit, c.parent
+		if got := request.Validate(); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("limit %d parent %v: %v, want %v", c.limit, c.parent, got, c.want)
+		}
+		if limit >= 0 && limit <= MaxSubReplyLimit &&
+			request.EffectiveSubReplyLimit() != limit {
+			t.Errorf("effective limit %d", limit)
+		}
+		mesh := MeshListRepliesRequest{
+			OwnerHubUserDID: viewerDID, PostID: validID,
+			ViewerHubUserDID: viewerDID, ViewerHandle: viewerHandle,
+			SubReplyLimit: &limit, ParentReplyID: c.parent,
+		}
+		if got := mesh.Validate(); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("mesh limit %d parent %v: %v, want %v", c.limit, c.parent, got, c.want)
+		}
+	}
+}
+
 func TestEditRemoveAndHideReplyRequests(t *testing.T) {
 	t.Parallel()
 	edit := EditReplyRequest{ReplyID: validID, Body: "  new  ", Revision: 1}

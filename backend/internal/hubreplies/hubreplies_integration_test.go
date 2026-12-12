@@ -814,3 +814,128 @@ func TestRepliesOffRefuseOthersButNotTheOwnerIntegration(t *testing.T) {
 		t.Fatalf("reply count = %s, want 3", got)
 	}
 }
+
+func TestRegisterAnswersASubReplyIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner, replier, other := f.newUser(), f.newUser(), f.newUser()
+	post := f.newPost(owner, "")
+	top, otherTop, sub, otherSub := f.newID(), f.newID(), f.newID(), f.newID()
+	for _, step := range []struct{ reply, parent string }{
+		{top, ""}, {otherTop, ""}, {sub, top}, {otherSub, otherTop},
+	} {
+		if response := f.register(owner, f.payload(post, step.reply, step.parent, other)); response.Status != 200 {
+			t.Fatalf("setup %s: %d %s", step.reply, response.Status, response.Body)
+		}
+	}
+	answer := func(post, parent, target string) commands.Response {
+		payload := f.payload(post, f.newID(), parent, replier)
+		id := hubposts.PostID(target)
+		payload.ReplyToReplyID = &id
+		return f.register(owner, payload)
+	}
+
+	for name, tc := range map[string]struct{ post, parent, target string }{
+		"a top-level reply":             {post, top, otherTop},
+		"the parent itself":             {post, top, top},
+		"a sub-reply of another parent": {post, top, otherSub},
+		"an unknown reply":              {post, top, f.newID()},
+		"a reply of another post":       {f.newPost(owner, ""), top, sub},
+	} {
+		if got := problemOf(t, answer(tc.post, tc.parent, tc.target)); got != "hub-reply-not-found" {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	if got := f.counts(post); got != "4" {
+		t.Fatalf("a refusal changed the reply count: %s", got)
+	}
+
+	response := answer(post, top, sub)
+	if response.Status != 200 {
+		t.Fatalf("answer: %d %s", response.Status, response.Body)
+	}
+	var result federationspec.HubPostReplyRegisterResult
+	if err := json.Unmarshal(response.Body, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.ReplyToHandle == nil || *result.ReplyToHandle != handleOf(other) {
+		t.Fatalf("result handle = %v", result.ReplyToHandle)
+	}
+	stored := func(reply hubposts.PostID) string {
+		return f.scalar(`SELECT parent_reply_id || ':' || reply_to_reply_id || ':' || reply_to_handle
+            FROM vetchium.hub_post_replies WHERE post_id = $1 AND reply_id = $2`,
+			post, string(reply))
+	}
+	if got, want := stored(result.ReplyID), top+":"+sub+":"+string(handleOf(other)); got != want {
+		t.Fatalf("stored target = %s, want %s", got, want)
+	}
+	if got := f.counts(post); got != "5" {
+		t.Fatalf("reply count = %s", got)
+	}
+	if got := f.childCounts(post, top); got != "2/2" {
+		t.Fatalf("child counts = %s", got)
+	}
+	if got := f.childCounts(post, sub); got != "0/0" {
+		t.Fatalf("an answer counted below the target: %s", got)
+	}
+
+	// Later changes to the target change nothing on the answer, and a hidden
+	// or removed target accepts no new answer.
+	f.exec(`UPDATE vetchium.hub_post_replies SET state = 'author_removed', body = NULL
+        WHERE post_id = $1 AND reply_id = $2`, post, sub)
+	if got, want := stored(result.ReplyID), top+":"+sub+":"+string(handleOf(other)); got != want {
+		t.Fatalf("target removal changed the answer: %s", got)
+	}
+	if got := problemOf(t, answer(post, top, sub)); got != "hub-reply-not-found" {
+		t.Fatalf("removed target: %s", got)
+	}
+	f.exec(`UPDATE vetchium.hub_post_replies SET state = 'hidden_by_owner'
+        WHERE post_id = $1 AND reply_id = $2`, post, otherSub)
+	if got := problemOf(t, answer(post, otherTop, otherSub)); got != "hub-reply-not-found" {
+		t.Fatalf("hidden target: %s", got)
+	}
+}
+
+func TestPrepareStoresTheTargetAuthorIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner, replier, other := f.newUser(), f.newUser(), f.newUser()
+	post := f.newPost(owner, "")
+	top, sub, reply := f.newID(), f.newID(), f.newID()
+	for _, step := range []struct{ reply, parent string }{{top, ""}, {sub, top}} {
+		if response := f.register(owner, f.payload(post, step.reply, step.parent, other)); response.Status != 200 {
+			t.Fatalf("setup: %d %s", response.Status, response.Body)
+		}
+	}
+	payload := f.payload(post, reply, top, replier)
+	target := hubposts.PostID(sub)
+	payload.ReplyToReplyID = &target
+	digest := sha256.Sum256([]byte(post + reply))
+	parent := top
+	outcome, err := f.sender.Send(f.ctx, commands.Request{
+		Kind: federationspec.HubPostReplyRegisterKind,
+		Authority: commands.Principal{
+			Type: directoryspec.PrincipalHubUser, DID: owner,
+		},
+		AggregateID: post,
+		Owner: commands.Owner{
+			Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
+		},
+		IdempotencyKey: common.IdempotencyKey(f.key()), RequestDigest: digest[:],
+		Payload: payload,
+		Prepare: Prepare("sgp", time.Now(), NewReply{
+			ReplierDID: replier, ReplyID: reply,
+			Post: PostRef{
+				OwnerDID: owner, OwnerHandle: string(handleOf(owner)),
+				OwnerTenantID: "sgp", PostID: post,
+			},
+			ParentReplyID: &parent, ParentAuthorDID: other,
+			ReplyToAuthorDID: other, Body: payload.Body,
+		}),
+	})
+	if err != nil || outcome.State != commands.StateSucceeded {
+		t.Fatalf("outcome = %+v, %v", outcome, err)
+	}
+	if got := f.scalar(`SELECT reply_to_author_hub_user_did::text
+        FROM vetchium.hub_reply_texts WHERE reply_id = $1`, reply); got != dbvalue.FormatUUID(other) {
+		t.Fatalf("reply_to_author_hub_user_did = %s", got)
+	}
+}

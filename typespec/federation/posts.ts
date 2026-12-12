@@ -25,6 +25,8 @@ export interface HubPostReplyRegisterPayload {
   post_id: PostID;
   reply_id: PostID;
   parent_reply_id?: PostID;
+  /** A sub-reply of `parent_reply_id` (PST-RPL-017). */
+  reply_to_reply_id?: PostID;
   replier_hub_user_did: HubUserDID;
   replier_handle: HubHandle;
   body: string;
@@ -52,6 +54,12 @@ export function validateHubPostReplyRegisterPayload(
     !isPostID(payload.parent_reply_id)
   )
     fields.push("parent_reply_id");
+  if (
+    payload.reply_to_reply_id !== undefined &&
+    (!isPostID(payload.reply_to_reply_id) ||
+      payload.parent_reply_id === undefined)
+  )
+    fields.push("reply_to_reply_id");
   if (!isHubUserDID(payload.replier_hub_user_did))
     fields.push("replier_hub_user_did");
   if (!isHubHandle(payload.replier_handle)) fields.push("replier_handle");
@@ -64,6 +72,8 @@ export function validateHubPostReplyRegisterPayload(
 export interface HubPostReplyRegisterResult {
   reply_id: PostID;
   created_at: string;
+  /** The stored handle of the answered sub-reply's author (PST-RPL-017). */
+  reply_to_handle?: HubHandle;
 }
 
 /**

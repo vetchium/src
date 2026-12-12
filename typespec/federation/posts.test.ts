@@ -66,6 +66,26 @@ test("reply register payload validates and normalizes a copy", () => {
     validateHubPostReplyRegisterPayload({ ...payload, parent_reply_id: id }),
     [],
   );
+  assert.deepEqual(
+    validateHubPostReplyRegisterPayload({ ...payload, reply_to_reply_id: id }),
+    ["reply_to_reply_id"],
+  );
+  assert.deepEqual(
+    validateHubPostReplyRegisterPayload({
+      ...payload,
+      parent_reply_id: id,
+      reply_to_reply_id: id,
+    }),
+    [],
+  );
+  assert.deepEqual(
+    validateHubPostReplyRegisterPayload({
+      ...payload,
+      parent_reply_id: id,
+      reply_to_reply_id: "x",
+    }),
+    ["reply_to_reply_id"],
+  );
   const padded = { ...payload, body: "  hello  " };
   const normalized = normalizeHubPostReplyRegisterPayload(padded);
   assert.equal(padded.body, "  hello  ");

@@ -1127,6 +1127,405 @@ for (const scenario of scenarios) {
     }
   });
 
+  test(`reply (${scenario.name}) with reply_to_reply_id answers a sub-reply, stores the target handle, and refuses a target that is not a live sub-reply of the parent, or whose author blocked the replier (PST-RPL-017)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await world(cast, request, scenario);
+      const author = await cast.user(scenario.owner, "Target Author");
+      const top = await say(cast, w, w.at.replies, w.owner, "Top");
+      const otherTop = await say(cast, w, w.at.replies, w.owner, "Other top");
+      const sub = await say(
+        cast,
+        w,
+        apis(request, scenario.owner).replies,
+        author,
+        "Target",
+        top.reply_id,
+      );
+      const otherSub = await say(
+        cast,
+        w,
+        apis(request, scenario.owner).replies,
+        author,
+        "Elsewhere",
+        otherTop.reply_id,
+      );
+      const answerBody = (target: string, parent: string = top.reply_id) => ({
+        owner: w.owner.handle,
+        post_id: w.post.post_id,
+        parent_reply_id: parent,
+        reply_to_reply_id: target,
+        body: "An answer",
+      });
+
+      const key = cast.key(w.replier);
+      const answer = await expectReply(
+        await w.from.replies.reply(
+          answerBody(sub.reply_id),
+          w.replier.token,
+          key,
+        ),
+        200,
+      );
+      expect(answer).toMatchObject({
+        parent_reply_id: top.reply_id,
+        reply_to_handle: author.handle,
+        author_handle: w.replier.handle,
+      });
+      // The same key replays the same reply with its target.
+      const replay = await expectReply(
+        await w.from.replies.reply(
+          answerBody(sub.reply_id),
+          w.replier.token,
+          key,
+        ),
+        200,
+      );
+      expect(replay).toMatchObject({
+        reply_id: answer.reply_id,
+        reply_to_handle: author.handle,
+      });
+
+      const children = await thread(w, w.from.replies, w.replier, top.reply_id);
+      expect(children.replies.map((reply) => reply.reply_id)).toEqual([
+        sub.reply_id,
+        answer.reply_id,
+      ]);
+      expect(children.replies[0]?.reply_to_handle).toBeUndefined();
+      expect(children.replies[1]?.reply_to_handle).toBe(author.handle);
+      // The answer is a sub-reply of the same parent, not of its target.
+      expect(children.replies[0]?.child_count).toBe(0);
+      expect(
+        (await thread(w, w.from.replies, w.replier)).replies.map(
+          (reply) => reply.child_count,
+        ),
+      ).toEqual([2, 1]);
+      expect(await replyCount(w)).toBe(5);
+      // The browser never gets the target author's DID.
+      expect(JSON.stringify(children)).not.toContain(author.did);
+
+      const refuse = async (body: unknown, type: string, status: number) =>
+        expectProblem(
+          await w.from.replies.raw(
+            "/posts/reply",
+            body,
+            w.replier.token,
+            cast.key(w.replier),
+          ),
+          status,
+          type,
+        );
+      // A top-level reply, the parent, a sub-reply of another parent, and an
+      // unknown reply are not targets.
+      for (const target of [
+        otherTop.reply_id,
+        top.reply_id,
+        otherSub.reply_id,
+        missingID,
+      ]) {
+        await refuse(answerBody(target), HubReplyNotFoundError.type, 404);
+      }
+      // The target needs a parent, and both IDs are checked.
+      const { parent_reply_id: _parent, ...withoutParent } = answerBody(
+        sub.reply_id,
+      );
+      const invalid = await w.from.replies.raw(
+        "/posts/reply",
+        withoutParent,
+        w.replier.token,
+        cast.key(w.replier),
+      );
+      await expectProblem(invalid, 400, ValidationFailedError.type);
+      expect(((await invalid.json()) as { fields?: string[] }).fields).toEqual([
+        "reply_to_reply_id",
+      ]);
+      await refuse(
+        { ...answerBody(sub.reply_id), reply_to_reply_id: "short" },
+        ValidationFailedError.type,
+        400,
+      );
+      expect(await replyCount(w)).toBe(5);
+
+      // A hidden or removed target takes no new answer, and the stored
+      // answer keeps its handle.
+      await expectNoContent(
+        await w.at.replies.hide(
+          { post_id: w.post.post_id, reply_id: sub.reply_id },
+          w.owner.token,
+        ),
+      );
+      await refuse(answerBody(sub.reply_id), HubReplyNotFoundError.type, 404);
+      await expectNoContent(
+        await w.at.replies.unhide(
+          { post_id: w.post.post_id, reply_id: sub.reply_id },
+          w.owner.token,
+        ),
+      );
+      await expectNoContent(
+        await apis(request, scenario.owner).replies.remove(
+          { reply_id: sub.reply_id },
+          author.token,
+        ),
+      );
+      // The post owner's tenant clears its copy when the event arrives.
+      await expect
+        .poll(
+          async () =>
+            (
+              await thread(w, w.from.replies, w.replier, top.reply_id)
+            ).replies.some((reply) => reply.reply_id === sub.reply_id),
+          { timeout: 30_000, intervals: [250] },
+        )
+        .toBe(false);
+      await refuse(answerBody(sub.reply_id), HubReplyNotFoundError.type, 404);
+      const after = await thread(w, w.from.replies, w.replier, top.reply_id);
+      expect(
+        after.replies.find((reply) => reply.reply_id === answer.reply_id)
+          ?.reply_to_handle,
+      ).toBe(author.handle);
+
+      // The target's author blocks the replier: no new answer, and the
+      // replier cannot edit an answer to that author (PST-RPL-016).
+      const blocking = await say(
+        cast,
+        w,
+        apis(request, scenario.owner).replies,
+        author,
+        "Second target",
+        top.reply_id,
+      );
+      const second = await expectReply(
+        await w.from.replies.reply(
+          answerBody(blocking.reply_id),
+          w.replier.token,
+          cast.key(w.replier),
+        ),
+        200,
+      );
+      await expectNoContent(
+        await apis(request, scenario.owner).blocks.block(
+          { user: w.replier.handle },
+          author.token,
+        ),
+      );
+      await expect
+        .poll(
+          async () =>
+            (
+              await thread(w, w.from.replies, w.replier, top.reply_id)
+            ).replies.find((reply) => reply.reply_id === blocking.reply_id)
+              ?.blocked_by_author,
+          { timeout: 30_000, intervals: [250] },
+        )
+        .toBe(true);
+      await refuse(
+        answerBody(blocking.reply_id),
+        HubPostReplyRefusedError.type,
+        403,
+      );
+      await expectProblem(
+        await w.from.replies.edit(
+          { reply_id: second.reply_id, body: "edited", revision: 1 },
+          w.replier.token,
+        ),
+        403,
+        HubPostReplyRefusedError.type,
+      );
+      expect(hubReplyText(second.reply_id, w.replier.tenant)?.body).toBe(
+        "An answer",
+      );
+    } finally {
+      cast.cleanup();
+    }
+  });
+
+  test(`list-replies (${scenario.name}) returns the first sub_reply_limit sub-replies of each top-level reply in one call, leaves out muted and hidden ones, and refuses a limit with parent_reply_id or above 3 (PST-THR-013)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await world(cast, request, scenario);
+      const viewer = await cast.user(scenario.replier, "Sub Viewer");
+      const mutedUser = await cast.user(scenario.replier, "Sub Muted");
+      const top1 = await say(cast, w, w.from.replies, w.replier, "Top one");
+      const top2 = await say(cast, w, w.from.replies, w.replier, "Top two");
+      const top3 = await say(cast, w, w.from.replies, w.replier, "Top three");
+      const s1 = await say(
+        cast,
+        w,
+        w.from.replies,
+        w.replier,
+        "S1",
+        top1.reply_id,
+      );
+      const s2 = await say(
+        cast,
+        w,
+        w.from.replies,
+        mutedUser,
+        "S2 muted",
+        top1.reply_id,
+      );
+      const s3 = await say(
+        cast,
+        w,
+        w.from.replies,
+        w.replier,
+        "S3 hidden",
+        top1.reply_id,
+      );
+      const s4 = await say(
+        cast,
+        w,
+        w.from.replies,
+        w.replier,
+        "S4",
+        top1.reply_id,
+      );
+      const t1 = await say(
+        cast,
+        w,
+        w.from.replies,
+        w.replier,
+        "T1",
+        top2.reply_id,
+      );
+      await expectNoContent(
+        await w.at.replies.hide(
+          { post_id: w.post.post_id, reply_id: s3.reply_id },
+          w.owner.token,
+        ),
+      );
+      await expectNoContent(
+        await w.from.blocks.mute({ user: mutedUser.handle }, viewer.token),
+      );
+
+      const page = async (
+        user: PostUser,
+        api: HubRepliesAPI,
+        subReplyLimit?: number,
+        extra: Record<string, unknown> = {},
+      ) =>
+        expectReplies(
+          await api.list(
+            {
+              owner: w.owner.handle,
+              post_id: w.post.post_id,
+              ...(subReplyLimit === undefined
+                ? {}
+                : { sub_reply_limit: subReplyLimit }),
+              ...extra,
+            },
+            user.token,
+          ),
+        );
+      const ids = (replies?: Reply[]) =>
+        replies?.map((reply) => reply.reply_id);
+
+      // Without the field, or with 0, no item carries sub-replies.
+      for (const limit of [undefined, 0]) {
+        const plain = await page(viewer, w.from.replies, limit);
+        expect(plain.replies.map((reply) => reply.sub_replies)).toEqual([
+          undefined,
+          undefined,
+          undefined,
+        ]);
+      }
+
+      const one = await page(viewer, w.from.replies, 1);
+      expect(ids(one.replies)).toEqual([
+        top1.reply_id,
+        top2.reply_id,
+        top3.reply_id,
+      ]);
+      expect(ids(one.replies[0]?.sub_replies)).toEqual([s1.reply_id]);
+      expect(ids(one.replies[1]?.sub_replies)).toEqual([t1.reply_id]);
+      expect(one.replies[2]?.sub_replies).toBeUndefined();
+      // The count of the parent still counts every live sub-reply.
+      expect(one.replies[0]?.child_count).toBe(3);
+
+      // The viewer's mute leaves the muted sub-reply out, and the hidden one
+      // is not shown to the viewer.
+      const three = await page(viewer, w.from.replies, 3);
+      expect(ids(three.replies[0]?.sub_replies)).toEqual([
+        s1.reply_id,
+        s4.reply_id,
+      ]);
+      expect(three.replies[0]?.sub_replies?.[0]).toMatchObject({
+        state: "live",
+        body: "S1",
+        parent_reply_id: top1.reply_id,
+        blocked_by_author: false,
+      });
+      expect(JSON.stringify(three)).not.toContain("S3 hidden");
+
+      // The hidden sub-reply shows to its author and to the post owner only.
+      const authored = await page(w.replier, w.from.replies, 3);
+      expect(ids(authored.replies[0]?.sub_replies)).toEqual([
+        s1.reply_id,
+        s2.reply_id,
+        s3.reply_id,
+      ]);
+      expect(authored.replies[0]?.sub_replies?.[2]).toMatchObject({
+        state: "hidden",
+        body: "S3 hidden",
+      });
+      const owned = await page(w.owner, w.at.replies, 3);
+      expect(ids(owned.replies[0]?.sub_replies)).toEqual([
+        s1.reply_id,
+        s2.reply_id,
+        s3.reply_id,
+      ]);
+      // A limit of 2 for the owner counts the rows it shows.
+      const two = await page(w.owner, w.at.replies, 2);
+      expect(ids(two.replies[0]?.sub_replies)).toEqual([
+        s1.reply_id,
+        s2.reply_id,
+      ]);
+
+      // The signed key does not depend on the limit.
+      const first = await page(viewer, w.from.replies, 1, { limit: 1 });
+      const key = first.next_pagination_key;
+      if (key === undefined) throw new Error("expected a next key");
+      const next = await page(viewer, w.from.replies, 3, {
+        limit: 1,
+        pagination_key: key,
+      });
+      expect(ids(next.replies)).toEqual([top2.reply_id]);
+      expect(ids(next.replies[0]?.sub_replies)).toEqual([t1.reply_id]);
+
+      // A sub-reply list takes no limit, and the limit is 0 to 3.
+      for (const body of [
+        { parent_reply_id: top1.reply_id, sub_reply_limit: 1 },
+        { parent_reply_id: top1.reply_id, sub_reply_limit: 0 },
+        { sub_reply_limit: 4 },
+        { sub_reply_limit: -1 },
+      ]) {
+        const refused = await w.from.replies.raw(
+          "/posts/list-replies",
+          {
+            owner: w.owner.handle,
+            post_id: w.post.post_id,
+            ...body,
+          },
+          viewer.token,
+        );
+        await expectProblem(refused, 400, ValidationFailedError.type);
+        expect(
+          ((await refused.json()) as { fields?: string[] }).fields,
+        ).toEqual(["sub_reply_limit"]);
+      }
+      // A sub-reply list still pages without the field.
+      expect(
+        ids((await thread(w, w.from.replies, viewer, top1.reply_id)).replies),
+      ).toEqual([s1.reply_id, s4.reply_id]);
+    } finally {
+      cast.cleanup();
+    }
+  });
+
   test(`edit-reply (${scenario.name}) changes the words in both tenants and refuses stale, late, foreign, and invalid edits`, async ({
     request,
   }) => {
@@ -1856,6 +2255,38 @@ test("mesh reply reads serve a verified viewer and refuse an unverified one, bad
       author_hub_user_did: w.replier.did,
       child_count: 1,
     });
+    const withSubs = meshPeerRequest(
+      "usa1",
+      "sgp",
+      { ...list, sub_reply_limit: 1 },
+      apiCoverage,
+      { path: "/api/mesh/posts/list-replies" },
+    );
+    expect(withSubs.status, JSON.stringify(withSubs.body)).toBe(200);
+    const withSubsBody = withSubs.body as MeshListRepliesResponse;
+    expect(withSubsBody.replies[0]?.sub_replies).toHaveLength(1);
+    expect(withSubsBody.replies[0]?.sub_replies?.[0]).toMatchObject({
+      reply_id: sub.reply_id,
+      parent_reply_id: reply.reply_id,
+      author_hub_user_did: w.replier.did,
+    });
+    const relayedSubs = meshRelayRequest(
+      "usa1",
+      "/mesh/posts/list-replies",
+      { ...list, sub_reply_limit: 1 },
+      apiCoverage,
+    );
+    expect(relayedSubs.body).toEqual(withSubs.body);
+    for (const body of [
+      { ...list, sub_reply_limit: 4 },
+      { ...list, parent_reply_id: reply.reply_id, sub_reply_limit: 1 },
+    ]) {
+      const refused = meshPeerRequest("usa1", "sgp", body, apiCoverage, {
+        path: "/api/mesh/posts/list-replies",
+      });
+      expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+      expect(refused.body).toMatchObject({ type: ValidationFailedError.type });
+    }
     const got = meshPeerRequest("usa1", "sgp", get, apiCoverage, {
       path: "/api/mesh/posts/get-reply",
     }).body as MeshGetReplyResponse;

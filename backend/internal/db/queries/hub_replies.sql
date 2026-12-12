@@ -33,13 +33,15 @@ WHERE r.author_hub_user_did = sqlc.arg(author_hub_user_did)
 INSERT INTO vetchium.hub_reply_texts (
     reply_id, author_hub_user_did, post_owner_hub_user_did,
     post_owner_handle, post_owner_tenant_id, post_id, parent_reply_id,
-    parent_author_hub_user_did, operation_id, body, state
+    parent_author_hub_user_did, reply_to_author_hub_user_did, operation_id,
+    body, state
 )
 VALUES (
     sqlc.arg(reply_id), sqlc.arg(author_hub_user_did),
     sqlc.arg(post_owner_hub_user_did), sqlc.arg(post_owner_handle),
     sqlc.arg(post_owner_tenant_id), sqlc.arg(post_id),
     sqlc.narg(parent_reply_id), sqlc.narg(parent_author_hub_user_did),
+    sqlc.narg(reply_to_author_hub_user_did),
     sqlc.arg(operation_id), sqlc.arg(body), 'pending'
 );
 
@@ -60,7 +62,7 @@ WHERE r.operation_id = sqlc.arg(operation_id)
 -- reply of this author. window_open uses the database clock, as the edit does.
 -- name: GetHubReplyText :one
 SELECT r.reply_id, r.post_id, r.parent_reply_id, r.parent_author_hub_user_did,
-    r.post_owner_hub_user_did, r.post_owner_handle, r.post_owner_tenant_id, r.body, r.state,
+    r.reply_to_author_hub_user_did, r.post_owner_hub_user_did, r.post_owner_handle, r.post_owner_tenant_id, r.body, r.state,
     r.revision, r.version, r.created_at, r.edited_at,
     (r.created_at > now() - interval '30 minutes') AS window_open
 FROM vetchium.hub_reply_texts AS r
@@ -238,7 +240,8 @@ WHERE p.post_id = sqlc.arg(post_id)
 FOR UPDATE;
 
 -- name: GetHubPostReplyForUpdate :one
-SELECT r.post_id, r.reply_id, r.parent_reply_id, r.author_hub_user_did,
+SELECT r.post_id, r.reply_id, r.parent_reply_id, r.reply_to_reply_id,
+    r.reply_to_handle, r.author_hub_user_did,
     r.author_handle, r.author_tenant_id, r.body, r.revision, r.state,
     r.child_count, r.child_row_count, r.created_at
 FROM vetchium.hub_post_replies AS r
@@ -250,11 +253,12 @@ FOR UPDATE;
 -- the count change.
 -- name: InsertHubPostReply :execrows
 INSERT INTO vetchium.hub_post_replies (
-    post_id, reply_id, parent_reply_id, author_hub_user_did, author_handle,
-    author_tenant_id, body
+    post_id, reply_id, parent_reply_id, reply_to_reply_id, reply_to_handle,
+    author_hub_user_did, author_handle, author_tenant_id, body
 )
 VALUES (
     sqlc.arg(post_id), sqlc.arg(reply_id), sqlc.narg(parent_reply_id),
+    sqlc.narg(reply_to_reply_id), sqlc.narg(reply_to_handle),
     sqlc.arg(author_hub_user_did), sqlc.arg(author_handle),
     sqlc.arg(author_tenant_id), sqlc.arg(body)
 )
@@ -344,7 +348,8 @@ RETURNING target.old_state, r.parent_reply_id;
 -- `after` position, or at the `from` position (PST-THR-009). The caller asks
 -- for one row more than the page size.
 -- name: ListHubPostReplies :many
-SELECT r.reply_id, r.parent_reply_id, r.author_hub_user_did, r.author_handle,
+SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
+    r.author_hub_user_did, r.author_handle,
     r.author_tenant_id, r.body, r.revision, r.state, r.child_count,
     r.child_row_count, r.created_at
 FROM vetchium.hub_post_replies AS r
@@ -373,7 +378,8 @@ LIMIT sqlc.arg(page_limit);
 -- The same list newest first (PST-THR-011). The page starts after the `after`
 -- position. Returns the columns of ListHubPostReplies.
 -- name: ListHubPostRepliesNewestFirst :many
-SELECT r.reply_id, r.parent_reply_id, r.author_hub_user_did, r.author_handle,
+SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
+    r.author_hub_user_did, r.author_handle,
     r.author_tenant_id, r.body, r.revision, r.state, r.child_count,
     r.child_row_count, r.created_at
 FROM vetchium.hub_post_replies AS r
@@ -391,6 +397,41 @@ WHERE r.post_id = sqlc.arg(post_id)
     )
 ORDER BY r.created_at DESC, r.reply_id DESC
 LIMIT sqlc.arg(page_limit);
+
+-- The first sub-replies of every top-level reply of one page, in one
+-- statement (PST-THR-013). Only rows the viewer may see count toward the
+-- limit: live rows, and hidden rows for their author and the post owner. A
+-- sub-reply has no sub-replies, so a row that is not shown is left out
+-- (PST-THR-004). Returns the columns of ListHubPostReplies.
+-- name: ListHubPostSubReplies :many
+SELECT s.reply_id, s.parent_reply_id, s.reply_to_handle,
+    s.author_hub_user_did, s.author_handle, s.author_tenant_id, s.body,
+    s.revision, s.state, s.child_count, s.child_row_count, s.created_at
+FROM (
+    SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
+        r.author_hub_user_did, r.author_handle, r.author_tenant_id, r.body,
+        r.revision, r.state, r.child_count, r.child_row_count, r.created_at,
+        row_number() OVER (
+            PARTITION BY r.parent_reply_id
+            ORDER BY r.created_at ASC, r.reply_id ASC
+        ) AS position
+    FROM vetchium.hub_post_replies AS r
+    WHERE r.post_id = sqlc.arg(post_id)
+      AND r.parent_reply_id = ANY(sqlc.arg(parent_reply_ids)::text[])
+      AND (
+            r.state = 'live'
+            OR (
+                r.state = 'hidden_by_owner'
+                AND (
+                    r.author_hub_user_did = sqlc.arg(viewer_hub_user_did)
+                    OR sqlc.arg(owner_hub_user_did)::uuid
+                        = sqlc.arg(viewer_hub_user_did)::uuid
+                )
+            )
+        )
+) AS s
+WHERE s.position <= sqlc.arg(per_parent)::integer
+ORDER BY s.parent_reply_id, s.created_at ASC, s.reply_id ASC;
 
 -- name: GetHubPostReply :one
 SELECT r.reply_id, r.parent_reply_id, r.author_hub_user_did, r.author_handle,

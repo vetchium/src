@@ -19,6 +19,7 @@ import (
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
+	hubspec "github.com/vetchium/src/typespec/hub"
 	"github.com/vetchium/src/typespec/problem"
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
@@ -119,7 +120,11 @@ type NewReply struct {
 	ParentReplyID *string
 	// ParentAuthorDID is set exactly when ParentReplyID is (PST-RPL-016).
 	ParentAuthorDID pgtype.UUID
-	Body            string
+	// ReplyToAuthorDID is the author of the sub-reply this reply answers,
+	// for the same edit check (PST-RPL-017). Invalid when the reply answers
+	// its parent.
+	ReplyToAuthorDID pgtype.UUID
+	Body             string
 }
 
 // Prepare returns the hook that stores the pending reply text in the
@@ -156,8 +161,9 @@ func Prepare(tenantID string, now time.Time, reply NewReply) commands.PrepareFun
 			PostOwnerHandle:     reply.Post.OwnerHandle,
 			PostOwnerTenantID:   reply.Post.OwnerTenantID,
 			PostID:              reply.Post.PostID, ParentReplyID: parent,
-			ParentAuthorHubUserDid: reply.ParentAuthorDID,
-			OperationID:            operationID, Body: dbvalue.Text(reply.Body),
+			ParentAuthorHubUserDid:  reply.ParentAuthorDID,
+			ReplyToAuthorHubUserDid: reply.ReplyToAuthorDID,
+			OperationID:             operationID, Body: dbvalue.Text(reply.Body),
 		}); err != nil {
 			return nil, fmt.Errorf("insert pending reply text: %w", err)
 		}
@@ -279,16 +285,38 @@ func handleRegister(
 		if parentRow.State != sqlc.VetchiumHubPostReplyStateLive {
 			return commands.Rejected(hubproblem.HubReplyNotFoundError), nil
 		}
-		// A reply to a sub-reply is refused (PST-RPL-002).
+		// A parent that is a sub-reply is refused (PST-RPL-002).
 		if parentRow.ParentReplyID.Valid {
 			return validationFailed("parent_reply_id"), nil
 		}
 		parent = dbvalue.Text(string(*payload.ParentReplyID))
 	}
 
+	// The target is a live sub-reply of the parent; its author's handle is
+	// stored so a later change to the target changes nothing (PST-RPL-017).
+	var replyTo, replyToHandle pgtype.Text
+	if payload.ReplyToReplyID != nil {
+		targetRow, err := q.GetHubPostReply(ctx, sqlc.GetHubPostReplyParams{
+			PostID: string(payload.PostID), ReplyID: string(*payload.ReplyToReplyID),
+		})
+		if isNoRows(err) {
+			return commands.Rejected(hubproblem.HubReplyNotFoundError), nil
+		}
+		if err != nil {
+			return commands.Result{}, fmt.Errorf("read reply target: %w", err)
+		}
+		if targetRow.State != sqlc.VetchiumHubPostReplyStateLive ||
+			targetRow.ParentReplyID != parent {
+			return commands.Rejected(hubproblem.HubReplyNotFoundError), nil
+		}
+		replyTo = dbvalue.Text(string(*payload.ReplyToReplyID))
+		replyToHandle = dbvalue.Text(targetRow.AuthorHandle)
+	}
+
 	inserted, err := q.InsertHubPostReply(ctx, sqlc.InsertHubPostReplyParams{
 		PostID: string(payload.PostID), ReplyID: string(payload.ReplyID),
-		ParentReplyID: parent, AuthorHubUserDid: replier,
+		ParentReplyID: parent, ReplyToReplyID: replyTo,
+		ReplyToHandle: replyToHandle, AuthorHubUserDid: replier,
 		AuthorHandle:   string(payload.ReplierHandle),
 		AuthorTenantID: command.SourceTenantID,
 		Body:           dbvalue.Text(payload.Body),
@@ -316,12 +344,18 @@ func handleRegister(
 			idempotencyKey: dbvalue.FormatUUID(command.CommandID),
 			payload: map[string]any{
 				"post_id": string(payload.PostID), "has_parent": parent.Valid,
+				"has_reply_target": replyTo.Valid,
 			},
 		}); err != nil {
 			return commands.Result{}, err
 		}
 	}
-	return commands.Succeeded(200, federationspec.HubPostReplyRegisterResult{
+	result := federationspec.HubPostReplyRegisterResult{
 		ReplyID: payload.ReplyID, CreatedAt: payload.CreatedAt,
-	}), nil
+	}
+	if replyToHandle.Valid {
+		handle := hubspec.HubHandle(replyToHandle.String)
+		result.ReplyToHandle = &handle
+	}
+	return commands.Succeeded(200, result), nil
 }

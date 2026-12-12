@@ -44,6 +44,12 @@ type Reply struct {
 	// BlockedByAuthor comes from the viewer's relationship copy
 	// (PST-THR-010).
 	BlockedByAuthor bool `json:"blocked_by_author"`
+	// ReplyToHandle is the permanent handle of the author of the sub-reply
+	// this one answers (PST-THR-014). Never a DID.
+	ReplyToHandle *hub.HubHandle `json:"reply_to_handle,omitempty"`
+	// SubReplies are the first sub-replies of a top-level reply
+	// (PST-THR-013).
+	SubReplies []Reply `json:"sub_replies,omitempty"`
 }
 
 func normalizeAddress(owner profile.ProfileAddress) profile.ProfileAddress {
@@ -55,7 +61,10 @@ type ReplyRequest struct {
 	Owner         profile.ProfileAddress `json:"owner"`
 	PostID        PostID                 `json:"post_id"`
 	ParentReplyID *PostID                `json:"parent_reply_id,omitempty"`
-	Body          string                 `json:"body"`
+	// ReplyToReplyID names the sub-reply of ParentReplyID this reply answers
+	// (PST-RPL-017).
+	ReplyToReplyID *PostID `json:"reply_to_reply_id,omitempty"`
+	Body           string  `json:"body"`
 }
 
 func (r *ReplyRequest) Normalize() {
@@ -73,6 +82,10 @@ func (r ReplyRequest) Validate() []string {
 	}
 	if r.ParentReplyID != nil && !IsPostID(*r.ParentReplyID) {
 		fields = append(fields, "parent_reply_id")
+	}
+	if r.ReplyToReplyID != nil &&
+		(!IsPostID(*r.ReplyToReplyID) || r.ParentReplyID == nil) {
+		fields = append(fields, "reply_to_reply_id")
 	}
 	if !IsBody(r.Body) {
 		fields = append(fields, "body")
@@ -146,7 +159,13 @@ type ListRepliesRequest struct {
 	NewestFirst   bool                  `json:"newest_first,omitempty"`
 	PaginationKey *common.PaginationKey `json:"pagination_key,omitempty"`
 	Limit         *int32                `json:"limit,omitempty"`
+	// SubReplyLimit is how many first sub-replies each top-level item
+	// carries, 0 to MaxSubReplyLimit (PST-THR-013).
+	SubReplyLimit *int32 `json:"sub_reply_limit,omitempty"`
 }
+
+// MaxSubReplyLimit is the most sub-replies a top-level item carries.
+const MaxSubReplyLimit = 3
 
 func (r *ListRepliesRequest) Normalize() {
 	r.Owner = normalizeAddress(r.Owner)
@@ -169,7 +188,31 @@ func (r ListRepliesRequest) Validate() []string {
 	}
 	fields = append(fields, validFrom(r.FromReplyID, r.PaginationKey)...)
 	fields = append(fields, validOrder(r.NewestFirst, r.FromReplyID)...)
+	fields = append(fields, validSubReplyLimit(r.SubReplyLimit, r.ParentReplyID)...)
 	return append(fields, ValidPage(r.PaginationKey, r.Limit)...)
+}
+
+// EffectiveSubReplyLimit is the number of sub-replies each top-level item
+// carries.
+func (r ListRepliesRequest) EffectiveSubReplyLimit() int32 {
+	return effectiveSubReplyLimit(r.SubReplyLimit)
+}
+
+func effectiveSubReplyLimit(limit *int32) int32 {
+	if limit == nil {
+		return 0
+	}
+	return *limit
+}
+
+// validSubReplyLimit refuses a limit outside 0 to MaxSubReplyLimit, and any
+// limit on a sub-reply list (PST-THR-013).
+func validSubReplyLimit(limit *int32, parent *PostID) []string {
+	if limit != nil &&
+		(*limit < 0 || *limit > MaxSubReplyLimit || parent != nil) {
+		return []string{"sub_reply_limit"}
+	}
+	return nil
 }
 
 // validFrom checks a start reply. A page starts at it or after a key, never

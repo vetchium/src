@@ -193,6 +193,86 @@ func TestParentRefusal(t *testing.T) {
 	}
 }
 
+func TestAnswerRefusal(t *testing.T) {
+	t.Parallel()
+	const owner, replier, other = hubspec.HubUserDID("o"), hubspec.HubUserDID("r"),
+		hubspec.HubUserDID("x")
+	parent, elsewhere := postsspec.PostID("p"), postsspec.PostID("q")
+	target := func(author hubspec.HubUserDID, state postsspec.ThreadReplyState,
+		under *postsspec.PostID,
+	) postsspec.MeshGetReplyResponse {
+		return postsspec.MeshGetReplyResponse{
+			AuthorHubUserDID: author, AuthorTenantID: "usa1", State: state,
+			ParentReplyID: under,
+		}
+	}
+	never := func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error) {
+		t.Error("a block check ran for the owner or the replier")
+		return false, nil
+	}
+	answer := func(blocked bool, err error) func(
+		hubspec.HubUserDID, directoryspec.TenantID) (bool, error) {
+		return func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error) {
+			return blocked, err
+		}
+	}
+	for name, tc := range map[string]struct {
+		target  postsspec.MeshGetReplyResponse
+		blocked func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error)
+		want    *problem.Details
+	}{
+		"owner's sub-reply skips check": {target(owner, postsspec.ThreadReplyLive, &parent), never, nil},
+		"own sub-reply skips check":     {target(replier, postsspec.ThreadReplyLive, &parent), never, nil},
+		"a top-level reply":             {target(other, postsspec.ThreadReplyLive, nil), never, &hubproblem.HubReplyNotFoundError},
+		"a sub-reply of another parent": {target(other, postsspec.ThreadReplyLive, &elsewhere), never, &hubproblem.HubReplyNotFoundError},
+		"hidden target":                 {target(other, postsspec.ThreadReplyHidden, &parent), never, &hubproblem.HubReplyNotFoundError},
+		"placeholder target":            {target(other, postsspec.ThreadReplyPlaceholder, &parent), never, &hubproblem.HubReplyNotFoundError},
+		"blocked":                       {target(other, postsspec.ThreadReplyLive, &parent), answer(true, nil), &hubproblem.HubPostReplyRefusedError},
+		"not blocked":                   {target(other, postsspec.ThreadReplyLive, &parent), answer(false, nil), nil},
+		"region down fails closed": {
+			target(other, postsspec.ThreadReplyLive, &parent),
+			answer(false, errors.New("unavailable")),
+			&hubproblem.HubPostUnavailableError,
+		},
+	} {
+		got, err := answerRefusal(parent)(tc.target, owner, replier, tc.blocked)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		switch {
+		case tc.want == nil && got != nil:
+			t.Errorf("%s: refused with %v", name, got)
+		case tc.want != nil && (got == nil || got.(problem.Details).Type != tc.want.Type):
+			t.Errorf("%s: got %v, want %s", name, got, tc.want.Type)
+		}
+	}
+}
+
+func TestDropMutedFiltersSubRepliesToo(t *testing.T) {
+	t.Parallel()
+	top := meshReply("a", "alice")
+	top.SubReplies = []postsspec.MeshReply{
+		meshReply("b", "bob"), meshReply("c", "carol"),
+	}
+	only := meshReply("a", "alice")
+	only.SubReplies = []postsspec.MeshReply{meshReply("b", "bob")}
+	kept := dropMuted(
+		[]postsspec.MeshReply{top, only},
+		map[hubspec.HubUserDID]bool{"b": true},
+		map[hubspec.HubUserDID]bool{"c": true})
+	if len(kept) != 2 || len(kept[0].SubReplies) != 1 ||
+		kept[0].SubReplies[0].AuthorHandle != "carol" ||
+		!kept[0].SubReplies[0].BlockedByAuthor {
+		t.Fatalf("kept = %+v", kept)
+	}
+	if kept[1].SubReplies != nil {
+		t.Fatalf("a muted sub-reply left an empty list: %+v", kept[1])
+	}
+	if got := withSubReplies([]postsspec.MeshReply{top, only}); len(got) != 5 {
+		t.Fatalf("both levels = %d, want 5", len(got))
+	}
+}
+
 func TestReplyKeysBindThreadAndTab(t *testing.T) {
 	t.Parallel()
 	s := &hubruntime.Server{CredentialKey: [32]byte{1}}
@@ -260,6 +340,11 @@ func TestEditRefusedWhenThePostOwnerOrTheParentAuthorBlockedTheEditor(t *testing
 	sub := sqlc.GetHubReplyTextRow{
 		PostOwnerHubUserDid: owner, ParentAuthorHubUserDid: parent,
 	}
+	target := pgtype.UUID{Bytes: [16]byte{4}, Valid: true}
+	answer := sqlc.GetHubReplyTextRow{
+		PostOwnerHubUserDid: owner, ParentAuthorHubUserDid: parent,
+		ReplyToAuthorHubUserDid: target,
+	}
 	for name, tc := range map[string]struct {
 		row     sqlc.GetHubReplyTextRow
 		blocked map[pgtype.UUID]bool
@@ -271,6 +356,8 @@ func TestEditRefusedWhenThePostOwnerOrTheParentAuthorBlockedTheEditor(t *testing
 		"the parent author":        {sub, map[pgtype.UUID]bool{parent: true}, 2, true},
 		"the owner of a sub-reply": {sub, map[pgtype.UUID]bool{owner: true}, 2, true},
 		"a stranger blocked":       {sub, map[pgtype.UUID]bool{editor: true}, 2, false},
+		"the answered author":      {answer, map[pgtype.UUID]bool{target: true}, 3, true},
+		"nobody, with an answer":   {answer, nil, 3, false},
 	} {
 		stub := &blockedByStub{blocked: tc.blocked}
 		got, err := editRefused(context.Background(), stub, editor, tc.row)

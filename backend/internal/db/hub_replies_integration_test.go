@@ -527,3 +527,134 @@ func TestHubReplyTextKeepsTheParentAuthorWithTheParent(t *testing.T) {
 		_ = sp.Rollback(h.ctx)
 	}
 }
+
+func TestHubPostSubRepliesAreRankedPerParentInOneRead(t *testing.T) {
+	h := newRepliesHarness(t)
+	owner, replier, hider, stranger := h.user("owner"), h.user("replier"),
+		h.user("hider"), h.user("stranger")
+	h.setPlan(owner, "hub-silver-tier")
+	postID, _ := h.create(owner, "post")
+	base := time.Now().Add(-time.Hour)
+
+	tops := []string{h.newID(), h.newID(), h.newID()}
+	for i, id := range tops {
+		h.copyRow(postID, id, "", replier, base.Add(time.Duration(i)*time.Minute))
+	}
+	// Under tops[0]: live, hidden (by hider), removed, live, live.
+	kids := make([]string, 5)
+	for i := range kids {
+		kids[i] = h.newID()
+		author := replier
+		if i == 1 {
+			author = hider
+		}
+		h.copyRow(postID, kids[i], tops[0], author, base.Add(time.Duration(10+i)*time.Minute))
+	}
+	// Under tops[1]: one live. tops[2] has none.
+	lone := h.newID()
+	h.copyRow(postID, lone, tops[1], replier, base.Add(30*time.Minute))
+	for id, state := range map[string]string{
+		kids[1]: "hidden_by_owner", kids[2]: "author_removed",
+	} {
+		query := `UPDATE vetchium.hub_post_replies SET state = $3::vetchium.hub_post_reply_state WHERE post_id = $1 AND reply_id = $2`
+		if state == "author_removed" {
+			query = `UPDATE vetchium.hub_post_replies SET state = 'author_removed', body = NULL WHERE post_id = $1 AND reply_id = $2`
+		}
+		args := []any{postID, id}
+		if state != "author_removed" {
+			args = append(args, state)
+		}
+		if _, err := h.tx.Exec(h.ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	read := func(viewer pgtype.UUID, per int32) map[string][]string {
+		rows, err := h.q.ListHubPostSubReplies(h.ctx, sqlc.ListHubPostSubRepliesParams{
+			PostID: postID, ParentReplyIds: tops, ViewerHubUserDid: viewer,
+			OwnerHubUserDid: owner, PerParent: per,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string][]string{}
+		for _, row := range rows {
+			got[row.ParentReplyID.String] = append(got[row.ParentReplyID.String], row.ReplyID)
+		}
+		return got
+	}
+	same := func(name string, got, want []string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s = %v, want %v", name, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%s = %v, want %v", name, got, want)
+			}
+		}
+	}
+
+	// A stranger sees neither the hidden nor the removed row, and the limit
+	// counts only the rows shown.
+	got := read(stranger, 2)
+	same("stranger first two", got[tops[0]], []string{kids[0], kids[3]})
+	same("stranger second parent", got[tops[1]], []string{lone})
+	if len(got[tops[2]]) != 0 {
+		t.Fatalf("a parent without sub-replies has %v", got[tops[2]])
+	}
+	same("stranger limit 3", read(stranger, 3)[tops[0]], []string{kids[0], kids[3], kids[4]})
+	same("limit 1", read(stranger, 1)[tops[0]], []string{kids[0]})
+	// The hidden row's author and the post owner see it.
+	same("hider", read(hider, 2)[tops[0]], []string{kids[0], kids[1]})
+	same("owner", read(owner, 3)[tops[0]], []string{kids[0], kids[1], kids[3]})
+}
+
+func TestHubPostReplyTargetIsStoredWithTheHandle(t *testing.T) {
+	h := newRepliesHarness(t)
+	owner, replier := h.user("owner"), h.user("replier")
+	h.setPlan(owner, "hub-silver-tier")
+	postID, _ := h.create(owner, "post")
+	top, sub, answer := h.newID(), h.newID(), h.newID()
+	h.copyRow(postID, top, "", replier, time.Now().Add(-time.Hour))
+	h.copyRow(postID, sub, top, replier, time.Now().Add(-50*time.Minute))
+	n, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
+		PostID: postID, ReplyID: answer,
+		ParentReplyID:    pgtype.Text{String: top, Valid: true},
+		ReplyToReplyID:   pgtype.Text{String: sub, Valid: true},
+		ReplyToHandle:    pgtype.Text{String: "replier", Valid: true},
+		AuthorHubUserDid: owner, AuthorHandle: "owner", AuthorTenantID: "tenant-a",
+		Body: pgtype.Text{String: "answer", Valid: true},
+	})
+	if err != nil || n != 1 {
+		t.Fatalf("insert answer = %d, %v", n, err)
+	}
+	rows, err := h.q.ListHubPostReplies(h.ctx, sqlc.ListHubPostRepliesParams{
+		PostID: postID, ParentReplyID: pgtype.Text{String: top, Valid: true},
+		PageLimit: 10,
+	})
+	if err != nil || len(rows) != 2 || rows[0].ReplyToHandle.Valid ||
+		rows[1].ReplyToHandle.String != "replier" {
+		t.Fatalf("rows = %+v, %v", rows, err)
+	}
+	// A target needs its handle and a parent.
+	for name, query := range map[string]string{
+		"target without a handle": `UPDATE vetchium.hub_post_replies
+            SET reply_to_handle = NULL WHERE reply_id = $1 AND $2::text IS NOT NULL`,
+		"target on a top-level reply": `UPDATE vetchium.hub_post_replies
+            SET reply_to_reply_id = $2, reply_to_handle = 'x' WHERE reply_id = $1`,
+	} {
+		sp, err := h.tx.Begin(h.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := answer
+		if name == "target on a top-level reply" {
+			reply = top
+		}
+		if _, err := sp.Exec(h.ctx, query, reply, sub); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+		_ = sp.Rollback(h.ctx)
+	}
+}

@@ -17,6 +17,9 @@ model HubPostReplyRegisterPayload {
   /** Set on a sub-reply. */
   parent_reply_id?: Vetchium.Hub.Posts.PostID;
 
+  /** The sub-reply of `parent_reply_id` this reply answers (PST-RPL-017). */
+  reply_to_reply_id?: Vetchium.Hub.Posts.PostID;
+
   replier_hub_user_did: Vetchium.Hub.HubUserDID;
   replier_handle: Vetchium.Hub.HubHandle;
   body: Vetchium.Hub.Posts.PostBody;
@@ -27,12 +30,17 @@ model HubPostReplyRegisterPayload {
 model HubPostReplyRegisterResult {
   reply_id: Vetchium.Hub.Posts.PostID;
   created_at: utcDateTime;
+
+  /** The stored permanent handle of the answered sub-reply's author
+   * (PST-RPL-017). */
+  reply_to_handle?: Vetchium.Hub.HubHandle;
 }
 
 /**
  * The deterministic rejections of `hub-post-reply-register`: a post that is
  * not live, a locked post or a `nobody` reply policy, a replier the post
- * owner blocked, a parent reply that is not in the post or not live, and a
+ * owner blocked, a parent reply or answered sub-reply that is not in the post or not live,
+ * and a
  * replier the sending tenant does not home.
  */
 alias HubPostReplyRegisterRejections =
@@ -91,6 +99,7 @@ model HubPostQuotedPayload {
 
   /** The origin: the quoter, whom the sending tenant must home. */
   quoter_hub_user_did: Vetchium.Hub.HubUserDID;
+
   quoter_handle: Vetchium.Hub.HubHandle;
   created_at: utcDateTime;
 }
@@ -116,6 +125,7 @@ model HubPostRepeatedPayload {
 
   /** The origin: the repeater, whom the sending tenant must home. */
   repeater_hub_user_did: Vetchium.Hub.HubUserDID;
+
   repeater_handle: Vetchium.Hub.HubHandle;
   created_at: utcDateTime;
 }

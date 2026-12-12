@@ -41,6 +41,7 @@ var seedPostTags = [3][]common.OpeningTagOID{
 const (
 	seedReplyBody    = "Thank you for sharing this. It matches what I saw on my own team."
 	seedSubReplyBody = "Agreed. The written history also helps the next person who joins."
+	seedAnswerBody   = "Good point. Who keeps that history up to date on your team?"
 	seedHiddenBody   = "This reply is for the hidden-reply fixture."
 	seedQuoteBody    = "Worth reading again before the next planning cycle."
 	seedOpeningQuote = "This team is hiring. Share it with someone who fits."
@@ -195,7 +196,12 @@ func (s *postSeeder) seed(ctx context.Context) error {
 	if _, err := s.reply(ctx, remote[0], silver[0], open, nil, seedReplyBody); err != nil {
 		return err
 	}
-	if _, err := s.reply(ctx, silver[1], silver[0], open, &local.ReplyID, seedSubReplyBody); err != nil {
+	sub, err := s.reply(ctx, silver[1], silver[0], open, &local.ReplyID, seedSubReplyBody)
+	if err != nil {
+		return err
+	}
+	// A reply that answers that sub-reply (PST-RPL-017).
+	if _, err := s.replyTo(ctx, free[0], silver[0], open, &local.ReplyID, &sub.ReplyID, seedAnswerBody); err != nil {
 		return err
 	}
 	if _, err := s.reply(ctx, remote[1], silver[0], open, &local.ReplyID, seedSubReplyBody); err != nil {
@@ -347,6 +353,15 @@ func (s *postSeeder) reply(
 	ctx context.Context, author postSeedUser, owner postSeedUser, post posts.Post,
 	parent *posts.PostID, body string,
 ) (posts.Reply, error) {
+	return s.replyTo(ctx, author, owner, post, parent, nil, body)
+}
+
+// replyTo is reply with a target: the sub-reply of parent the new reply
+// answers.
+func (s *postSeeder) replyTo(
+	ctx context.Context, author postSeedUser, owner postSeedUser, post posts.Post,
+	parent, target *posts.PostID, body string,
+) (posts.Reply, error) {
 	session, err := s.hubLogin(ctx, author.seededApplicant)
 	if err != nil {
 		return posts.Reply{}, err
@@ -354,7 +369,7 @@ func (s *postSeeder) reply(
 	key := newIdempotencyKey()
 	request := posts.ReplyRequest{
 		Owner: hubprofile.ProfileAddress(owner.handle), PostID: post.PostID,
-		ParentReplyID: parent, Body: body,
+		ParentReplyID: parent, ReplyToReplyID: target, Body: body,
 	}
 	for attempt := 0; attempt < seedReplyAttempts; attempt++ {
 		var reply posts.Reply

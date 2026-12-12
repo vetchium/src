@@ -151,7 +151,7 @@ var listReplies = postRead[
 			ctx, owner, string(request.PostID), request.ParentReplyID,
 			request.FromReplyID, viewer, request.NewestFirst,
 			request.PaginationKey,
-			request.EffectiveLimit(),
+			request.EffectiveLimit(), request.EffectiveSubReplyLimit(),
 		)
 		switch {
 		case errors.Is(err, postread.ErrInvalidKey):

@@ -138,6 +138,59 @@ func TestListRepliesRefusesAnswerForAnotherThread(t *testing.T) {
 	}
 }
 
+func TestListRepliesBoundsTheSubRepliesOfATopLevelPage(t *testing.T) {
+	t.Parallel()
+	body := "words"
+	subID := postsspec.PostID("abcdefghij0123456789abcdefghij0123456789")
+	item := func(reply, post, parent postsspec.PostID) postsspec.MeshReply {
+		value := postsspec.MeshReply{
+			Reply: postsspec.Reply{
+				ReplyID: reply, PostID: post, AuthorHandle: handle,
+				State: postsspec.ThreadReplyLive, Body: &body,
+			},
+			AuthorHubUserDID: hubspec.HubUserDID(did),
+		}
+		if parent != "" {
+			value.ParentReplyID = &parent
+		}
+		return value
+	}
+	one := int32(1)
+	request := postsspec.MeshListRepliesRequest{
+		OwnerHubUserDID: hubspec.HubUserDID(did), PostID: id,
+		ViewerHubUserDID: hubspec.HubUserDID(did), ViewerHandle: handle,
+		SubReplyLimit: &one,
+	}
+	answer := func(subs ...postsspec.MeshReply) postsspec.MeshListRepliesResponse {
+		top := item(id, id, "")
+		top.SubReplies = subs
+		return postsspec.MeshListRepliesResponse{Replies: []postsspec.MeshReply{top}}
+	}
+	good := serve(t, http.StatusOK, "application/json", answer(item(subID, id, id)))
+	if _, err := good.ListReplies(context.Background(), request); err != nil {
+		t.Fatalf("one sub-reply refused: %v", err)
+	}
+	for name, response := range map[string]postsspec.MeshListRepliesResponse{
+		"more than asked":      answer(item(subID, id, id), item(id, id, id)),
+		"under another parent": answer(item(subID, id, subID)),
+		"a sub-reply with a sub": func() postsspec.MeshListRepliesResponse {
+			sub := item(subID, id, id)
+			sub.SubReplies = []postsspec.MeshReply{item(id, id, subID)}
+			return answer(sub)
+		}(),
+	} {
+		client := serve(t, http.StatusOK, "application/json", response)
+		if _, err := client.ListReplies(context.Background(), request); err == nil {
+			t.Errorf("%s: answer was accepted", name)
+		}
+	}
+	request.SubReplyLimit = nil
+	client := serve(t, http.StatusOK, "application/json", answer(item(subID, id, id)))
+	if _, err := client.ListReplies(context.Background(), request); err == nil {
+		t.Error("sub-replies nobody asked for were accepted")
+	}
+}
+
 func embedsRequest() postsspec.MeshReadEmbedsRequest {
 	return postsspec.MeshReadEmbedsRequest{
 		ViewerHubUserDID: hubspec.HubUserDID(did), ViewerHandle: "viewer",

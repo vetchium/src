@@ -22,7 +22,10 @@ namespace Vetchium.Hub.Posts;
  * `blocked_by_owner`, `viewer_repeated`, or `repeated_by`: the viewer's
  * hub-api adds them (PST-REL-008, PST-RPT-008, PST-RPT-013). */
 model MeshPost {
-  ...OmitProperties<Post, "blocked_by_owner" | "viewer_repeated" | "repeated_by">;
+  ...OmitProperties<
+    Post,
+    "blocked_by_owner" | "viewer_repeated" | "repeated_by"
+  >;
   owner_hub_user_did: Vetchium.Hub.HubUserDID;
 }
 
@@ -133,8 +136,11 @@ model MeshGetManyPostsResponse {
  * `blocked_by_author`. The author DID lets the
  * viewer's tenant filter muted authors (PST-THR-005). */
 model MeshReply {
-  ...OmitProperties<Reply, "blocked_by_author">;
+  ...OmitProperties<Reply, "blocked_by_author" | "sub_replies">;
   author_hub_user_did: Vetchium.Hub.HubUserDID;
+
+  /** The first sub-replies of a top-level reply (PST-THR-013). */
+  sub_replies?: MeshReply[];
 }
 
 model MeshListRepliesRequest {
@@ -156,6 +162,11 @@ model MeshListRepliesRequest {
   @minValue(1)
   @maxValue(50)
   limit?: int32;
+
+  /** As `sub_reply_limit` of `list-replies` (PST-THR-013). */
+  @minValue(0)
+  @maxValue(3)
+  sub_reply_limit?: int32;
 }
 
 model MeshListRepliesResponse {

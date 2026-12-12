@@ -163,10 +163,13 @@ type MeshGetManyPostsResponse struct {
 // lets the viewer's tenant filter muted authors (PST-THR-005).
 // The nil BlockedByAuthor shadows the embedded field, so the mesh never
 // carries it (PST-THR-010).
+// SubReplies shadows the embedded field with items that keep their author
+// DIDs, so the viewer's tenant filters them too (PST-THR-013).
 type MeshReply struct {
 	Reply
 	AuthorHubUserDID hub.HubUserDID `json:"author_hub_user_did"`
 	BlockedByAuthor  *struct{}      `json:"blocked_by_author,omitempty"`
+	SubReplies       []MeshReply    `json:"sub_replies,omitempty"`
 }
 
 func validViewer(did hub.HubUserDID, handle hub.HubHandle) []string {
@@ -190,9 +193,16 @@ type MeshListRepliesRequest struct {
 	ViewerHandle     hub.HubHandle         `json:"viewer_handle"`
 	PaginationKey    *common.PaginationKey `json:"pagination_key,omitempty"`
 	Limit            *int32                `json:"limit,omitempty"`
+	SubReplyLimit    *int32                `json:"sub_reply_limit,omitempty"`
 }
 
 func (r *MeshListRepliesRequest) Normalize() {}
+
+// EffectiveSubReplyLimit is the number of sub-replies each top-level item
+// carries.
+func (r MeshListRepliesRequest) EffectiveSubReplyLimit() int32 {
+	return effectiveSubReplyLimit(r.SubReplyLimit)
+}
 
 func (r MeshListRepliesRequest) EffectiveLimit() int32 {
 	return effectiveLimit(r.Limit)
@@ -211,6 +221,7 @@ func (r MeshListRepliesRequest) Validate() []string {
 	}
 	fields = append(fields, validFrom(r.FromReplyID, r.PaginationKey)...)
 	fields = append(fields, validOrder(r.NewestFirst, r.FromReplyID)...)
+	fields = append(fields, validSubReplyLimit(r.SubReplyLimit, r.ParentReplyID)...)
 	fields = append(fields, validViewer(r.ViewerHubUserDID, r.ViewerHandle)...)
 	return append(fields, ValidPage(r.PaginationKey, r.Limit)...)
 }

@@ -67,6 +67,22 @@ func TestShapeReply(t *testing.T) {
 	}
 }
 
+func TestShapeReplyCarriesTheReplyTargetHandleNotItsDID(t *testing.T) {
+	t.Parallel()
+	answering := row(sqlc.VetchiumHubPostReplyStateLive, 0)
+	answering.ParentReplyID = pgtype.Text{String: validID, Valid: true}
+	answering.ReplyToHandle = pgtype.Text{String: "carol", Valid: true}
+	got, ok := ShapeReply(validID, postOwner, viewer, answering)
+	if !ok || got.ReplyToHandle == nil || *got.ReplyToHandle != "carol" {
+		t.Fatalf("reply_to_handle = %+v", got.ReplyToHandle)
+	}
+	plain, _ := ShapeReply(validID, postOwner, viewer,
+		row(sqlc.VetchiumHubPostReplyStateLive, 0))
+	if plain.ReplyToHandle != nil {
+		t.Fatalf("a reply with no target has a handle: %v", *plain.ReplyToHandle)
+	}
+}
+
 func TestAuthorReplyHoldsNoWordsAfterPostRemoval(t *testing.T) {
 	t.Parallel()
 	item := authorReply(sqlc.ListHubReplyTextsByAuthorRow{

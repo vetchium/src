@@ -63,6 +63,22 @@ func TestHubPostReplyRegisterPayload(t *testing.T) {
 		t.Fatalf("sub-reply refused: %v", got)
 	}
 
+	target := postID
+	targeted := validReply()
+	targeted.ReplyToReplyID = &target
+	if got := targeted.Validate(); !reflect.DeepEqual(got, []string{"reply_to_reply_id"}) {
+		t.Fatalf("target without parent: %v", got)
+	}
+	targeted.ParentReplyID = &parent
+	if got := targeted.Validate(); len(got) != 0 {
+		t.Fatalf("answer to a sub-reply refused: %v", got)
+	}
+	badTarget := hubposts.PostID("x")
+	targeted.ReplyToReplyID = &badTarget
+	if got := targeted.Validate(); !reflect.DeepEqual(got, []string{"reply_to_reply_id"}) {
+		t.Fatalf("bad target: %v", got)
+	}
+
 	padded := validReply()
 	padded.Body = "  hello  "
 	original := padded

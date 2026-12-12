@@ -73,58 +73,77 @@ func rejection(body []byte) problem.Body {
 	}
 }
 
-// checkParent reads the parent reply from the post owner's tenant and asks
-// the parent author's tenant whether that author blocked the replier
-// (PST-RPL-004). Every failure fails closed. It returns the parent's author,
-// which the pending reply keeps for a later edit check (PST-RPL-016).
-func checkParent(
+// readReply reads one reply of a post from the post owner's tenant, locally
+// or through the mesh. A failure to read is `hub-post-unavailable`.
+func readReply(
 	ctx context.Context, s *hubruntime.Server, target owner,
-	request postsspec.ReplyRequest, replier pgtype.UUID,
+	postID, replyID postsspec.PostID, replier pgtype.UUID,
 	replierHandle hubspec.HubHandle,
-) (problem.Body, hubspec.HubUserDID, error) {
-	replierDID := hubspec.HubUserDID(dbvalue.FormatUUID(replier))
-	ownerDID := hubspec.HubUserDID(dbvalue.FormatUUID(target.did))
-	var parent postsspec.MeshGetReplyResponse
+) (postsspec.MeshGetReplyResponse, problem.Body, error) {
 	if target.local {
 		found, err := reader(s).Reply(
-			ctx, target.did, string(request.PostID), string(*request.ParentReplyID))
+			ctx, target.did, string(postID), string(replyID))
 		switch {
 		case errors.Is(err, postread.ErrPostNotFound):
-			return hubproblem.HubPostNotFoundError, "", nil
+			return found, hubproblem.HubPostNotFoundError, nil
 		case errors.Is(err, postread.ErrReplyNotFound):
-			return hubproblem.HubReplyNotFoundError, "", nil
-		case err != nil:
-			return nil, "", err
+			return found, hubproblem.HubReplyNotFoundError, nil
 		}
-		parent = found
-	} else {
-		outcome, err := s.Posts.GetReply(ctx, postsspec.MeshGetReplyRequest{
-			OwnerHubUserDID: ownerDID, PostID: request.PostID,
-			ReplyID:          *request.ParentReplyID,
-			ViewerHubUserDID: replierDID, ViewerHandle: replierHandle,
-		})
-		if err != nil {
-			return hubproblem.HubPostUnavailableError, "", nil
-		}
-		if outcome.Problem != nil {
-			switch outcome.Problem.Type {
-			case hubproblem.HubPostNotFoundError.Type:
-				return hubproblem.HubPostNotFoundError, "", nil
-			case hubproblem.HubReplyNotFoundError.Type:
-				return hubproblem.HubReplyNotFoundError, "", nil
-			default:
-				return hubproblem.HubPostUnavailableError, "", nil
-			}
-		}
-		parent = *outcome.Value
+		return found, nil, err
 	}
-	refusal, err := parentRefusal(parent, ownerDID, replierDID, func(
+	outcome, err := s.Posts.GetReply(ctx, postsspec.MeshGetReplyRequest{
+		OwnerHubUserDID: hubspec.HubUserDID(dbvalue.FormatUUID(target.did)),
+		PostID:          postID, ReplyID: replyID,
+		ViewerHubUserDID: hubspec.HubUserDID(dbvalue.FormatUUID(replier)),
+		ViewerHandle:     replierHandle,
+	})
+	if err != nil {
+		return postsspec.MeshGetReplyResponse{}, hubproblem.HubPostUnavailableError, nil
+	}
+	if outcome.Problem != nil {
+		switch outcome.Problem.Type {
+		case hubproblem.HubPostNotFoundError.Type:
+			return postsspec.MeshGetReplyResponse{}, hubproblem.HubPostNotFoundError, nil
+		case hubproblem.HubReplyNotFoundError.Type:
+			return postsspec.MeshGetReplyResponse{}, hubproblem.HubReplyNotFoundError, nil
+		default:
+			return postsspec.MeshGetReplyResponse{}, hubproblem.HubPostUnavailableError, nil
+		}
+	}
+	return *outcome.Value, nil, nil
+}
+
+// checkReply reads one reply the new reply builds on, the parent
+// (PST-RPL-004) or the answered sub-reply (PST-RPL-017), and asks that
+// reply's author's tenant whether that author blocked the replier. Every
+// failure fails closed. It returns the reply, whose author the pending reply
+// keeps for a later edit check (PST-RPL-016).
+func checkReply(
+	ctx context.Context, s *hubruntime.Server, target owner,
+	postID, replyID postsspec.PostID, refuse refusal, replier pgtype.UUID,
+	replierHandle hubspec.HubHandle,
+) (problem.Body, postsspec.MeshGetReplyResponse, error) {
+	replierDID := hubspec.HubUserDID(dbvalue.FormatUUID(replier))
+	ownerDID := hubspec.HubUserDID(dbvalue.FormatUUID(target.did))
+	found, details, err := readReply(
+		ctx, s, target, postID, replyID, replier, replierHandle)
+	if details != nil || err != nil {
+		return details, found, err
+	}
+	details, err = refuse(found, ownerDID, replierDID, func(
 		author hubspec.HubUserDID, tenant directoryspec.TenantID,
 	) (bool, error) {
 		return authorBlocked(ctx, s, author, tenant, replierDID, replierHandle)
 	})
-	return refusal, parent.AuthorHubUserDID, err
+	return details, found, err
 }
+
+// refusal decides whether a reply may build on a reply the post owner's
+// tenant read. blocked asks whether that reply's author blocked the replier.
+type refusal func(
+	found postsspec.MeshGetReplyResponse, owner, replier hubspec.HubUserDID,
+	blocked func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error),
+) (problem.Body, error)
 
 // parentRefusal decides whether a sub-reply may go on, given the parent as
 // the owner's tenant read it. blocked asks whether the parent author blocked
@@ -142,10 +161,35 @@ func parentRefusal(
 		refused.Fields = []string{"parent_reply_id"}
 		return refused, nil
 	}
-	if parent.AuthorHubUserDID == owner || parent.AuthorHubUserDID == replier {
+	return authorRefusal(parent, owner, replier, blocked)
+}
+
+// answerRefusal decides whether a reply may answer the sub-reply target of
+// parent (PST-RPL-017): the target must be live and a sub-reply of that
+// parent, and its author must not have blocked the replier.
+func answerRefusal(parent postsspec.PostID) refusal {
+	return func(
+		target postsspec.MeshGetReplyResponse, owner, replier hubspec.HubUserDID,
+		blocked func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error),
+	) (problem.Body, error) {
+		if target.State != postsspec.ThreadReplyLive ||
+			target.ParentReplyID == nil || *target.ParentReplyID != parent {
+			return hubproblem.HubReplyNotFoundError, nil
+		}
+		return authorRefusal(target, owner, replier, blocked)
+	}
+}
+
+// authorRefusal refuses when the reply's author blocked the replier. The post
+// owner's tenant checks its own block, and a replier never blocks themselves.
+func authorRefusal(
+	found postsspec.MeshGetReplyResponse, owner, replier hubspec.HubUserDID,
+	blocked func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error),
+) (problem.Body, error) {
+	if found.AuthorHubUserDID == owner || found.AuthorHubUserDID == replier {
 		return nil, nil
 	}
-	isBlocked, err := blocked(parent.AuthorHubUserDID, parent.AuthorTenantID)
+	isBlocked, err := blocked(found.AuthorHubUserDID, found.AuthorTenantID)
 	if err != nil {
 		return hubproblem.HubPostUnavailableError, nil
 	}
@@ -216,7 +260,7 @@ func Reply(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		id := postsspec.PostID(minted)
-		var parentAuthor pgtype.UUID
+		var parentAuthor, targetAuthor pgtype.UUID
 		// A replay returns its stored outcome; a refusal that was true now
 		// may have been sent before.
 		known, err := s.Commands.Known(ctx,
@@ -242,8 +286,9 @@ func Reply(s *hubruntime.Server) http.HandlerFunc {
 				target.handle = string(post.Owner.Handle)
 			}
 			if request.ParentReplyID != nil {
-				details, author, err := checkParent(
-					ctx, s, target, request, identity.UserDID, replierHandle)
+				details, parent, err := checkReply(
+					ctx, s, target, request.PostID, *request.ParentReplyID,
+					parentRefusal, identity.UserDID, replierHandle)
 				if err != nil {
 					s.InternalError(ctx, w, "check parent reply", err)
 					return
@@ -252,9 +297,28 @@ func Reply(s *hubruntime.Server) http.HandlerFunc {
 					s.Problem(ctx, w, details)
 					return
 				}
-				parentAuthor, err = dbvalue.ParseUUID(string(author))
+				parentAuthor, err = dbvalue.ParseUUID(string(parent.AuthorHubUserDID))
 				if err != nil {
 					s.InternalError(ctx, w, "parse parent author", err)
+					return
+				}
+			}
+			if request.ReplyToReplyID != nil {
+				details, answered, err := checkReply(
+					ctx, s, target, request.PostID, *request.ReplyToReplyID,
+					answerRefusal(*request.ParentReplyID), identity.UserDID,
+					replierHandle)
+				if err != nil {
+					s.InternalError(ctx, w, "check reply target", err)
+					return
+				}
+				if details != nil {
+					s.Problem(ctx, w, details)
+					return
+				}
+				targetAuthor, err = dbvalue.ParseUUID(string(answered.AuthorHubUserDID))
+				if err != nil {
+					s.InternalError(ctx, w, "parse target author", err)
 					return
 				}
 			}
@@ -268,6 +332,7 @@ func Reply(s *hubruntime.Server) http.HandlerFunc {
 		payload := federationspec.HubPostReplyRegisterPayload{
 			PostID: request.PostID, ReplyID: id,
 			ParentReplyID:     request.ParentReplyID,
+			ReplyToReplyID:    request.ReplyToReplyID,
 			ReplierHubUserDID: replierDID, ReplierHandle: replierHandle,
 			Body: request.Body, CreatedAt: now,
 		}
@@ -295,7 +360,8 @@ func Reply(s *hubruntime.Server) http.HandlerFunc {
 					PostID:        string(request.PostID),
 				},
 				ParentReplyID: parent, ParentAuthorDID: parentAuthor,
-				Body: request.Body,
+				ReplyToAuthorDID: targetAuthor,
+				Body:             request.Body,
 			}),
 		})
 		if errors.Is(err, commands.ErrIdempotencyConflict) {
@@ -331,7 +397,8 @@ func writeReplyOutcome(
 			ReplyID: result.ReplyID, PostID: request.PostID,
 			ParentReplyID: request.ParentReplyID, AuthorHandle: handle,
 			Body: &body, State: postsspec.ThreadReplyLive, Revision: 1,
-			CreatedAt: result.CreatedAt.UTC(),
+			CreatedAt:     result.CreatedAt.UTC(),
+			ReplyToHandle: result.ReplyToHandle,
 		})
 	case commands.StateFailed:
 		s.Problem(ctx, w, rejection(outcome.Response.Body))
@@ -390,8 +457,9 @@ type blockedByReader interface {
 	) ([]pgtype.UUID, error)
 }
 
-// editRefused reports whether the post owner or the parent reply's author
-// blocked the editor, as the editor's relationship copies say (PST-RPL-016).
+// editRefused reports whether the post owner, the parent reply's author, or
+// the answered sub-reply's author blocked the editor, as the editor's
+// relationship copies say (PST-RPL-016, PST-RPL-017).
 func editRefused(
 	ctx context.Context, q blockedByReader, editor pgtype.UUID,
 	current sqlc.GetHubReplyTextRow,
@@ -399,6 +467,9 @@ func editRefused(
 	candidates := []pgtype.UUID{current.PostOwnerHubUserDid}
 	if current.ParentAuthorHubUserDid.Valid {
 		candidates = append(candidates, current.ParentAuthorHubUserDid)
+	}
+	if current.ReplyToAuthorHubUserDid.Valid {
+		candidates = append(candidates, current.ReplyToAuthorHubUserDid)
 	}
 	found, err := q.HubBlockedByAny(ctx, sqlc.HubBlockedByAnyParams{
 		LocalHubUserDid: editor, CandidateDids: candidates,
@@ -656,7 +727,8 @@ func UnhideReply(s *hubruntime.Server) http.HandlerFunc {
 
 // dropMuted removes the replies of authors the viewer muted, marks the ones
 // whose author blocked the viewer, and strips the author DID the browser never
-// sees (PST-THR-005, PST-THR-010, PST-OWN-004).
+// sees (PST-THR-005, PST-THR-010, PST-OWN-004). Sub-replies follow the same
+// rules (PST-THR-013).
 func dropMuted(
 	replies []postsspec.MeshReply, muted, blockedBy map[hubspec.HubUserDID]bool,
 ) []postsspec.Reply {
@@ -665,10 +737,27 @@ func dropMuted(
 		if !muted[reply.AuthorHubUserDID] {
 			item := reply.Reply
 			item.BlockedByAuthor = blockedBy[reply.AuthorHubUserDID]
+			if len(reply.SubReplies) > 0 {
+				item.SubReplies = dropMuted(reply.SubReplies, muted, blockedBy)
+			}
+			if len(item.SubReplies) == 0 {
+				item.SubReplies = nil
+			}
 			kept = append(kept, item)
 		}
 	}
 	return kept
+}
+
+// withSubReplies lists a page and the sub-replies it carries, so one read
+// answers the mute and block questions for both levels.
+func withSubReplies(replies []postsspec.MeshReply) []postsspec.MeshReply {
+	all := make([]postsspec.MeshReply, 0, len(replies))
+	for _, reply := range replies {
+		all = append(all, reply)
+		all = append(all, reply.SubReplies...)
+	}
+	return all
 }
 
 func mutedAuthors(
@@ -769,7 +858,7 @@ func ListReplies(s *hubruntime.Server) http.HandlerFunc {
 			page, next, err = reader(s).Thread(
 				ctx, target.did, string(request.PostID), request.ParentReplyID,
 				request.FromReplyID, identity.UserDID, request.NewestFirst, key,
-				request.EffectiveLimit())
+				request.EffectiveLimit(), request.EffectiveSubReplyLimit())
 			switch {
 			case errors.Is(err, postread.ErrInvalidKey):
 				s.Problem(ctx, w, problem.InvalidPaginationKeyError)
@@ -797,6 +886,7 @@ func ListReplies(s *hubruntime.Server) http.HandlerFunc {
 				NewestFirst:      request.NewestFirst,
 				ViewerHubUserDID: viewerDID, ViewerHandle: viewerHandle,
 				PaginationKey: key, Limit: request.Limit,
+				SubReplyLimit: request.SubReplyLimit,
 			})
 			if err != nil {
 				s.Problem(ctx, w, hubproblem.HubPostUnavailableError)
@@ -810,12 +900,13 @@ func ListReplies(s *hubruntime.Server) http.HandlerFunc {
 			}
 			page, next = outcome.Value.Replies, outcome.Value.NextPaginationKey
 		}
-		muted, err := mutedAuthors(ctx, s, identity.UserDID, page)
+		authors := withSubReplies(page)
+		muted, err := mutedAuthors(ctx, s, identity.UserDID, authors)
 		if err != nil {
 			s.InternalError(ctx, w, "read muted authors", err)
 			return
 		}
-		blockedBy, err := blockedAuthors(ctx, s, identity.UserDID, page)
+		blockedBy, err := blockedAuthors(ctx, s, identity.UserDID, authors)
 		if err != nil {
 			s.InternalError(ctx, w, "read blocked authors", err)
 			return

@@ -54,13 +54,26 @@ model Reply {
   /** The reply's author blocked the viewer, from the viewer's relationship
    * copy (PST-THR-010). */
   blocked_by_author: boolean;
+
+  /** The permanent handle of the author of the sub-reply this sub-reply
+   * answers (PST-THR-014). Never the author's DID. */
+  reply_to_handle?: Vetchium.Hub.HubHandle;
+
+  /** The first sub-replies of a top-level reply, when the list asked for them
+   * (PST-THR-013). Omitted when none. */
+  sub_replies?: Reply[];
 }
 
-/** Replies below a top-level reply only; a reply to a sub-reply is refused. */
+/**
+ * A reply below a top-level reply is a sub-reply. `parent_reply_id` names a
+ * top-level reply. `reply_to_reply_id` needs `parent_reply_id` and names the
+ * sub-reply of that parent the new reply answers (PST-RPL-017).
+ */
 model ReplyRequest {
   owner: Vetchium.Hub.Profile.ProfileAddress;
   post_id: PostID;
   parent_reply_id?: PostID;
+  reply_to_reply_id?: PostID;
   body: PostBody;
 }
 
@@ -105,6 +118,12 @@ model ListRepliesRequest {
   @minValue(1)
   @maxValue(50)
   limit?: int32;
+
+  /** Each top-level item carries this many of its first sub-replies. Default
+   * 0. Not with `parent_reply_id` (PST-THR-013). */
+  @minValue(0)
+  @maxValue(3)
+  sub_reply_limit?: int32;
 }
 
 model ListRepliesResponse {
@@ -186,7 +205,8 @@ alias ReplyResult = {
 @tag("Hub posts")
 interface ReplyOperations {
   /**
-   * Replies to a post or to a top-level reply. It returns `202` while the
+   * Replies to a post, to a top-level reply, or to a sub-reply (with
+   * `reply_to_reply_id`). It returns `202` while the
    * command to the post owner's tenant is pending.
    */
   @route("/reply")

@@ -54,6 +54,66 @@ test("reply requests trim a copy and check every field", () => {
   assert.deepEqual(reply(""), ["body"]);
 });
 
+test("a reply target needs a parent and a well-formed ID", () => {
+  const base = { owner: handle, post_id: id, body: "hi" };
+  assert.deepEqual(
+    validateReplyRequest({
+      ...base,
+      parent_reply_id: id,
+      reply_to_reply_id: id,
+    }),
+    [],
+  );
+  assert.deepEqual(validateReplyRequest({ ...base, reply_to_reply_id: id }), [
+    "reply_to_reply_id",
+  ]);
+  assert.deepEqual(
+    validateReplyRequest({
+      ...base,
+      parent_reply_id: id,
+      reply_to_reply_id: "x",
+    }),
+    ["reply_to_reply_id"],
+  );
+});
+
+test("sub_reply_limit is 0 to 3 and only for a top-level list", () => {
+  const list = { owner: handle, post_id: id };
+  for (const sub_reply_limit of [0, 1, 3]) {
+    assert.deepEqual(
+      validateListRepliesRequest({ ...list, sub_reply_limit }),
+      [],
+    );
+  }
+  for (const sub_reply_limit of [-1, 4, 1.5]) {
+    assert.deepEqual(validateListRepliesRequest({ ...list, sub_reply_limit }), [
+      "sub_reply_limit",
+    ]);
+  }
+  assert.deepEqual(
+    validateListRepliesRequest({
+      ...list,
+      parent_reply_id: id,
+      sub_reply_limit: 1,
+    }),
+    ["sub_reply_limit"],
+  );
+  const mesh = {
+    owner_hub_user_did: "01987aef-1234-7abc-8abc-123456789abc",
+    post_id: id,
+    viewer_hub_user_did: "01987aef-1234-7abc-8abc-123456789abc",
+    viewer_handle: handle,
+  };
+  assert.deepEqual(
+    validateMeshListRepliesRequest({ ...mesh, sub_reply_limit: 3 }),
+    [],
+  );
+  assert.deepEqual(
+    validateMeshListRepliesRequest({ ...mesh, sub_reply_limit: 4 }),
+    ["sub_reply_limit"],
+  );
+});
+
 test("edit, remove, and hide requests validate", () => {
   const edit = { reply_id: id, body: "  new  ", revision: 1 };
   const normalized = normalizeEditReplyRequest(edit);

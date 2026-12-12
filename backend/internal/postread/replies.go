@@ -43,6 +43,10 @@ func ShapeReply(
 		parent := postsspec.PostID(row.ParentReplyID.String)
 		reply.ParentReplyID = &parent
 	}
+	if row.ReplyToHandle.Valid {
+		handle := hubspec.HubHandle(row.ReplyToHandle.String)
+		reply.ReplyToHandle = &handle
+	}
 	switch {
 	case row.State == sqlc.VetchiumHubPostReplyStateLive && row.Body.Valid:
 		reply.State = postsspec.ThreadReplyLive
@@ -88,13 +92,14 @@ func (r Reader) livePost(
 
 // Thread reads one page of replies of a live post of an owner this tenant
 // homes, oldest first (PST-THR-002), or newest first (PST-THR-011). The page
-// starts after key, or at the reply from (PST-THR-009), which must be in the same list; otherwise it
-// returns ErrReplyNotFound. A row the viewer may not see is left out, so a
+// starts after key, or at the reply from (PST-THR-009), which must be in the
+// same list; otherwise it returns ErrReplyNotFound. A top-level page carries
+// the first subReplyLimit sub-replies of each reply (PST-THR-013). A row the viewer may not see is left out, so a
 // page can be short; the next key follows the last row read.
 func (r Reader) Thread(
 	ctx context.Context, owner pgtype.UUID, postID string,
 	parent, from *postsspec.PostID, viewer pgtype.UUID,
-	newestFirst bool, key *common.PaginationKey, limit int32,
+	newestFirst bool, key *common.PaginationKey, limit, subReplyLimit int32,
 ) ([]postsspec.MeshReply, *common.PaginationKey, error) {
 	params := sqlc.ListHubPostRepliesParams{PostID: postID, PageLimit: limit + 1}
 	if parent != nil {
@@ -149,7 +154,47 @@ func (r Reader) Thread(
 			replies = append(replies, reply)
 		}
 	}
+	if parent == nil && subReplyLimit > 0 {
+		if err := r.attachSubReplies(
+			ctx, owner, postID, viewer, subReplyLimit, replies); err != nil {
+			return nil, nil, err
+		}
+	}
 	return replies, next, nil
+}
+
+// attachSubReplies sets the first sub-replies of every top-level reply of the
+// page, read in one statement (PST-THR-013, PST-RD-002).
+func (r Reader) attachSubReplies(
+	ctx context.Context, owner pgtype.UUID, postID string, viewer pgtype.UUID,
+	limit int32, replies []postsspec.MeshReply,
+) error {
+	if len(replies) == 0 {
+		return nil
+	}
+	parentIDs := make([]string, len(replies))
+	position := make(map[string]int, len(replies))
+	for index, reply := range replies {
+		parentIDs[index] = string(reply.ReplyID)
+		position[parentIDs[index]] = index
+	}
+	rows, err := r.Queries.ListHubPostSubReplies(ctx, sqlc.ListHubPostSubRepliesParams{
+		PostID: postID, ParentReplyIds: parentIDs,
+		ViewerHubUserDid: viewer, OwnerHubUserDid: owner, PerParent: limit,
+	})
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		sub, ok := ShapeReply(postID, owner, viewer,
+			sqlc.ListHubPostRepliesRow(row))
+		if !ok {
+			continue
+		}
+		index := position[row.ParentReplyID.String]
+		replies[index].SubReplies = append(replies[index].SubReplies, sub)
+	}
+	return nil
 }
 
 func (r Reader) threadRows(

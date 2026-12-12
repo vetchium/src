@@ -147,8 +147,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `Prepare` hook transaction (PST-RPL-005). Refuse with
   `hub-post-limit-reached`.
 - **PST-RPL-002** Nesting is post, top-level reply, sub-reply. A sub-reply's
-  parent is a top-level reply. A reply to a sub-reply is refused as
-  `validation-failed`.
+  parent is a top-level reply. A `parent_reply_id` that names a sub-reply is
+  refused as `validation-failed`. A reply that answers a sub-reply is a
+  sub-reply of the same parent with a reply target (PST-RPL-017).
 - **PST-RPL-003** The post owner's tenant refuses a reply when the post is not
   live (`hub-post-not-found`), `allow_replies` is false and the replier is not
   the post owner (`hub-post-replies-closed`, `409`), the post owner blocked
@@ -186,6 +187,22 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `hub-post-reply-refused` when its relationship copy says the post owner or
   the parent reply's author blocked the author (PST-REL-006). Removal stays
   allowed.
+- **PST-RPL-017** `reply` takes an optional `reply_to_reply_id`, only with
+  `parent_reply_id` (`validation-failed` naming `reply_to_reply_id`). It names
+  the sub-reply the new sub-reply answers.
+  - The replier's hub-api reads the target as PST-RPL-004 reads the parent.
+    A target that is not live or whose parent is not `parent_reply_id` returns
+    `hub-reply-not-found`. A block by the target's author returns
+    `hub-post-reply-refused`, unless that author is the post owner or the
+    replier. The check fails closed.
+  - The command payload carries `reply_to_reply_id`. The post owner's tenant
+    refuses a target that is not a live sub-reply of the parent
+    (`hub-reply-not-found`). It stores `reply_to_reply_id` and the target
+    author's permanent handle `reply_to_handle` on the structure row.
+  - The replier's tenant stores the target author's DID in
+    `hub_reply_texts.reply_to_author_hub_user_did`. The edit check of
+    PST-RPL-016 includes that author.
+  - A later removal or hide of the target changes nothing on the new reply.
 - **PST-RPL-011** The reply author removes a `live` or `post_removed` reply.
   The author's tenant sets `removed`, clears the body, and deletes its
   revisions. It enqueues `hub-reply-removed` only for a `live` reply, because
@@ -248,8 +265,19 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-THR-011** `newest_first` lists newest first with the same pages; a key
   of one order is invalid for the other. Not with `from_reply_id`.
 - **PST-THR-012** A post card outside the post page shows the 2 newest
-  top-level replies when `reply_count` is above 0, and "Load more replies"
-  adds 10 older ones.
+  top-level replies when `reply_count` is above 0, each with its first
+  sub-reply (PST-THR-013, `sub_reply_limit` 1). When `reply_count` is above
+  the number of replies the card shows, "View N more replies" opens the post
+  page, where N is the difference.
+- **PST-THR-013** `list-replies` takes `sub_reply_limit`, 0 to 3, default 0,
+  only for a top-level list (`validation-failed` naming `sub_reply_limit`
+  with `parent_reply_id`). Each top-level item carries `sub_replies`: its
+  first sub-replies by the PST-THR-002 order, at most `sub_reply_limit`,
+  omitted when none. They follow PST-THR-003, PST-THR-004, PST-THR-005, and
+  PST-THR-010. The post owner's tenant reads them in one statement for the
+  whole page (PST-RD-002). The viewer's mute filter can leave fewer.
+- **PST-THR-014** A reply item with a reply target carries `reply_to_handle`
+  (PST-RPL-017). The browser never gets the target author's DID.
 
 ## Replies tab
 
@@ -656,9 +684,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
 
 | Route | Click path from Home | Shows and does |
 | --- | --- | --- |
-| `/timeline` | Sidebar "Posts", then "Timeline" | The composer on Silver+ or the upgrade prompt below Silver, the feed with Load more, repeat entries headed "Repeated by @handle", the re-share menu on each post, and an empty state |
+| `/timeline` | Sidebar "Posts", then "Timeline" | The composer on Silver+ or the upgrade prompt below Silver, the feed with Load more, repeat entries headed by the repeater's name, the re-share menu on each post, each card's reply preview with Reply on every reply and the card's reply box, and an empty state |
 | `/u/:address` | Own: Home "View as others see it". Another user: the author link on a post, reply, quote, or blocks list row | The follower range. For another user: Follow or Unfollow and a menu with Block, Unblock, Mute, Unmute. Tabs Profile, Posts, Replies, kept in `?tab=`, and for the owner Following (the users the caller follows with Unfollow and Load more). The owner on Silver+ gets a composer on Posts. |
-| `/u/:address/posts/:postId` | Sidebar "Timeline", then a post's time | A breadcrumb to Timeline and no level-1 heading, the post with its tags and embed, the author's actions menu (Edit, Turn on or off replies, Remove), tabs Replies and Quotes, kept in `?tab=`: replies with Load more, sub-replies, the reply composer, and Hide and Unhide for the owner; quote posts with Load more and a partial-page notice |
+| `/u/:address/posts/:postId` | Sidebar "Timeline", then a post's time | A breadcrumb to Timeline and no level-1 heading, the post with its tags and embed, the author's actions menu (Edit, Turn on or off replies, Remove), the reply composer under the post, tabs "Replies (n)" and "Quotes (n)", kept in `?tab=`: replies with Load more, the first 3 sub-replies of each reply open, Reply on every reply, and Hide and Unhide for the owner; quote posts with Load more and a partial-page notice |
 | `/u/:address/posts/:postId/replies/:replyId` | Home "View as others see it", the Replies tab, then a reply | The thread from the reply (PST-THR-009), scrolled to it, with the reply highlighted and a "Show all replies" link |
 | `/settings/blocks` | Sidebar "Posts", then "Blocks and mutes" | Blocked and muted users with Unblock and Unmute |
 | `/org/:domain/openings/:number` | Home ideal-job match or sidebar "Openings", then an Opening | A Quote button that opens the quote composer |
@@ -684,7 +712,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-UI-009** The author's post actions menu has "Turn off replies" or
   "Turn on replies", which saves at once and says what happened. With replies
   off, everyone but the author sees "The author turned off replies" in place
-  of the reply composers; existing replies stay.
+  of the reply composers; existing replies stay. The author keeps every reply
+  control and sees "You turned off replies. Only you can reply." in their
+  place.
 - **PST-UI-010** The Quote button shows only on another user's post when
   `blocked_by_owner` is false.
 - **PST-UI-011** The profile of another user shows Follow when `follow` is
@@ -727,9 +757,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `blocked_by_owner` is true the icon is disabled with the PST-UI-012 text,
   except when `viewer_repeated` is true: the icon stays enabled and the menu
   offers only "Undo repeat". An embed has no icon.
-- **PST-UI-020** An item with `repeated_by` shows "Repeated by @handle" above
-  the original, linking to the repeater's profile, or "You repeated" for the
-  viewer's own Repeat.
+- **PST-UI-020** An item with `repeated_by` shows "<name> repeated" above the
+  original, linking to the repeater's profile, or "You repeated" for the
+  viewer's own Repeat. The name is the display name from `read-cards`, or
+  the handle until the card arrives (PST-THR-006).
 - **PST-UI-021** One number beside the re-share icon is the repeat count plus
   the quote count, hidden at 0. No separate repeat or quote count shows. The
   reply and re-share numbers are plain text: a post's time opens the post page,
@@ -739,4 +770,27 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-UI-022** While `viewer_repeated` is true the re-share icon is filled
   green and its label and tooltip say the viewer repeated the post.
 - **PST-UI-023** A click anywhere on a quoted post, or on its time, opens the
-  original. The quote dialog's preview does not.
+  original. The quote dialog's preview does not. A quoted post also shows the
+  link "Open original post". A quote inside it shows "Quotes a post by
+  <name>" and the link "Open it". An unavailable quoted post adds "It was
+  removed, or its region did not answer. Try again later."
+- **PST-UI-024** Every reply and sub-reply, on a post card and on the post
+  page, shows Reply while the viewer may reply (PST-RPL-003, PST-UI-012).
+  Reply opens the reply form under that item, on the same page. Reply on a
+  sub-reply sends `parent_reply_id` of its parent and `reply_to_reply_id` of
+  the sub-reply.
+- **PST-UI-025** The form's context line names who the reply answers:
+  "Replying to <name>", or "Adding to your reply" under the viewer's own
+  reply. A reply item with `reply_to_handle` shows "Replying to <name>", or
+  "Replying to you" when the handle is the viewer's. Names come from
+  `read-cards` (PST-THR-006).
+- **PST-UI-026** A reply by the post owner shows the tag "Author".
+- **PST-UI-027** A post card has a one-line reply box under its replies while
+  the viewer may reply. It shows "Reply to <name>", or "Add to your post" on
+  the viewer's own post, and grows into the reply form on focus. The reply
+  icon focuses it.
+- **PST-UI-028** The post page lists the first 3 sub-replies of each reply
+  (`sub_reply_limit` 3). "Show N more replies" lists every sub-reply of that
+  reply with Load more, where N is `child_count` less the shown ones.
+- **PST-UI-029** A reply's time on the post page links to its reply link
+  (PST-TAB-002 path), as on a post card.

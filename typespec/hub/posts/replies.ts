@@ -30,6 +30,11 @@ export interface Reply {
   /** The reply's author blocked the viewer, from the viewer's relationship
    * copy (PST-THR-010). */
   blocked_by_author: boolean;
+  /** The permanent handle of the author of the sub-reply this one answers
+   * (PST-THR-014). */
+  reply_to_handle?: HubHandle;
+  /** The first sub-replies of a top-level reply (PST-THR-013). */
+  sub_replies?: Reply[];
 }
 
 /** The `Idempotency-Key` header travels beside this body. */
@@ -37,6 +42,8 @@ export interface ReplyRequest {
   owner: ProfileAddress;
   post_id: PostID;
   parent_reply_id?: PostID;
+  /** The sub-reply of `parent_reply_id` this reply answers (PST-RPL-017). */
+  reply_to_reply_id?: PostID;
   body: string;
 }
 
@@ -57,6 +64,12 @@ export function validateReplyRequest(request: ReplyRequest): string[] {
     !isPostID(request.parent_reply_id)
   )
     fields.push("parent_reply_id");
+  if (
+    request.reply_to_reply_id !== undefined &&
+    (!isPostID(request.reply_to_reply_id) ||
+      request.parent_reply_id === undefined)
+  )
+    fields.push("reply_to_reply_id");
   if (!isBody(request.body)) fields.push("body");
   return fields;
 }
@@ -115,7 +128,12 @@ export interface ListRepliesRequest {
   newest_first?: boolean;
   pagination_key?: PaginationKey;
   limit?: number;
+  /** How many first sub-replies each top-level item carries, 0 to 3, not
+   * with `parent_reply_id` (PST-THR-013). */
+  sub_reply_limit?: number;
 }
+
+export const maxSubReplyLimit = 3;
 
 export function normalizeListRepliesRequest(
   request: ListRepliesRequest,
@@ -138,8 +156,23 @@ export function validateListRepliesRequest(
     ...fields,
     ...validateFrom(request.from_reply_id, request.pagination_key),
     ...validateOrder(request.newest_first, request.from_reply_id),
+    ...validateSubReplyLimit(request.sub_reply_limit, request.parent_reply_id),
     ...validatePage(request.pagination_key, request.limit),
   ];
+}
+
+/** A limit from 0 to 3, and none on a sub-reply list (PST-THR-013). */
+export function validateSubReplyLimit(
+  limit: number | undefined,
+  parent: PostID | undefined,
+): string[] {
+  return limit !== undefined &&
+    (!Number.isInteger(limit) ||
+      limit < 0 ||
+      limit > maxSubReplyLimit ||
+      parent !== undefined)
+    ? ["sub_reply_limit"]
+    : [];
 }
 
 /** A page starts at a reply or after a key, never both. */

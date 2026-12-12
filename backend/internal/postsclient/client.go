@@ -314,7 +314,8 @@ func validGetMany(
 }
 
 // validReplies holds the answer to the question: replies of the asked post
-// and parent, with the fields the viewer's tenant relies on.
+// and parent, with the fields the viewer's tenant relies on, and at most the
+// asked number of sub-replies below each top-level reply (PST-THR-013).
 func validReplies(
 	request postsspec.MeshListRepliesRequest,
 	response *postsspec.MeshListRepliesResponse,
@@ -323,17 +324,32 @@ func validReplies(
 		return false
 	}
 	for _, item := range response.Replies {
-		if !postsspec.IsPostID(item.ReplyID) || item.PostID != request.PostID ||
-			!hubspec.IsHubUserDID(item.AuthorHubUserDID) ||
-			!hubspec.IsHubHandle(item.AuthorHandle) ||
-			!postsspec.IsThreadReplyState(item.State) ||
-			(item.State == postsspec.ThreadReplyPlaceholder) != (item.Body == nil) ||
-			(item.ParentReplyID == nil) != (request.ParentReplyID == nil) ||
-			(item.ParentReplyID != nil && *item.ParentReplyID != *request.ParentReplyID) {
+		if !validThreadItem(request.PostID, request.ParentReplyID, item) ||
+			len(item.SubReplies) > int(request.EffectiveSubReplyLimit()) {
 			return false
+		}
+		for _, sub := range item.SubReplies {
+			if !validThreadItem(request.PostID, &item.ReplyID, sub) ||
+				len(sub.SubReplies) > 0 {
+				return false
+			}
 		}
 	}
 	return true
+}
+
+// validThreadItem checks one reply of a thread list under parent.
+func validThreadItem(
+	postID postsspec.PostID, parent *postsspec.PostID, item postsspec.MeshReply,
+) bool {
+	return postsspec.IsPostID(item.ReplyID) && item.PostID == postID &&
+		hubspec.IsHubUserDID(item.AuthorHubUserDID) &&
+		hubspec.IsHubHandle(item.AuthorHandle) &&
+		postsspec.IsThreadReplyState(item.State) &&
+		(item.State == postsspec.ThreadReplyPlaceholder) == (item.Body == nil) &&
+		(item.ParentReplyID == nil) == (parent == nil) &&
+		(item.ParentReplyID == nil || *item.ParentReplyID == *parent) &&
+		(item.ReplyToHandle == nil || hubspec.IsHubHandle(*item.ReplyToHandle))
 }
 
 func validReply(

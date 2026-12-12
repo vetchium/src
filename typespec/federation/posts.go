@@ -23,9 +23,11 @@ const AggregateHubReply AggregateType = "hub_reply"
 const AggregateHubPost AggregateType = "hub_post"
 
 type HubPostReplyRegisterPayload struct {
-	PostID            hubposts.PostID  `json:"post_id"`
-	ReplyID           hubposts.PostID  `json:"reply_id"`
-	ParentReplyID     *hubposts.PostID `json:"parent_reply_id,omitempty"`
+	PostID        hubposts.PostID  `json:"post_id"`
+	ReplyID       hubposts.PostID  `json:"reply_id"`
+	ParentReplyID *hubposts.PostID `json:"parent_reply_id,omitempty"`
+	// ReplyToReplyID is a sub-reply of ParentReplyID (PST-RPL-017).
+	ReplyToReplyID    *hubposts.PostID `json:"reply_to_reply_id,omitempty"`
 	ReplierHubUserDID hub.HubUserDID   `json:"replier_hub_user_did"`
 	ReplierHandle     hub.HubHandle    `json:"replier_handle"`
 	Body              string           `json:"body"`
@@ -48,6 +50,10 @@ func (p HubPostReplyRegisterPayload) Validate() []string {
 	if p.ParentReplyID != nil && !hubposts.IsPostID(*p.ParentReplyID) {
 		fields = append(fields, "parent_reply_id")
 	}
+	if p.ReplyToReplyID != nil &&
+		(!hubposts.IsPostID(*p.ReplyToReplyID) || p.ParentReplyID == nil) {
+		fields = append(fields, "reply_to_reply_id")
+	}
 	if !hub.IsHubUserDID(p.ReplierHubUserDID) {
 		fields = append(fields, "replier_hub_user_did")
 	}
@@ -68,6 +74,9 @@ func (p HubPostReplyRegisterPayload) Validate() []string {
 type HubPostReplyRegisterResult struct {
 	ReplyID   hubposts.PostID `json:"reply_id"`
 	CreatedAt time.Time       `json:"created_at"`
+	// ReplyToHandle is the stored handle of the answered sub-reply's author
+	// (PST-RPL-017).
+	ReplyToHandle *hub.HubHandle `json:"reply_to_handle,omitempty"`
 }
 
 // HubReplyEditedKind is the event the reply author's tenant enqueues for the

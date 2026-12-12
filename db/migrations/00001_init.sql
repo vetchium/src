@@ -4355,6 +4355,9 @@ CREATE TABLE vetchium.hub_reply_texts (
         CHECK (parent_reply_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     -- The parent reply's author, for an edit's block check (PST-RPL-016).
     parent_author_hub_user_did uuid,
+    -- The sub-reply this reply answers: its author, for the same edit check
+    -- (PST-RPL-017). NULL when the reply answers its parent.
+    reply_to_author_hub_user_did uuid,
     -- Set only while the reply is pending (PST-RPL-006, PST-RPL-008).
     operation_id uuid,
     body text,
@@ -4366,6 +4369,7 @@ CREATE TABLE vetchium.hub_reply_texts (
     removed_at timestamptz,
     CHECK ((state = 'pending') = (operation_id IS NOT NULL)),
     CHECK ((parent_reply_id IS NULL) = (parent_author_hub_user_did IS NULL)),
+    CHECK (reply_to_author_hub_user_did IS NULL OR parent_reply_id IS NOT NULL),
     -- Words hold 1 to 512 code points with no surrounding whitespace
     -- (PST-GEN-003); removal clears them (PST-RPL-011).
     CHECK (
@@ -4406,6 +4410,12 @@ CREATE TABLE vetchium.hub_post_replies (
     reply_id text COLLATE "C" NOT NULL
         CHECK (reply_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     parent_reply_id text COLLATE "C",
+    -- The sub-reply this sub-reply answers, with its author's permanent
+    -- handle (PST-RPL-017). No foreign key: a later change to the target
+    -- changes nothing here.
+    reply_to_reply_id text COLLATE "C"
+        CHECK (reply_to_reply_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
+    reply_to_handle text,
     author_hub_user_did uuid NOT NULL,
     author_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
@@ -4422,7 +4432,9 @@ CREATE TABLE vetchium.hub_post_replies (
     PRIMARY KEY (post_id, reply_id),
     FOREIGN KEY (post_id, parent_reply_id)
         REFERENCES vetchium.hub_post_replies (post_id, reply_id),
-    CHECK ((state = 'author_removed') = (body IS NULL))
+    CHECK ((state = 'author_removed') = (body IS NULL)),
+    CHECK ((reply_to_reply_id IS NULL) = (reply_to_handle IS NULL)),
+    CHECK (reply_to_reply_id IS NULL OR parent_reply_id IS NOT NULL)
 );
 CREATE INDEX hub_post_replies_top_idx ON vetchium.hub_post_replies
     (post_id, created_at, reply_id) WHERE parent_reply_id IS NULL;
