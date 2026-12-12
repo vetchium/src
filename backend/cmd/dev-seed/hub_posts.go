@@ -75,8 +75,8 @@ type postSeeder struct {
 }
 
 // runPostSeed gives the tenant's Hub users posts, threads across two regions,
-// quotes of a post and of a published Opening, one block, and one mute, all
-// through the Hub APIs. It needs the Hub profiles and Orgs seeded.
+// quotes of a post and of a published Opening, Repeats, one block, and one
+// mute, all through the Hub APIs. It needs the Hub profiles and Orgs seeded.
 func runPostSeed() error {
 	tenant := strings.TrimSpace(os.Getenv("DEV_SEED_TENANT"))
 	profilesDir := strings.TrimSpace(os.Getenv("DEV_SEED_HUB_PROFILES_DIR"))
@@ -249,11 +249,16 @@ func (s *postSeeder) seed(ctx context.Context) error {
 			OpeningNumber: engineeringOpening,
 		}, seedOpeningQuote},
 	}
-	for _, quote := range quotes {
+	var quotePost posts.Post
+	for index, quote := range quotes {
+		var created posts.Post
 		if err := s.hubPostWithKey(ctx, quote.author, "posts/create-quote", posts.CreateQuoteRequest{
 			Target: quote.target, Body: quote.body,
-		}, http.StatusCreated, nil); err != nil {
+		}, http.StatusCreated, &created); err != nil {
 			return fmt.Errorf("quote as %s: %w", quote.author.email, err)
+		}
+		if index == 0 {
+			quotePost = created
 		}
 	}
 
@@ -266,12 +271,45 @@ func (s *postSeeder) seed(ctx context.Context) error {
 		{free[1], silver[0]}, {free[2], silver[1]}, {free[3], silver[1]},
 		{silver[0], silver[1]}, {silver[0], silver[2]},
 		{silver[1], silver[0]}, {silver[1], remoteSilver[0]}, {silver[2], silver[0]},
+		{free[1], remote[1]},
 	} {
 		if err := s.hubPostWithKey(ctx, follow.follower.seededApplicant, "follows/follow", follows.FollowUserRequest{
 			User: hubprofile.ProfileAddress(follow.target.handle),
 		}, http.StatusNoContent, nil); err != nil {
 			return fmt.Errorf("follow as %s: %w", follow.follower.email, err)
 		}
+	}
+
+	// Repeats come after the follows, so each reaches its repeater's
+	// followers' Timelines at once: a Repeat of a post in the same region,
+	// of one's own post, and of a quote post; a Repeat by a user of the next
+	// region, which the post owner's tenant counts; and a Repeat that is
+	// undone, which leaves no Timeline item.
+	for _, repeat := range []struct {
+		repeater postSeedUser
+		owner    postSeedUser
+		post     posts.Post
+	}{
+		{silver[1], silver[0], written[0][1]},
+		{silver[0], silver[0], written[0][0]},
+		{silver[0], free[0], quotePost},
+		{remote[1], silver[0], written[0][0]},
+	} {
+		if err := s.hubPostWithKey(ctx, repeat.repeater.seededApplicant, "posts/repeat", posts.RepeatPostRequest{
+			Owner: hubprofile.ProfileAddress(repeat.owner.handle), PostID: repeat.post.PostID,
+		}, http.StatusCreated, nil); err != nil {
+			return fmt.Errorf("repeat as %s: %w", repeat.repeater.email, err)
+		}
+	}
+	if err := s.hubPostWithKey(ctx, silver[2].seededApplicant, "posts/repeat", posts.RepeatPostRequest{
+		Owner: hubprofile.ProfileAddress(silver[0].handle), PostID: written[0][0].PostID,
+	}, http.StatusCreated, nil); err != nil {
+		return fmt.Errorf("repeat as %s: %w", silver[2].email, err)
+	}
+	if err := s.hubPost(ctx, silver[2].seededApplicant, "posts/undo-repeat", posts.UndoRepeatRequest{
+		PostID: written[0][0].PostID,
+	}, http.StatusNoContent, nil); err != nil {
+		return fmt.Errorf("undo repeat: %w", err)
 	}
 
 	// A block and a mute: the first Silver author blocks one Free user, and

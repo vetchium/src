@@ -1,7 +1,7 @@
 # Repeat build progress
 
 branch: repeat
-current: T11
+current: T12
 phase: implement
 
 ## Tasks
@@ -27,7 +27,7 @@ T10 done Playwright: Test the Repeat screens
 
 ### M4 Fixtures and finish
 
-T11 todo Dev seed: Add Repeats to the fixtures
+T11 done Dev seed: Add Repeats to the fixtures
 T12 todo Build: Finish the Repeat build
 
 ## Notes
