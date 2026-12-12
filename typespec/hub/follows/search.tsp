@@ -9,6 +9,7 @@ import "../../problem/details.tsp";
 import "../../problem/global-coordinator/authentication.tsp";
 import "../../problem/hub/authentication.tsp";
 import "../../problem/hub/follows.tsp";
+import "../../problem/hub/profile.tsp";
 import "../blocks/blocks.tsp";
 import "../types.tsp";
 
@@ -32,7 +33,7 @@ model SearchUsersRequest {
   limit?: int32;
 
   /**
-   * Opaque. It encodes a `UserSearchPosition`; the browser never sees a DID.
+   * Opaque. It encodes a `UserSearchPosition`; no other user's DID reaches the browser.
    */
   pagination_key?: Vetchium.PaginationKey;
 }
@@ -117,6 +118,14 @@ alias SearchUsersErrors =
   | Vetchium.Problem.InvalidPaginationKeyErrorResponse
   | Vetchium.Problem.InternalServerErrorResponse;
 
+// The relay and peer take the position as `after`, not a key, so they never
+// answer `invalid-pagination-key`; both verify the viewer first.
+alias PeerSearchUsersErrors =
+  | Vetchium.Problem.InvalidJSONErrorResponse
+  | Vetchium.Problem.ValidationFailedErrorResponse
+  | Vetchium.Problem.InternalServerErrorResponse
+  | Vetchium.Problem.HubProfileNotFoundErrorResponse;
+
 @route("/api/hub/users")
 @tag("Hub user search")
 interface UserSearchOperations {
@@ -146,11 +155,13 @@ interface UserSearchRelayOperations {
         @header("Cache-Control") cache_control: "no-store";
         @body body: PeerSearchUsersResponse;
       }
-    | SearchUsersErrors
+    | PeerSearchUsersErrors
     | Vetchium.Problem.HubUserSearchUnavailableErrorResponse
     | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse;
 }
 
+// A caller without a tenant certificate fails the handshake; one whose
+// certificate names no tenant homes no viewer, so it gets `404`.
 @route("/api/mesh/users")
 @tag("Authenticated peer user search")
 @useAuth(Vetchium.Authentication.MutualTLSAuth)
@@ -163,6 +174,6 @@ interface UserSearchPeerOperations {
         @header("Cache-Control") cache_control: "no-store";
         @body body: PeerSearchUsersResponse;
       }
-    | SearchUsersErrors
-    | Vetchium.Problem.MeshPeerAuthenticationRequiredErrorResponse;
+    | PeerSearchUsersErrors
+    | Vetchium.Problem.HubProfileUnavailableErrorResponse;
 }

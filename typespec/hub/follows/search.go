@@ -29,8 +29,8 @@ type SearchUsersRequest struct {
 	// Query holds 2 to 64 code points after trimming.
 	Query string `json:"query"`
 	Limit *int32 `json:"limit,omitempty"`
-	// PaginationKey is opaque. It encodes a UserSearchPosition, so the
-	// browser never sees a DID.
+	// PaginationKey is opaque. It encodes a UserSearchPosition, so no
+	// other user's DID reaches the browser.
 	PaginationKey *common.PaginationKey `json:"pagination_key,omitempty"`
 }
 

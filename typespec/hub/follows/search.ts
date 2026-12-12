@@ -26,7 +26,7 @@ export interface SearchUsersRequest {
   /** 2 to 64 code points after trimming. */
   query: string;
   limit?: number;
-  /** Opaque; it encodes a position, so the browser never sees a DID. */
+  /** Opaque; it encodes a position, so no other user's DID reaches the browser. */
   pagination_key?: PaginationKey;
 }
 
