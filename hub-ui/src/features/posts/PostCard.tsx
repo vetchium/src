@@ -158,7 +158,7 @@ export function PostCard({
           {showEmbed && post.kind === "quote" ? (
             <PostEmbed embed={post.embed} />
           ) : null}
-          <Flex gap="large" align="center">
+          <Flex gap="large" align="center" wrap style={{ rowGap: 4 }}>
             <ActionSlot
               count={post.reply_count}
               label={t("posts.replyCount", { count: post.reply_count })}
@@ -179,7 +179,10 @@ export function PostCard({
             </ActionSlot>
             {post.repeat_count > 0 ? (
               <Small>
-                <Typography.Text type="secondary">
+                <Typography.Text
+                  type="secondary"
+                  style={{ whiteSpace: "nowrap" }}
+                >
                   {t("posts.repeatCount", { count: post.repeat_count })}
                 </Typography.Text>
               </Small>
