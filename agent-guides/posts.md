@@ -361,9 +361,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
   it already delivered stay.
 - **PST-RPT-010** The receiver of a Repeat's event first applies PST-TL-005
   to the repeater. It then adds nothing when the reader is the original
-  owner, when the reader muted or blocked the original owner, or when the
-  reader's Timeline already holds an entry for the original: the post counts
-  as seen. Otherwise it inserts a repeat entry: the original's post ID and
+  owner, when the reader muted or blocked the original owner, when the
+  original owner blocked the reader (`blocked_by_remote` on the reader's
+  relationship copy), or when the reader's Timeline already holds an entry
+  for the original: the post counts as seen. Otherwise it inserts a repeat entry: the original's post ID and
   owner, `entry_at` the Repeat's `created_at`, and the repeater's DID,
   handle, and tenant. A later Repeat of the same original changes nothing. A
   quote of the original is a new post and arrives as PST-TL-005 says.
@@ -374,7 +375,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   tab at read time (PST-TL-006). Its Repeats stay `live` in the repeaters'
   tenants until undone or purged.
 - **PST-RPT-013** `/api/hub/timeline/list` leaves out a repeat entry whose
-  original owner the reader muted or blocked, from the reader's own tenant.
+  original owner the reader muted or blocked, or who blocked the reader
+  (`blocked_by_remote`), from the reader's own tenant.
   Each repeat entry's item carries `repeated_by`: the repeater's handle and
   `repeated_at`.
 - **PST-RPT-014** `/api/hub/posts/list` lists the owner's live posts,
@@ -382,8 +384,13 @@ mesh reads, commands, events, workers, and Hub portal screens.
   answers a Repeat as a reference to its original. The viewer's hub-api reads
   the originals through the fan-out helper (PST-RD-001) and returns each as
   the original `Post` with `repeated_by` the profile owner. It leaves out an
-  original that is unavailable or whose owner the viewer muted or blocked. A
-  page can be short; the list ends only when the next key is absent.
+  original that is unavailable, whose owner the viewer muted or blocked, or
+  whose owner blocked the viewer. This filter does not apply when the viewer
+  is the profile owner: the repeater's own tab lists every live Repeat, so
+  they can undo it. The mesh list response carries the owner's permanent
+  handle (`owner_handle`), which `repeated_by` names when the viewer reached
+  the owner by an alias. A page can be short, and can be empty with a next
+  key; the list ends only when the next key is absent.
 
 ## Relationships, blocks, and mutes
 
@@ -719,8 +726,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   "Undo repeat" when `viewer_repeated` is true, and "Quote". Repeat and Undo
   repeat save at once and say what happened. Quote opens the quote dialog and
   is disabled on the viewer's own post with the PST-UI-010 reason. When
-  `blocked_by_owner` is true the icon is disabled with the PST-UI-012 text.
-  An embed has no icon.
+  `blocked_by_owner` is true the icon is disabled with the PST-UI-012 text,
+  except when `viewer_repeated` is true: the icon stays enabled and the menu
+  offers only "Undo repeat". An embed has no icon.
 - **PST-UI-020** An item with `repeated_by` shows "Repeated by @handle" above
   the original, linking to the repeater's profile, or "You repeated" for the
   viewer's own Repeat.
