@@ -400,6 +400,30 @@ func TestHubTimelineDirectEntryReplacesRepeatEntry(t *testing.T) {
 	}
 }
 
+func TestHubTimelineDirectEntryKeepsRepeatEntryOfAnotherAuthor(t *testing.T) {
+	h := newPostsHarness(t)
+	reader, author, stranger, repeater := h.user("tl-r10"), h.user("tl-a10"), h.user("tl-s10"), h.user("tl-p10")
+	id := postidMust(t)
+	repeatedAt := time.Now().UTC().Truncate(time.Microsecond)
+	h.repeatEntry(reader, author, repeater, id, repeatedAt)
+	// A direct entry that names another author does not replace the entry.
+	if rows := h.timelineEntryWithID(reader, stranger, id, repeatedAt.Add(-time.Hour)); rows != 0 {
+		t.Fatalf("direct insert of another author rows = %d", rows)
+	}
+	rows, err := h.q.InsertHubTimelineEntries(h.ctx, sqlc.InsertHubTimelineEntriesParams{
+		ReaderHubUserDid: reader, AuthorHubUserDid: stranger,
+		AuthorHandle: "author-handle", AuthorTenantID: "tenant-b",
+		PostIds:  []string{id},
+		EntryAts: []pgtype.Timestamptz{{Time: repeatedAt.Add(-time.Hour), Valid: true}},
+	})
+	if err != nil || rows != 0 {
+		t.Fatalf("backfill of another author rows = %d, %v", rows, err)
+	}
+	if got, at := h.entry(reader, id); got != repeater || !at.Equal(repeatedAt) {
+		t.Fatalf("repeat entry changed: %v %v", got, at)
+	}
+}
+
 func postidMust(t *testing.T) string {
 	t.Helper()
 	id, err := postid.New()

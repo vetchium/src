@@ -20,7 +20,8 @@ SET author_hub_user_did = EXCLUDED.author_hub_user_did,
     author_tenant_id = EXCLUDED.author_tenant_id,
     repeater_hub_user_did = NULL, repeater_handle = NULL,
     repeater_tenant_id = NULL, entry_at = EXCLUDED.entry_at
-WHERE e.repeater_hub_user_did IS NOT NULL;
+WHERE e.repeater_hub_user_did IS NOT NULL
+  AND e.author_hub_user_did = EXCLUDED.author_hub_user_did;
 
 -- A repeat entry: the original's post ID and owner, entry_at the Repeat's
 -- created_at, and the repeater. An existing entry of either kind wins: the
@@ -58,7 +59,9 @@ SET author_hub_user_did = EXCLUDED.author_hub_user_did,
     author_tenant_id = EXCLUDED.author_tenant_id,
     repeater_hub_user_did = NULL, repeater_handle = NULL,
     repeater_tenant_id = NULL, entry_at = EXCLUDED.entry_at
-WHERE vetchium.hub_timeline_entries.repeater_hub_user_did IS NOT NULL;
+WHERE vetchium.hub_timeline_entries.repeater_hub_user_did IS NOT NULL
+  AND vetchium.hub_timeline_entries.author_hub_user_did
+      = EXCLUDED.author_hub_user_did;
 
 -- Deletes the reader's entries beyond the newest `keep` (PST-TL-005).
 -- name: TrimHubTimeline :execrows

@@ -69,11 +69,12 @@ WHERE p.post_id = sqlc.arg(post_id)
   AND p.kind <> 'repeat';
 
 -- Locks a target post for a quote event (PST-QTE-005, PST-QTE-006). The
--- receivers lock the post before the quote row.
+-- receivers lock the post before the quote row. A Repeat is never a target.
 -- name: LockHubPostForQuote :one
 SELECT p.post_id, p.author_hub_user_did, p.state, p.quote_count
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
+  AND p.kind <> 'repeat'
 FOR UPDATE;
 
 -- The quote rows of quote posts, for embed reads (PST-QTE-009).
