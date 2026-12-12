@@ -146,7 +146,7 @@ export function LatestReplies({
         <a
           href={`/u/${ctx.owner}/posts/${post.post_id}`}
           target="_blank"
-          rel="noopener noreferrer"
+          rel="noopener opener"
         >
           {t("posts.thread.loadMoreReplies")} <ExportOutlined />
         </a>

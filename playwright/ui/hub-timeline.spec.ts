@@ -141,7 +141,7 @@ test("a user below Silver sees the upgrade prompt in place of the composer, and 
   await expect(page.getByText(emptyComposer)).toHaveCount(0);
 });
 
-test("a followed user's new post shows in the feed after the workers run, and its time link opens the post (PST-TL-001)", async ({
+test("a followed user's new post shows in the feed after the workers run, and its new-tab icon opens the post signed in (PST-TL-001, PST-UI-031)", async ({
   page,
   request,
   hubUser,
@@ -172,16 +172,24 @@ test("a followed user's new post shows in the feed after the workers run, and it
   await expect(card.locator("time")).toBeVisible();
   const icon = newTabLink(card);
   await expect(icon).toHaveAttribute("target", "_blank");
-  await expect(icon).toHaveAttribute("rel", /noopener/);
+  await expect(icon).toHaveAttribute("rel", "opener");
   await expect(icon).toHaveAttribute(
     "href",
     `/u/${author.user.handle}/posts/${after.post_id}`,
   );
   const popup = page.context().waitForEvent("page");
   await icon.click();
-  await expect(await popup).toHaveURL(
+  const opened = await popup;
+  await expect(opened).toHaveURL(
     `${HUB_PORTAL}/u/${author.user.handle}/posts/${after.post_id}`,
   );
+  // The test signed in without "Remember me": the new tab keeps the sign-in
+  // only because the link copies session storage into it.
+  await expect(opened.getByText(words)).toBeVisible();
+  await expect(opened).toHaveURL(
+    `${HUB_PORTAL}/u/${author.user.handle}/posts/${after.post_id}`,
+  );
+  await opened.close();
   await expect(page).toHaveURL(`${HUB_PORTAL}/timeline`);
 
   await openPostFromCard(page, newTabLink(cards.first()));

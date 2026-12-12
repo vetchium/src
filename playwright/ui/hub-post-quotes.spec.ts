@@ -418,7 +418,7 @@ test("a click on a quoted post opens the original (PST-UI-023)", async ({
   const embed = page.getByRole("group", { name: "Quoted item" });
   const icon = newTabLink(embed);
   await expect(icon).toHaveAttribute("target", "_blank");
-  await expect(icon).toHaveAttribute("rel", /noopener/);
+  await expect(icon).toHaveAttribute("rel", "opener");
   await expect(icon).toHaveAttribute(
     "href",
     `/u/${owner.user.handle}/posts/${post.post_id}`,

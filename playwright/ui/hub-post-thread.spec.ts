@@ -337,16 +337,21 @@ test("the card previews 10 replies with 2 newest sub-replies and Load more repli
     /^Under 2 /,
   ]);
   await expect(more).toHaveAttribute("target", "_blank");
-  await expect(more).toHaveAttribute("rel", /noopener/);
+  await expect(more).toHaveAttribute("rel", "opener");
   await expect(more).toHaveAttribute(
     "href",
     `/u/${owner.user.handle}/posts/${post.post_id}`,
   );
   const popup = page.context().waitForEvent("page");
   await more.click();
-  await expect(await popup).toHaveURL(
+  const opened = await popup;
+  await expect(opened).toHaveURL(
     `${HUB_PORTAL}/u/${owner.user.handle}/posts/${post.post_id}`,
   );
+  // The new tab keeps the sign-in without "Remember me" and lists the
+  // replies the card left out.
+  await expect(opened.getByText(/^Reply 1 /)).toBeVisible();
+  await opened.close();
 });
 
 test("reply and sub-reply author names use a smaller font than the post author, on a card and on the post page (PST-UI-032)", async ({

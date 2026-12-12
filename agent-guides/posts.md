@@ -838,7 +838,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   card box's label (PST-UI-027).
 - **PST-UI-031** A post's time is plain text on every post card and quoted
   post, never a link. A small new-tab icon link beside the time opens the
-  post page in a new tab (`target="_blank"`, `rel="noopener noreferrer"`).
+  post page in a new tab (`target="_blank"`, `rel="opener"`, so the new tab
+  gets a copy of session storage and keeps a sign-in without "Remember me").
   Its accessible name and tooltip say "Open the post in a new tab". It is
   the only link to the post page on a card. The post page's own post and the
   quote dialog's preview show no icon. A repeat entry's icon opens the

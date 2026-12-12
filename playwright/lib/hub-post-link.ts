@@ -3,8 +3,8 @@ import { expect, type Locator, type Page } from "@playwright/test";
 /**
  * Follows a card's new-tab link to a post page (PST-UI-031). The click opens
  * the page in a new tab, as for a person; the test checks that tab's address,
- * closes it, and continues in the working tab, which holds the sign-in
- * (a session without "Remember me" lives in the tab that signed in).
+ * closes it, and continues at the same address in the working tab, so the
+ * caller's `page` stays the one it drives.
  */
 export async function openPostFromCard(
   page: Page,
