@@ -429,6 +429,35 @@ test("the region and the words stay in the URL, survive a reload, and fill the c
   );
 });
 
+test("typing inside the words keeps the caret and every key, and the sidebar link starts a new search (PST-UI-033)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  await signIn(page, me.user);
+  await openFollowing(page);
+
+  const box = searchBox(page);
+  await box.click();
+  await page.keyboard.type("abcd");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  // Key presses, not fill: each one renders the box before the next.
+  await page.keyboard.type("ZY");
+  await expect(box).toHaveValue("abZYcd");
+  expect(
+    await box.evaluate((input: HTMLInputElement) => input.selectionStart),
+  ).toBe(4);
+  await expect(page).toHaveURL(`${HUB_PORTAL}/following?region=sgp&q=abZYcd`);
+
+  // The sidebar link opens the page afresh, with an empty box.
+  await navigation(page, "Following").click();
+  await expect(box).toHaveValue("");
+  await expect(page.getByText("Type at least 2 characters")).toBeVisible();
+});
+
 test("Load more shows with more than 20 matches and loads the rest", async ({
   page,
   request,

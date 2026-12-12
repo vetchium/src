@@ -1,11 +1,21 @@
 import { regionFromSearchParams } from "@vetchium/portal-ui/region-selection";
 import { Card, Flex, Typography } from "antd";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router";
+import { useLocation, useNavigationType, useSearchParams } from "react-router";
 import { regionTable } from "../app/regions";
 import { useAuth } from "../auth/AuthContext";
 import { FollowingTab } from "../features/follows/FollowingTab";
 import { UserSearch } from "../features/follows/UserSearch";
+
+/** The search fields a URL holds. A region the table does not know falls
+ * back to the session's own. */
+function fieldsFromURL(params: URLSearchParams, ownRegion: string) {
+  return {
+    region: regionFromSearchParams(regionTable, params) ?? ownRegion,
+    text: params.get("q") ?? "",
+  };
+}
 
 /**
  * Finds users to follow in one region and lists the users the caller follows
@@ -15,29 +25,28 @@ export function FollowingPage() {
   const { t } = useTranslation();
   const { session } = useAuth();
   const [params, setParams] = useSearchParams();
-  // A region the table does not know falls back to the session's own.
-  const region =
-    regionFromSearchParams(regionTable, params) ?? session?.tenantId ?? "";
-  const text = params.get("q") ?? "";
-  // Each change reads the other field from the address bar, not from this
-  // render: a key pressed right after a region change must keep that region.
-  // React Router hands a functional update the params of the last render, so
-  // only the location itself holds the newest value.
-  const update = (next: { region?: string; text?: string }) => {
-    const current = new URLSearchParams(window.location.search);
-    const updated = new URLSearchParams(current);
-    updated.set(
-      "region",
-      next.region ??
-        regionFromSearchParams(regionTable, current) ??
-        session?.tenantId ??
-        "",
-    );
-    const q = next.text ?? current.get("q") ?? "";
-    if (q === "") updated.delete("q");
-    else updated.set("q", q);
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const ownRegion = session?.tenantId ?? "";
+  // The fields keep their own state: the router renders a URL change in a
+  // transition, and a text box whose value waits for one loses the caret
+  // and keys typed meanwhile. Each change writes the URL as well.
+  const [fields, setFields] = useState(() => fieldsFromURL(params, ownRegion));
+  const write = (next: { region: string; text: string }) => {
+    setFields(next);
+    const updated = new URLSearchParams({ region: next.region });
+    if (next.text !== "") updated.set("q", next.text);
     setParams(updated, { replace: true });
   };
+  // Back, Forward, and links to this page set the fields from the URL; the
+  // page's own replacements already match them.
+  const seenKey = useRef(location.key);
+  useEffect(() => {
+    if (seenKey.current === location.key) return;
+    seenKey.current = location.key;
+    if (navigationType === "REPLACE") return;
+    setFields(fieldsFromURL(params, ownRegion));
+  }, [location.key, navigationType, params, ownRegion]);
   return (
     <Flex vertical gap="large">
       <title>{t("followingPage.documentTitle")}</title>
@@ -50,10 +59,10 @@ export function FollowingPage() {
         </Typography.Text>
       </div>
       <UserSearch
-        region={region}
-        text={text}
-        onRegionChange={(tenantId) => update({ region: tenantId })}
-        onTextChange={(value) => update({ text: value })}
+        region={fields.region}
+        text={fields.text}
+        onRegionChange={(tenantId) => write({ ...fields, region: tenantId })}
+        onTextChange={(value) => write({ ...fields, text: value })}
       />
       <Card title={t("followingPage.listTitle")}>
         <FollowingTab variant="page" />

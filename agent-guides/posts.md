@@ -279,7 +279,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   omitted when none. Without `newest_first` they are the oldest, oldest
   first. With `newest_first` they are the newest, newest first. They follow
   PST-THR-003, PST-THR-004, PST-THR-005, and PST-THR-010. The post owner's
-  tenant reads them in one statement for the whole page (PST-RD-002). The viewer's mute filter can leave fewer.
+  tenant reads them in one statement for the whole page (PST-RD-002). The
+  viewer's mute filter can leave fewer.
 - **PST-THR-014** A reply item with a reply target carries `reply_to_handle`
   (PST-RPL-017). The browser never gets the target author's DID.
 
