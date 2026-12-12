@@ -9,19 +9,23 @@ import { useTranslation } from "react-i18next";
  * which holds a sign-in without "Remember me"; `noopener` would open the tab
  * signed out. The target is this portal's own page, so the opener reference
  * exposes nothing. The icon is decoration; `label` names the link.
+ * `tooltip` wraps the anchor itself, which takes the tooltip's hover, focus,
+ * and ref.
  */
 export function NewTabLink({
   href,
   label,
+  tooltip = false,
   style,
   children,
 }: {
   href: string;
   label: string;
+  tooltip?: boolean;
   style?: CSSProperties;
   children?: ReactNode;
 }) {
-  return (
+  const link = (
     <a
       href={href}
       // biome-ignore lint/security/noBlankTarget: opener copies session storage into the new tab; the target is this portal's own page
@@ -34,6 +38,13 @@ export function NewTabLink({
       <ExportOutlined aria-hidden />
     </a>
   );
+  return tooltip ? (
+    <Tooltip title={label} trigger={["hover", "focus"]}>
+      {link}
+    </Tooltip>
+  ) : (
+    link
+  );
 }
 
 /**
@@ -45,15 +56,14 @@ export function OpenPostInNewTab({ path }: { path: string }) {
   const { token } = theme.useToken();
   const label = t("posts.openInNewTab");
   return (
-    <Tooltip title={label}>
-      <NewTabLink
-        href={path}
-        label={label}
-        style={{
-          color: token.colorTextSecondary,
-          fontSize: token.fontSizeSM,
-        }}
-      />
-    </Tooltip>
+    <NewTabLink
+      href={path}
+      label={label}
+      tooltip
+      style={{
+        color: token.colorTextSecondary,
+        fontSize: token.fontSizeSM,
+      }}
+    />
   );
 }

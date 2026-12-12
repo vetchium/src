@@ -33,7 +33,8 @@ model SearchUsersRequest {
   limit?: int32;
 
   /**
-   * Opaque. It encodes a `UserSearchPosition`; no other user's DID reaches the browser.
+   * Opaque. It encodes a `UserSearchPosition`; no other user's DID reaches
+   * the browser.
    */
   pagination_key?: Vetchium.PaginationKey;
 }

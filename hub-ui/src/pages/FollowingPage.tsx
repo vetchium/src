@@ -19,18 +19,25 @@ export function FollowingPage() {
   const region =
     regionFromSearchParams(regionTable, params) ?? session?.tenantId ?? "";
   const text = params.get("q") ?? "";
-  const update = (next: { region?: string; text?: string }) =>
-    setParams(
-      (current) => {
-        const updated = new URLSearchParams(current);
-        updated.set("region", next.region ?? region);
-        const q = next.text ?? text;
-        if (q === "") updated.delete("q");
-        else updated.set("q", q);
-        return updated;
-      },
-      { replace: true },
+  // Each change reads the other field from the address bar, not from this
+  // render: a key pressed right after a region change must keep that region.
+  // React Router hands a functional update the params of the last render, so
+  // only the location itself holds the newest value.
+  const update = (next: { region?: string; text?: string }) => {
+    const current = new URLSearchParams(window.location.search);
+    const updated = new URLSearchParams(current);
+    updated.set(
+      "region",
+      next.region ??
+        regionFromSearchParams(regionTable, current) ??
+        session?.tenantId ??
+        "",
     );
+    const q = next.text ?? current.get("q") ?? "";
+    if (q === "") updated.delete("q");
+    else updated.set("q", q);
+    setParams(updated, { replace: true });
+  };
   return (
     <Flex vertical gap="large">
       <title>{t("followingPage.documentTitle")}</title>

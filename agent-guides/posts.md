@@ -278,8 +278,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   first sub-replies in the order of the list, at most `sub_reply_limit`,
   omitted when none. Without `newest_first` they are the oldest, oldest
   first. With `newest_first` they are the newest, newest first. They follow
-  PST-THR-003, PST-THR-004, PST-THR-005, and PST-THR-010. The post owner's tenant reads them in one statement for the
-  whole page (PST-RD-002). The viewer's mute filter can leave fewer.
+  PST-THR-003, PST-THR-004, PST-THR-005, and PST-THR-010. The post owner's
+  tenant reads them in one statement for the whole page (PST-RD-002). The viewer's mute filter can leave fewer.
 - **PST-THR-014** A reply item with a reply target carries `reply_to_handle`
   (PST-RPL-017). The browser never gets the target author's DID.
 
@@ -746,9 +746,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   author's region has not answered. The composer keeps the words and the key,
   so Reply again replays.
 - **PST-UI-008** The sidebar group "Posts" holds "Timeline", "Following",
-  and "Blocks and mutes", in that order. "Timeline" opens `/timeline`. The sidebar
-  selects it on the signed-in user's own profile and
-  post pages, and selects nothing on another user's pages.
+  and "Blocks and mutes", in that order. "Timeline" opens `/timeline`. The
+  sidebar selects it on the signed-in user's own profile and post pages, and
+  selects nothing on another user's pages.
 - **PST-UI-009** The author's post actions menu has "Turn off replies" or
   "Turn on replies", which saves at once and says what happened. With replies
   off, everyone but the author sees "The author turned off replies" in place
@@ -806,7 +806,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   reply and re-share numbers are plain text: a post's new-tab icon opens the
   post page, which lists both. The viewer's own Repeat or Undo repeat
   changes the number at once, for as long as that post card stays on screen
-  and the server answers the old repeat count. The next screen reads the server again.
+  and the server answers the old repeat count. The next screen reads the
+  server again.
 - **PST-UI-022** While `viewer_repeated` is true the re-share icon is filled
   green and its label and tooltip say the viewer repeated the post.
 - **PST-UI-023** A click anywhere on a quoted post opens the original in the
