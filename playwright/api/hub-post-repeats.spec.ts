@@ -23,6 +23,7 @@ import { setHubHome } from "../lib/hub-applicant.ts";
 import { HubBlocksAPI } from "../lib/hub-blocks.ts";
 import {
   Cast,
+  expectList,
   expectNoContent,
   expectPost,
   expectProblem,
@@ -408,6 +409,161 @@ for (const scenario of scenarios) {
       await awaitCount(w, 1);
     } finally {
       if (owner !== undefined) setHubHome(owner.did, owner.tenant);
+      cast.cleanup();
+    }
+  });
+}
+
+for (const scenario of scenarios) {
+  test(`list (${scenario.name}) returns a next key and no posts for a page of dropped Repeats, and ends only without a key (PST-RPT-014)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await world(cast, request, scenario);
+      const second = await expectPost(
+        await w.at.posts.create({ body: "The second post" }, w.owner),
+        201,
+      );
+      const viewer = await cast.user(scenario.repeater, "Tab Viewer");
+      await expectRepeat(
+        await w.from.repeats.repeat(repeatBody(w), w.repeater),
+        201,
+      );
+      await expectRepeat(
+        await w.from.repeats.repeat(repeatBody(w, second), w.repeater),
+        201,
+      );
+      await expectNoContent(
+        await w.from.blocks.mute({ user: w.owner.handle }, viewer.token),
+      );
+
+      // Each page holds one Repeat, and the viewer muted its owner.
+      const first = await expectList(
+        await w.from.posts.list(
+          { owner: w.repeater.handle, limit: 1 },
+          viewer.token,
+        ),
+      );
+      expect(first.posts).toEqual([]);
+      expect(first.next_pagination_key).toBeDefined();
+      const last = await expectList(
+        await w.from.posts.list(
+          {
+            owner: w.repeater.handle,
+            limit: 1,
+            pagination_key: first.next_pagination_key!,
+          },
+          viewer.token,
+        ),
+      );
+      expect(last.posts).toEqual([]);
+      expect(last.next_pagination_key).toBeUndefined();
+    } finally {
+      cast.cleanup();
+    }
+  });
+
+  test(`list (${scenario.name}) shows the repeater their own Repeat of an owner they muted or blocked, and of an owner who blocked them, and undo removes it (PST-RPT-014)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await world(cast, request, scenario);
+      const viewer = await cast.user(scenario.repeater, "Other Viewer");
+      await expectRepeat(
+        await w.from.repeats.repeat(repeatBody(w), w.repeater),
+        201,
+      );
+      const tab = async (token: string): Promise<Post[]> =>
+        (
+          await expectList(
+            await w.from.posts.list({ owner: w.repeater.handle }, token),
+          )
+        ).posts;
+      const ownTab = () => tab(w.repeater.token);
+
+      // A mute and a block by the repeater hide the Repeat from others and
+      // not from the repeater.
+      for (const [apply, lift] of [
+        [w.from.blocks.mute, w.from.blocks.unmute],
+        [w.from.blocks.block, w.from.blocks.unblock],
+      ] as const) {
+        await expectNoContent(
+          await apply.call(
+            w.from.blocks,
+            { user: w.owner.handle },
+            w.repeater.token,
+          ),
+        );
+        const listed = await ownTab();
+        expect(listed.map((post) => post.post_id)).toEqual([w.post.post_id]);
+        expect(listed[0]!.viewer_repeated).toBe(true);
+        expect(listed[0]!.repeated_by?.handle).toBe(w.repeater.handle);
+        await expectNoContent(
+          await lift.call(
+            w.from.blocks,
+            { user: w.owner.handle },
+            w.repeater.token,
+          ),
+        );
+      }
+
+      // A viewer who muted the owner does not see it.
+      await expectNoContent(
+        await w.from.blocks.mute({ user: w.owner.handle }, viewer.token),
+      );
+      expect(await tab(viewer.token)).toEqual([]);
+
+      // The owner blocks the repeater: the Repeat stays listed with the
+      // block flag, and the repeater can undo it.
+      await expectNoContent(
+        await w.at.blocks.block({ user: w.repeater.handle }, w.owner.token),
+      );
+      // The block reaches the repeater's tenant by event.
+      await expect
+        .poll(async () => (await ownTab())[0]?.blocked_by_owner, {
+          timeout: 30_000,
+          intervals: [500],
+        })
+        .toBe(true);
+      const blocked = await ownTab();
+      expect(blocked.map((post) => post.post_id)).toEqual([w.post.post_id]);
+      expect(blocked[0]!.viewer_repeated).toBe(true);
+      const undone = await w.from.repeats.undoRepeat(
+        { post_id: w.post.post_id },
+        w.repeater.token,
+      );
+      expect(undone.status(), await undone.text()).toBe(204);
+      expect(await ownTab()).toEqual([]);
+    } finally {
+      cast.cleanup();
+    }
+  });
+}
+
+for (const filler of [0, 99]) {
+  test(`concurrent repeats of one post with different keys answer one 201 and the rest 200 with one ID, with ${filler} earlier posts (PST-RPT-004, PST-POS-003)`, async ({
+    request,
+  }) => {
+    const cast = new Cast(request);
+    try {
+      const w = await world(cast, request, scenarios[0]!);
+      if (filler > 0) insertHubPosts(w.repeater.did, w.repeater.tenant, filler);
+      const responses = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          w.from.repeats.repeat(repeatBody(w), w.repeater),
+        ),
+      );
+      const statuses = responses.map((response) => response.status());
+      expect(statuses.filter((status) => status === 201)).toHaveLength(1);
+      expect(statuses.filter((status) => status === 200)).toHaveLength(4);
+      const bodies = await Promise.all(
+        responses.map((response) => response.json()),
+      );
+      expect(new Set(bodies.map((body) => body.repeat_post_id)).size).toBe(1);
+      await awaitCount(w, 1);
+    } finally {
       cast.cleanup();
     }
   });
