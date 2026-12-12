@@ -115,6 +115,33 @@ func TestSearchAnswersUnavailableWhenTheRelayFails(t *testing.T) {
 	}
 }
 
+func TestSearchAnswersUnavailableWhenTheRelayTimesOutOrRefuses(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		<-release
+	}))
+	defer slow.Close()
+	defer close(release)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	refused := closed.URL
+	closed.Close()
+	for name, url := range map[string]string{
+		"deadline":           slow.URL,
+		"connection refused": refused,
+	} {
+		s := searchServer(url, searchQueries{})
+		s.Profiles = profileclient.NewRelay(url, "credential", 100*time.Millisecond)
+		response := search(t, s, `{"region":"usa1","query":"ann","limit":1}`)
+		var body problem.Details
+		if response.Code != http.StatusServiceUnavailable ||
+			json.Unmarshal(response.Body.Bytes(), &body) != nil ||
+			body.Type != hubproblem.HubUserSearchUnavailableError.Type {
+			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+	}
+}
+
 func peerUser(did, handle string) string {
 	return `{"hub_user_did":"` + did + `","handle":"` + handle +
 		`","display_name":"Ann","position":{"prefix_rank":0,"sort_name":"ann","handle":"` +

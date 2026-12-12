@@ -277,8 +277,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   with `parent_reply_id`). Each top-level item carries `sub_replies`: its
   first sub-replies in the order of the list, at most `sub_reply_limit`,
   omitted when none. Without `newest_first` they are the oldest, oldest
-  first. With `newest_first` they are the newest, newest first. They follow PST-THR-003, PST-THR-004, PST-THR-005, and
-  PST-THR-010. The post owner's tenant reads them in one statement for the
+  first. With `newest_first` they are the newest, newest first. They follow
+  PST-THR-003, PST-THR-004, PST-THR-005, and PST-THR-010. The post owner's tenant reads them in one statement for the
   whole page (PST-RD-002). The viewer's mute filter can leave fewer.
 - **PST-THR-014** A reply item with a reply target carries `reply_to_handle`
   (PST-RPL-017). The browser never gets the target author's DID.
@@ -357,13 +357,17 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-SRC-004** Results list prefix matches first: a display name, handle,
   or active alias that starts with the query. Then they list by lowercased
   display name, then handle. The keyset is (prefix rank, lowercased display
-  name, handle). Index `hub_users` on (lowercased display name, handle).
+  name, handle). The substring match reads every `hub_users` row of the
+  region; no index serves it. A trigram index waits for profiling
+  (`docs/todo.md`).
 - **PST-SRC-005** For the viewer's own region, hub-api reads its own
   database. For another region, it asks that region through the relay
   (`/mesh/users/search`, peer `/api/mesh/users/search`) with the viewer's DID
   and handle (PST-RD-003) and a 2-second deadline. A region that does not
-  answer returns `hub-user-search-unavailable` (`503`). A directory outage
-  does not stop the search, because the region comes from the request.
+  answer returns `hub-user-search-unavailable` (`503`). The other region
+  checks the viewer in the global directory, so a directory outage also
+  returns `hub-user-search-unavailable`. A search of the viewer's own region
+  needs no directory.
 - **PST-SRC-006** Each result has the handle, the active alias, the display
   name, and the picture URL, and the viewer's relationship to the user from
   the viewer's own tenant: `follow`, `blocked`, `muted`, and
@@ -800,15 +804,16 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-UI-021** One number beside the re-share icon is the repeat count plus
   the quote count, hidden at 0. No separate repeat or quote count shows. The
   reply and re-share numbers are plain text: a post's new-tab icon opens the
-  post page, which lists both. The viewer's own Repeat or Undo repeat changes the number
-  at once, for as long as that post card stays on screen and the server
-  answers the old repeat count. The next screen reads the server again.
+  post page, which lists both. The viewer's own Repeat or Undo repeat
+  changes the number at once, for as long as that post card stays on screen
+  and the server answers the old repeat count. The next screen reads the server again.
 - **PST-UI-022** While `viewer_repeated` is true the re-share icon is filled
   green and its label and tooltip say the viewer repeated the post.
 - **PST-UI-023** A click anywhere on a quoted post opens the original in the
   same tab. The quote dialog's preview does not. A quote inside it shows
-  "Quotes a post by <name>" and the link "Open it". An unavailable quoted post adds "It was
-  removed, or its region did not answer. Try again later."
+  "Quotes a post by <name>" and the link "Open it". An unavailable quoted
+  post adds "It was removed, or its region did not answer. Try again
+  later."
 - **PST-UI-024** Every reply and sub-reply, on a post card and on the post
   page, shows Reply while the viewer may reply (PST-RPL-003, PST-UI-012).
   Reply opens the reply form under that item, on the same page. Reply on a

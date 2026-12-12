@@ -65,7 +65,8 @@ func (c *Client) searchUsers(
 }
 
 // validSearch holds when the tenant answered with no more users than asked
-// for, each with a usable DID, handle, and position.
+// for, each with a usable DID, handle, and position (a position the database
+// cannot compare would fail the next page as an invalid key).
 func validSearch(result followsspec.PeerSearchUsersResponse, limit int32) bool {
 	if result.Users == nil || int32(len(result.Users)) > limit {
 		return false
@@ -74,7 +75,7 @@ func validSearch(result followsspec.PeerSearchUsersResponse, limit int32) bool {
 		if !hubspec.IsHubUserDID(user.HubUserDID) ||
 			!hubspec.IsHubHandle(user.Handle) ||
 			user.DisplayName == "" ||
-			user.Position.PrefixRank < 0 || user.Position.PrefixRank > 1 ||
+			len(user.Position.Validate()) > 0 ||
 			user.Position.Handle != user.Handle {
 			return false
 		}
