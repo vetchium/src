@@ -86,6 +86,14 @@ FROM runtime AS dev-seed
 COPY --from=build /out/dev-seed /service
 HEALTHCHECK NONE
 
+# The tools `make docker-dev` and `make docker-seed` need on a host that has
+# only Docker: OpenSSL for the development secrets, and dev-seed with the
+# Docker CLI its accounts mode calls. Absent from docker-bake.hcl.
+FROM docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235e82b39737183967 AS dev-runner
+RUN apk add --no-cache openssl
+COPY --from=build /out/dev-seed /usr/local/bin/dev-seed
+ENTRYPOINT []
+
 # Development and CI model server stand-in only; never published or deployed.
 FROM runtime AS ai-dev
 COPY --from=build /out/ai-dev /service

@@ -59,6 +59,38 @@ WAIT_TIMEOUT ?= 300
 # fallback playwright/lib/hub-api.ts uses.
 DEV_SEED_MAILPIT_URL ?= http://127.0.0.1:18025
 
+# DEV_TOOLS=docker runs the development targets on a host with only Docker and
+# Make: the dev-runner image of backend/Dockerfile replaces Go and OpenSSL.
+# docker-dev and docker-seed set it; it carries into every sub-make.
+DEV_TOOLS        ?= host
+DEV_RUNNER_IMAGE := vetchium-dev-runner
+# The accounts printout calls `docker compose exec` through this socket.
+# Docker Desktop and rootful Linux engines serve it here.
+DOCKER_SOCKET    ?= /var/run/docker.sock
+ifeq ($(DEV_TOOLS),docker)
+# The seed container joins the edge proxy's network, where every region API
+# answers by its usual host name, and reaches Mailpit by its service name.
+compose_project := $(shell docker compose -f docker-compose.json config | \
+	sed -n 's/^name: //p')
+DEV_SEED_MAILPIT_URL := http://mailpit:8025
+dev_tools        := dev-runner
+dev_secrets_deps := dev-runner
+dev_secrets_sh    = docker run --rm --pull never -u "$$(id -u):$$(id -g)" \
+	-v "$(CURDIR):$(CURDIR)" -w "$(CURDIR)" $(DEV_RUNNER_IMAGE) sh
+dev_seed_run      = docker run --rm --pull never \
+	--network $(compose_project)_portal_access \
+	--network $(compose_project)_mailpit_access \
+	-v "$(DOCKER_SOCKET):/var/run/docker.sock" -v "$(CURDIR):$(CURDIR):ro" \
+	-w "$(CURDIR)/backend" $(DEV_RUNNER_IMAGE) env
+dev_seed_cmd      = dev-seed
+else
+dev_tools        := sqlc
+dev_secrets_deps :=
+dev_secrets_sh    = sh
+dev_seed_run      = cd backend && env
+dev_seed_cmd      = go run ./cmd/dev-seed
+endif
+
 # `docker compose up --wait` with no service arguments waits on every service,
 # and it fails outright on any service that has no health state instead of
 # settling for "running". The workers are background job loops that serve no
@@ -70,7 +102,7 @@ DEV_SEED_MAILPIT_URL ?= http://127.0.0.1:18025
 serving_services = $$(docker compose -f $(1) config --services | \
 	grep -vE '^(workers|dev-seed)-')
 
-.PHONY: check fmt tools backend dev dev-ai-models dev-secrets dev-seed dev-seed-hub-profiles dev-seed-orgs dev-seed-applications dev-seed-posts dev-seed-marketplace dev-accounts sqlc sqlc-vet \
+.PHONY: check fmt tools backend dev docker-dev dev-runner dev-ai-models dev-secrets dev-seed docker-seed dev-seed-hub-profiles dev-seed-orgs dev-seed-applications dev-seed-posts dev-seed-marketplace dev-accounts sqlc sqlc-vet \
 	sql-lint migration-check sql-check \
 	test test-dependencies test-environment test-stack test-static-ready \
 	test-go test-go-run test-go-static test-go-lint test-go-vuln \
@@ -119,9 +151,10 @@ backend: sqlc
 	cd backend && go build ./...
 
 # The images generate their own sqlc output; the local copy is for editors and
-# the host-side `go run` seed steps.
+# the host-side `go run` seed steps. With DEV_TOOLS=docker, the dev-runner
+# image takes its place.
 dev: clean
-	$(MAKE) --no-print-directory sqlc
+	$(MAKE) --no-print-directory $(dev_tools)
 	$(MAKE) --no-print-directory dev-secrets
 	docker compose -f docker-compose.json up --build -d --remove-orphans
 	docker compose -f docker-compose.json up -d --wait \
@@ -130,6 +163,19 @@ dev: clean
 	@echo "  http://vetchium.localhost/"
 	@echo "  http://orgs.vetchium.localhost/"
 	@for t in sgp usa1 deu ind1; do echo "  http://admin-ui.$$t.localhost/"; done
+
+# `make dev` and `make dev-seed` for a host with only Docker and Make.
+docker-dev:
+	$(MAKE) --no-print-directory dev DEV_TOOLS=docker
+
+docker-seed:
+	$(MAKE) --no-print-directory dev-seed DEV_TOOLS=docker
+
+# --load puts the image in the engine's image store also when the current
+# Buildx builder uses the docker-container driver.
+dev-runner:
+	docker build --load -f backend/Dockerfile --target dev-runner \
+		-t $(DEV_RUNNER_IMAGE) .
 
 # The single entry point for developer data seeding. It brings up a fresh
 # stack, then runs every seed target that must go through a portal API
@@ -150,79 +196,78 @@ dev-seed: dev
 # verification link the shared Mailpit instance captured, complete signup,
 # log in, then write every profile section the tenant's fixture file
 # supplies. Fixture data, including the avatars paid-tier users reference,
-# lives in dev/hub-seed-profiles/ and is meant to be hand-edited. Runs from
-# the host against each tenant's Traefik-exposed API host, so it does not
-# need dev-secrets or a container of its own.
-dev-seed-hub-profiles: sqlc
+# lives in dev/hub-seed-profiles/ and is meant to be hand-edited. Calls each
+# tenant's API host through the edge proxy, so it does not need dev-secrets.
+dev-seed-hub-profiles: $(dev_tools)
 	@for t in sgp usa1 deu ind1; do \
 		echo "==> hub profiles $$t"; \
-		(cd backend && DEV_SEED_MODE=hub-profiles \
+		($(dev_seed_run) DEV_SEED_MODE=hub-profiles \
 			DEV_SEED_HUB_ORIGIN="http://$$t.api.vetchium.localhost" \
 			DEV_SEED_MAILPIT_URL="$(DEV_SEED_MAILPIT_URL)" \
 			DEV_SEED_HUB_PROFILES_FILE="$(CURDIR)/dev/hub-seed-profiles/$$t.json" \
-			go run ./cmd/dev-seed) || exit $$?; \
+			$(dev_seed_cmd)) || exit $$?; \
 	done
 
 # Signs three hiring companies up per tenant (org1.<tenant>.test to
 # org3.<tenant>.test, one per plan, superadmin admin@ each domain) through the
 # Org signup API, completing signup from the private link Mailpit captured.
 # Development tenants trust `.test` domains, so no TXT record is published.
-dev-seed-orgs: sqlc
+dev-seed-orgs: $(dev_tools)
 	@for t in sgp usa1 deu ind1; do \
 		echo "==> orgs $$t"; \
-		(cd backend && DEV_SEED_MODE=orgs DEV_SEED_TENANT=$$t \
+		($(dev_seed_run) DEV_SEED_MODE=orgs DEV_SEED_TENANT=$$t \
 			DEV_SEED_ORGS_ORIGIN="http://$$t.api.vetchium.localhost" \
 			DEV_SEED_MAILPIT_URL="$(DEV_SEED_MAILPIT_URL)" \
-			go run ./cmd/dev-seed) || exit $$?; \
+			$(dev_seed_cmd)) || exit $$?; \
 	done
 
 # Gives each seeded Org pipeline templates and applications in every state the
 # portal APIs can reach, from the Hub users of its region and the next one. It
 # needs dev-seed-hub-profiles and dev-seed-orgs to have run on the same stack.
-dev-seed-applications: sqlc
+dev-seed-applications: $(dev_tools)
 	@for t in sgp usa1 deu ind1; do \
 		echo "==> applications $$t"; \
-		(cd backend && DEV_SEED_MODE=applications DEV_SEED_TENANT=$$t \
+		($(dev_seed_run) DEV_SEED_MODE=applications DEV_SEED_TENANT=$$t \
 			DEV_SEED_ORGS_ORIGIN="http://$$t.api.vetchium.localhost" \
 			DEV_SEED_HUB_ORIGINS="sgp=http://sgp.api.vetchium.localhost,usa1=http://usa1.api.vetchium.localhost,deu=http://deu.api.vetchium.localhost,ind1=http://ind1.api.vetchium.localhost" \
 			DEV_SEED_HUB_PROFILES_DIR="$(CURDIR)/dev/hub-seed-profiles" \
-			go run ./cmd/dev-seed) || exit $$?; \
+			$(dev_seed_cmd)) || exit $$?; \
 	done
 
 # Gives each tenant's Hub users timeline posts, threads across two regions,
 # quotes of a post and of a published Opening, follows, one block, and one
 # mute. It needs dev-seed-hub-profiles and dev-seed-orgs.
-dev-seed-posts: sqlc
+dev-seed-posts: $(dev_tools)
 	@for t in sgp usa1 deu ind1; do \
 		echo "==> posts $$t"; \
-		(cd backend && DEV_SEED_MODE=posts DEV_SEED_TENANT=$$t \
+		($(dev_seed_run) DEV_SEED_MODE=posts DEV_SEED_TENANT=$$t \
 			DEV_SEED_HUB_ORIGINS="sgp=http://sgp.api.vetchium.localhost,usa1=http://usa1.api.vetchium.localhost,deu=http://deu.api.vetchium.localhost,ind1=http://ind1.api.vetchium.localhost" \
 			DEV_SEED_HUB_PROFILES_DIR="$(CURDIR)/dev/hub-seed-profiles" \
-			go run ./cmd/dev-seed) || exit $$?; \
+			$(dev_seed_cmd)) || exit $$?; \
 	done
 
 # Seeds each tenant's agencies (age1, age2) and service providers (itv1, asm1,
 # bgv1) with Listings, clients across regions, Job owners, routed work, and
 # agency Contacts with notes and conversations. It needs dev-seed-hub-profiles,
 # dev-seed-orgs, and dev-seed-applications.
-dev-seed-marketplace: sqlc
+dev-seed-marketplace: $(dev_tools)
 	@for t in sgp usa1 deu ind1; do \
 		echo "==> marketplace $$t"; \
-		(cd backend && DEV_SEED_MODE=marketplace DEV_SEED_TENANT=$$t \
+		($(dev_seed_run) DEV_SEED_MODE=marketplace DEV_SEED_TENANT=$$t \
 			DEV_SEED_ORGS_ORIGIN="http://$$t.api.vetchium.localhost" \
 			DEV_SEED_ORGS_ORIGINS="sgp=http://sgp.api.vetchium.localhost,usa1=http://usa1.api.vetchium.localhost,deu=http://deu.api.vetchium.localhost,ind1=http://ind1.api.vetchium.localhost" \
 			DEV_SEED_HUB_ORIGINS="sgp=http://sgp.api.vetchium.localhost,usa1=http://usa1.api.vetchium.localhost,deu=http://deu.api.vetchium.localhost,ind1=http://ind1.api.vetchium.localhost" \
 			DEV_SEED_MAILPIT_URL="$(DEV_SEED_MAILPIT_URL)" \
 			DEV_SEED_HUB_PROFILES_DIR="$(CURDIR)/dev/hub-seed-profiles" \
-			go run ./cmd/dev-seed) || exit $$?; \
+			$(dev_seed_cmd)) || exit $$?; \
 	done
 
 # Prints every account of the development stack, read back from each tenant
 # database, with the portal links to sign in with.
-dev-accounts: sqlc
-	@cd backend && DEV_SEED_MODE=accounts \
+dev-accounts: $(dev_tools)
+	@$(dev_seed_run) DEV_SEED_MODE=accounts \
 		DEV_SEED_COMPOSE_FILE="$(CURDIR)/docker-compose.json" \
-		go run ./cmd/dev-seed
+		$(dev_seed_cmd)
 
 # The development models Docker Model Runner serves through ai-dev; keep them
 # equal to the hostModel values in config/*.json.
@@ -234,10 +279,10 @@ dev-ai-models:
 	docker model configure --context-size 16384 ai/qwen3:1.7b
 	docker model configure --context-size 16384 ai/ministral3:3B-Q4_K_M
 
-dev-secrets:
+dev-secrets: $(dev_secrets_deps)
 	@install -d -m 700 "$(DEV_SECRETS_DIR)"
-	@./dev/generate-mesh-pki.sh "$(DEV_SECRETS_DIR)" sgp usa1 deu ind1
-	@sh ./dev/generate-seaweed-s3-secrets.sh "$(DEV_SECRETS_DIR)" sgp usa1 deu ind1
+	@$(dev_secrets_sh) ./dev/generate-mesh-pki.sh "$(DEV_SECRETS_DIR)" sgp usa1 deu ind1
+	@$(dev_secrets_sh) ./dev/generate-seaweed-s3-secrets.sh "$(DEV_SECRETS_DIR)" sgp usa1 deu ind1
 	@if [ -f "$(GLOBAL_APP_PASSWORD_FILE)" ]; then \
 		current=$$(cat "$(GLOBAL_APP_PASSWORD_FILE)"); \
 		test "$$current" = "$$GLOBAL_APP_POSTGRES_PASSWORD" || \

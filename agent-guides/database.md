@@ -153,6 +153,9 @@ privileges. A separate container then runs the Goose migrations.
   `make dev-seed`) prints every account read back from the tenant databases;
   never keep a second list of seeded accounts. An expired offer and a removed application need the clock, so
   no fixture holds one.
+- Run `dev-seed` from a Makefile seed target through `$(dev_seed_run)` and
+  `$(dev_seed_cmd)`, so `make docker-seed` runs the step in the
+  `dev-runner` image.
 - `deu` has no `manager@deu.test` on purpose: Playwright provokes the
   last-manager refusal there.
 

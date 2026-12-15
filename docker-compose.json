@@ -1349,7 +1349,14 @@
       "networks": {
         "deu_ingress": null,
         "ind1_ingress": null,
-        "portal_access": null,
+        "portal_access": {
+          "aliases": [
+            "sgp.api.vetchium.localhost",
+            "usa1.api.vetchium.localhost",
+            "deu.api.vetchium.localhost",
+            "ind1.api.vetchium.localhost"
+          ]
+        },
         "sgp_ingress": null,
         "usa1_ingress": null
       },

@@ -17,6 +17,9 @@ regions; the user picks the region at sign-in.
 Docker with Compose, GNU Make, Go 1.27.5, Node.js 22.13 or newer. Optional:
 [Tilt](https://tilt.dev).
 
+To only run the stack, Docker with Compose and GNU Make are enough: use
+`make docker-dev` and `make docker-seed`.
+
 ## Run locally
 
 ```bash
@@ -24,6 +27,14 @@ make dev        # clean, then start the full stack with all four regions
 make dev-seed   # clean, start the stack, then seed Hub users, Orgs, posts, and marketplace
 make clean      # stop everything and delete volumes and dev secrets
 ```
+
+`make docker-dev` and `make docker-seed` do the same as `make dev` and
+`make dev-seed`, but run Go and OpenSSL in the `dev-runner` image of
+`backend/Dockerfile` instead of on the host. They skip `make sqlc`, so editors
+do not get the generated database code. The seed container mounts the Docker
+socket to read the seeded accounts back; set `DOCKER_SOCKET` if your engine
+serves it elsewhere than `/var/run/docker.sock`. Add `DEV_TOOLS=docker` to
+run a single seed target, such as `make dev-accounts DEV_TOOLS=docker`.
 
 Generated database code (`backend/internal/db/sqlc/` and
 `backend/internal/globaldb/sqlc/`) is not committed. `make dev`, `make backend`,
