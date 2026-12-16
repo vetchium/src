@@ -5,6 +5,9 @@ Applies to choosing checks for a change.
 Use the narrow target while working and `make test` before calling work done.
 `make test` runs `make clean`, every check below, the CI stack, Playwright, and
 the coverage reports. `make fmt` applies every formatter.
+`make docker-test` runs `make test` in a container, for a host without Go or
+Node. Add each new program a check or test runs to
+`dev/test-runner/Dockerfile`.
 
 | Changed | Run |
 | --- | --- |

@@ -222,7 +222,9 @@ test("schedules and gives feedback on routed interview work", async ({
     );
 
     // Snapshot and stage information
-    await expect(page.getByText("Margaret Hamilton")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Margaret Hamilton" }),
+    ).toBeVisible();
     await expect(page.getByText("Panel")).toBeVisible();
     // The ideal job travels in the snapshot, with its line breaks.
     await expect(

@@ -17,8 +17,8 @@ regions; the user picks the region at sign-in.
 Docker with Compose, GNU Make, Go 1.27.5, Node.js 22.13 or newer. Optional:
 [Tilt](https://tilt.dev).
 
-To only run the stack, Docker with Compose and GNU Make are enough: use
-`make docker-dev` and `make docker-seed`.
+To only run the stack or the tests, Docker with Compose and GNU Make are
+enough: use `make docker-dev`, `make docker-seed`, and `make docker-test`.
 
 ## Run locally
 
@@ -168,6 +168,7 @@ Production never skips it.
 ```bash
 make test             # every check, the CI stack, and all Playwright tests
 make playwright-test  # only Playwright, with the same setup
+make docker-test      # make test on a host with only Docker and Make
 make fmt              # apply every formatter
 ```
 
@@ -182,6 +183,14 @@ To limit CPU use, set `JOBS`, `GOTESTFLAGS`, and `PLAYWRIGHT_WORKERS`:
 ```bash
 PLAYWRIGHT_WORKERS=2 make test JOBS=2 GOTESTFLAGS='-p 2'
 ```
+
+`make docker-test` runs `make test` in the image of
+`dev/test-runner/Dockerfile` (Go, Node, the Docker CLI, and OpenSSL) on the
+host network, with the Docker socket mounted. Its `node_modules`, Go tools,
+and Go and npm caches live in `vetchium-test-*` volumes and never replace the
+host's. Remove those volumes with `docker volume rm` to free the space. It
+passes `JOBS`, `GOTESTFLAGS`, `WAIT_TIMEOUT`, and `PLAYWRIGHT_WORKERS` on to
+`make test`.
 
 ## Build a feature with a coding agent
 

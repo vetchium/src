@@ -118,7 +118,7 @@ serving_services = $$(docker compose -f $(1) config --services | \
 	api-coverage-report repository-json-fmt repository-json-check-ready \
 	repository-json-check video-demos-deps video-demos-check \
 	video-demos-check-ready video-demo video-demos-voice-deps \
-	docker publish staging staging-clean clean
+	docker publish staging staging-clean clean docker-test test-runner
 
 fmt:
 	@find $(GO_MODULES) -type f -name '*.go' -print0 | xargs -0 gofmt -w
@@ -381,6 +381,42 @@ test: clean
 	$(MAKE) --no-print-directory playwright-test-run
 	$(MAKE) --no-print-directory coverage-summary
 	$(MAKE) --no-print-directory api-coverage-report
+
+TEST_RUNNER_IMAGE := vetchium-test-runner
+# Every host name a Traefik router matches. macOS resolves any *.localhost
+# name to loopback; the runner's glibc resolves only what /etc/hosts lists.
+test_runner_hosts = $(shell sed -n 's/.*Host(`\([^`]*\)`).*/\1/p' \
+	traefik/*.json | sort -u)
+# The test settings README.md documents, when set on the command line or in
+# the environment; .env reaches the runner through the mounted repository.
+docker_test_env = $(foreach v,JOBS GOTESTFLAGS WAIT_TIMEOUT PLAYWRIGHT_WORKERS,\
+	$(if $(filter command environment,$(firstword $(origin $(v)))),\
+	-e $(v)='$($(v))'))
+
+# `make test` for a host with only Docker and Make, run in the test-runner
+# image. The host network puts the CI stack's ports on the runner's loopback,
+# where the tests expect them. The repository keeps its own path because the
+# engine resolves Compose bind mounts on the host. Volumes keep the runner's
+# Linux node_modules and Go tools apart from the host's, and keep its Go and
+# npm caches between runs. Files the root runner created go back to the host
+# user at the end.
+docker-test: test-runner
+	docker run --rm --init --network host \
+		$(foreach h,$(test_runner_hosts),--add-host=$(h):127.0.0.1) \
+		-v "$(DOCKER_SOCKET):/var/run/docker.sock" \
+		-v "$(CURDIR):$(CURDIR)" -w "$(CURDIR)" \
+		$(foreach w,$(JS_WORKSPACES),-v vetchium-test-$(w)-node-modules:$(CURDIR)/$(w)/node_modules) \
+		-v vetchium-test-tools:$(CURDIR)/.tools \
+		-v vetchium-test-go:/go -v vetchium-test-cache:/root/.cache \
+		-v vetchium-test-npm:/root/.npm \
+		-e HOST_OWNER="$$(id -u):$$(id -g)" -e SCRATCH_DATABASE_ADDRESS=container \
+		$(docker_test_env) \
+		$(TEST_RUNNER_IMAGE) sh -c 'make test; status=$$?; \
+			find . -xdev -uid 0 -exec chown "$$HOST_OWNER" {} +; \
+			exit $$status'
+
+test-runner:
+	docker build --load -t $(TEST_RUNNER_IMAGE) dev/test-runner
 
 test-dependencies: admin-ui-deps hub-ui-deps orgs-ui-deps portal-ui-deps \
 	typespec-deps playwright-deps video-demos-deps

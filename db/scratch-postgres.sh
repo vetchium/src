@@ -26,15 +26,18 @@ scratch_start() {
     container=$1
     shift
     containers="$containers $container"
-    docker run -d --name "$container" --network "$network" "$@" \
+    docker create --name "$container" --network "$network" "$@" \
         -e POSTGRES_USER=check -e POSTGRES_PASSWORD=check \
         -e POSTGRES_DB=check \
         -e APP_POSTGRES_PASSWORD_FILE=/run/app_postgres_password \
-        -v "$password_file:/run/app_postgres_password:ro" \
         -v "$root/db/bootstrap/entrypoint.sh:/usr/local/bin/vetchium-entrypoint.sh:ro" \
         -v "$root/db/bootstrap/init.sql:/docker-entrypoint-initdb.d/10-vetchium.sql:ro" \
         --entrypoint /bin/sh "$postgres_image" \
         /usr/local/bin/vetchium-entrypoint.sh postgres >/dev/null
+    # Copied, not bind-mounted: the engine resolves a bind mount on its own
+    # host, where a temporary file of a containerized caller does not exist.
+    docker cp -q "$password_file" "$container:/run/app_postgres_password"
+    docker start "$container" >/dev/null
 
     # The init scripts run against a socket-only server; TCP readiness means
     # bootstrap finished.

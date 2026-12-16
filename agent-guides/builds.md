@@ -2,8 +2,9 @@
 
 Applies to Dockerfiles, `.dockerignore`, and the Makefile's tool targets.
 
-After one online run, `make dev`, `make dev-seed`, `make docker-dev`, and
-`make docker-seed` must build offline until a dependency or base image changes.
+After one online run, `make dev`, `make dev-seed`, `make docker-dev`,
+`make docker-seed`, and the image `make docker-test` builds must build offline
+until a dependency or base image changes.
 
 ## Go tools
 
