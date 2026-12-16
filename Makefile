@@ -279,6 +279,10 @@ dev-ai-models:
 	docker model configure --context-size 16384 ai/qwen3:1.7b
 	docker model configure --context-size 16384 ai/ministral3:3B-Q4_K_M
 
+# Compose bind-mounts each secret file with its host mode and owner, and the
+# backend services run as distroless nonroot, so the files are world-readable
+# inside the 0700 directory. No service mounts mesh_ca_key. Docker Desktop
+# ignores host modes, so only a native Linux engine shows a missed file.
 dev-secrets: $(dev_secrets_deps)
 	@install -d -m 700 "$(DEV_SECRETS_DIR)"
 	@$(dev_secrets_sh) ./dev/generate-mesh-pki.sh "$(DEV_SECRETS_DIR)" sgp usa1 deu ind1
@@ -332,6 +336,7 @@ dev-secrets: $(dev_secrets_deps)
 	else \
 		umask 077; printf '%s' "$$IDENTITY_DIGEST_KEY" > "$(IDENTITY_DIGEST_KEY_FILE)"; \
 	fi
+	@find "$(DEV_SECRETS_DIR)" -type f ! -name mesh_ca_key -exec chmod 644 {} +
 
 # The tool modules are deliberately outside go.work: joining the workspace
 # would let their dependencies raise the versions backend builds with.
