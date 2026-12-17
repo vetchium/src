@@ -200,7 +200,5 @@ func run(log *slog.Logger) error {
 		worker.EnableOrgAI(*cfg.AI)
 	}
 	worker.Run(ctx)
-	<-ctx.Done()
-	log.Info("shutdown requested", "event", "shutdown", "error", ctx.Err())
-	return nil
+	return service.ServeMetrics(ctx, log)
 }

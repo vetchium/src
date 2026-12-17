@@ -189,3 +189,135 @@ func TestWithTenantBindsTheTenantToEveryRecord(t *testing.T) {
 		t.Fatalf("log = %s", logged.String())
 	}
 }
+
+// getWithRetry waits for a listener the server goroutine is still starting.
+func getWithRetry(t *testing.T, url string) (int, string) {
+	t.Helper()
+	client := http.Client{Timeout: 2 * time.Second}
+	var err error
+	for range 50 {
+		var response *http.Response
+		response, err = client.Get(url)
+		if err == nil {
+			body, readErr := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			return response.StatusCode, string(body)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s never answered: %v", url, err)
+	return 0, ""
+}
+
+// setMetricsAddress points the metrics listener at a free port for one test.
+// Callers do not run in parallel: metricsAddress is process-wide.
+func setMetricsAddress(t *testing.T) string {
+	t.Helper()
+	address := freeAddress(t)
+	previous := metricsAddress
+	metricsAddress = address
+	t.Cleanup(func() { metricsAddress = previous })
+	return address
+}
+
+func TestListenAndServeEndpointsAddsTheMetricsListener(t *testing.T) {
+	metricsListener := setMetricsAddress(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() {
+		served <- ListenAndServe(ctx, log, freeAddress(t), http.NewServeMux())
+	}()
+
+	status, body := getWithRetry(t, "http://"+metricsListener+"/metrics")
+	if status != http.StatusOK || !strings.Contains(body, "go_goroutines") {
+		t.Fatalf("metrics status = %d, body = %.200q", status, body)
+	}
+	cancel()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatalf("ListenAndServe() = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ListenAndServe did not return after cancellation")
+	}
+}
+
+func TestServeMetricsServesUntilTheContextIsCancelled(t *testing.T) {
+	metricsListener := setMetricsAddress(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- ServeMetrics(ctx, log) }()
+
+	status, body := getWithRetry(t, "http://"+metricsListener+"/metrics")
+	if status != http.StatusOK || !strings.Contains(body, "go_goroutines") {
+		t.Fatalf("metrics status = %d, body = %.200q", status, body)
+	}
+	cancel()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatalf("ServeMetrics() = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ServeMetrics did not return after cancellation")
+	}
+}
+
+// takeMetricsAddress points the metrics listener at a port another listener
+// already holds.
+func takeMetricsAddress(t *testing.T) {
+	t.Helper()
+	holder, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Close() })
+	previous := metricsAddress
+	metricsAddress = holder.Addr().String()
+	t.Cleanup(func() { metricsAddress = previous })
+}
+
+func TestServeMetricsReportsAnUnusableAddress(t *testing.T) {
+	takeMetricsAddress(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := ServeMetrics(t.Context(), log); err == nil {
+		t.Fatal("ServeMetrics() accepted an address in use")
+	}
+}
+
+func TestListenAndServeStopsWhenTheMetricsListenerFails(t *testing.T) {
+	takeMetricsAddress(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	served := make(chan error, 1)
+	go func() {
+		served <- ListenAndServe(
+			t.Context(), log, freeAddress(t), http.NewServeMux(),
+		)
+	}()
+	select {
+	case err := <-served:
+		if err == nil {
+			t.Fatal("ListenAndServe() = nil after the metrics listener failed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ListenAndServe kept serving after the metrics listener failed")
+	}
+}
+
+func TestServeMetricsWithoutAnAddressWaitsForShutdown(t *testing.T) {
+	previous := metricsAddress
+	metricsAddress = ""
+	t.Cleanup(func() { metricsAddress = previous })
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := ServeMetrics(ctx, log); err != nil {
+		t.Fatalf("ServeMetrics() = %v", err)
+	}
+}

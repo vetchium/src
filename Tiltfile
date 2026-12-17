@@ -50,10 +50,12 @@ docker_compose(COMPOSE_FILE, project_name='vetchium')
 # so the links match whatever bind and port the environment selected.
 edge_port = os.getenv('EDGE_PORT', '80')
 edge_suffix = '' if edge_port == '80' else ':' + edge_port
-mailpit_port = os.getenv('MAILPIT_PORT', '18025')
-# A wildcard bind is an address to listen on, not one to open in a browser.
-mailpit_bind = os.getenv('MAILPIT_BIND', '127.0.0.1')
-mailpit_host = '127.0.0.1' if mailpit_bind == '0.0.0.0' else mailpit_bind
+
+def loopback_link(bind_env, port_env, port, path, name):
+    bind = os.getenv(bind_env, '127.0.0.1')
+    # A wildcard bind is an address to listen on, not one to open in a browser.
+    host = '127.0.0.1' if bind == '0.0.0.0' else bind
+    return link('http://%s:%s%s' % (host, os.getenv(port_env, port), path), name)
 
 def portal_link(host):
     return link('http://%s%s/' % (host, edge_suffix), host)
@@ -61,7 +63,7 @@ def portal_link(host):
 # Every resource carries its tenant and its role as labels, so the UI can be
 # sliced either way: one tenant's whole stack, or every tenant's hub-api.
 enabled = ['edge', 'mailpit', 'dns-dev', 'doh-dev', 'ai-dev', 'global-db', 'global-migrate', 'global-coordinator',
-           'hub-ui', 'orgs-ui']
+           'hub-ui', 'orgs-ui', 'victoriametrics', 'grafana']
 portal_links = []
 
 for service, host in [('hub-ui', 'vetchium.localhost'), ('orgs-ui', 'orgs.vetchium.localhost')]:
@@ -94,7 +96,7 @@ for tenant in tenants:
 dc_resource('edge', labels=['shared', 'edge'], trigger_mode=trigger,
             links=portal_links)
 dc_resource('mailpit', labels=['shared'], trigger_mode=trigger,
-            links=[link('http://%s:%s/' % (mailpit_host, mailpit_port), 'mailpit')])
+            links=[loopback_link('MAILPIT_BIND', 'MAILPIT_PORT', '18025', '/', 'mailpit')])
 # The development DNS server publishes only its record-management API, which
 # needs an API key, so there is no page worth linking.
 dc_resource('dns-dev', labels=['shared'], trigger_mode=trigger)
@@ -107,6 +109,12 @@ dc_resource('ai-dev', labels=['shared'], trigger_mode=trigger)
 dc_resource('global-db', labels=['shared', 'database'], trigger_mode=trigger)
 dc_resource('global-migrate', labels=['shared', 'database'], trigger_mode=trigger)
 dc_resource('global-coordinator', labels=['shared'], trigger_mode=trigger)
+# A tenant subset leaves the excluded tenants' targets down in VictoriaMetrics.
+dc_resource('victoriametrics', labels=['shared', 'metrics'], trigger_mode=trigger,
+            links=[loopback_link('VICTORIAMETRICS_BIND', 'VICTORIAMETRICS_PORT', '18428',
+                                 '/vmui/', 'vmui')])
+dc_resource('grafana', labels=['shared', 'metrics'], trigger_mode=trigger,
+            links=[loopback_link('GRAFANA_BIND', 'GRAFANA_PORT', '18090', '/', 'grafana')])
 
 # Tilt starts every service in the compose file unless told otherwise, so a
 # tenant subset has to disable the rest explicitly. Tilt re-enables whatever

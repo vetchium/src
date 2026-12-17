@@ -15,6 +15,7 @@ import (
 	"backend/internal/federation/commandkinds"
 	"backend/internal/federation/commands"
 	"backend/internal/listingclient"
+	"backend/internal/metrics"
 	"backend/internal/middleware"
 	"backend/internal/objectstorage"
 	orgsruntime "backend/internal/orgs"
@@ -201,6 +202,6 @@ func run(log *slog.Logger, address string) error {
 	routes.RegisterOrgsRoutes(mux, s)
 
 	return service.ListenAndServe(
-		ctx, log, address, middleware.RequestLogger(s.Runtime)(mux),
+		ctx, log, address, metrics.Instrument(mux, middleware.RequestLogger(s.Runtime)(mux)),
 	)
 }

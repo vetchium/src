@@ -44,7 +44,7 @@ JS_WORKSPACES          := admin-ui hub-ui orgs-ui portal-ui typespec playwright 
 # Each workspace formats its own tree. These files sit outside every workspace,
 # so `repository-json` is the only thing that formats and checks them.
 REPOSITORY_JSON        := biome.json docker-compose.json docker-compose-ci.json \
-	config deploy
+	config deploy dev/observability
 SQL_DIRS               := backend/internal/db/queries db/bootstrap db/db-seed \
 	db/global-migrations db/migrations
 GOTESTFLAGS            ?=
@@ -163,6 +163,7 @@ dev: clean
 	@echo "  http://vetchium.localhost/"
 	@echo "  http://orgs.vetchium.localhost/"
 	@for t in sgp usa1 deu ind1; do echo "  http://admin-ui.$$t.localhost/"; done
+	@echo "  Grafana: http://127.0.0.1:$${GRAFANA_PORT:-18090}/"
 
 # `make dev` and `make dev-seed` for a host with only Docker and Make.
 docker-dev:
@@ -448,6 +449,7 @@ test-stack: dev-secrets
 		echo "CI stack setup failed; retrying (attempt $$attempt of 3)"; \
 		sleep 5; \
 	done
+	@echo "Grafana: http://127.0.0.1:$${GRAFANA_PORT:-18090}/"
 
 # Tests for every Go module against migrated scratch tenant and global
 # databases; without TENANT_DATABASE_URL and GLOBAL_DATABASE_URL the database

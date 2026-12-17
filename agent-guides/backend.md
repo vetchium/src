@@ -75,6 +75,9 @@ Applies to API servers and workers under `backend/`.
 - Problems and emailed links name a region by tenant id, never by URL.
 - `docker-compose.json` and `docker-compose-ci.json` stay separate, with tenant
   blocks written out. Change both, and mirror new services in the `Tiltfile`.
+- Each API server, `workers`, and `global-coordinator` service in both compose
+  files sets `METRICS_LISTEN_ADDRESS=:9464` and gets a target in
+  `dev/observability/victoriametrics-scrape.yml`. Never set it in `deploy/`.
 - Change `deploy/production/` only when the task includes production.
 - MCP is not public. Before a `mcp.<tenant-domain>/mcp` router: authorization
   flow, TLS, request limits, and an allowed-origin policy. Never attach

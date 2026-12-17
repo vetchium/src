@@ -29,7 +29,7 @@ func SelfCheckTLS(address string, tlsConfig *tls.Config) error {
 }
 
 func selfCheck(address string, tlsConfig *tls.Config) error {
-	port, err := listenPort(address)
+	port, err := listenPort(ListenAddressEnv, address)
 	if err != nil {
 		return err
 	}

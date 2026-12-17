@@ -1,0 +1,35 @@
+// Package metrics exposes process metrics in the Prometheus text format: Go
+// runtime and process figures, HTTP request durations by route, and
+// PostgreSQL query durations by sqlc query name. Every label value comes from
+// a closed set (registered route patterns, status codes, query names), so no
+// request path, identifier, or personal data reaches a label.
+package metrics
+
+import (
+	"net/http"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+)
+
+// registry holds every metric this process exports. It is process-wide
+// because each backend executable runs one HTTP stack and one pool.
+var registry = newRegistry()
+
+func newRegistry() *prometheus.Registry {
+	r := prometheus.NewRegistry()
+	r.MustRegister(
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+		httpDuration,
+		queryDuration,
+		poolStats,
+	)
+	return r
+}
+
+// Handler serves the process metrics for a scraper.
+func Handler() http.Handler {
+	return promhttp.HandlerFor(registry, promhttp.HandlerOpts{})
+}

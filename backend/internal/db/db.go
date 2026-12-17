@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"backend/internal/metrics"
 )
 
 const databaseConnectTimeout = 10 * time.Second
@@ -25,11 +27,13 @@ func Connect(
 		poolConfig.PingTimeout = databaseConnectTimeout
 	}
 	poolConfig.ConnConfig.RuntimeParams["timezone"] = "UTC"
+	poolConfig.ConnConfig.Tracer = metrics.QueryTracer{}
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		return nil, fmt.Errorf("create database pool: %w", err)
 	}
+	metrics.ObservePool(pool)
 
 	connectCtx, cancel := context.WithTimeout(ctx, databaseConnectTimeout)
 	defer cancel()

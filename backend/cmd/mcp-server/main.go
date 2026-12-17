@@ -8,6 +8,7 @@ import (
 	"backend/internal/appconfig"
 	"backend/internal/db"
 	"backend/internal/mcpserver"
+	"backend/internal/metrics"
 	"backend/internal/middleware"
 	"backend/internal/routes"
 	"backend/internal/service"
@@ -45,6 +46,6 @@ func run(log *slog.Logger, address string) error {
 	routes.RegisterMCPRoutes(mux, s)
 
 	return service.ListenAndServe(
-		ctx, log, address, middleware.RequestLogger(s.Runtime)(mux),
+		ctx, log, address, metrics.Instrument(mux, middleware.RequestLogger(s.Runtime)(mux)),
 	)
 }

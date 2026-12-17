@@ -13,10 +13,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
 	"backend/internal/apiserver"
+	"backend/internal/metrics"
 )
 
 // readHeaderTimeout bounds how long a client may take to send its request
@@ -26,6 +28,10 @@ const readHeaderTimeout = 5 * time.Second
 // shutdownTimeout bounds how long a graceful shutdown waits for in-flight
 // requests before the process exits anyway.
 const shutdownTimeout = 15 * time.Second
+
+// metricsAddress is where this process serves its metrics, or "" for none.
+// Main sets it once before run starts; tests set it directly.
+var metricsAddress string
 
 // Main is the body of an HTTP service's main(). It resolves the listen
 // address, answers the "healthcheck" subcommand the container image's
@@ -43,6 +49,7 @@ func MainWithHealthCheck(
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	resolveMetricsAddress()
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		if err := healthCheck(address); err != nil {
 			os.Exit(1)
@@ -55,13 +62,42 @@ func MainWithHealthCheck(
 	}
 }
 
-// MainWithoutServer is Main for a process that serves no HTTP and therefore
-// has no listen address or healthcheck subcommand.
+// MainWithoutServer is Main for a process that serves no API and therefore
+// has no listen address or healthcheck subcommand. Its run serves metrics
+// through ServeMetrics.
 func MainWithoutServer(component string, run func(*slog.Logger) error) {
+	resolveMetricsAddress()
 	log := Logger(component)
 	if err := run(log); err != nil {
 		exit(log, err)
 	}
+}
+
+func resolveMetricsAddress() {
+	address, err := apiserver.MetricsListenAddress()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	metricsAddress = address
+}
+
+func metricsEndpoint() Endpoint {
+	return Endpoint{
+		Name: "metrics", Address: metricsAddress, Handler: metrics.Handler(),
+	}
+}
+
+// ServeMetrics serves this process's metrics, if it has a metrics address,
+// until ctx is cancelled or the metrics listener fails. A process without an
+// API calls it once its work has started in the background.
+func ServeMetrics(ctx context.Context, log *slog.Logger) error {
+	if metricsAddress == "" {
+		<-ctx.Done()
+		log.Info("shutdown requested", "event", "shutdown", "error", ctx.Err())
+		return nil
+	}
+	return serveEndpoints(ctx, log, metricsEndpoint())
 }
 
 // Logger builds the process logger and installs it as the slog default.
@@ -122,20 +158,32 @@ type Endpoint struct {
 	TLSConfig *tls.Config
 }
 
-// ListenAndServeEndpoints runs one process-local listener set and drains every
-// listener if one fails or shutdown is requested. Mesh API uses this to keep
-// its tenant-local relay separate from its private-CA peer boundary.
+// ListenAndServeEndpoints runs one process-local listener set, plus the
+// metrics listener Main configured, and drains every listener if one fails or
+// shutdown is requested. Mesh API uses this to keep its tenant-local relay
+// separate from its private-CA peer boundary.
 func ListenAndServeEndpoints(
 	ctx context.Context, log *slog.Logger, endpoints ...Endpoint,
 ) error {
 	if len(endpoints) == 0 {
 		return fmt.Errorf("at least one HTTP endpoint is required")
 	}
-	servers := make([]*http.Server, 0, len(endpoints))
 	for _, endpoint := range endpoints {
 		if endpoint.Name == "" || endpoint.Address == "" || endpoint.Handler == nil {
 			return fmt.Errorf("HTTP endpoint name, address, and handler are required")
 		}
+	}
+	if metricsAddress != "" {
+		endpoints = append(slices.Clip(endpoints), metricsEndpoint())
+	}
+	return serveEndpoints(ctx, log, endpoints...)
+}
+
+func serveEndpoints(
+	ctx context.Context, log *slog.Logger, endpoints ...Endpoint,
+) error {
+	servers := make([]*http.Server, 0, len(endpoints))
+	for _, endpoint := range endpoints {
 		server := &http.Server{
 			Addr: endpoint.Address, Handler: endpoint.Handler,
 			ReadHeaderTimeout: readHeaderTimeout, TLSConfig: endpoint.TLSConfig,

@@ -1,0 +1,86 @@
+# VictoriaMetrics scrape targets for docker-compose.json and
+# docker-compose-ci.json. Go services serve /metrics on the
+# METRICS_LISTEN_ADDRESS both compose files set, 9464; Traefik serves it on its
+# internal entry point, 8080. Every target carries its tenant, or global.
+global:
+  scrape_interval: 10s
+  scrape_timeout: 5s
+scrape_configs:
+  - job_name: admin-api
+    static_configs:
+      - targets: ["admin-api-sgp:9464"]
+        labels: {tenant: sgp}
+      - targets: ["admin-api-usa1:9464"]
+        labels: {tenant: usa1}
+      - targets: ["admin-api-deu:9464"]
+        labels: {tenant: deu}
+      - targets: ["admin-api-ind1:9464"]
+        labels: {tenant: ind1}
+  - job_name: hub-api
+    static_configs:
+      - targets: ["hub-api-sgp:9464"]
+        labels: {tenant: sgp}
+      - targets: ["hub-api-usa1:9464"]
+        labels: {tenant: usa1}
+      - targets: ["hub-api-deu:9464"]
+        labels: {tenant: deu}
+      - targets: ["hub-api-ind1:9464"]
+        labels: {tenant: ind1}
+  - job_name: orgs-api
+    static_configs:
+      - targets: ["orgs-api-sgp:9464"]
+        labels: {tenant: sgp}
+      - targets: ["orgs-api-usa1:9464"]
+        labels: {tenant: usa1}
+      - targets: ["orgs-api-deu:9464"]
+        labels: {tenant: deu}
+      - targets: ["orgs-api-ind1:9464"]
+        labels: {tenant: ind1}
+  - job_name: mcp-server
+    static_configs:
+      - targets: ["mcp-server-sgp:9464"]
+        labels: {tenant: sgp}
+      - targets: ["mcp-server-usa1:9464"]
+        labels: {tenant: usa1}
+      - targets: ["mcp-server-deu:9464"]
+        labels: {tenant: deu}
+      - targets: ["mcp-server-ind1:9464"]
+        labels: {tenant: ind1}
+  - job_name: mesh-api
+    static_configs:
+      - targets: ["mesh-api-sgp:9464"]
+        labels: {tenant: sgp}
+      - targets: ["mesh-api-usa1:9464"]
+        labels: {tenant: usa1}
+      - targets: ["mesh-api-deu:9464"]
+        labels: {tenant: deu}
+      - targets: ["mesh-api-ind1:9464"]
+        labels: {tenant: ind1}
+  - job_name: workers
+    static_configs:
+      - targets: ["workers-sgp:9464"]
+        labels: {tenant: sgp}
+      - targets: ["workers-usa1:9464"]
+        labels: {tenant: usa1}
+      - targets: ["workers-deu:9464"]
+        labels: {tenant: deu}
+      - targets: ["workers-ind1:9464"]
+        labels: {tenant: ind1}
+  - job_name: global-coordinator
+    static_configs:
+      - targets: ["global-coordinator:9464"]
+        labels: {tenant: global}
+  - job_name: traefik
+    static_configs:
+      - targets: ["traefik-sgp:8080"]
+        labels: {tenant: sgp}
+      - targets: ["traefik-usa1:8080"]
+        labels: {tenant: usa1}
+      - targets: ["traefik-deu:8080"]
+        labels: {tenant: deu}
+      - targets: ["traefik-ind1:8080"]
+        labels: {tenant: ind1}
+  - job_name: edge
+    static_configs:
+      - targets: ["edge:8080"]
+        labels: {tenant: global}

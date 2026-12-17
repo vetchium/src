@@ -11,6 +11,7 @@ import (
 	"backend/internal/globalcoordinator"
 	"backend/internal/globaldirectory"
 	"backend/internal/meshtls"
+	"backend/internal/metrics"
 	"backend/internal/middleware"
 	"backend/internal/routes"
 	"backend/internal/service"
@@ -75,7 +76,9 @@ func run(log *slog.Logger, address string) error {
 
 	return service.ListenAndServeTLS(
 		ctx, log, address,
-		middleware.RequestLogger(runtime)(middleware.MeshIdentity(mux)),
+		metrics.Instrument(
+			mux, middleware.RequestLogger(runtime)(middleware.MeshIdentity(mux)),
+		),
 		tlsConfig,
 	)
 }
