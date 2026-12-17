@@ -55,8 +55,21 @@ user's handle, email, region, and plan.
 | Admin portal | http://admin-ui.`<region>`.localhost |
 | Region API | http://`<region>`.api.vetchium.localhost |
 | Mailpit (all outgoing mail) | http://127.0.0.1:18025 |
+| Grafana (metrics dashboard) | http://127.0.0.1:18090 |
+| VictoriaMetrics (metrics store, `vmui`) | http://127.0.0.1:18428/vmui/ |
 
-`EDGE_PORT` and `MAILPIT_PORT` change the published ports.
+`EDGE_PORT`, `MAILPIT_PORT`, `GRAFANA_PORT`, and `VICTORIAMETRICS_PORT` change
+the published ports.
+
+VictoriaMetrics scrapes every API, worker, the coordinator, and each Traefik
+every 10 seconds (`dev/observability/victoriametrics-scrape.yml`). The Grafana
+dashboard (`dev/observability/grafana/dashboards/vetchium.json`) shows request
+rate, 4xx and 5xx responses, response-time p50, p95, and p99 across all
+services, p95 by service and by route, sqlc query latency, the connection pool,
+and process CPU and memory. A Go service serves
+`/metrics` only when `METRICS_LISTEN_ADDRESS` is set; both compose files set
+`:9464`, which no Traefik router reaches. The listener has no TLS, so any
+container on the same Docker network, the shared `mesh` included, can read it.
 
 Each region's `config.json` (`config/<region>.json` locally) sets
 `marketplace.conversationWindow` (`2160h`, 90 days, everywhere checked in).
@@ -173,7 +186,9 @@ make fmt              # apply every formatter
 ```
 
 `make test` leaves the CI stack running for inspection and prints Go coverage
-and API contract coverage. Narrower targets per area: `make test-go`,
+and API contract coverage. The CI stack runs Grafana and VictoriaMetrics too.
+It always publishes VictoriaMetrics on 127.0.0.1:18428, where the Playwright
+metrics tests read it. Narrower targets per area: `make test-go`,
 `make typespec-check`, `make hub-ui-check`, `make orgs-ui-check`,
 `make admin-ui-check`, `make portal-ui-check`, `make playwright-check`,
 `make sql-check`.

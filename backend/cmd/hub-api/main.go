@@ -22,6 +22,7 @@ import (
 	"backend/internal/hub/signupcompletion"
 	"backend/internal/hubapplicationclient"
 	"backend/internal/identitydigest"
+	"backend/internal/metrics"
 	"backend/internal/middleware"
 	"backend/internal/objectstorage"
 	"backend/internal/openingsearch"
@@ -197,6 +198,6 @@ func run(log *slog.Logger, address string) error {
 	routes.RegisterHubRoutes(mux, s)
 
 	return service.ListenAndServe(
-		ctx, log, address, middleware.RequestLogger(s.Runtime)(mux),
+		ctx, log, address, metrics.Instrument(mux, middleware.RequestLogger(s.Runtime)(mux)),
 	)
 }

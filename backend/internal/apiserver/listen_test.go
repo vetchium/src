@@ -80,3 +80,24 @@ func TestSelfCheckRejectsAnAddressWithoutAPort(t *testing.T) {
 		t.Fatal("SelfCheck() accepted an address without a port")
 	}
 }
+
+func TestMetricsListenAddressIsEmptyWhenUnset(t *testing.T) {
+	t.Setenv(MetricsListenAddressEnv, "")
+	address, err := MetricsListenAddress()
+	if err != nil || address != "" {
+		t.Fatalf("MetricsListenAddress() = %q, %v; want no listener", address, err)
+	}
+}
+
+func TestMetricsListenAddressValidatesTheSetting(t *testing.T) {
+	t.Setenv(MetricsListenAddressEnv, "127.0.0.1:9465")
+	if address, err := MetricsListenAddress(); err != nil || address != "127.0.0.1:9465" {
+		t.Fatalf("MetricsListenAddress() = %q, %v", address, err)
+	}
+	t.Setenv(MetricsListenAddressEnv, "9465")
+	_, err := MetricsListenAddress()
+	if err == nil || !strings.Contains(err.Error(), MetricsListenAddressEnv) {
+		t.Fatalf("MetricsListenAddress() error = %v, want one naming %s",
+			err, MetricsListenAddressEnv)
+	}
+}

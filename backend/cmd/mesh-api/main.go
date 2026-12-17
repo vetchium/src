@@ -23,6 +23,7 @@ import (
 	"backend/internal/listings"
 	"backend/internal/meshapi"
 	"backend/internal/meshtls"
+	"backend/internal/metrics"
 	"backend/internal/middleware"
 	"backend/internal/objectstorage"
 	"backend/internal/openingsearch"
@@ -177,13 +178,15 @@ func run(log *slog.Logger, address string) error {
 		ctx, log,
 		service.Endpoint{
 			Name: "local-relay", Address: address,
-			Handler: middleware.RequestLogger(s.Runtime)(mux),
+			Handler: metrics.Instrument(
+				mux, middleware.RequestLogger(s.Runtime)(mux),
+			),
 		},
 		service.Endpoint{
 			Name: "mesh-peer", Address: cfg.MeshAPIServer.PeerAddress,
-			Handler: middleware.RequestLogger(s.Runtime)(
+			Handler: metrics.Instrument(peerMux, middleware.RequestLogger(s.Runtime)(
 				middleware.MeshIdentity(peerMux),
-			),
+			)),
 			TLSConfig: peerTLS,
 		},
 	)
