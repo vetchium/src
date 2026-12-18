@@ -1,7 +1,7 @@
 # Profiling environment build progress
 
 branch: profiling-environment
-current: T06
+current: T07
 phase: implement
 
 ## Tasks
@@ -16,7 +16,7 @@ T04 done Deploy: Add the profiling deploy targets
 ### M2 Seeding
 
 T05 done Backend: Seed profiling accounts and sessions
-T06 todo Deploy: Add the profiling seed target
+T06 done Deploy: Add the profiling seed target
 
 ### M3 Load and monitoring
 

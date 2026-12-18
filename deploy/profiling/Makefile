@@ -40,7 +40,7 @@ define require_hosts
 	echo "PROFILING_REMOTE_DIR must be a plain relative directory name"; exit 1;; esac
 endef
 
-.PHONY: check-hosts secrets render deploy monitoring info clean
+.PHONY: check-hosts secrets render deploy monitoring seed info clean
 
 # Stops at the first host that lacks a working Docker or Compose v2 for the SSH
 # user. It installs nothing.
@@ -200,6 +200,60 @@ monitoring:
 		down --volumes --remove-orphans
 	docker compose --file monitoring.json --project-name $(MONITORING_PROJECT) \
 		up --detach --wait --wait-timeout $(WAIT_TIMEOUT)
+
+# Runs the seeder on this machine, against each host's PostgreSQL through an SSH
+# forward: PostgreSQL binds 127.0.0.1 on its host and nothing else. The forwards
+# end with the target. The seeder refuses a database it has seeded before.
+SEED_PORT_global := 25432
+SEED_PORT_sgp := 25433
+SEED_PORT_deu := 25434
+
+seed:
+	$(require_hosts)
+	@test -f $(SECRETS)/profiling_user_password || \
+		{ echo "no $(SECRETS)/profiling_user_password; run make profiling first"; exit 1; }
+	@set -eu; \
+	pids=; \
+	trap 'kill $$pids 2>/dev/null || true' EXIT; \
+	encode() { \
+		local text=$$1 out= c i; \
+		for ((i = 0; i < $${#text}; i++)); do \
+			c=$${text:i:1}; \
+			case $$c in [A-Za-z0-9.~_-]) out+=$$c;; *) out+=$$(printf '%%%02X' "'$$c");; esac; \
+		done; \
+		printf '%s' "$$out"; \
+	}; \
+	listening() { (exec 3<>/dev/tcp/127.0.0.1/$$1) 2>/dev/null; }; \
+	forward() { \
+		if listening $$3; then echo "local port $$3 is in use; the forward to $$1 cannot start"; exit 1; fi; \
+		$(ssh) -o ExitOnForwardFailure=yes -N -L $$3:127.0.0.1:5432 "$(PROFILING_SSH_USER)@$$2" & \
+		pids="$$pids $$!"; \
+		for _ in $$(seq 100); do \
+			if listening $$3 && kill -0 $$! 2>/dev/null; then return 0; fi; \
+			sleep 0.2; \
+		done; \
+		echo "the SSH forward to $$1 ($$2) did not open"; exit 1; \
+	}; \
+	dsn() { \
+		printf 'postgres://vetchium_owner:%s@127.0.0.1:%s/%s?sslmode=disable' \
+			"$$(encode "$$(cat '$(CURDIR)/$(SECRETS)'/$$1)")" "$$2" "$$3"; \
+	}; \
+	forward global $(GLOBAL_IP) $(SEED_PORT_global); \
+	forward sgp $(SGP_IP) $(SEED_PORT_sgp); \
+	forward deu $(DEU_IP) $(SEED_PORT_deu); \
+	cd ../../backend; \
+	PROFILING_GLOBAL_DSN=$$(dsn global_postgres_password $(SEED_PORT_global) global_db) \
+	PROFILING_SGP_DSN=$$(dsn sgp_postgres_password $(SEED_PORT_sgp) tenant_db) \
+	PROFILING_DEU_DSN=$$(dsn deu_postgres_password $(SEED_PORT_deu) tenant_db) \
+	PROFILING_SECRETS_DIR='$(CURDIR)/$(SECRETS)' \
+	PROFILING_CONFIG_DIR='$(CURDIR)' \
+	PROFILING_ACCOUNTS_FILE='$(CURDIR)/$(STATE)/accounts.json' \
+	PROFILING_SGP_BASE_URL=http://$(SGP_IP) \
+	PROFILING_DEU_BASE_URL=http://$(DEU_IP) \
+	$(if $(HUB_USERS),HUB_USERS=$(HUB_USERS)) \
+	$(if $(ORGS),ORGS=$(ORGS)) \
+	$(if $(ORG_USERS),ORG_USERS=$(ORG_USERS)) \
+	go run ./cmd/profiling-seed
 
 # Names secret files rather than printing their contents.
 info:

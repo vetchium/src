@@ -119,7 +119,8 @@ serving_services = $$(docker compose -f $(1) config --services | \
 	api-coverage-report repository-json-fmt repository-json-check-ready \
 	repository-json-check video-demos-deps video-demos-check \
 	video-demos-check-ready video-demo video-demos-voice-deps \
-	docker publish staging staging-clean profiling profiling-info profiling-clean \
+	docker publish staging staging-clean profiling profiling-info profiling-seed \
+	profiling-clean \
 	clean docker-test test-runner
 
 fmt:
@@ -733,6 +734,16 @@ profiling:
 # are.
 profiling-info:
 	$(MAKE) -C deploy/profiling info
+
+# Writes the Hub users and Orgs of the profiling environment into the three
+# databases through SSH forwards, once for each `make profiling` deploy. Needs
+# Go on this machine. HUB_USERS, ORGS, and ORG_USERS set the size of each
+# region; the sessions land in deploy/profiling/.state/accounts.json.
+profiling-seed:
+	@test -n "$(GLOBAL_IP)" && test -n "$(SGP_IP)" && test -n "$(DEU_IP)" || \
+		{ echo "usage: make profiling-seed GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> [HUB_USERS=<n>] [ORGS=<n>] [ORG_USERS=<n>]"; exit 1; }
+	$(MAKE) --no-print-directory $(dev_tools)
+	$(MAKE) -C deploy/profiling seed
 
 # Deletes the profiling data, containers, and files on the three hosts and the
 # monitoring project on this machine.
