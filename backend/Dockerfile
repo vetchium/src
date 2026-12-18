@@ -15,6 +15,7 @@ WORKDIR /src/backend
 COPY backend/sqlc.yaml backend/sqlc-global.yaml ./
 COPY backend/internal/db/queries/ internal/db/queries/
 COPY backend/internal/globaldb/queries/ internal/globaldb/queries/
+COPY backend/cmd/profiling-seed/queries/ cmd/profiling-seed/queries/
 COPY db/migrations/ /src/db/migrations/
 COPY db/global-migrations/ /src/db/global-migrations/
 RUN sqlc generate && \
@@ -34,9 +35,11 @@ COPY --exclude=**/*.ts --exclude=**/*.tsp --exclude=scripts \
 # Generated database access always comes from the sqlc stage. A developer's
 # local output is excluded by .dockerignore and again here, in case the build
 # context changes later.
-COPY --exclude=internal/db/sqlc --exclude=internal/globaldb/sqlc backend/ .
+COPY --exclude=internal/db/sqlc --exclude=internal/globaldb/sqlc \
+    --exclude=cmd/profiling-seed/internal backend/ .
 COPY --from=sqlc /src/backend/internal/db/sqlc/ internal/db/sqlc/
 COPY --from=sqlc /src/backend/internal/globaldb/sqlc/ internal/globaldb/sqlc/
+COPY --from=sqlc /src/backend/cmd/profiling-seed/internal/ cmd/profiling-seed/internal/
 
 # VERSION changes with every published tag. Declared here, it invalidates only
 # the compile and link step, not the module download above.

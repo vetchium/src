@@ -109,7 +109,9 @@ code, targets, or text: it can be any Linux or macOS machine.
   parameters, one transaction per batch.
 - **PRF-SEED-005** Sizes per region: `HUB_USERS` (default 1000), `ORGS`
   (default 20), `ORG_USERS` per Org (default 5). Hub user `n` of region `r`
-  has handle `prf-<r>-<n>` and email `user<n>@<r>.profiling.test`. Org `n`
+  has handle `prf<r>00-<n>` (`<n>` as 11 digits, because the handle shape
+  is 8 characters, a hyphen, and 11 characters) and email
+  `user<n>@<r>.profiling.test`. Org `n`
   has domain `org<n>.<r>.profiling.test`; its users are
   `user<m>@org<n>.<r>.profiling.test`.
 - **PRF-SEED-006** Hub users take the highest offered Hub plan. Orgs take the

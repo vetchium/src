@@ -45,7 +45,8 @@ JS_WORKSPACES          := admin-ui hub-ui orgs-ui portal-ui typespec playwright 
 # so `repository-json` is the only thing that formats and checks them.
 REPOSITORY_JSON        := biome.json docker-compose.json docker-compose-ci.json \
 	config deploy dev/observability
-SQL_DIRS               := backend/internal/db/queries db/bootstrap db/db-seed \
+SQL_DIRS               := backend/internal/db/queries \
+	backend/cmd/profiling-seed/queries db/bootstrap db/db-seed \
 	db/global-migrations db/migrations
 GOTESTFLAGS            ?=
 COVERAGE_DIR            := $(CURDIR)/.coverage
@@ -351,7 +352,9 @@ tools:
 # Generated code is never committed. Regenerating into empty directories keeps
 # output whose query source was deleted from surviving.
 sqlc: tools
-	rm -rf backend/internal/db/sqlc backend/internal/globaldb/sqlc
+	rm -rf backend/internal/db/sqlc backend/internal/globaldb/sqlc \
+		backend/cmd/profiling-seed/internal/tenantdb \
+		backend/cmd/profiling-seed/internal/globaldb
 	cd backend && $(SQLC) generate
 	cd backend && $(SQLC) generate -f sqlc-global.yaml
 

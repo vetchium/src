@@ -43,3 +43,4 @@ PRF-SEED-008, PRF-SEED-005
 - One command seeds both regions from the control host.
 
 ## Carried over
+- From T05: the seeder reads PROFILING_GLOBAL_DSN, PROFILING_SGP_DSN, PROFILING_DEU_DSN, PROFILING_SGP_BASE_URL, PROFILING_DEU_BASE_URL, PROFILING_SECRETS_DIR (identity_digest_key, profiling_user_password), PROFILING_CONFIG_DIR (deploy/profiling, relative paths resolve from backend/), PROFILING_ACCOUNTS_FILE, and optional HUB_USERS, ORGS, ORG_USERS. Run it as `go run ./cmd/profiling-seed` in backend/. Exit 2 means a bad variable, exit 1 a seeding failure. It refuses a database that already holds seeded accounts, so each deploy seeds once. Hub handles are `prf<region>00-<n as 11 digits>`, not `prf-<region>-<n>`. A relative PROFILING_SECRETS_DIR, PROFILING_CONFIG_DIR, and PROFILING_ACCOUNTS_FILE resolve against backend/, so pass absolute paths.
