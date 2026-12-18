@@ -40,7 +40,7 @@ define require_hosts
 	echo "PROFILING_REMOTE_DIR must be a plain relative directory name"; exit 1;; esac
 endef
 
-.PHONY: check-hosts secrets render deploy monitoring seed info clean
+.PHONY: check-hosts secrets render deploy monitoring seed load info clean
 
 # Stops at the first host that lacks a working Docker or Compose v2 for the SSH
 # user. It installs nothing.
@@ -254,6 +254,29 @@ seed:
 	$(if $(ORGS),ORGS=$(ORGS)) \
 	$(if $(ORG_USERS),ORG_USERS=$(ORG_USERS)) \
 	go run ./cmd/profiling-seed
+
+# Runs one k6 scenario from this machine, in a pinned image on the monitoring
+# project's network, so its metrics reach VictoriaMetrics and the web dashboard
+# report lands in $(STATE)/reports/. RATE and DURATION override the scenario's
+# defaults; the volume variables only change `seed-content`. The container runs
+# as this user because accounts.json is mode 0600.
+load:
+	@test -n "$(SCENARIO)" || \
+		{ echo "usage: make profiling-load SCENARIO=<name> [RATE=<iterations/s>] [DURATION=<e.g. 5m>]"; \
+		echo "scenarios: $$(ls k6/scenarios | sed 's/\.ts$$//' | tr '\n' ' ')"; exit 1; }
+	@test -f k6/scenarios/$(SCENARIO).ts || \
+		{ echo "no scenario $(SCENARIO); scenarios: $$(ls k6/scenarios | sed 's/\.ts$$//' | tr '\n' ' ')"; exit 1; }
+	@test -f $(STATE)/accounts.json || \
+		{ echo "no $(STATE)/accounts.json; run make profiling-seed first"; exit 1; }
+	@docker compose --file monitoring.json --project-name $(MONITORING_PROJECT) \
+		ps --status running --services | grep -qx victoriametrics || \
+		{ echo "the monitoring project is not running; run make profiling first"; exit 1; }
+	@install -d $(STATE)/reports
+	PROFILING_UID=$$(id -u) PROFILING_GID=$$(id -g) \
+	K6_WEB_DASHBOARD_EXPORT=/state/reports/$(SCENARIO)-$$(date -u +%Y%m%dT%H%M%SZ).html \
+	docker compose --file monitoring.json --project-name $(MONITORING_PROJECT) \
+		--profile k6 run --rm -T k6 run --out experimental-prometheus-rw \
+		/scripts/scenarios/$(SCENARIO).ts
 
 # Names secret files rather than printing their contents.
 info:

@@ -40,7 +40,7 @@ GOLANGCI_LINT          := $(TOOLS_BIN)/golangci-lint
 SQLFLUFF_IMAGE          := sqlfluff/sqlfluff:4.2.2@sha256:7e8f4f1bc8f70c6ab7da3094c3ca0ff0c66f3d721896d79c3731e549ea1921fb
 GO_MODULES             := backend typespec
 JS_WORKSPACES          := admin-ui hub-ui orgs-ui portal-ui typespec playwright \
-	video-demos
+	video-demos deploy/profiling/k6
 # Each workspace formats its own tree. These files sit outside every workspace,
 # so `repository-json` is the only thing that formats and checks them.
 REPOSITORY_JSON        := biome.json docker-compose.json docker-compose-ci.json \
@@ -120,7 +120,8 @@ serving_services = $$(docker compose -f $(1) config --services | \
 	repository-json-check video-demos-deps video-demos-check \
 	video-demos-check-ready video-demo video-demos-voice-deps \
 	docker publish staging staging-clean profiling profiling-info profiling-seed \
-	profiling-clean \
+	profiling-clean profiling-load profiling-k6-deps profiling-k6-check \
+	profiling-k6-check-ready \
 	clean docker-test test-runner
 
 fmt:
@@ -416,7 +417,7 @@ docker-test: test-runner
 		$(foreach h,$(test_runner_hosts),--add-host=$(h):127.0.0.1) \
 		-v "$(DOCKER_SOCKET):/var/run/docker.sock" \
 		-v "$(CURDIR):$(CURDIR)" -w "$(CURDIR)" \
-		$(foreach w,$(JS_WORKSPACES),-v vetchium-test-$(w)-node-modules:$(CURDIR)/$(w)/node_modules) \
+		$(foreach w,$(JS_WORKSPACES),-v vetchium-test-$(subst /,-,$(w))-node-modules:$(CURDIR)/$(w)/node_modules) \
 		-v vetchium-test-tools:$(CURDIR)/.tools \
 		-v vetchium-test-go:/go -v vetchium-test-cache:/root/.cache \
 		-v vetchium-test-npm:/root/.npm \
@@ -430,12 +431,12 @@ test-runner:
 	docker build --load -t $(TEST_RUNNER_IMAGE) dev/test-runner
 
 test-dependencies: admin-ui-deps hub-ui-deps orgs-ui-deps portal-ui-deps \
-	typespec-deps playwright-deps video-demos-deps
+	typespec-deps playwright-deps video-demos-deps profiling-k6-deps
 
 test-static-ready: test-go test-go-static test-go-lint test-go-vuln \
 	admin-ui-check-ready hub-ui-check-ready orgs-ui-check-ready \
 	typespec-check-ready portal-ui-check-ready playwright-check-ready \
-	video-demos-check-ready repository-json-check-ready
+	video-demos-check-ready profiling-k6-check-ready repository-json-check-ready
 
 test-environment:
 	$(MAKE) --no-print-directory playwright-deps
@@ -636,6 +637,16 @@ playwright-check-ready: playwright-deps typespec-deps
 
 playwright-check: playwright-check-ready
 
+profiling-k6-deps:
+	cd deploy/profiling/k6 && npm ci
+
+profiling-k6-check-ready: profiling-k6-deps typespec-deps
+	cd deploy/profiling/k6 && npm run format:check
+	cd deploy/profiling/k6 && npm run typecheck
+	cd deploy/profiling/k6 && npm audit --audit-level=high
+
+profiling-k6-check: profiling-k6-check-ready
+
 api-coverage-prepare:
 	rm -rf "$(API_COVERAGE_DIR)"
 	mkdir -p "$(API_COVERAGE_DIR)"
@@ -744,6 +755,13 @@ profiling-seed:
 		{ echo "usage: make profiling-seed GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> [HUB_USERS=<n>] [ORGS=<n>] [ORG_USERS=<n>]"; exit 1; }
 	$(MAKE) --no-print-directory $(dev_tools)
 	$(MAKE) -C deploy/profiling seed
+
+# Runs one k6 scenario against the seeded hosts and writes its web dashboard
+# report to deploy/profiling/.state/reports/. SCENARIO is seed-content,
+# timeline, openings, pipeline, or mixed; RATE (iterations per second) and
+# DURATION override the scenario's defaults.
+profiling-load:
+	$(MAKE) -C deploy/profiling load
 
 # Deletes the profiling data, containers, and files on the three hosts and the
 # monitoring project on this machine.
