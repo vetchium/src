@@ -202,6 +202,37 @@ func TestCheckedInStagingConfigRequiresDigestKeyID(t *testing.T) {
 	}
 }
 
+// The profiling template's placeholder is replaced by the deploy target with
+// the id of the key it generates; the result must load as profiling.
+func TestCheckedInProfilingConfigRequiresDigestKeyID(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "deploy", "profiling", "global-coordinator.json")
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const placeholder = "SET_BY_MAKE_FROM_THE_IDENTITY_DIGEST_KEY"
+	if !strings.Contains(string(contents), placeholder) {
+		t.Fatalf("%s no longer holds the deploy target's placeholder", path)
+	}
+	if _, err := LoadConfigFile(path); err == nil ||
+		!strings.Contains(err.Error(), "identityDigestKeyId") {
+		t.Fatalf("LoadConfigFile() error = %v, want identityDigestKeyId error", err)
+	}
+	filled := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(filled, []byte(strings.Replace(
+		string(contents), placeholder, "909577e87ebd5395", 1,
+	)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := LoadConfigFile(filled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Environment != "profiling" {
+		t.Fatalf("environment = %q, want profiling", config.Environment)
+	}
+}
+
 func TestLoadConfigFileRejectsMalformedDigestKeyID(t *testing.T) {
 	for _, value := range []string{
 		"", "909577e87ebd539", "909577E87EBD5395", "909577e87ebd53950",

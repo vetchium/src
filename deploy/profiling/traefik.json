@@ -1,0 +1,141 @@
+{
+  "http": {
+    "routers": {
+      "api-hub": {
+        "rule": "PathPrefix(`/api/hub/`)",
+        "service": "hub-api",
+        "middlewares": ["cors-hub"],
+        "entryPoints": ["web"]
+      },
+      "api-orgs": {
+        "rule": "PathPrefix(`/api/orgs/`)",
+        "service": "orgs-api",
+        "middlewares": ["cors-orgs"],
+        "entryPoints": ["web"]
+      },
+      "media": {
+        "rule": "(Method(`GET`) || Method(`HEAD`)) && PathRegexp(`^/(hub-profile-pictures|org-logos|org-offer-letters)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)",
+        "service": "media",
+        "middlewares": ["media-headers"],
+        "entryPoints": ["media"],
+        "observability": {
+          "accessLogs": false
+        },
+        "priority": 100
+      },
+      "admin-api": {
+        "rule": "Path(`/api`) || PathPrefix(`/api/`)",
+        "service": "admin-api",
+        "entryPoints": ["admin"],
+        "priority": 100
+      },
+      "admin-ui": {
+        "rule": "PathPrefix(`/`)",
+        "service": "admin-ui",
+        "entryPoints": ["admin"]
+      }
+    },
+    "middlewares": {
+      "cors-hub": {
+        "headers": {
+          "accessControlAllowOriginList": ["https://vetchium.com"],
+          "accessControlAllowMethods": ["GET", "POST"],
+          "accessControlAllowHeaders": [
+            "Authorization",
+            "Content-Type",
+            "Idempotency-Key"
+          ],
+          "accessControlMaxAge": 86400,
+          "addVaryHeader": true
+        }
+      },
+      "cors-orgs": {
+        "headers": {
+          "accessControlAllowOriginList": ["https://orgs.vetchium.com"],
+          "accessControlAllowMethods": ["GET", "POST"],
+          "accessControlAllowHeaders": [
+            "Authorization",
+            "Content-Type",
+            "Idempotency-Key"
+          ],
+          "accessControlMaxAge": 86400,
+          "addVaryHeader": true
+        }
+      },
+      "media-headers": {
+        "headers": {
+          "customRequestHeaders": {
+            "Authorization": ""
+          },
+          "customResponseHeaders": {
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "Cache-Control": "private, no-store",
+            "Server": ""
+          }
+        }
+      }
+    },
+    "services": {
+      "media": {
+        "loadBalancer": {
+          "servers": [
+            {
+              "url": "http://seaweedfs:8333"
+            }
+          ],
+          "passHostHeader": true,
+          "serversTransport": "media"
+        }
+      },
+      "orgs-api": {
+        "loadBalancer": {
+          "servers": [
+            {
+              "url": "http://orgs-api:8080"
+            }
+          ]
+        }
+      },
+      "hub-api": {
+        "loadBalancer": {
+          "servers": [
+            {
+              "url": "http://hub-api:8080"
+            }
+          ]
+        }
+      },
+      "admin-api": {
+        "loadBalancer": {
+          "servers": [
+            {
+              "url": "http://admin-api:8080"
+            }
+          ]
+        }
+      },
+      "admin-ui": {
+        "loadBalancer": {
+          "servers": [
+            {
+              "url": "http://admin-ui:8080"
+            }
+          ],
+          "healthCheck": {
+            "path": "/healthz",
+            "interval": "10s",
+            "timeout": "3s"
+          }
+        }
+      }
+    },
+    "serversTransports": {
+      "media": {
+        "forwardingTimeouts": {
+          "responseHeaderTimeout": "10s"
+        }
+      }
+    }
+  }
+}
