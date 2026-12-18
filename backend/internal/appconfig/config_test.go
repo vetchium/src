@@ -293,7 +293,7 @@ func TestLoadFileRejectsUnknownEnvironment(t *testing.T) {
 	}
 
 	_, err = LoadFile(path)
-	if err == nil || !strings.Contains(err.Error(), "env must be one of") {
+	if err == nil || !strings.Contains(err.Error(), "env must be one of ci, dev, production, profiling, staging") {
 		t.Fatalf("LoadFile() error = %v, want environment error", err)
 	}
 }
@@ -379,6 +379,26 @@ func TestProductionMediaOriginMustUseHTTPS(t *testing.T) {
 	if _, err := LoadFile(path); err == nil ||
 		!strings.Contains(err.Error(), "mediaBaseURL must use HTTPS") {
 		t.Fatalf("insecure production media origin error = %v", err)
+	}
+}
+
+func TestProfilingAcceptsHTTPMediaOrigin(t *testing.T) {
+	path := writeConfig(t, "password-not-read", "")
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents = []byte(strings.Replace(string(contents),
+		`"env": "dev"`, `"env": "profiling"`, 1))
+	if err := os.WriteFile(path, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Env != EnvironmentProfiling {
+		t.Fatalf("environment = %q, want %q", cfg.Env, EnvironmentProfiling)
 	}
 }
 

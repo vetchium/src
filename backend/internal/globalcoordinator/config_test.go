@@ -43,6 +43,40 @@ func TestLoadConfigFile(t *testing.T) {
 	}
 }
 
+func TestLoadConfigFileAcceptsProfiling(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	contents := `{
+  "database": {
+    "host": "global-db",
+    "port": 5432,
+    "user": "vetchium_app",
+    "name": "global_db",
+    "passwordFile": "/credential",
+    "sslMode": "disable"
+  },
+  "env": "profiling",
+  "tls": {
+    "certificateFile": "/run/secrets/server.crt",
+    "keyFile": "/run/secrets/server.key",
+    "clientCAFile": "/run/secrets/ca.crt",
+    "healthCertificateFile": "/run/secrets/health.crt",
+    "healthKeyFile": "/run/secrets/health.key",
+    "healthServerName": "global-coordinator.mesh.vetchium.com"
+  },
+  "identityDigestKeyId": "909577e87ebd5395"
+}`
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := LoadConfigFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Environment != "profiling" {
+		t.Fatalf("environment = %q, want profiling", config.Environment)
+	}
+}
+
 func TestLoadConfigFileRejectsUnknownFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	contents := `{

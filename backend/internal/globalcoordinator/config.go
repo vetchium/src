@@ -90,9 +90,10 @@ func LoadConfigFile(path string) (Config, error) {
 		return Config{}, fmt.Errorf("decode global coordinator config %q: %w", path, err)
 	}
 	if raw.Environment != "ci" && raw.Environment != "dev" &&
-		raw.Environment != "production" && raw.Environment != "staging" {
+		raw.Environment != "production" && raw.Environment != "profiling" &&
+		raw.Environment != "staging" {
 		return Config{}, fmt.Errorf(
-			"global coordinator config %q: env must be one of ci, dev, production, staging",
+			"global coordinator config %q: env must be one of ci, dev, production, profiling, staging",
 			path,
 		)
 	}
