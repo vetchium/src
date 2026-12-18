@@ -1,7 +1,7 @@
 # Profiling environment build progress
 
 branch: profiling-environment
-current: T02
+current: T03
 phase: implement
 
 ## Tasks
@@ -9,7 +9,7 @@ phase: implement
 ### M1 Environment and deployment
 
 T01 done Backend: Accept the profiling environment
-T02 todo Backend: Add the profiling SMTP sink
+T02 done Backend: Add the profiling SMTP sink
 T03 todo Deploy: Add the profiling Compose projects and configuration
 T04 todo Deploy: Add the profiling deploy targets
 

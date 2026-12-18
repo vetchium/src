@@ -33,3 +33,9 @@ func newRegistry() *prometheus.Registry {
 func Handler() http.Handler {
 	return promhttp.HandlerFor(registry, promhttp.HandlerOpts{})
 }
+
+// Register adds a process-specific collector to the metrics every scraper
+// reads. It panics on a duplicate registration, like prometheus.MustRegister.
+func Register(collector prometheus.Collector) {
+	registry.MustRegister(collector)
+}

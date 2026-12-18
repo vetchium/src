@@ -91,3 +91,4 @@ PRF-ENV-002 to PRF-ENV-011, PRF-DEP-009, PRF-MON-001, PRF-MON-002
 - No secret, IP, or host-specific value is checked in.
 
 ## Carried over
+- T02: smtp credential files are optional in appconfig (both set or both empty; credentials need startTLS required), so mount no dummy credential files and omit usernameFile/passwordFile. smtp-sink has HEALTHCHECK NONE, listens on SMTP_SINK_LISTEN_ADDRESS (default :2525), serves metrics on METRICS_LISTEN_ADDRESS.

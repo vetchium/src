@@ -25,6 +25,7 @@ backend/hub-api
 backend/mcp-server
 backend/mesh-api
 backend/orgs-api
+backend/smtp-sink
 backend/workers
 **/node_modules/
 **/dist/

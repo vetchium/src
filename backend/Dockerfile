@@ -80,6 +80,11 @@ HEALTHCHECK NONE
 FROM runtime AS global-coordinator
 COPY --from=build /out/global-coordinator /service
 
+# Profiling mail sink: no HTTP API, so no healthcheck.
+FROM runtime AS smtp-sink
+COPY --from=build /out/smtp-sink /service
+HEALTHCHECK NONE
+
 # Development fixtures only. This stage is absent from docker-bake.hcl, so it
 # is never published and never deployed.
 FROM runtime AS dev-seed
