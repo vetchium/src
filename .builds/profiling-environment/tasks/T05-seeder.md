@@ -89,3 +89,4 @@ PRF-SEED-001 to PRF-SEED-007
 - No API call and no mail during seeding.
 
 ## Carried over
+- T04: Secrets mode: guide PRF-DEP-004 now says 0600 on the control host and 0644 in a 0700 secrets/ directory on hosts (containers run unprivileged). deploy/profiling/Makefile 'render' writes .state/hosts.env so profiling-info needs no IPs. T05/T06 (profiling-seed) should reach each host's PostgreSQL through ssh -L to 127.0.0.1:5432 using POSTGRES_PASSWORD/GLOBAL_POSTGRES_PASSWORD from .state/<host>/.env or .secrets/<tenant>_postgres_password and global_postgres_password, user vetchium_owner, databases tenant_db and global_db. Control-host admin_password and profiling_user_password are in .secrets/ (profiling_user_password is hex, 32 characters).

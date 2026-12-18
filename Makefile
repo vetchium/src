@@ -118,7 +118,8 @@ serving_services = $$(docker compose -f $(1) config --services | \
 	api-coverage-report repository-json-fmt repository-json-check-ready \
 	repository-json-check video-demos-deps video-demos-check \
 	video-demos-check-ready video-demo video-demos-voice-deps \
-	docker publish staging staging-clean clean docker-test test-runner
+	docker publish staging staging-clean profiling profiling-info profiling-clean \
+	clean docker-test test-runner
 
 fmt:
 	@find $(GO_MODULES) -type f -name '*.go' -print0 | xargs -0 gofmt -w
@@ -714,6 +715,28 @@ staging:
 # tunnel-unreachable error page.
 staging-clean:
 	$(MAKE) -C deploy/staging clean
+
+# Deploys the images `latest` names, or TAG=<tag>, to three hosts that already
+# run Docker, from scratch: GLOBAL_IP runs the global coordinator, SGP_IP and
+# DEU_IP run the `sgp` and `deu` tenants. It then starts VictoriaMetrics and
+# Grafana on this machine. See agent-guides/profiling.md.
+profiling:
+	@test -n "$(GLOBAL_IP)" && test -n "$(SGP_IP)" && test -n "$(DEU_IP)" || \
+		{ echo "usage: make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>"; exit 1; }
+	$(MAKE) -C deploy/profiling check-hosts secrets render deploy monitoring info \
+		TAG=$(if $(filter dev,$(TAG)),latest,$(TAG))
+
+# Prints where the last `make profiling` run answers and where its credentials
+# are.
+profiling-info:
+	$(MAKE) -C deploy/profiling info
+
+# Deletes the profiling data, containers, and files on the three hosts and the
+# monitoring project on this machine.
+profiling-clean:
+	@test -n "$(GLOBAL_IP)" && test -n "$(SGP_IP)" && test -n "$(DEU_IP)" || \
+		{ echo "usage: make profiling-clean GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>"; exit 1; }
+	$(MAKE) -C deploy/profiling clean
 
 clean:
 	docker compose -f docker-compose-ci.json down --remove-orphans --volumes

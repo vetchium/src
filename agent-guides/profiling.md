@@ -70,7 +70,10 @@ code, targets, or text: it can be any Linux or macOS machine.
   runs without sudo. The target checks this and stops with a message. It
   installs nothing.
 - **PRF-DEP-004** The target copies each host's files over SSH with `tar` into
-  `PROFILING_REMOTE_DIR`. Secret files are mode 0600.
+  `PROFILING_REMOTE_DIR`. Secret files are mode 0600 on the control host. On a
+  host they sit in a 0700 `secrets/` directory with mode 0644, because Compose
+  bind-mounts each with its host mode and the services run as unprivileged
+  users. `.env` is mode 0600.
 - **PRF-DEP-005** The `migrate` and `global-migrate` images run before the
   application services start. A failed migration stops the target.
 - **PRF-DEP-006** After migration, each tenant gets `admin@<tenant>.test` with
