@@ -734,8 +734,10 @@ staging-clean:
 
 # Deploys the images `latest` names, or TAG=<tag>, to three hosts that already
 # run Docker, from scratch: GLOBAL_IP runs the global coordinator, SGP_IP and
-# DEU_IP run the `sgp` and `deu` tenants. It then starts VictoriaMetrics and
-# Grafana on this machine. See agent-guides/profiling.md.
+# DEU_IP run the `sgp` and `deu` tenants. The hosts can be remote; set
+# PROFILING_SSH_USER and PROFILING_SSH_OPTS for them. It then starts
+# VictoriaMetrics and Grafana on this machine, keeping earlier runs' metrics.
+# See agent-guides/profiling.md.
 profiling:
 	@test -n "$(GLOBAL_IP)" && test -n "$(SGP_IP)" && test -n "$(DEU_IP)" || \
 		{ echo "usage: make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>"; exit 1; }
@@ -750,25 +752,24 @@ profiling-info:
 # Writes the Hub users and Orgs of the profiling environment into the three
 # databases through SSH forwards, once for each `make profiling` deploy. Needs
 # Go on this machine. HUB_USERS, ORGS, and ORG_USERS set the size of each
-# region; the sessions land in deploy/profiling/.state/accounts.json.
+# region; the sessions land in deploy/profiling/.state/accounts.json. The
+# addresses and SSH settings default to the last deploy's.
 profiling-seed:
-	@test -n "$(GLOBAL_IP)" && test -n "$(SGP_IP)" && test -n "$(DEU_IP)" || \
-		{ echo "usage: make profiling-seed GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> [HUB_USERS=<n>] [ORGS=<n>] [ORG_USERS=<n>]"; exit 1; }
 	$(MAKE) --no-print-directory sqlc
 	$(MAKE) -C deploy/profiling seed
 
 # Runs one k6 scenario against the seeded hosts and writes its web dashboard
-# report to deploy/profiling/.state/reports/. SCENARIO is seed-content,
+# report to deploy/profiling/reports/<run>/. SCENARIO is seed-content,
 # timeline, openings, pipeline, or mixed; RATE (iterations per second) and
-# DURATION override the scenario's defaults.
+# DURATION override the scenario's defaults. LOAD_HOSTS='<host> …' splits the
+# run across those machines instead of running k6 here.
 profiling-load:
 	$(MAKE) -C deploy/profiling load
 
 # Deletes the profiling data, containers, and files on the three hosts and the
-# monitoring project on this machine.
+# monitoring project and its metrics on this machine. The reports stay. The
+# addresses and SSH settings default to the last deploy's.
 profiling-clean:
-	@test -n "$(GLOBAL_IP)" && test -n "$(SGP_IP)" && test -n "$(DEU_IP)" || \
-		{ echo "usage: make profiling-clean GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>"; exit 1; }
 	$(MAKE) -C deploy/profiling clean
 
 clean:

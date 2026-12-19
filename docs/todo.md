@@ -95,6 +95,9 @@ Each item: what is not done, and what must be decided first.
   `BrowserRouter`. The Preferences ideal-job editor shows "Unsaved changes"
   but does not block leaving. Decide whether hub-ui moves to a data router or
   the guard moves to `portal-ui`.
+- Hub replies deadlock with the fan-out worker, and replies to one post run
+  one at a time. The problems, the product decisions, and a proposed design
+  are in `docs/hub-replies-throughput.md`.
 - Timeline fan-out sends one event per follower (`fan-out-hub-posts`, 1,000
   events a commit). For large accounts, consider a gRPC stream or a shared
   firehose so a followed user's tenant does not enqueue millions of events
@@ -346,10 +349,10 @@ Not built:
   needs TLS to measure its cost, and how the hosts get certificates.
 - `pprof` endpoints: serve Go profiles on the metrics listener, then decide how
   Grafana or a script collects them during a run.
-- Verification on real hosts: `make profiling`, `make profiling-seed`, and
-  `make profiling-load` were checked only against the local development stack,
-  with the hosts' Docker pulls, SSH copy, tuning, and exporters unverified.
-  Run them once on three real hosts and fix what differs.
+- Verification at a cloud provider: every target, `LOAD_HOSTS` included, ran
+  on three virtual machines on the control host's private network. Run them
+  once on remote hosts behind a provider firewall, with `PROFILING_SSH_OPTS`,
+  and fix what differs.
 
 ## Demo video
 

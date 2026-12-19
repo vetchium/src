@@ -5,55 +5,122 @@ SHELL := bash
 .NOTPARALLEL:
 
 # Runs on the control host: any Linux or macOS machine with Docker, ssh, tar,
-# and openssl. The three hosts need only Docker Engine and Compose v2.
-REGISTRY ?= ghcr.io/vetchium
-TAG ?= latest
-PROFILING_SSH_USER ?= $(USER)
-# Relative to the SSH user's home on every host.
-PROFILING_REMOTE_DIR ?= vetchium-profiling
-# Set both to skip reading the memory and CPU count over SSH.
-PROFILING_HOST_MEMORY_KB ?=
-PROFILING_HOST_CPUS ?=
+# and openssl. The hosts can be anywhere the control host reaches over SSH;
+# they need only Docker Engine and Compose v2.
 
 SECRETS := .secrets
 STATE := .state
+# Outside $(STATE), so a later deploy keeps the results of earlier runs.
+REPORTS := reports
 WAIT_TIMEOUT := 300
 TENANTS := sgp deu
 HOSTS := global sgp deu
 PROJECT := vetchium-profiling
 MONITORING_PROJECT := vetchium-profiling-monitoring
+MONITORING_NETWORK := vetchium-profiling-monitoring
 
-# `render` records the addresses it was given, so `info` needs none.
+# `render` records the addresses, the SSH settings, and the run name of the
+# last deploy here as `?=` defaults, so later targets need none of them. The
+# command line and the environment still override each one. A deploy reads
+# none of them, so a deploy to other hosts never reuses the previous hosts'
+# SSH user, options, or directory.
+ifeq ($(filter render,$(MAKECMDGOALS)),)
 -include $(STATE)/hosts.env
+endif
+
+REGISTRY ?= ghcr.io/vetchium
+TAG ?= latest
+PROFILING_SSH_USER ?= $(USER)
+# Extra ssh options for every host, such as '-i ~/.ssh/cloud -p 2222'. Put
+# per-host differences and options that need quotes, such as ProxyCommand, in
+# ~/.ssh/config.
+PROFILING_SSH_OPTS ?=
+# Relative to the SSH user's home on every host.
+PROFILING_REMOTE_DIR ?= vetchium-profiling
+# Set both to skip reading the memory and CPU count over SSH.
+PROFILING_HOST_MEMORY_KB ?=
+PROFILING_HOST_CPUS ?=
+# Space-separated machines that run k6; empty runs k6 on the control host.
+LOAD_HOSTS ?=
+
+# Each deploy starts a new run unless the command line or the environment
+# names one. The run name labels every series and names the reports folder.
+# The checks run while make reads this file, so a refused deploy stops before
+# `secrets` replaces the running environment's passwords.
+ifneq ($(filter render,$(MAKECMDGOALS)),)
+ifeq ($(filter command line environment environment override,$(origin PROFILING_RUN)),)
+PROFILING_RUN := $(shell date -u +%Y%m%dT%H%M%SZ)
+endif
+ifneq ($(shell printf '%s\n' '$(subst ',",$(PROFILING_RUN))' | grep -Ex '[A-Za-z0-9_-][A-Za-z0-9._-]*'),$(or $(PROFILING_RUN),empty))
+$(error PROFILING_RUN '$(PROFILING_RUN)' must use only letters, digits, dots, hyphens, and underscores, and not start with a dot)
+endif
+ifneq ($(wildcard $(REPORTS)/$(PROFILING_RUN)),)
+$(error $(REPORTS)/$(PROFILING_RUN) exists; name a new PROFILING_RUN so the runs stay apart)
+endif
+endif
+
+# A deploy older than the run name, or a load without a deploy, gets this one.
+PROFILING_RUN ?= unnamed
 
 IP_global = $(GLOBAL_IP)
 IP_sgp = $(SGP_IP)
 IP_deu = $(DEU_IP)
+# Local ports for the Admin portal tunnels, one per tenant so both can run.
+ADMIN_TUNNEL_PORT_sgp := 18081
+ADMIN_TUNNEL_PORT_deu := 18082
 
-ssh := ssh -o BatchMode=yes
+ssh := ssh -o BatchMode=yes $(PROFILING_SSH_OPTS)
+# The ssh command `info` prints for a person to run.
+ssh_hint := ssh$(if $(strip $(PROFILING_SSH_OPTS)), $(strip $(PROFILING_SSH_OPTS)))
 dc := docker compose --project-name $(PROJECT) --file compose.json
+# A pinned image every host pulls anyway; check-hosts starts it once.
+CHECK_IMAGE := $(shell grep -o '"postgres:[^"]*"' global.json | head -n 1 | tr -d '"')
 
+# The three addresses go into extra_hosts and URLs, so each must be IPv4.
 define require_hosts
 @test -n "$(GLOBAL_IP)" && test -n "$(SGP_IP)" && test -n "$(DEU_IP)" || \
 	{ echo "usage: make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>"; exit 1; }
-@case "$(PROFILING_REMOTE_DIR)" in ''|/|.|..|*..*|*' '*|'~'*) \
-	echo "PROFILING_REMOTE_DIR must be a plain relative directory name"; exit 1;; esac
+@for ip in $(GLOBAL_IP) $(SGP_IP) $(DEU_IP); do \
+	printf '%s\n' "$$ip" | grep -Eqx '([0-9]{1,3}\.){3}[0-9]{1,3}' || \
+		{ echo "$$ip: GLOBAL_IP, SGP_IP, and DEU_IP must be IPv4 addresses"; exit 1; }; \
+done
+@case "$(PROFILING_REMOTE_DIR)" in ''|/|.|..|*..*|*' '*|'~'*|*/*) \
+	echo "PROFILING_REMOTE_DIR must be one directory name, without a slash"; exit 1;; esac
+$(require_ssh_opts)
 endef
+
+# The shell, load.sh, hosts.env, and `info` read PROFILING_SSH_OPTS in
+# different ways, which agree only without these characters.
+define require_ssh_opts
+@case '$(subst ',",$(PROFILING_SSH_OPTS))' in *[\'\"\$$\\\`%#]*) \
+	echo "PROFILING_SSH_OPTS must not hold quotes, \$$, \\, \`, %, or #; put such options in ~/.ssh/config"; exit 1;; esac
+endef
+
 
 .PHONY: check-hosts secrets render deploy monitoring seed load info clean
 
-# Stops at the first host that lacks a working Docker or Compose v2 for the SSH
-# user. It installs nothing.
+# Stops at the first host that the deploy cannot use, before anything is
+# removed. It installs nothing. The snap Docker passes `docker version` but
+# fails the last two checks: its data root differs, and a container with
+# no-new-privileges cannot start there.
 check-hosts:
 	$(require_hosts)
 	@$(foreach h,$(HOSTS),$(call check_host,$(h),$(IP_$(h)));)
 
 define check_host
 echo "==> check $(1) ($(2))"; \
+err=$$($(ssh) "$(PROFILING_SSH_USER)@$(2)" true 2>&1) || \
+	{ echo "$(1) ($(2)): ssh as $(PROFILING_SSH_USER) failed: $$err"; exit 1; }; \
 for cmd in "docker version" "docker compose version"; do \
 	$(ssh) "$(PROFILING_SSH_USER)@$(2)" "$$cmd" >/dev/null 2>&1 || \
-		{ echo "$(1) ($(2)): '$$cmd' failed for $(PROFILING_SSH_USER); install Docker Engine with Compose v2, let this user run it without sudo, and allow key-based SSH"; exit 1; }; \
-done
+		{ echo "$(1) ($(2)): '$$cmd' failed for $(PROFILING_SSH_USER); install Docker Engine with Compose v2 and let this user run it without sudo"; exit 1; }; \
+done; \
+root=$$($(ssh) "$(PROFILING_SSH_USER)@$(2)" "docker info --format '{{.DockerRootDir}}'" 2>&1); \
+test "$$root" = /var/lib/docker || \
+	{ echo "$(1) ($(2)): the Docker data root is '$$root', not /var/lib/docker; install Docker Engine from Docker's apt repository, not the snap"; exit 1; }; \
+$(ssh) "$(PROFILING_SSH_USER)@$(2)" \
+	"docker run --rm --security-opt no-new-privileges:true $(CHECK_IMAGE) true" >/dev/null 2>&1 || \
+	{ echo "$(1) ($(2)): a container with no-new-privileges cannot start; install Docker Engine from Docker's apt repository, not the snap"; exit 1; }
 endef
 
 # Every run starts over: new passwords, keys, and certificates, so the databases
@@ -84,10 +151,17 @@ render:
 	$(require_hosts)
 	@rm -rf $(STATE)
 	@install -d -m 700 $(STATE)
+	@install -d $(REPORTS)/$(PROFILING_RUN)
 	@set -eu; \
-	printf 'GLOBAL_IP=%s\nSGP_IP=%s\nDEU_IP=%s\nPROFILING_SSH_USER?=%s\nPROFILING_REMOTE_DIR?=%s\n' \
-		"$(GLOBAL_IP)" "$(SGP_IP)" "$(DEU_IP)" "$(PROFILING_SSH_USER)" \
-		"$(PROFILING_REMOTE_DIR)" > $(STATE)/hosts.env; \
+	printf '%s ?= %s\n' GLOBAL_IP "$(GLOBAL_IP)" SGP_IP "$(SGP_IP)" DEU_IP "$(DEU_IP)" \
+		PROFILING_SSH_USER "$(PROFILING_SSH_USER)" \
+		PROFILING_SSH_OPTS "$(PROFILING_SSH_OPTS)" \
+		PROFILING_REMOTE_DIR "$(PROFILING_REMOTE_DIR)" \
+		PROFILING_RUN "$(PROFILING_RUN)" > $(STATE)/hosts.env; \
+	printf '%s=%s\n' PROFILING_RUN "$(PROFILING_RUN)" \
+		STARTED "$$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+		REGISTRY "$(REGISTRY)" TAG "$(TAG)" GLOBAL_IP "$(GLOBAL_IP)" \
+		SGP_IP "$(SGP_IP)" DEU_IP "$(DEU_IP)" > $(REPORTS)/$(PROFILING_RUN)/run.env; \
 	key_id=$$(printf 'vetchium-identity-digest-root\x00%s' "$$(cat $(SECRETS)/identity_digest_key)" | \
 		openssl dgst -sha256 -r | cut -d ' ' -f1); \
 	key_id=$$(printf 'vetchium/identity-digest/key-id/v1' | \
@@ -161,14 +235,16 @@ render:
 		echo "rendered $$dir ($$ip: $$((mem_kb / 1024)) MB, $$cpus CPUs)"; \
 	done; \
 	sed -e "s/@SGP_IP@/$(SGP_IP)/g" -e "s/@DEU_IP@/$(DEU_IP)/g" \
-		-e "s/@GLOBAL_IP@/$(GLOBAL_IP)/g" monitoring/scrape.yml.template > $(STATE)/scrape.yml
+		-e "s/@GLOBAL_IP@/$(GLOBAL_IP)/g" -e "s/@RUN@/$(PROFILING_RUN)/g" \
+		monitoring/scrape.yml.template > $(STATE)/scrape.yml
 	chmod 644 $(STATE)/scrape.yml
 
 # Per host: remove what the previous run left, copy the files, pull every image
 # before anything starts, migrate, add the extensions and the tenant
 # administrator, then start the services. The global host goes first because
 # the tenants register their accounts with its coordinator. A failed migration
-# stops the target.
+# stops the target. The image digests each host pulled go beside the reports,
+# because TAG can name a moving tag such as latest.
 deploy:
 	$(require_hosts)
 	@set -eu; \
@@ -179,10 +255,13 @@ deploy:
 			sgp) ip=$(SGP_IP); db=db; dbname=tenant_db; mig=migrate;; \
 			deu) ip=$(DEU_IP); db=db; dbname=tenant_db; mig=migrate;; esac; \
 		echo "==> deploy $$h ($$ip)"; \
-		$(ssh) "$$remote$$ip" "if test -f $$dir/compose.json; then cd $$dir && $(dc) down --volumes --remove-orphans; fi; rm -rf $$dir/secrets; mkdir -p $$dir"; \
-		COPYFILE_DISABLE=1 tar -C $(STATE)/$$h -cf - . | \
+		$(ssh) "$$remote$$ip" sh -s $(PROJECT) < reset-project.sh; \
+		$(ssh) "$$remote$$ip" "rm -rf $$dir/secrets; mkdir -p $$dir"; \
+		COPYFILE_DISABLE=1 tar --no-xattrs -C $(STATE)/$$h -cf - . | \
 			$(ssh) "$$remote$$ip" "tar -C $$dir -xpf - && chmod 700 $$dir/secrets && chmod 600 $$dir/.env"; \
 		run $$ip "$(dc) --profile migrate pull --quiet"; \
+		run $$ip "docker image inspect --format '{{.RepoTags}} {{.RepoDigests}}' \$$($(dc) --profile migrate config --images)" \
+			> $(REPORTS)/$(PROFILING_RUN)/images-$$h.txt; \
 		run $$ip "$(dc) up --detach --wait --wait-timeout $(WAIT_TIMEOUT) $$db"; \
 		run $$ip "$(dc) exec -T $$db pg_isready -U vetchium_owner -d $$dbname"; \
 		run $$ip "$(dc) --profile migrate run --rm $$mig up" || \
@@ -200,12 +279,12 @@ deploy:
 	done
 
 # VictoriaMetrics and Grafana run here, on the control host; the three hosts
-# run only exporters.
+# run only exporters. The VictoriaMetrics volume outlives each deploy, so runs
+# against other hosts stay comparable; only `clean` deletes it. Recreating
+# the containers loads the new scrape file.
 monitoring:
 	docker compose --file monitoring.json --project-name $(MONITORING_PROJECT) \
-		down --volumes --remove-orphans
-	docker compose --file monitoring.json --project-name $(MONITORING_PROJECT) \
-		up --detach --wait --wait-timeout $(WAIT_TIMEOUT)
+		up --detach --wait --wait-timeout $(WAIT_TIMEOUT) --force-recreate --remove-orphans
 
 # Runs the seeder on this machine, against each host's PostgreSQL through an SSH
 # forward: PostgreSQL binds 127.0.0.1 on its host and nothing else. The forwards
@@ -261,16 +340,15 @@ seed:
 	$(if $(ORG_USERS),ORG_USERS=$(ORG_USERS)) \
 	go run ./cmd/profiling-seed
 
-# Runs one k6 scenario from this machine, in a pinned image on the monitoring
-# project's network, so its metrics reach VictoriaMetrics and the web dashboard
-# report lands in $(STATE)/reports/. RATE and DURATION override the scenario's
-# defaults; the volume variables only change `seed-content`. The container runs
-# as this user because accounts.json is mode 0600.
+# Runs one k6 scenario through load.sh, here or on LOAD_HOSTS. RATE and
+# DURATION override the scenario's defaults; the volume variables only change
+# `seed-content`.
 load:
+	$(require_ssh_opts)
 	@test -n "$(SCENARIO)" || \
 		{ echo "usage: make profiling-load SCENARIO=<name> [RATE=<iterations/s>] [DURATION=<e.g. 5m>]"; \
 		echo "scenarios: $$(ls k6/scenarios | sed 's/\.ts$$//' | tr '\n' ' ')"; exit 1; }
-	@test -f k6/scenarios/$(SCENARIO).ts || \
+	@printf '%s\n' '$(SCENARIO)' | grep -Eqx '[a-z][a-z-]*' && test -f k6/scenarios/$(SCENARIO).ts || \
 		{ echo "no scenario $(SCENARIO); scenarios: $$(ls k6/scenarios | sed 's/\.ts$$//' | tr '\n' ' ')"; exit 1; }
 	@test -f $(STATE)/accounts.json || \
 		{ echo "no $(STATE)/accounts.json; run make profiling-seed first"; exit 1; }
@@ -289,20 +367,27 @@ load:
 			if (p > 100) printf "warning: about %.0f posts per Hub user in this run; the rolling 24-hour limit is 100 (PST-POS-003), so creates will answer 429\n", p; \
 			if (f > 200) printf "warning: about %.0f follows per Hub user in this run; the rolling 24-hour limit is 200 (PST-FOL-004), so follows will answer 429\n", f }'; \
 	fi
-	@install -d $(STATE)/reports
-	PROFILING_UID=$$(id -u) PROFILING_GID=$$(id -g) \
-	K6_WEB_DASHBOARD_EXPORT=/state/reports/$(SCENARIO)-$$(date -u +%Y%m%dT%H%M%SZ).html \
-	docker compose --file monitoring.json --project-name $(MONITORING_PROJECT) \
-		--profile k6 run --rm -T k6 run --out experimental-prometheus-rw \
-		/scripts/scenarios/$(SCENARIO).ts
+	@SCENARIO='$(SCENARIO)' LOAD_HOSTS='$(LOAD_HOSTS)' PROFILING_RUN='$(PROFILING_RUN)' \
+	PROFILING_SSH_USER='$(PROFILING_SSH_USER)' PROFILING_SSH_OPTS='$(PROFILING_SSH_OPTS)' \
+	PROFILING_REMOTE_DIR='$(PROFILING_REMOTE_DIR)' STATE='$(STATE)' REPORTS='$(REPORTS)' \
+	MONITORING_NETWORK='$(MONITORING_NETWORK)' RATE='$(RATE)' DURATION='$(DURATION)' \
+	VUS='$(VUS)' OPENINGS_PER_ORG='$(OPENINGS_PER_ORG)' POSTS_PER_USER='$(POSTS_PER_USER)' \
+	FOLLOWS_PER_USER='$(FOLLOWS_PER_USER)' APPLICATIONS_PER_USER='$(APPLICATIONS_PER_USER)' \
+		./load.sh
 
 # Names secret files rather than printing their contents.
 info:
+	$(require_ssh_opts)
 	@test -n "$(GLOBAL_IP)" || { echo "no profiling environment rendered yet; run make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>"; exit 1; }
+	@printf '\n%s\n' 'Run'
+	@printf '  %s; reports, image digests, and run.env in $(CURDIR)/$(REPORTS)/%s/\n' '$(PROFILING_RUN)' '$(PROFILING_RUN)'
 	@printf '\n%s\n' 'APIs (plain HTTP)'
-	@$(foreach t,$(TENANTS),printf '  %-5s hub  http://%s/api/hub/\n        orgs http://%s/api/orgs/\n        admin portal http://%s:8081  media http://%s:8082\n' \
-		$(t) $(IP_$(t)) $(IP_$(t)) $(IP_$(t)) $(IP_$(t));)
+	@$(foreach t,$(TENANTS),printf '  %-5s hub  http://%s/api/hub/\n        orgs http://%s/api/orgs/\n        media http://%s:8082\n' \
+		$(t) $(IP_$(t)) $(IP_$(t)) $(IP_$(t));)
 	@printf '  global coordinator https://%s:8080 (mutual TLS)\n' $(GLOBAL_IP)
+	@printf '\n%s\n' 'Admin portal (through an SSH tunnel: the browser needs a secure context, and the password stays off the network)'
+	@$(foreach t,$(TENANTS),printf '  %-5s $(ssh_hint) -N -L %s:127.0.0.1:8081 %s@%s, then http://127.0.0.1:%s\n' \
+		$(t) $(ADMIN_TUNNEL_PORT_$(t)) $(PROFILING_SSH_USER) $(IP_$(t)) $(ADMIN_TUNNEL_PORT_$(t));)
 	@printf '\n%s\n' 'Monitoring (on this machine)'
 	@printf '  Grafana         http://127.0.0.1:28090\n  VictoriaMetrics http://127.0.0.1:28428\n'
 	@printf '\n%s\n' 'Credentials'
@@ -310,18 +395,23 @@ info:
 	@printf '  Seeded users share the password in $(CURDIR)/$(SECRETS)/profiling_user_password\n'
 	@printf '  Seeded sessions: $(CURDIR)/$(STATE)/accounts.json (after make profiling-seed)\n'
 	@printf '\n%s\n' 'Hosts'
-	@$(foreach h,$(HOSTS),printf '  %-7s ssh %s@%s, files in ~/%s\n' $(h) $(PROFILING_SSH_USER) $(IP_$(h)) $(PROFILING_REMOTE_DIR);)
+	@$(foreach h,$(HOSTS),printf '  %-7s $(ssh_hint) %s@%s, files in ~/%s\n' $(h) $(PROFILING_SSH_USER) $(IP_$(h)) $(PROFILING_REMOTE_DIR);)
 
 # Removes the profiling projects, their volumes, and the copied files from the
-# three hosts, then the monitoring project and its volume. The local secrets
-# and rendered files stay until the next deploy replaces them.
+# three hosts, then the monitoring project and its metrics volume. The local
+# secrets, rendered files, and reports stay.
 clean:
 	$(require_hosts)
 	@set -eu; \
 	for h in $(HOSTS); do \
 		case $$h in global) ip=$(GLOBAL_IP);; sgp) ip=$(SGP_IP);; deu) ip=$(DEU_IP);; esac; \
 		echo "==> clean $$h ($$ip)"; \
-		$(ssh) "$(PROFILING_SSH_USER)@$$ip" "if test -f $(PROFILING_REMOTE_DIR)/compose.json; then cd $(PROFILING_REMOTE_DIR) && $(dc) down --volumes --remove-orphans; fi; rm -rf $(PROFILING_REMOTE_DIR)"; \
+		$(ssh) "$(PROFILING_SSH_USER)@$$ip" sh -s $(PROJECT) < reset-project.sh; \
+		$(ssh) "$(PROFILING_SSH_USER)@$$ip" "rm -rf $(PROFILING_REMOTE_DIR)"; \
+	done; \
+	for host in $(LOAD_HOSTS); do \
+		echo "==> clean load host $$host"; \
+		$(ssh) "$(PROFILING_SSH_USER)@$$host" "docker rm --force vetchium-profiling-k6 >/dev/null 2>&1; rm -rf $(PROFILING_REMOTE_DIR)-load"; \
 	done
 	@install -d -m 700 $(STATE)
 	@test -f $(STATE)/scrape.yml || : > $(STATE)/scrape.yml
