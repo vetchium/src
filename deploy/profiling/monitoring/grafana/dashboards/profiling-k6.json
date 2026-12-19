@@ -495,7 +495,7 @@
     },
     {
       "type": "row",
-      "title": "Checks",
+      "title": "Pipeline",
       "id": 14,
       "collapsed": false,
       "gridPos": {
@@ -508,7 +508,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Checks passed",
+      "title": "Pipeline iterations that found nothing to move",
       "id": 15,
       "datasource": {
         "type": "prometheus",
@@ -519,6 +519,62 @@
         "w": 12,
         "x": 0,
         "y": 52
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": ["mean", "max"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "victoriametrics"
+          },
+          "refId": "A",
+          "expr": "sum by (region) (rate(k6_pipeline_empty_total[$__rate_interval]))",
+          "legendFormat": "{{region}}"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Checks",
+      "id": 16,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 60
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Checks passed",
+      "id": 17,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 61
       },
       "fieldConfig": {
         "defaults": {
@@ -552,7 +608,7 @@
     {
       "type": "timeseries",
       "title": "Checks failed",
-      "id": 16,
+      "id": 18,
       "datasource": {
         "type": "prometheus",
         "uid": "victoriametrics"
@@ -561,7 +617,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 52
+        "y": 61
       },
       "fieldConfig": {
         "defaults": {

@@ -35,3 +35,13 @@ export const crossRegionShare = 0.3;
 export function crossRegion(user: number, step: number): boolean {
   return (user * 7 + step * 3) % 10 < crossRegionShare * 10;
 }
+
+const unitSeconds: Record<string, number> = { ms: 0.001, s: 1, m: 60, h: 3600 };
+
+/** Whole seconds of a duration made by `durationEnv`, at least 1. */
+export function durationSeconds(duration: string): number {
+  const match = /^(\d+)(ms|s|m|h)$/.exec(duration);
+  if (match === null) throw new Error(`not a duration: ${duration}`);
+  const unit = unitSeconds[match[2] as string] as number;
+  return Math.max(1, Math.round(Number(match[1]) * unit));
+}

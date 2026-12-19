@@ -1,7 +1,7 @@
 # Profiling environment build progress
 
 branch: profiling-environment
-current: T09
+current: T10
 phase: implement
 
 ## Tasks
@@ -22,7 +22,7 @@ T06 done Deploy: Add the profiling seed target
 
 T07 done Deploy: Add the profiling dashboards
 T08 done Load: Add the k6 client and the seed-content scenario
-T09 todo Load: Add the timeline, openings, pipeline, and mixed scenarios
+T09 done Load: Add the timeline, openings, pipeline, and mixed scenarios
 T10 todo Docs: Finish the profiling environment build
 
 ## Notes

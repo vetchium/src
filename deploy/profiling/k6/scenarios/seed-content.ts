@@ -18,6 +18,7 @@ import type {
 } from "typespec/hub/posts/posts";
 import type { ReplyRequest } from "typespec/hub/posts/replies";
 import type {
+  ApplicationDetail,
   ApplicationSummary,
   ListApplicationsRequest,
   ListApplicationsResponse,
@@ -270,7 +271,7 @@ export function teardown(): void {
               application.application_number,
               application.version,
               stage,
-            );
+            ) as ApplicationDetail;
             if (kind === 1) scheduleInterview(api, detail, user.email);
             if (kind === 2) extendOffer(api, org.domain, detail);
           }

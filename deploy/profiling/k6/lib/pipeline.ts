@@ -10,7 +10,7 @@ import type {
   GetOpeningPipelineRequest,
   OpeningPipeline,
 } from "typespec/orgs/openings/pipeline";
-import type { Api } from "./client.ts";
+import type { Api, CallOptions } from "./client.ts";
 import { offerLetterPDF } from "./content.ts";
 
 export interface Stages {
@@ -44,28 +44,57 @@ export function getApplication(
     .body as ApplicationDetail;
 }
 
+/**
+ * Statuses of a write that races another Org user on the same application: a
+ * stale version is a conflict, not a failure. Only load scenarios accept it.
+ */
+export const raced = { expect: [200, 409] } as const satisfies CallOptions;
+
+// The Org writes below return the updated application, or nothing when `options`
+// accepted a conflict.
 export function shortlist(
   api: Api,
   opening: number,
   application: number,
   version: number,
   stageId: string,
-): ApplicationDetail {
+  options: CallOptions = {},
+): ApplicationDetail | undefined {
   const request: ApplicationStageRequest = {
     opening_number: opening,
     application_number: application,
     version,
     stage_id: stageId,
   };
-  return api.post<ApplicationDetail>("shortlist-application", request)
-    .body as ApplicationDetail;
+  return api.post<ApplicationDetail>("shortlist-application", request, options)
+    .body;
+}
+
+/** Moves a candidacy forward to a later stage. */
+export function moveStage(
+  api: Api,
+  opening: number,
+  application: number,
+  version: number,
+  stageId: string,
+  options: CallOptions = {},
+): ApplicationDetail | undefined {
+  const request: ApplicationStageRequest = {
+    opening_number: opening,
+    application_number: application,
+    version,
+    stage_id: stageId,
+  };
+  return api.post<ApplicationDetail>("move-application-stage", request, options)
+    .body;
 }
 
 export function scheduleInterview(
   api: Api,
   detail: ApplicationDetail,
   interviewerEmail: string,
-): ApplicationDetail {
+  options: CallOptions = {},
+): ApplicationDetail | undefined {
   const startsAt = new Date(Date.now() + 48 * 3600 * 1000);
   startsAt.setUTCMinutes(0, 0, 0);
   const request: ScheduleInterviewRequest = {
@@ -78,15 +107,16 @@ export function scheduleInterview(
     video_url: `https://meet.example.com/interview-${detail.application_number}`,
     interviewer_emails: [interviewerEmail],
   };
-  return api.post<ApplicationDetail>("schedule-interview", request)
-    .body as ApplicationDetail;
+  return api.post<ApplicationDetail>("schedule-interview", request, options)
+    .body;
 }
 
 export function extendOffer(
   api: Api,
   orgDomain: string,
   detail: ApplicationDetail,
-): ApplicationDetail {
+  options: CallOptions = {},
+): ApplicationDetail | undefined {
   const letter = api.upload<OfferLetterUploaded>(
     "upload-offer-letter",
     offerLetterPDF(orgDomain, detail.application_number),
@@ -102,6 +132,9 @@ export function extendOffer(
     proposed_joining_date: joining.toISOString().slice(0, 10),
     respond_within_days: 14,
   };
-  return api.post<ApplicationDetail>("extend-application-offer", request)
-    .body as ApplicationDetail;
+  return api.post<ApplicationDetail>(
+    "extend-application-offer",
+    request,
+    options,
+  ).body;
 }
