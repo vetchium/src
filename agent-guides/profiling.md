@@ -138,23 +138,28 @@ code, targets, or text: it can be any Linux or macOS machine.
   exports the k6 web dashboard report to
   `deploy/profiling/.state/reports/<scenario>-<UTC time>.html`.
 - **PRF-LOAD-003** `make profiling-load SCENARIO=<name>` runs a scenario.
-  `RATE` (iterations per second) and `DURATION` override its defaults.
-  Scenarios use arrival-rate executors.
+  `RATE` (iterations per second, default 50) and `DURATION` (default `10m`)
+  override its defaults. The load scenarios use `ramping-arrival-rate`: they
+  ramp over the first 20% of `DURATION`, then hold.
 - **PRF-LOAD-004** Every request carries the tags `name` (the operation path),
   `region`, and `cross_region` (`true` when the caller's home region differs
   from the target's).
 - **PRF-LOAD-005** `seed-content` creates content through the APIs: Orgs
   create and publish Openings; Hub users follow, post, reply, and apply; Org
   users move candidacies through stages, schedule interviews, and make
-  offers. 30% of follows and applications cross regions. `OPENINGS_PER_ORG`,
-  `POSTS_PER_USER`, `FOLLOWS_PER_USER`, and `APPLICATIONS_PER_USER` set the
-  volume.
+  offers. 30% of follows and applications cross regions. `OPENINGS_PER_ORG`
+  (10), `POSTS_PER_USER` (3), `FOLLOWS_PER_USER` (10), and
+  `APPLICATIONS_PER_USER` (2) set the volume; `VUS` (20) sets the parallelism.
+  The phases run in order: Orgs in `setup()`, Hub users in the scenario, Org
+  users in `teardown()`. Run it once for each seeded dataset.
 - **PRF-LOAD-006** `timeline`: read the Timeline feed 80%, post 10%, reply 5%,
   follow 5%.
 - **PRF-LOAD-007** `openings`: list or search Openings 60%, view one 30%,
   apply 10%. 30% of the traffic targets the other region.
 - **PRF-LOAD-008** `pipeline`: Org users list applications, view a candidacy,
-  move it to the next stage, schedule an interview, and make an offer.
+  move it to the next stage, schedule an interview, and make an offer. An
+  iteration that finds no application to move counts `pipeline_empty` and
+  ends. A stale application version (409) is not a failure.
 - **PRF-LOAD-009** `mixed` runs `timeline`, `openings`, and `pipeline`
   together at 60%, 30%, and 10% of `RATE`.
 - **PRF-LOAD-010** Thresholds report `http_req_failed` below 1% and

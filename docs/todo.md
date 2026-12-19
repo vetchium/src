@@ -337,6 +337,20 @@ Not built:
   language switch. Decide whether that is acceptable or they must translate
   at render like kept errors (`ui.md`).
 
+## Profiling
+
+- Dataset snapshots: every `make profiling` run seeds from scratch. Decide how
+  to save and restore a seeded dataset (a PostgreSQL dump or a volume copy)
+  before large datasets make seeding the slowest step.
+- TLS in profiling: the APIs answer plain HTTP by IP. Decide whether a run
+  needs TLS to measure its cost, and how the hosts get certificates.
+- `pprof` endpoints: serve Go profiles on the metrics listener, then decide how
+  Grafana or a script collects them during a run.
+- Verification on real hosts: `make profiling`, `make profiling-seed`, and
+  `make profiling-load` were checked only against the local development stack,
+  with the hosts' Docker pulls, SSH copy, tuning, and exporters unverified.
+  Run them once on three real hosts and fix what differs.
+
 ## Demo video
 
 - The agency's chat request and suggestion cards read `Opening #1 at
