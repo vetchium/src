@@ -24,3 +24,42 @@ sql:
             go_type: "string"
           - db_type: "vetchium.profile_domain"
             go_type: "string"
+  # The profiling seeder (PRF-SEED-004). Its queries stay beside it because no
+  # other program may use them.
+  - name: "profiling-tenant"
+    engine: "postgresql"
+    schema: "../db/migrations"
+    queries: "cmd/profiling-seed/queries/tenant"
+    gen:
+      go:
+        package: "tenantdb"
+        out: "cmd/profiling-seed/internal/tenantdb"
+        sql_package: "pgx/v5"
+        emit_interface: true
+        emit_json_tags: true
+        emit_prepared_queries: false
+        emit_exact_table_names: false
+        overrides:
+          - db_type: "vetchium.admin_frontend_locale"
+            go_type: "string"
+          - db_type: "vetchium.hub_frontend_locale"
+            go_type: "string"
+          - db_type: "vetchium.org_frontend_locale"
+            go_type: "string"
+          - db_type: "vetchium.org_domain"
+            go_type: "string"
+          - db_type: "vetchium.profile_domain"
+            go_type: "string"
+  - name: "profiling-global"
+    engine: "postgresql"
+    schema: "../db/global-migrations"
+    queries: "cmd/profiling-seed/queries/global"
+    gen:
+      go:
+        package: "globaldb"
+        out: "cmd/profiling-seed/internal/globaldb"
+        sql_package: "pgx/v5"
+        emit_interface: true
+        emit_json_tags: true
+        emit_prepared_queries: false
+        emit_exact_table_names: false

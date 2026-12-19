@@ -1,0 +1,598 @@
+{
+  "name": "vetchium-profiling",
+  "services": {
+    "traefik": {
+      "image": "traefik:v3.4.1@sha256:cd40ab7bc1f047731d5b22595203812343efcb6538014c4e93221cfc3a77217a",
+      "command": [
+        "--providers.file.filename=/etc/traefik/dynamic.json",
+        "--providers.file.watch=true",
+        "--entrypoints.web.address=:80",
+        "--entrypoints.admin.address=:8081",
+        "--entrypoints.media.address=:8082",
+        "--metrics.prometheus=true",
+        "--ping=true",
+        "--log.level=INFO",
+        "--accesslog=false"
+      ],
+      "configs": [
+        {
+          "source": "traefik",
+          "target": "/etc/traefik/dynamic.json"
+        }
+      ],
+      "ports": ["80:80", "127.0.0.1:8081:8081", "8082:8082", "9469:8080"],
+      "healthcheck": {
+        "test": ["CMD", "traefik", "healthcheck", "--ping"],
+        "interval": "10s",
+        "timeout": "3s",
+        "retries": 3,
+        "start_period": "10s"
+      },
+      "depends_on": {
+        "hub-api": {
+          "condition": "service_healthy"
+        },
+        "orgs-api": {
+          "condition": "service_healthy"
+        },
+        "admin-api": {
+          "condition": "service_healthy"
+        },
+        "admin-ui": {
+          "condition": "service_healthy"
+        },
+        "seaweedfs": {
+          "condition": "service_healthy"
+        }
+      },
+      "read_only": true,
+      "restart": "unless-stopped",
+      "security_opt": ["no-new-privileges:true"]
+    },
+    "db": {
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
+      "shm_size": "${PG_SHM_SIZE:?run via make}",
+      "entrypoint": ["/bin/sh", "/usr/local/bin/vetchium-entrypoint.sh"],
+      "command": [
+        "postgres",
+        "-c",
+        "shared_buffers=${PG_SHARED_BUFFERS:?run via make}",
+        "-c",
+        "effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:?run via make}",
+        "-c",
+        "maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:?run via make}",
+        "-c",
+        "work_mem=${PG_WORK_MEM:?run via make}",
+        "-c",
+        "max_connections=${PG_MAX_CONNECTIONS:?run via make}",
+        "-c",
+        "max_worker_processes=${PG_MAX_WORKER_PROCESSES:?run via make}",
+        "-c",
+        "max_parallel_workers=${PG_MAX_WORKER_PROCESSES:?run via make}",
+        "-c",
+        "shared_preload_libraries=pg_stat_statements",
+        "-c",
+        "pg_stat_statements.track=all"
+      ],
+      "environment": {
+        "POSTGRES_DB": "tenant_db",
+        "POSTGRES_USER": "vetchium_owner",
+        "POSTGRES_PASSWORD_FILE": "/run/secrets/postgres_password",
+        "APP_POSTGRES_PASSWORD_FILE": "/run/secrets/app_postgres_password",
+        "POSTGRES_INITDB_ARGS": "--auth-host=scram-sha-256"
+      },
+      "secrets": ["postgres_password", "app_postgres_password"],
+      "configs": [
+        {
+          "source": "database_entrypoint",
+          "target": "/usr/local/bin/vetchium-entrypoint.sh"
+        },
+        {
+          "source": "database_init_sql",
+          "target": "/docker-entrypoint-initdb.d/10-vetchium.sql"
+        }
+      ],
+      "ports": ["127.0.0.1:5432:5432"],
+      "volumes": ["pgdata:/var/lib/postgresql"],
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 5,
+        "start_period": "30s"
+      },
+      "restart": "unless-stopped",
+      "security_opt": ["no-new-privileges:true"]
+    },
+    "seaweedfs": {
+      "image": "ghcr.io/chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882",
+      "entrypoint": ["/bin/sh", "/etc/vetchium/seaweedfs-entrypoint.sh"],
+      "command": [
+        "-ip=127.0.0.1",
+        "-ip.bind=127.0.0.1",
+        "-s3.ip.bind=0.0.0.0",
+        "-dir=/data",
+        "-master.dir=/data",
+        "-master.port=9333",
+        "-master.volumeSizeLimitMB=1024",
+        "-volume.port=8080",
+        "-volume.max=0",
+        "-filer",
+        "-filer.port=8888",
+        "-s3.port=8333",
+        "-s3.iam=false",
+        "-s3.port.iceberg=0",
+        "-s3.port.lance=0"
+      ],
+      "restart": "unless-stopped",
+      "security_opt": ["no-new-privileges:true"],
+      "configs": [
+        {
+          "source": "seaweedfs_entrypoint",
+          "target": "/etc/vetchium/seaweedfs-entrypoint.sh"
+        }
+      ],
+      "secrets": ["seaweed_s3_config"],
+      "volumes": ["seaweed-data:/data"],
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8333/ | grep -qx 403"
+        ],
+        "interval": "10s",
+        "timeout": "3s",
+        "retries": 10,
+        "start_period": "30s"
+      }
+    },
+    "admin-api": {
+      "image": "${REGISTRY:-ghcr.io/vetchium}/admin-api:${TAG:-latest}",
+      "configs": [
+        {
+          "source": "app_config",
+          "target": "/etc/vetchium/config.json"
+        }
+      ],
+      "environment": {
+        "PGDATABASE": "tenant_db",
+        "PGSSLMODE": "disable",
+        "METRICS_LISTEN_ADDRESS": ":9464"
+      },
+      "secrets": ["app_postgres_password", "admin_credential_key"],
+      "ports": ["9466:9464"],
+      "read_only": true,
+      "restart": "unless-stopped",
+      "security_opt": ["no-new-privileges:true"],
+      "extra_hosts": [
+        "sgp.mesh.vetchium.com:${SGP_IP:?set SGP_IP}",
+        "deu.mesh.vetchium.com:${DEU_IP:?set DEU_IP}",
+        "global-coordinator.mesh.vetchium.com:${GLOBAL_IP:?set GLOBAL_IP}"
+      ],
+      "healthcheck": {
+        "test": ["CMD", "/service", "healthcheck"],
+        "interval": "10s",
+        "timeout": "3s",
+        "retries": 10,
+        "start_period": "10s"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "hub-api": {
+      "image": "${REGISTRY:-ghcr.io/vetchium}/hub-api:${TAG:-latest}",
+      "configs": [
+        {
+          "source": "app_config",
+          "target": "/etc/vetchium/config.json"
+        },
+        {
+          "source": "signup_regions",
+          "target": "/etc/vetchium/signup-regions.json"
+        }
+      ],
+      "environment": {
+        "PGDATABASE": "tenant_db",
+        "PGSSLMODE": "disable",
+        "METRICS_LISTEN_ADDRESS": ":9464"
+      },
+      "secrets": [
+        "app_postgres_password",
+        "hub_credential_key",
+        "identity_digest_key",
+        "mesh_credential",
+        "seaweed_s3_access_key",
+        "seaweed_s3_secret_key"
+      ],
+      "ports": ["9464:9464"],
+      "read_only": true,
+      "restart": "unless-stopped",
+      "security_opt": ["no-new-privileges:true"],
+      "extra_hosts": [
+        "sgp.mesh.vetchium.com:${SGP_IP:?set SGP_IP}",
+        "deu.mesh.vetchium.com:${DEU_IP:?set DEU_IP}",
+        "global-coordinator.mesh.vetchium.com:${GLOBAL_IP:?set GLOBAL_IP}"
+      ],
+      "healthcheck": {
+        "test": ["CMD", "/service", "healthcheck"],
+        "interval": "10s",
+        "timeout": "3s",
+        "retries": 10,
+        "start_period": "10s"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy"
+        },
+        "seaweedfs": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "orgs-api": {
+      "image": "${REGISTRY:-ghcr.io/vetchium}/orgs-api:${TAG:-latest}",
+      "configs": [
+        {
+          "source": "app_config",
+          "target": "/etc/vetchium/config.json"
+        },
+        {
+          "source": "signup_regions",
+          "target": "/etc/vetchium/signup-regions.json"
+        }
+      ],
+      "environment": {
+        "PGDATABASE": "tenant_db",
+        "PGSSLMODE": "disable",
+        "METRICS_LISTEN_ADDRESS": ":9464"
+      },
+      "secrets": [
+        "app_postgres_password",
+        "mesh_credential",
+        "orgs_credential_key",
+        "seaweed_s3_access_key",
+        "seaweed_s3_secret_key"
+      ],
+      "ports": ["9465:9464"],
+      "read_only": true,
+      "restart": "unless-stopped",
+      "security_opt": ["no-new-privileges:true"],
+      "extra_hosts": [
+        "sgp.mesh.vetchium.com:${SGP_IP:?set SGP_IP}",
+        "deu.mesh.vetchium.com:${DEU_IP:?set DEU_IP}",
+        "global-coordinator.mesh.vetchium.com:${GLOBAL_IP:?set GLOBAL_IP}"
+      ],
+      "healthcheck": {
+        "test": ["CMD", "/service", "healthcheck"],
+        "interval": "10s",
+        "timeout": "3s",
+        "retries": 10,
+        "start_period": "10s"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy"
+        },
+        "seaweedfs": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "mesh-api": {
+      "image": "${REGISTRY:-ghcr.io/vetchium}/mesh-api:${TAG:-latest}",
+      "configs": [
+        {
+          "source": "app_config",
+          "target": "/etc/vetchium/config.json"
+        }
+      ],
+      "environment": {
+        "PGDATABASE": "tenant_db",
+        "PGSSLMODE": "disable",
+        "METRICS_LISTEN_ADDRESS": ":9464"
+      },
+      "secrets": [
+        "app_postgres_password",
+        "mesh_credential",
+        "mesh_ca_certificate",
+        "mesh_client_certificate",
+        "mesh_client_key",
+        "mesh_server_certificate",
+        "mesh_server_key",
+        "seaweed_s3_access_key",
+        "seaweed_s3_secret_key"
+      ],
+      "ports": ["9467:9464", "8443:8443"],
+      "read_only": true,
+      "restart": "unless-stopped",
+      "security_opt": ["no-new-privileges:true"],
+      "extra_hosts": [
+        "sgp.mesh.vetchium.com:${SGP_IP:?set SGP_IP}",
+        "deu.mesh.vetchium.com:${DEU_IP:?set DEU_IP}",
+        "global-coordinator.mesh.vetchium.com:${GLOBAL_IP:?set GLOBAL_IP}"
+      ],
+      "healthcheck": {
+        "test": ["CMD", "/service", "healthcheck"],
+        "interval": "10s",
+        "timeout": "3s",
+        "retries": 10,
+        "start_period": "10s"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy"
+        },
+        "seaweedfs": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "workers": {
+      "image": "${REGISTRY:-ghcr.io/vetchium}/workers:${TAG:-latest}",
+      "configs": [
+        {
+          "source": "app_config",
+          "target": "/etc/vetchium/config.json"
+        }
+      ],
+      "environment": {
+        "PGDATABASE": "tenant_db",
+        "PGSSLMODE": "disable",
+        "METRICS_LISTEN_ADDRESS": ":9464"
+      },
+      "secrets": [
+        "app_postgres_password",
+        "hub_credential_key",
+        "identity_digest_key",
+        "mesh_credential",
+        "orgs_credential_key",
+        "seaweed_s3_access_key",
+        "seaweed_s3_secret_key"
+      ],
+      "ports": ["9468:9464"],
+      "read_only": true,
+      "restart": "unless-stopped",
+      "security_opt": ["no-new-privileges:true"],
+      "extra_hosts": [
+        "sgp.mesh.vetchium.com:${SGP_IP:?set SGP_IP}",
+        "deu.mesh.vetchium.com:${DEU_IP:?set DEU_IP}",
+        "global-coordinator.mesh.vetchium.com:${GLOBAL_IP:?set GLOBAL_IP}"
+      ],
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy"
+        },
+        "seaweedfs": {
+          "condition": "service_healthy"
+        },
+        "smtp-sink": {
+          "condition": "service_started"
+        }
+      }
+    },
+    "smtp-sink": {
+      "image": "${REGISTRY:-ghcr.io/vetchium}/smtp-sink:${TAG:-latest}",
+      "environment": {
+        "METRICS_LISTEN_ADDRESS": ":9464"
+      },
+      "ports": ["9470:9464"],
+      "read_only": true,
+      "restart": "unless-stopped",
+      "security_opt": ["no-new-privileges:true"]
+    },
+    "admin-ui": {
+      "image": "${REGISTRY:-ghcr.io/vetchium}/admin-ui:${TAG:-latest}",
+      "environment": {
+        "VETCHIUM_DEFAULT_LANGUAGE": "en-US"
+      },
+      "read_only": true,
+      "tmpfs": ["/tmp"],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "wget",
+          "--spider",
+          "-q",
+          "http://127.0.0.1:8080/healthz"
+        ],
+        "interval": "10s",
+        "timeout": "3s",
+        "retries": 3,
+        "start_period": "10s"
+      },
+      "restart": "unless-stopped",
+      "security_opt": ["no-new-privileges:true"]
+    },
+    "migrate": {
+      "image": "${REGISTRY:-ghcr.io/vetchium}/migrate:${TAG:-latest}",
+      "profiles": ["migrate"],
+      "environment": {
+        "GOOSE_DBSTRING": "postgres://vetchium_owner:${POSTGRES_PASSWORD:?run via make}@db:5432/tenant_db?sslmode=disable"
+      },
+      "command": ["up"],
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy"
+        }
+      },
+      "read_only": true,
+      "restart": "no",
+      "security_opt": ["no-new-privileges:true"]
+    },
+    "node-exporter": {
+      "image": "prom/node-exporter:v1.9.1@sha256:d00a542e409ee618a4edc67da14dd48c5da66726bbd5537ab2af9c1dfc442c8a",
+      "command": ["--path.rootfs=/host"],
+      "pid": "host",
+      "network_mode": "host",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/",
+          "target": "/host",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false,
+            "propagation": "rslave"
+          }
+        }
+      ],
+      "read_only": true,
+      "restart": "unless-stopped",
+      "security_opt": ["no-new-privileges:true"]
+    },
+    "cadvisor": {
+      "image": "gcr.io/cadvisor/cadvisor:v0.52.1@sha256:f40e65878e25c2e78ea037f73a449527a0fb994e303dc3e34cb6b187b4b91435",
+      "command": [
+        "--housekeeping_interval=10s",
+        "--docker_only=true",
+        "--store_container_labels=false",
+        "--whitelisted_container_labels=com.docker.compose.service,com.docker.compose.project"
+      ],
+      "ports": ["9200:8080"],
+      "privileged": true,
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/",
+          "target": "/rootfs",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "/var/run",
+          "target": "/var/run",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "/sys",
+          "target": "/sys",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "/var/lib/docker",
+          "target": "/var/lib/docker",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "/dev/disk",
+          "target": "/dev/disk",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "restart": "unless-stopped"
+    },
+    "postgres-exporter": {
+      "image": "prometheuscommunity/postgres-exporter:v0.17.1@sha256:38606faa38c54787525fb0ff2fd6b41b4cfb75d455c1df294927c5f611699b17",
+      "command": ["--collector.stat_statements"],
+      "environment": {
+        "DATA_SOURCE_URI": "db:5432/tenant_db?sslmode=disable",
+        "DATA_SOURCE_USER": "vetchium_owner",
+        "DATA_SOURCE_PASS_FILE": "/run/secrets/postgres_password"
+      },
+      "secrets": ["postgres_password"],
+      "ports": ["9187:9187"],
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy"
+        }
+      },
+      "read_only": true,
+      "restart": "unless-stopped",
+      "security_opt": ["no-new-privileges:true"]
+    }
+  },
+  "volumes": {
+    "pgdata": {},
+    "seaweed-data": {}
+  },
+  "configs": {
+    "app_config": {
+      "file": "./config.json"
+    },
+    "traefik": {
+      "file": "./traefik.json"
+    },
+    "signup_regions": {
+      "file": "./signup-regions.json"
+    },
+    "seaweedfs_entrypoint": {
+      "file": "./seaweedfs-entrypoint.sh"
+    },
+    "database_entrypoint": {
+      "file": "./db-entrypoint.sh"
+    },
+    "database_init_sql": {
+      "file": "./db-init.sql"
+    }
+  },
+  "secrets": {
+    "postgres_password": {
+      "file": "./secrets/postgres_password"
+    },
+    "app_postgres_password": {
+      "file": "./secrets/app_postgres_password"
+    },
+    "admin_credential_key": {
+      "file": "./secrets/admin_credential_key"
+    },
+    "hub_credential_key": {
+      "file": "./secrets/hub_credential_key"
+    },
+    "orgs_credential_key": {
+      "file": "./secrets/orgs_credential_key"
+    },
+    "mesh_credential": {
+      "file": "./secrets/mesh_credential"
+    },
+    "identity_digest_key": {
+      "file": "./secrets/identity_digest_key"
+    },
+    "seaweed_s3_config": {
+      "file": "./secrets/seaweed_s3_config"
+    },
+    "seaweed_s3_access_key": {
+      "file": "./secrets/seaweed_s3_access_key"
+    },
+    "seaweed_s3_secret_key": {
+      "file": "./secrets/seaweed_s3_secret_key"
+    },
+    "mesh_ca_certificate": {
+      "file": "./secrets/mesh_ca_certificate"
+    },
+    "mesh_client_certificate": {
+      "file": "./secrets/mesh_client_certificate"
+    },
+    "mesh_client_key": {
+      "file": "./secrets/mesh_client_key"
+    },
+    "mesh_server_certificate": {
+      "file": "./secrets/mesh_server_certificate"
+    },
+    "mesh_server_key": {
+      "file": "./secrets/mesh_server_key"
+    }
+  }
+}

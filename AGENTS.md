@@ -71,6 +71,7 @@ Read every guide that applies before changing files.
 | [`hiring-pipeline.md`](agent-guides/hiring-pipeline.md) | Applications, pipelines, candidacies, interviews, offers, Hub Applications pages |
 | [`marketplace.md`](agent-guides/marketplace.md) | Capabilities, Listings, engagements, provider work, submissions, activity statements |
 | [`ai.md`](agent-guides/ai.md) | AI operations, model catalog, AI credits, metering, kept prompts |
+| [`profiling.md`](agent-guides/profiling.md) | the profiling environment, its seeder, k6 scenarios, and monitoring |
 | [`video-demos.md`](agent-guides/video-demos.md) | the scripted product demo video |
 | [`feature-build.md`](agent-guides/feature-build.md) | planning and building one feature as resumable tasks |
 
@@ -93,8 +94,8 @@ nearest one wins on conflict, and a specific guide wins over a general one.
   - Agent instructions live only in `AGENTS.md` files and `agent-guides/`,
     each rule in one place. A `.claude/skills/` entry only points to a guide.
   - `README.md` holds human developer instructions;
-    `deploy/production/README.md` and `deploy/staging/README.md` the
-    deployment runbooks.
+    `deploy/production/README.md`, `deploy/staging/README.md`, and
+    `deploy/profiling/README.md` the deployment runbooks.
   - `docs/` holds `todo.md`, the deferred-work list, and documents for people.
     Read the other files only when a task names them.
 - Write guides tersely: imperative bullets, exact values, a reason only when a

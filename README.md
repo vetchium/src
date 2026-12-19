@@ -232,6 +232,24 @@ make staging-clean          # stop staging and delete its data
 Deployment: [`deploy/production/README.md`](deploy/production/README.md) and
 [`deploy/staging/README.md`](deploy/staging/README.md).
 
+## Profiling
+
+Profiling finds how much load three hosts carry: a global host and one host each
+for `sgp` and `deu`. The hosts need only Docker; this machine runs VictoriaMetrics,
+Grafana, and k6.
+
+```bash
+make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>         # deploy from scratch
+make profiling-seed GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>    # create accounts and sessions
+make profiling-load SCENARIO=seed-content                     # create content
+make profiling-load SCENARIO=mixed RATE=50 DURATION=10m       # generate load
+make profiling-info                                           # URLs and credentials
+make profiling-clean GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>   # remove everything
+make profiling-k6-check                                       # type-check the k6 scenarios
+```
+
+The runbook is [`deploy/profiling/README.md`](deploy/profiling/README.md).
+
 ## Demo video
 
 ```bash

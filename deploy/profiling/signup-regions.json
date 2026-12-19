@@ -1,0 +1,44 @@
+{
+  "defaultTenant": "sgp",
+  "recommendations": {
+    "IN": "sgp",
+    "US": "sgp",
+    "CA": "sgp",
+    "MX": "sgp",
+    "DE": "deu",
+    "FR": "deu",
+    "GB": "deu",
+    "IE": "deu",
+    "ES": "deu",
+    "IT": "deu",
+    "NL": "deu",
+    "BE": "deu",
+    "CH": "deu",
+    "AT": "deu",
+    "PL": "deu",
+    "PT": "deu",
+    "SE": "deu",
+    "NO": "deu",
+    "FI": "deu",
+    "DK": "deu",
+    "AU": "sgp",
+    "NZ": "sgp",
+    "SG": "sgp"
+  },
+  "regions": [
+    {
+      "tenantId": "deu",
+      "hostingCountry": "DE",
+      "signupEnabled": true,
+      "allowedCountries": [],
+      "orgSignupEnabled": true
+    },
+    {
+      "tenantId": "sgp",
+      "hostingCountry": "SG",
+      "signupEnabled": true,
+      "allowedCountries": [],
+      "orgSignupEnabled": true
+    }
+  ]
+}

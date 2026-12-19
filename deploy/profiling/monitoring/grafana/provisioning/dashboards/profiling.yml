@@ -1,0 +1,14 @@
+apiVersion: 1
+providers:
+  - name: vetchium
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards-vetchium
+  - name: profiling
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards-profiling

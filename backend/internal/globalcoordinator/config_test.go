@@ -43,6 +43,40 @@ func TestLoadConfigFile(t *testing.T) {
 	}
 }
 
+func TestLoadConfigFileAcceptsProfiling(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	contents := `{
+  "database": {
+    "host": "global-db",
+    "port": 5432,
+    "user": "vetchium_app",
+    "name": "global_db",
+    "passwordFile": "/credential",
+    "sslMode": "disable"
+  },
+  "env": "profiling",
+  "tls": {
+    "certificateFile": "/run/secrets/server.crt",
+    "keyFile": "/run/secrets/server.key",
+    "clientCAFile": "/run/secrets/ca.crt",
+    "healthCertificateFile": "/run/secrets/health.crt",
+    "healthKeyFile": "/run/secrets/health.key",
+    "healthServerName": "global-coordinator.mesh.vetchium.com"
+  },
+  "identityDigestKeyId": "909577e87ebd5395"
+}`
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := LoadConfigFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Environment != "profiling" {
+		t.Fatalf("environment = %q, want profiling", config.Environment)
+	}
+}
+
 func TestLoadConfigFileRejectsUnknownFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	contents := `{
@@ -165,6 +199,37 @@ func TestCheckedInStagingConfigRequiresDigestKeyID(t *testing.T) {
 	}
 	if config.Environment != "staging" {
 		t.Fatalf("environment = %q, want staging", config.Environment)
+	}
+}
+
+// The profiling template's placeholder is replaced by the deploy target with
+// the id of the key it generates; the result must load as profiling.
+func TestCheckedInProfilingConfigRequiresDigestKeyID(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "deploy", "profiling", "global-coordinator.json")
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const placeholder = "SET_BY_MAKE_FROM_THE_IDENTITY_DIGEST_KEY"
+	if !strings.Contains(string(contents), placeholder) {
+		t.Fatalf("%s no longer holds the deploy target's placeholder", path)
+	}
+	if _, err := LoadConfigFile(path); err == nil ||
+		!strings.Contains(err.Error(), "identityDigestKeyId") {
+		t.Fatalf("LoadConfigFile() error = %v, want identityDigestKeyId error", err)
+	}
+	filled := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(filled, []byte(strings.Replace(
+		string(contents), placeholder, "909577e87ebd5395", 1,
+	)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := LoadConfigFile(filled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Environment != "profiling" {
+		t.Fatalf("environment = %q, want profiling", config.Environment)
 	}
 }
 

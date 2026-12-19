@@ -24,6 +24,7 @@ group "default" {
     "mesh-api",
     "mcp-server",
     "workers",
+    "smtp-sink",
     "global-coordinator",
     "global-migrate",
     "migrate",
@@ -83,6 +84,12 @@ target "workers" {
   inherits = ["_backend"]
   target  = "workers"
   tags    = tags("workers")
+}
+
+target "smtp-sink" {
+  inherits = ["_backend"]
+  target  = "smtp-sink"
+  tags    = tags("smtp-sink")
 }
 
 target "global-coordinator" {

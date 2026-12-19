@@ -1,0 +1,271 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	hubsubscriptions "github.com/vetchium/src/typespec/hub/subscriptions"
+	orgsubscriptions "github.com/vetchium/src/typespec/orgs/subscriptions"
+
+	"backend/internal/credentials"
+	tenantsqlc "backend/internal/db/sqlc"
+	globalsqlc "backend/internal/globaldb/sqlc"
+	"backend/internal/identitydigest"
+)
+
+const testPassword = "profiling-test-password"
+
+func scratchPool(t *testing.T, variable string) *pgxpool.Pool {
+	t.Helper()
+	databaseURL := os.Getenv(variable)
+	if databaseURL == "" {
+		t.Skip(variable + " is not set")
+	}
+	pool, err := pgxpool.New(context.Background(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// removeSeeded deletes what the seeder wrote. The scratch databases are
+// shared, and the owner role is exempt from the audit trigger.
+func removeSeeded(t *testing.T, tenant, global *pgxpool.Pool) {
+	t.Helper()
+	ctx := context.Background()
+	for _, statement := range []string{
+		`DELETE FROM vetchium.hub_users WHERE handle LIKE 'prf%00-%'`,
+		`DELETE FROM vetchium.orgs WHERE display_name LIKE 'Profiling Org %'`,
+		`DELETE FROM vetchium.audit_events WHERE source = 'profiling-seed'`,
+	} {
+		if _, err := tenant.Exec(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Handles are permanent, so a row delete cannot remove them.
+	if _, err := global.Exec(ctx, `TRUNCATE
+		vetchium.global_audit_events,
+		vetchium.hub_account_email_claims,
+		vetchium.hub_account_email_change_reservations,
+		vetchium.hub_profile_slugs,
+		vetchium.hub_principals,
+		vetchium.org_domains,
+		vetchium.org_principals`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSeedProducesAccountsThatSignIn(t *testing.T) {
+	tenantPool := scratchPool(t, "TENANT_DATABASE_URL")
+	globalPool := scratchPool(t, "GLOBAL_DATABASE_URL")
+	removeSeeded(t, tenantPool, globalPool)
+	t.Cleanup(func() { removeSeeded(t, tenantPool, globalPool) })
+
+	secrets := t.TempDir()
+	for name, value := range map[string]string{
+		"identity_digest_key":     "test-digest-secret\n",
+		"profiling_user_password": testPassword,
+	} {
+		if err := os.WriteFile(filepath.Join(secrets, name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configDir := t.TempDir()
+	for _, region := range []string{"sgp", "deu"} {
+		if err := os.MkdirAll(filepath.Join(configDir, region), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		const body = `{"hubAPIServer": {"offeredPlans": ["hub-free-tier", "hub-silver-tier"]},
+			"orgBilling": {"offeredPlans": ["org-free-tier", "org-silver-tier", "org-gold-tier"]}}`
+		if err := os.WriteFile(
+			filepath.Join(configDir, region, "config.json"), []byte(body), 0o600,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accountsPath := filepath.Join(t.TempDir(), "accounts.json")
+	environment := map[string]string{
+		"PROFILING_GLOBAL_DSN":    os.Getenv("GLOBAL_DATABASE_URL"),
+		"PROFILING_SGP_DSN":       os.Getenv("TENANT_DATABASE_URL"),
+		"PROFILING_DEU_DSN":       os.Getenv("TENANT_DATABASE_URL"),
+		"PROFILING_SGP_BASE_URL":  "http://192.0.2.2",
+		"PROFILING_DEU_BASE_URL":  "http://192.0.2.3",
+		"PROFILING_SECRETS_DIR":   secrets,
+		"PROFILING_CONFIG_DIR":    configDir,
+		"PROFILING_ACCOUNTS_FILE": accountsPath,
+		"HUB_USERS":               "3",
+		"ORGS":                    "2",
+		"ORG_USERS":               "2",
+	}
+	cfg, err := loadConfig(func(name string) string { return environment[name] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx := context.Background()
+	if err := run(ctx, log, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(ctx, log, cfg); err == nil ||
+		!strings.Contains(err.Error(), "already holds seeded accounts") {
+		t.Fatalf("second run error = %v, want a refusal", err)
+	}
+
+	info, err := os.Stat(accountsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("accounts file mode = %v, want 0600", info.Mode().Perm())
+	}
+	accounts := readAccounts(t, accountsPath)
+
+	tenantQueries := tenantsqlc.New(tenantPool)
+	globalQueries := globalsqlc.New(globalPool)
+	digestKey := identitydigest.NewKey("test-digest-secret")
+	for region, home := range accounts.Regions {
+		if len(home.HubUsers) != 3 || len(home.Orgs) != 2 {
+			t.Fatalf("%s: %d Hub users and %d Orgs, want 3 and 2",
+				region, len(home.HubUsers), len(home.Orgs))
+		}
+		for number, user := range home.HubUsers {
+			session, err := tenantQueries.AuthenticateHubSession(
+				ctx, credentials.TokenHash(user.Token),
+			)
+			if err != nil {
+				t.Fatalf("%s %s: session: %v", region, user.Handle, err)
+			}
+			login, err := tenantQueries.GetHubUserForLogin(
+				ctx, hubEmail(region, number+1),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if login.HubUserDid != session.HubUserDid || login.Handle != user.Handle {
+				t.Fatalf("%s: session and login name different users", user.Handle)
+			}
+			if login.HubUserState != tenantsqlc.VetchiumHubUserStateActive {
+				t.Fatalf("%s: state = %s", user.Handle, login.HubUserState)
+			}
+			if err := credentials.ComparePassword(login.PasswordHash, testPassword); err != nil {
+				t.Fatalf("%s: password does not verify: %v", user.Handle, err)
+			}
+			slug, err := globalQueries.ResolveProfileSlug(ctx, user.Handle)
+			if err != nil {
+				t.Fatalf("%s: handle does not resolve: %v", user.Handle, err)
+			}
+			if slug.HomeTenantID != region || slug.HubUserDid != session.HubUserDid {
+				t.Fatalf("%s: resolves to %s", user.Handle, slug.HomeTenantID)
+			}
+			claim, err := globalQueries.ResolveHubAccountEmail(
+				ctx, digestKey.HubAccountEmail(hubEmail(region, number+1)),
+			)
+			if err != nil || claim.HubUserDid != session.HubUserDid {
+				t.Fatalf("%s: email claim: %v", user.Handle, err)
+			}
+			plan, err := tenantQueries.GetHubMySubscription(
+				ctx, tenantsqlc.GetHubMySubscriptionParams{
+					HubSessionID: session.HubSessionID,
+					HubUserDid:   session.HubUserDid,
+				},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.HubPlanOid != string(hubsubscriptions.SilverTier) {
+				t.Fatalf("%s: plan = %s", user.Handle, plan.HubPlanOid)
+			}
+		}
+		for orgNumber, org := range home.Orgs {
+			if org.Domain != orgDomain(region, orgNumber+1) || len(org.Users) != 2 {
+				t.Fatalf("%s: unexpected Org %+v", region, org)
+			}
+			resolved, err := globalQueries.ResolveOrgDomain(ctx, org.Domain)
+			if err != nil || resolved.HomeTenantID != region {
+				t.Fatalf("%s: global domain: %+v, %v", org.Domain, resolved, err)
+			}
+			for _, user := range org.Users {
+				session, err := tenantQueries.AuthenticateOrgSession(
+					ctx, credentials.TokenHash(user.Token),
+				)
+				if err != nil {
+					t.Fatalf("%s: session: %v", user.Email, err)
+				}
+				if len(session.Permissions) < 11 ||
+					!contains(session.Permissions, "org:superadmin") {
+					t.Fatalf("%s: permissions = %v", user.Email, session.Permissions)
+				}
+				login, err := tenantQueries.GetOrgUserForLogin(
+					ctx, tenantsqlc.GetOrgUserForLoginParams{
+						EmailAddress: user.Email, Domain: org.Domain,
+					},
+				)
+				if err != nil {
+					t.Fatalf("%s: login: %v", user.Email, err)
+				}
+				if login.OrgUserID != session.OrgUserID {
+					t.Fatalf("%s: session and login name different users", user.Email)
+				}
+				if err := credentials.ComparePassword(login.PasswordHash, testPassword); err != nil {
+					t.Fatalf("%s: password does not verify: %v", user.Email, err)
+				}
+			}
+		}
+	}
+	checkOrgRows(t, tenantPool)
+}
+
+func checkOrgRows(t *testing.T, tenant *pgxpool.Pool) {
+	t.Helper()
+	var verified, onGold, accepted int
+	if err := tenant.QueryRow(context.Background(), `
+		SELECT
+		    count(*) FILTER (WHERE d.domain_state = 'verified'),
+		    count(*) FILTER (WHERE o.org_plan_oid = $1
+		        AND o.org_billing_interval = 'year'),
+		    count(t.org_did)
+		FROM vetchium.orgs AS o
+		JOIN vetchium.org_domains AS d USING (org_did)
+		LEFT JOIN vetchium.org_terms_acceptances AS t USING (org_did)
+		WHERE o.org_state = 'active'
+		  AND d.domain LIKE '%.profiling.test'`,
+		string(orgsubscriptions.GoldTier),
+	).Scan(&verified, &onGold, &accepted); err != nil {
+		t.Fatal(err)
+	}
+	if verified != 4 || onGold != 4 || accepted != 4 {
+		t.Fatalf("verified %d, gold %d, terms %d; want 4 each",
+			verified, onGold, accepted)
+	}
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func readAccounts(t *testing.T, path string) accountsFile {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accounts accountsFile
+	if err := json.Unmarshal(data, &accounts); err != nil {
+		t.Fatal(err)
+	}
+	return accounts
+}

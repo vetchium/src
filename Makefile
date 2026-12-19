@@ -40,12 +40,14 @@ GOLANGCI_LINT          := $(TOOLS_BIN)/golangci-lint
 SQLFLUFF_IMAGE          := sqlfluff/sqlfluff:4.2.2@sha256:7e8f4f1bc8f70c6ab7da3094c3ca0ff0c66f3d721896d79c3731e549ea1921fb
 GO_MODULES             := backend typespec
 JS_WORKSPACES          := admin-ui hub-ui orgs-ui portal-ui typespec playwright \
-	video-demos
-# Each workspace formats its own tree. These files sit outside every workspace,
-# so `repository-json` is the only thing that formats and checks them.
+	video-demos deploy/profiling/k6
+# Each workspace formats its own tree. These JSON files are not part of any
+# workspace's sources (the k6 workspace covers only its TypeScript), so
+# `repository-json` is the only thing that formats and checks them.
 REPOSITORY_JSON        := biome.json docker-compose.json docker-compose-ci.json \
 	config deploy dev/observability
-SQL_DIRS               := backend/internal/db/queries db/bootstrap db/db-seed \
+SQL_DIRS               := backend/internal/db/queries \
+	backend/cmd/profiling-seed/queries db/bootstrap db/db-seed \
 	db/global-migrations db/migrations
 GOTESTFLAGS            ?=
 COVERAGE_DIR            := $(CURDIR)/.coverage
@@ -118,7 +120,10 @@ serving_services = $$(docker compose -f $(1) config --services | \
 	api-coverage-report repository-json-fmt repository-json-check-ready \
 	repository-json-check video-demos-deps video-demos-check \
 	video-demos-check-ready video-demo video-demos-voice-deps \
-	docker publish staging staging-clean clean docker-test test-runner
+	docker publish staging staging-clean profiling profiling-info profiling-seed \
+	profiling-clean profiling-load profiling-k6-deps profiling-k6-check \
+	profiling-k6-check-ready \
+	clean docker-test test-runner
 
 fmt:
 	@find $(GO_MODULES) -type f -name '*.go' -print0 | xargs -0 gofmt -w
@@ -350,7 +355,9 @@ tools:
 # Generated code is never committed. Regenerating into empty directories keeps
 # output whose query source was deleted from surviving.
 sqlc: tools
-	rm -rf backend/internal/db/sqlc backend/internal/globaldb/sqlc
+	rm -rf backend/internal/db/sqlc backend/internal/globaldb/sqlc \
+		backend/cmd/profiling-seed/internal/tenantdb \
+		backend/cmd/profiling-seed/internal/globaldb
 	cd backend && $(SQLC) generate
 	cd backend && $(SQLC) generate -f sqlc-global.yaml
 
@@ -411,7 +418,7 @@ docker-test: test-runner
 		$(foreach h,$(test_runner_hosts),--add-host=$(h):127.0.0.1) \
 		-v "$(DOCKER_SOCKET):/var/run/docker.sock" \
 		-v "$(CURDIR):$(CURDIR)" -w "$(CURDIR)" \
-		$(foreach w,$(JS_WORKSPACES),-v vetchium-test-$(w)-node-modules:$(CURDIR)/$(w)/node_modules) \
+		$(foreach w,$(JS_WORKSPACES),-v vetchium-test-$(subst /,-,$(w))-node-modules:$(CURDIR)/$(w)/node_modules) \
 		-v vetchium-test-tools:$(CURDIR)/.tools \
 		-v vetchium-test-go:/go -v vetchium-test-cache:/root/.cache \
 		-v vetchium-test-npm:/root/.npm \
@@ -425,12 +432,12 @@ test-runner:
 	docker build --load -t $(TEST_RUNNER_IMAGE) dev/test-runner
 
 test-dependencies: admin-ui-deps hub-ui-deps orgs-ui-deps portal-ui-deps \
-	typespec-deps playwright-deps video-demos-deps
+	typespec-deps playwright-deps video-demos-deps profiling-k6-deps
 
 test-static-ready: test-go test-go-static test-go-lint test-go-vuln \
 	admin-ui-check-ready hub-ui-check-ready orgs-ui-check-ready \
 	typespec-check-ready portal-ui-check-ready playwright-check-ready \
-	video-demos-check-ready repository-json-check-ready
+	video-demos-check-ready profiling-k6-check-ready repository-json-check-ready
 
 test-environment:
 	$(MAKE) --no-print-directory playwright-deps
@@ -631,6 +638,16 @@ playwright-check-ready: playwright-deps typespec-deps
 
 playwright-check: playwright-check-ready
 
+profiling-k6-deps:
+	cd deploy/profiling/k6 && npm ci
+
+profiling-k6-check-ready: profiling-k6-deps typespec-deps
+	cd deploy/profiling/k6 && npm run format:check
+	cd deploy/profiling/k6 && npm run typecheck
+	cd deploy/profiling/k6 && npm audit --audit-level=high
+
+profiling-k6-check: profiling-k6-check-ready
+
 api-coverage-prepare:
 	rm -rf "$(API_COVERAGE_DIR)"
 	mkdir -p "$(API_COVERAGE_DIR)"
@@ -714,6 +731,46 @@ staging:
 # tunnel-unreachable error page.
 staging-clean:
 	$(MAKE) -C deploy/staging clean
+
+# Deploys the images `latest` names, or TAG=<tag>, to three hosts that already
+# run Docker, from scratch: GLOBAL_IP runs the global coordinator, SGP_IP and
+# DEU_IP run the `sgp` and `deu` tenants. The hosts can be remote; set
+# PROFILING_SSH_USER and PROFILING_SSH_OPTS for them. It then starts
+# VictoriaMetrics and Grafana on this machine, keeping earlier runs' metrics.
+# See agent-guides/profiling.md.
+profiling:
+	@test -n "$(GLOBAL_IP)" && test -n "$(SGP_IP)" && test -n "$(DEU_IP)" || \
+		{ echo "usage: make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>"; exit 1; }
+	$(MAKE) -C deploy/profiling check-hosts secrets render deploy monitoring info \
+		TAG=$(if $(filter dev,$(TAG)),latest,$(TAG))
+
+# Prints where the last `make profiling` run answers and where its credentials
+# are.
+profiling-info:
+	$(MAKE) -C deploy/profiling info
+
+# Writes the Hub users and Orgs of the profiling environment into the three
+# databases through SSH forwards, once for each `make profiling` deploy. Needs
+# Go on this machine. HUB_USERS, ORGS, and ORG_USERS set the size of each
+# region; the sessions land in deploy/profiling/.state/accounts.json. The
+# addresses and SSH settings default to the last deploy's.
+profiling-seed:
+	$(MAKE) --no-print-directory sqlc
+	$(MAKE) -C deploy/profiling seed
+
+# Runs one k6 scenario against the seeded hosts and writes its web dashboard
+# report to deploy/profiling/reports/<run>/. SCENARIO is seed-content,
+# timeline, openings, pipeline, or mixed; RATE (iterations per second) and
+# DURATION override the scenario's defaults. LOAD_HOSTS='<host> …' splits the
+# run across those machines instead of running k6 here.
+profiling-load:
+	$(MAKE) -C deploy/profiling load
+
+# Deletes the profiling data, containers, and files on the three hosts and the
+# monitoring project and its metrics on this machine. The reports stay. The
+# addresses and SSH settings default to the last deploy's.
+profiling-clean:
+	$(MAKE) -C deploy/profiling clean
 
 clean:
 	docker compose -f docker-compose-ci.json down --remove-orphans --volumes

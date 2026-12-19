@@ -95,6 +95,9 @@ Each item: what is not done, and what must be decided first.
   `BrowserRouter`. The Preferences ideal-job editor shows "Unsaved changes"
   but does not block leaving. Decide whether hub-ui moves to a data router or
   the guard moves to `portal-ui`.
+- Hub replies deadlock with the fan-out worker, and replies to one post run
+  one at a time. The problems, the product decisions, and a proposed design
+  are in `docs/hub-replies-throughput.md`.
 - Timeline fan-out sends one event per follower (`fan-out-hub-posts`, 1,000
   events a commit). For large accounts, consider a gRPC stream or a shared
   firehose so a followed user's tenant does not enqueue millions of events
@@ -336,6 +339,20 @@ Not built:
 - Toasts and confirmation dialogs already open keep their language after a
   language switch. Decide whether that is acceptable or they must translate
   at render like kept errors (`ui.md`).
+
+## Profiling
+
+- Dataset snapshots: every `make profiling` run seeds from scratch. Decide how
+  to save and restore a seeded dataset (a PostgreSQL dump or a volume copy)
+  before large datasets make seeding the slowest step.
+- TLS in profiling: the APIs answer plain HTTP by IP. Decide whether a run
+  needs TLS to measure its cost, and how the hosts get certificates.
+- `pprof` endpoints: serve Go profiles on the metrics listener, then decide how
+  Grafana or a script collects them during a run.
+- Verification at a cloud provider: every target, `LOAD_HOSTS` included, ran
+  on three virtual machines on the control host's private network. Run them
+  once on remote hosts behind a provider firewall, with `PROFILING_SSH_OPTS`,
+  and fix what differs.
 
 ## Demo video
 

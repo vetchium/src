@@ -1,0 +1,78 @@
+# VictoriaMetrics scrape targets for the profiling environment. The render
+# target replaces the @..._IP@ placeholders and @RUN@ (PROFILING_RUN), and
+# writes the result to deploy/profiling/.state/scrape.yml. Job names match
+# dev/observability/victoriametrics-scrape.yml so vetchium.json works unchanged.
+global:
+  scrape_interval: 10s
+  scrape_timeout: 5s
+scrape_configs:
+  - job_name: admin-api
+    static_configs:
+      - targets: ["@SGP_IP@:9466"]
+        labels: {tenant: sgp, run: "@RUN@"}
+      - targets: ["@DEU_IP@:9466"]
+        labels: {tenant: deu, run: "@RUN@"}
+  - job_name: hub-api
+    static_configs:
+      - targets: ["@SGP_IP@:9464"]
+        labels: {tenant: sgp, run: "@RUN@"}
+      - targets: ["@DEU_IP@:9464"]
+        labels: {tenant: deu, run: "@RUN@"}
+  - job_name: orgs-api
+    static_configs:
+      - targets: ["@SGP_IP@:9465"]
+        labels: {tenant: sgp, run: "@RUN@"}
+      - targets: ["@DEU_IP@:9465"]
+        labels: {tenant: deu, run: "@RUN@"}
+  - job_name: mesh-api
+    static_configs:
+      - targets: ["@SGP_IP@:9467"]
+        labels: {tenant: sgp, run: "@RUN@"}
+      - targets: ["@DEU_IP@:9467"]
+        labels: {tenant: deu, run: "@RUN@"}
+  - job_name: workers
+    static_configs:
+      - targets: ["@SGP_IP@:9468"]
+        labels: {tenant: sgp, run: "@RUN@"}
+      - targets: ["@DEU_IP@:9468"]
+        labels: {tenant: deu, run: "@RUN@"}
+  - job_name: traefik
+    static_configs:
+      - targets: ["@SGP_IP@:9469"]
+        labels: {tenant: sgp, run: "@RUN@"}
+      - targets: ["@DEU_IP@:9469"]
+        labels: {tenant: deu, run: "@RUN@"}
+  - job_name: smtp-sink
+    static_configs:
+      - targets: ["@SGP_IP@:9470"]
+        labels: {tenant: sgp, run: "@RUN@"}
+      - targets: ["@DEU_IP@:9470"]
+        labels: {tenant: deu, run: "@RUN@"}
+  - job_name: node
+    static_configs:
+      - targets: ["@SGP_IP@:9100"]
+        labels: {tenant: sgp, run: "@RUN@"}
+      - targets: ["@DEU_IP@:9100"]
+        labels: {tenant: deu, run: "@RUN@"}
+      - targets: ["@GLOBAL_IP@:9100"]
+        labels: {tenant: global, run: "@RUN@"}
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["@SGP_IP@:9200"]
+        labels: {tenant: sgp, run: "@RUN@"}
+      - targets: ["@DEU_IP@:9200"]
+        labels: {tenant: deu, run: "@RUN@"}
+      - targets: ["@GLOBAL_IP@:9200"]
+        labels: {tenant: global, run: "@RUN@"}
+  - job_name: postgres
+    static_configs:
+      - targets: ["@SGP_IP@:9187"]
+        labels: {tenant: sgp, run: "@RUN@"}
+      - targets: ["@DEU_IP@:9187"]
+        labels: {tenant: deu, run: "@RUN@"}
+      - targets: ["@GLOBAL_IP@:9187"]
+        labels: {tenant: global, run: "@RUN@"}
+  - job_name: global-coordinator
+    static_configs:
+      - targets: ["@GLOBAL_IP@:9464"]
+        labels: {tenant: global, run: "@RUN@"}

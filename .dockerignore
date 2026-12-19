@@ -13,6 +13,8 @@
 # developer's local `make sqlc` output into the build context.
 backend/internal/db/sqlc/
 backend/internal/globaldb/sqlc/
+backend/cmd/profiling-seed/internal/tenantdb/
+backend/cmd/profiling-seed/internal/globaldb/
 
 # Local build output. A COPY of a source directory would pick it up, and every
 # local build would then invalidate the image's build layers.
@@ -25,6 +27,8 @@ backend/hub-api
 backend/mcp-server
 backend/mesh-api
 backend/orgs-api
+backend/profiling-seed
+backend/smtp-sink
 backend/workers
 **/node_modules/
 **/dist/

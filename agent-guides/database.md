@@ -109,7 +109,8 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
 - sqlc is pinned to `v1.29.0` in the Makefile. Its output
   (`backend/internal/db/sqlc/`, `backend/internal/globaldb/sqlc/`) is
   git-ignored and never committed.
-- `make sqlc` empties both directories and regenerates them; `make dev`,
+- `make sqlc` empties both directories and the two under
+  `backend/cmd/profiling-seed/internal/`, then regenerates them; `make dev`,
   `make backend`, the seed targets, and every Go test target run it first.
   Run it after changing queries, migrations, or settings.
 - Docker builds regenerate sqlc from source; `.dockerignore` keeps local
