@@ -41,8 +41,9 @@ SQLFLUFF_IMAGE          := sqlfluff/sqlfluff:4.2.2@sha256:7e8f4f1bc8f70c6ab7da30
 GO_MODULES             := backend typespec
 JS_WORKSPACES          := admin-ui hub-ui orgs-ui portal-ui typespec playwright \
 	video-demos deploy/profiling/k6
-# Each workspace formats its own tree. These files sit outside every workspace,
-# so `repository-json` is the only thing that formats and checks them.
+# Each workspace formats its own tree. These JSON files are not part of any
+# workspace's sources (the k6 workspace covers only its TypeScript), so
+# `repository-json` is the only thing that formats and checks them.
 REPOSITORY_JSON        := biome.json docker-compose.json docker-compose-ci.json \
 	config deploy dev/observability
 SQL_DIRS               := backend/internal/db/queries \
@@ -753,7 +754,7 @@ profiling-info:
 profiling-seed:
 	@test -n "$(GLOBAL_IP)" && test -n "$(SGP_IP)" && test -n "$(DEU_IP)" || \
 		{ echo "usage: make profiling-seed GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> [HUB_USERS=<n>] [ORGS=<n>] [ORG_USERS=<n>]"; exit 1; }
-	$(MAKE) --no-print-directory $(dev_tools)
+	$(MAKE) --no-print-directory sqlc
 	$(MAKE) -C deploy/profiling seed
 
 # Runs one k6 scenario against the seeded hosts and writes its web dashboard

@@ -3,6 +3,7 @@
   "services": {
     "global-db": {
       "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
+      "shm_size": "${PG_SHM_SIZE:?run via make}",
       "entrypoint": ["/bin/sh", "/usr/local/bin/vetchium-entrypoint.sh"],
       "command": [
         "postgres",
@@ -15,7 +16,7 @@
         "-c",
         "work_mem=${PG_WORK_MEM:?run via make}",
         "-c",
-        "max_connections=200",
+        "max_connections=${PG_MAX_CONNECTIONS:?run via make}",
         "-c",
         "max_worker_processes=${PG_MAX_WORKER_PROCESSES:?run via make}",
         "-c",
@@ -116,7 +117,7 @@
       "image": "prom/node-exporter:v1.9.1@sha256:d00a542e409ee618a4edc67da14dd48c5da66726bbd5537ab2af9c1dfc442c8a",
       "command": ["--path.rootfs=/host"],
       "pid": "host",
-      "ports": ["9100:9100"],
+      "network_mode": "host",
       "volumes": [
         {
           "type": "bind",

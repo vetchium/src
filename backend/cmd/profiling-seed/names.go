@@ -5,11 +5,9 @@ import (
 	"strings"
 )
 
-// handlePrefix starts every seeded handle of a tenant. A Hub handle is eight
-// letters or digits, a hyphen, and eleven characters of the suffix alphabet,
-// so the PRF-SEED-005 pattern prf-<region>-<n> cannot be stored. The prefix
-// holds "prf", the three-letter region, and "00"; the suffix holds <n> as
-// eleven digits.
+// handlePrefix starts every seeded handle of a tenant: "prf", the three-letter
+// region, and "00" make the eight-character part, then a hyphen. The suffix is
+// the user's number as eleven digits.
 func handlePrefix(region string) string {
 	return "prf" + region + "00-"
 }

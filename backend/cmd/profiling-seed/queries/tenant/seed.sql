@@ -143,8 +143,8 @@ FROM (
 WHERE seed.org_did IN (SELECT org_did FROM domain);
 
 -- Every Org user is active, holds every permission in the catalog, and has
--- one session. The first user of each Org accepts the terms, as the signup
--- requester does.
+-- one session. The user whose accepts_terms flag is true (the first generated
+-- user of each Org) accepts the terms, as the signup requester does.
 -- name: InsertOrgUsers :exec
 WITH users AS (
     INSERT INTO vetchium.org_users (
@@ -176,10 +176,14 @@ WITH users AS (
     INSERT INTO vetchium.org_terms_acceptances (
         org_did, terms_version, accepted_by, accepted_at
     )
-    SELECT DISTINCT ON (org_did)
-        org_did, sqlc.arg(terms_version)::text, org_user_id, now()
+    SELECT users.org_did, sqlc.arg(terms_version)::text, users.org_user_id, now()
     FROM users
-    ORDER BY org_did, org_user_id
+    JOIN (
+        SELECT
+            unnest(sqlc.arg(org_user_ids)::uuid[]) AS org_user_id,
+            unnest(sqlc.arg(accepts_terms)::boolean[]) AS accepts_terms
+    ) AS flags ON flags.org_user_id = users.org_user_id
+    WHERE flags.accepts_terms
     RETURNING org_did
 ), sessions AS (
     INSERT INTO vetchium.org_sessions (

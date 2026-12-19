@@ -160,7 +160,10 @@ export default function (): void {
     walked[targetRegion] = step;
     const target = users[(index + step) % users.length] as { handle: string };
     const request: FollowUserRequest = { user: target.handle };
-    api.post("follows/follow", request, { expect: 204, target: targetRegion });
+    api.post("follows/follow", request, {
+      expect: [202, 204],
+      target: targetRegion,
+    });
     firstTarget ??= { region: targetRegion, handle: target.handle };
   }
 
@@ -225,7 +228,7 @@ export default function (): void {
         cover_note: `Applying from ${self.handle}.`,
       };
       api.post<ApplicationReference>("apply-to-opening", request, {
-        expect: 201,
+        expect: [201, 202],
         target: targetRegion,
       });
       break;

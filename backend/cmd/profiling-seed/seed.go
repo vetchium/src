@@ -382,6 +382,7 @@ func (s regionSeeder) seedOrgs(
 				email := orgUserEmail(s.region.id, number, user)
 				userRows.OrgUserIds = append(userRows.OrgUserIds, userID)
 				userRows.OrgDids = append(userRows.OrgDids, did)
+				userRows.AcceptsTerms = append(userRows.AcceptsTerms, user == 1)
 				userRows.EmailAddresses = append(userRows.EmailAddresses, email)
 				userRows.SessionTokenHashes = append(userRows.SessionTokenHashes, tokenHash)
 				account.Users = append(account.Users, orgUserAccount{Email: email, Token: token})

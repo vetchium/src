@@ -45,6 +45,10 @@ The targets never change a host firewall. Open these ports yourself. PostgreSQL
 binds `127.0.0.1:5432` on each host and `make profiling-seed` reaches it over
 SSH.
 
+The exporters (9100, 9187, and 9200, the privileged cAdvisor) and the service
+metrics ports (9464 to 9470) publish without authentication. Allow 9100, 9187,
+9200, and 9464 to 9470 only from the control host.
+
 ## Images
 
 The hosts pull `ghcr.io/vetchium/<name>:<tag>` without logging in, so each
@@ -130,6 +134,15 @@ make profiling-load SCENARIO=timeline RATE=50 DURATION=10m
 30% of the follows, applications, and Opening reads go to the other
 region. A run reports a failure when more than 1% of requests fail or the
 `http_req_duration` p99 exceeds 1000 ms. The run continues either way.
+
+Each Hub user may create 100 posts (PST-POS-003) and 200 follows (PST-FOL-004)
+in a rolling 24 hours, and the API answers 429 beyond that, which would cap a
+rate search. Before it starts, `profiling-load` estimates the posts and follows
+per Hub user as `RATE` x duration in seconds x the scenario's share / the number
+of Hub users in `.state/accounts.json` (both regions), and prints a warning when
+posts exceed 100 or follows exceed 200. The shares are posts 10% and follows 5%
+for `timeline`, posts 6% and follows 3% for `mixed`, and none for `openings` and
+`pipeline`. Seed more Hub users or lower `RATE` or `DURATION` when it warns.
 
 k6 runs in a pinned image. Its web dashboard report lands in
 `deploy/profiling/.state/reports/<scenario>-<UTC time>.html`.

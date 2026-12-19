@@ -1,8 +1,8 @@
 // Command smtp-sink accepts every SMTP message, drops it, and counts it. The
 // profiling environment points the workers at it so outbound mail costs
-// nothing and measures nothing but the senders. It is not a mail server: it
-// has no TLS and never authenticates, which matches the profiling `smtp`
-// configuration (`startTLS: disabled`, no credentials).
+// nothing and measures nothing but the senders. It offers no TLS and never
+// authenticates, which matches the profiling `smtp` configuration
+// (`startTLS: disabled`, no credentials).
 package main
 
 import (
@@ -83,10 +83,8 @@ func serve(ctx context.Context, log *slog.Logger, listener net.Listener) error {
 		go func() {
 			defer sessions.Done()
 			defer func() { _ = connection.Close() }()
-			go func() {
-				<-ctx.Done()
-				_ = connection.Close()
-			}()
+			stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
+			defer stop()
 			if err := session(connection); err != nil && ctx.Err() == nil {
 				log.Debug("SMTP session ended", "error", err)
 			}

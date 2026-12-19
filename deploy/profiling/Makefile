@@ -85,7 +85,7 @@ render:
 	@rm -rf $(STATE)
 	@install -d -m 700 $(STATE)
 	@set -eu; \
-	printf 'GLOBAL_IP=%s\nSGP_IP=%s\nDEU_IP=%s\nPROFILING_SSH_USER=%s\nPROFILING_REMOTE_DIR=%s\n' \
+	printf 'GLOBAL_IP=%s\nSGP_IP=%s\nDEU_IP=%s\nPROFILING_SSH_USER?=%s\nPROFILING_REMOTE_DIR?=%s\n' \
 		"$(GLOBAL_IP)" "$(SGP_IP)" "$(DEU_IP)" "$(PROFILING_SSH_USER)" \
 		"$(PROFILING_REMOTE_DIR)" > $(STATE)/hosts.env; \
 	key_id=$$(printf 'vetchium-identity-digest-root\x00%s' "$$(cat $(SECRETS)/identity_digest_key)" | \
@@ -109,13 +109,16 @@ render:
 		case "$$mem_kb$$cpus" in ''|*[!0-9]*) echo "$$h ($$ip): could not read the memory and CPU count"; exit 1;; esac; \
 		mb=$$((mem_kb / 1024)); \
 		maintenance=$$((mb / 20)); if test $$maintenance -gt 2048; then maintenance=2048; fi; \
-		work=$$((mb / 800)); if test $$work -lt 1; then work=1; fi; \
+		shm=$$((mb / 8)); if test $$shm -lt 1024; then shm=1024; fi; \
+		maxconn=$$((5 * cpus + 20)); if test $$maxconn -lt 200; then maxconn=200; fi; \
+		work=$$((mb / (4 * maxconn))); if test $$work -lt 1; then work=1; fi; \
 		{ \
 			printf 'REGISTRY=%s\nTAG=%s\n' "$(REGISTRY)" "$(TAG)"; \
 			printf 'GLOBAL_IP=%s\nSGP_IP=%s\nDEU_IP=%s\n' "$(GLOBAL_IP)" "$(SGP_IP)" "$(DEU_IP)"; \
 			printf 'PG_SHARED_BUFFERS=%sMB\nPG_EFFECTIVE_CACHE_SIZE=%sMB\n' $$((mb / 4)) $$((mb * 3 / 4)); \
 			printf 'PG_MAINTENANCE_WORK_MEM=%sMB\nPG_WORK_MEM=%sMB\nPG_MAX_WORKER_PROCESSES=%s\n' \
 				$$maintenance $$work $$cpus; \
+			printf 'PG_SHM_SIZE=%sm\nPG_MAX_CONNECTIONS=%s\n' $$shm $$maxconn; \
 			if test $$h = global; then \
 				printf 'GLOBAL_POSTGRES_PASSWORD=%s\n' "$$(cat $(SECRETS)/global_postgres_password)"; \
 			else \
@@ -153,10 +156,13 @@ render:
 			cp $(SECRETS)/identity_digest_key $(SECRETS)/mesh_ca_certificate $$dir/secrets/; \
 		fi; \
 		find $$dir/secrets -type f -exec chmod 644 {} +; \
+		find $$dir -type f -not -path "$$dir/secrets/*" -not -name .env -exec chmod 644 {} +; \
+		chmod 755 $$dir/db-entrypoint.sh $$dir/seaweedfs-entrypoint.sh 2>/dev/null || true; \
 		echo "rendered $$dir ($$ip: $$((mem_kb / 1024)) MB, $$cpus CPUs)"; \
 	done; \
 	sed -e "s/@SGP_IP@/$(SGP_IP)/g" -e "s/@DEU_IP@/$(DEU_IP)/g" \
 		-e "s/@GLOBAL_IP@/$(GLOBAL_IP)/g" monitoring/scrape.yml.template > $(STATE)/scrape.yml
+	chmod 644 $(STATE)/scrape.yml
 
 # Per host: remove what the previous run left, copy the files, pull every image
 # before anything starts, migrate, add the extensions and the tenant
@@ -271,6 +277,18 @@ load:
 	@docker compose --file monitoring.json --project-name $(MONITORING_PROJECT) \
 		ps --status running --services | grep -qx victoriametrics || \
 		{ echo "the monitoring project is not running; run make profiling first"; exit 1; }
+	@set -eu; \
+	case "$(SCENARIO)" in timeline) post=0.10; follow=0.05;; mixed) post=0.06; follow=0.03;; *) post=0; follow=0;; esac; \
+	dur="$(if $(DURATION),$(DURATION),10m)"; rate="$(if $(RATE),$(RATE),50)"; \
+	users=$$(grep -o '"handle"' $(STATE)/accounts.json | wc -l | tr -d ' '); \
+	secs=$$(printf '%s' "$$dur" | awk '{ n = $$0 + 0; u = $$0; sub(/^[0-9]+/, "", u); \
+		m = (u == "ms") ? 0.001 : (u == "m") ? 60 : (u == "h") ? 3600 : 1; print n * m }'); \
+	if test "$$users" -gt 0; then \
+		awk -v rate="$$rate" -v secs="$$secs" -v users="$$users" -v post="$$post" -v follow="$$follow" 'BEGIN { \
+			p = rate * secs * post / users; f = rate * secs * follow / users; \
+			if (p > 100) printf "warning: about %.0f posts per Hub user in this run; the rolling 24-hour limit is 100 (PST-POS-003), so creates will answer 429\n", p; \
+			if (f > 200) printf "warning: about %.0f follows per Hub user in this run; the rolling 24-hour limit is 200 (PST-FOL-004), so follows will answer 429\n", f }'; \
+	fi
 	@install -d $(STATE)/reports
 	PROFILING_UID=$$(id -u) PROFILING_GID=$$(id -g) \
 	K6_WEB_DASHBOARD_EXPORT=/state/reports/$(SCENARIO)-$$(date -u +%Y%m%dT%H%M%SZ).html \

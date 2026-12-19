@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/smtp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -88,5 +89,33 @@ func TestOverlongLineClosesConnection(t *testing.T) {
 	}
 	if _, err := reader.ReadString('\n'); err == nil {
 		t.Fatal("connection stayed open after an over-long line")
+	}
+}
+
+// Each connection must release its goroutine once the message is delivered,
+// not hold it until shutdown.
+func TestConnectionsDoNotLeakGoroutines(t *testing.T) {
+	address := startSink(t)
+	send := func() {
+		err := smtp.SendMail(
+			address, nil, "from@example.test",
+			[]string{"to@example.test"}, []byte("Subject: leak\r\n\r\nhello\r\n"),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	send()
+	baseline := runtime.NumGoroutine()
+	for range 50 {
+		send()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for runtime.NumGoroutine() > baseline+5 {
+		if time.Now().After(deadline) {
+			t.Fatalf("goroutines = %d after 50 messages, baseline %d",
+				runtime.NumGoroutine(), baseline)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

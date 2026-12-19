@@ -188,9 +188,10 @@ export function openingsIteration(): void {
     opening_number: known.opening,
     cover_note: "Applying during a profiling run.",
   };
-  // 409 when this user already applied to the Opening, as the seeded users did.
+  // 202 while the other region answers; 409 when this user already applied to
+  // the Opening, as the seeded users did.
   api.post("apply-to-opening", request, {
-    expect: [201, 409],
+    expect: [201, 202, 409],
     target: known.region,
   });
 }

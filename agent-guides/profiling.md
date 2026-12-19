@@ -39,14 +39,15 @@ code, targets, or text: it can be any Linux or macOS machine.
 - **PRF-ENV-008** Every Go service sets `METRICS_LISTEN_ADDRESS` and publishes
   its own host port: `hub-api` 9464, `orgs-api` 9465, `admin-api` 9466,
   `mesh-api` 9467, `workers` 9468, Traefik metrics 9469, `smtp-sink` 9470,
-  `global-coordinator` 9464. Exporters: `node-exporter` 9100, `cadvisor`
+  `global-coordinator` 9464. Exporters: `node-exporter` 9100 (host networking, so it reports the host), `cadvisor`
   9200, `postgres-exporter` 9187.
 - **PRF-ENV-009** No service has a memory or CPU limit. PostgreSQL settings
   derive from the host's memory and CPU count, read over SSH:
   `shared_buffers` 25% of memory, `effective_cache_size` 75%,
-  `maintenance_work_mem` 5% capped at 2GB, `max_connections` 200,
-  `work_mem` memory / 800, `max_worker_processes` and
-  `max_parallel_workers` the CPU count,
+  `maintenance_work_mem` 5% capped at 2GB, `max_connections`
+  max(200, 5 x CPUs + 20), `work_mem` memory / (4 x `max_connections`),
+  `max_worker_processes` and `max_parallel_workers` the CPU count, and the
+  database container's `shm_size` 1/8 of memory with a 1GB floor,
   `shared_preload_libraries=pg_stat_statements`,
   `pg_stat_statements.track=all`. Create the `pg_stat_statements` extension
   after migrations.
@@ -73,7 +74,9 @@ code, targets, or text: it can be any Linux or macOS machine.
   `PROFILING_REMOTE_DIR`. Secret files are mode 0600 on the control host. On a
   host they sit in a 0700 `secrets/` directory with mode 0644, because Compose
   bind-mounts each with its host mode and the services run as unprivileged
-  users. `.env` is mode 0600.
+  users. Every other file, such as the configuration and the bind-mounted
+  scripts and SQL, is mode 0644, so the control host's umask never reaches a
+  host. `.env` is mode 0600.
 - **PRF-DEP-005** The `migrate` and `global-migrate` images run before the
   application services start. A failed migration stops the target.
 - **PRF-DEP-006** After migration, each tenant gets `admin@<tenant>.test` with
@@ -164,6 +167,12 @@ code, targets, or text: it can be any Linux or macOS machine.
   together at 60%, 30%, and 10% of `RATE`.
 - **PRF-LOAD-010** Thresholds report `http_req_failed` below 1% and
   `http_req_duration` `p(99)` below 1000 ms without aborting the run.
+- **PRF-LOAD-011** Before it starts, `make profiling-load` warns when the
+  estimated posts per Hub user exceed 100 (PST-POS-003) or the follows exceed
+  200 (PST-FOL-004), the rolling 24-hour limits that answer 429. The estimate is
+  `RATE` x duration seconds x the scenario's share / the Hub users in
+  `.state/accounts.json`. Shares: `timeline` posts 10% and follows 5%, `mixed`
+  posts 6% and follows 3%, the others none.
 
 ## Monitoring
 
