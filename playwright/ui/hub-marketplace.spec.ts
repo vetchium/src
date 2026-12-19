@@ -175,6 +175,11 @@ test("messages: the nav counts the waiting request and new unread messages; filt
     // 5. Away from Messages, a new agency message shows as an outlined
     // unread badge as soon as the window regains focus, without a reload.
     await page.getByRole("menuitem", { name: /Home/ }).click();
+    // Navigation renders as a transition, so the open conversation stays
+    // mounted until Home commits; still open, it would read the message.
+    await expect(
+      page.getByRole("heading", { name: /^(Welcome|Hello), / }),
+    ).toBeVisible();
     const written = await provider.api.sendMessage(provider.owner, {
       handle: user.handle,
       text: "One more thing about the role.",
