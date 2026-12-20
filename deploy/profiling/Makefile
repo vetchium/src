@@ -13,6 +13,9 @@ STATE := .state
 # Outside $(STATE), so a later deploy keeps the results of earlier runs.
 REPORTS := reports
 WAIT_TIMEOUT := 300
+# Seconds a host's clock may differ from the control host's. The certificates
+# of a run are not valid on a host whose clock is behind their start.
+MAX_CLOCK_SKEW := 30
 TENANTS := sgp deu
 HOSTS := global sgp deu
 PROJECT := vetchium-profiling
@@ -97,10 +100,11 @@ define require_ssh_opts
 endef
 
 
-.PHONY: check-hosts secrets render deploy monitoring seed load info clean
+.PHONY: check-hosts secrets render deploy monitoring seed load info clean \
+	lima lima-delete
 
 # Stops at the first host that the deploy cannot use, before anything is
-# removed. It installs nothing. The snap Docker passes `docker version` but
+# removed: SSH, the clock, and Docker. It installs nothing. The snap Docker passes `docker version` but
 # fails the last two checks: its data root differs, and a container with
 # no-new-privileges cannot start there.
 check-hosts:
@@ -111,6 +115,10 @@ define check_host
 echo "==> check $(1) ($(2))"; \
 err=$$($(ssh) "$(PROFILING_SSH_USER)@$(2)" true 2>&1) || \
 	{ echo "$(1) ($(2)): ssh as $(PROFILING_SSH_USER) failed: $$err"; exit 1; }; \
+remote_time=$$($(ssh) "$(PROFILING_SSH_USER)@$(2)" "date -u +%s"); \
+skew=$$((remote_time - $$(date -u +%s))); \
+test "$${skew#-}" -le $(MAX_CLOCK_SKEW) || \
+	{ echo "$(1) ($(2)): the clock is $$skew s off this machine's; sync it, for example with chrony's 'makestep 1 -1', because the run's certificates start when they are made"; exit 1; }; \
 for cmd in "docker version" "docker compose version"; do \
 	$(ssh) "$(PROFILING_SSH_USER)@$(2)" "$$cmd" >/dev/null 2>&1 || \
 		{ echo "$(1) ($(2)): '$$cmd' failed for $(PROFILING_SSH_USER); install Docker Engine with Compose v2 and let this user run it without sudo"; exit 1; }; \
@@ -417,3 +425,11 @@ clean:
 	@test -f $(STATE)/scrape.yml || : > $(STATE)/scrape.yml
 	docker compose --file monitoring.json --project-name $(MONITORING_PROJECT) \
 		down --volumes --remove-orphans
+
+# macOS control hosts only: starts the three hosts as Lima VMs and prints the
+# `make profiling` command for them. No other target depends on these two.
+lima:
+	@./lima/lima.sh up
+
+lima-delete:
+	@./lima/lima.sh delete
