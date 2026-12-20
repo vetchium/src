@@ -108,7 +108,7 @@ define require_ssh_opts
 endef
 
 
-.PHONY: check-hosts secrets render deploy monitoring seed load sizings-check \
+.PHONY: check-hosts secrets render deploy monitoring seed sizings-check \
 	sizings info clean
 
 # Stops at the first host that the deploy cannot use, before anything is
@@ -358,35 +358,12 @@ seed:
 	$(if $(ORG_USERS),ORG_USERS=$(ORG_USERS)) \
 	go run ./cmd/profiling-seed
 
-# Runs one k6 scenario of one sizing through load.sh, here or on LOAD_HOSTS.
-# `sizings` sets every variable; `mixed` also leaves hold.env and load-cpu.txt
-# in RESULT_DIR.
-load:
-	$(require_ssh_opts)
-	@printf '%s\n' '$(SCENARIO)' | grep -Eqx 'mixed|seed-content' || \
-		{ echo "SCENARIO must be mixed or seed-content"; exit 1; }
-	@test -f $(STATE)/accounts.json || \
-		{ echo "no $(STATE)/accounts.json; the seeder has not run"; exit 1; }
-	@docker compose --file monitoring.json --project-name $(MONITORING_PROJECT) \
-		ps --status running --services | grep -qx victoriametrics || \
-		{ echo "the monitoring project is not running"; exit 1; }
-	@SCENARIO='$(SCENARIO)' SIZING='$(SIZING)' RESULT_DIR='$(RESULT_DIR)' \
-	LOAD_HOSTS='$(LOAD_HOSTS)' PROFILING_RUN='$(PROFILING_RUN)' \
-	PROFILING_SSH_USER='$(PROFILING_SSH_USER)' PROFILING_SSH_OPTS='$(PROFILING_SSH_OPTS)' \
-	PROFILING_REMOTE_DIR='$(PROFILING_REMOTE_DIR)' STATE='$(STATE)' REPORTS='$(REPORTS)' \
-	MONITORING_NETWORK='$(MONITORING_NETWORK)' RATE='$(RATE)' WARMUP='$(WARMUP)' \
-	HOLD='$(HOLD)' SEED_VUS='$(SEED_VUS)' PREV_HUB_USERS='$(PREV_HUB_USERS)' \
-	PREV_ORGS='$(PREV_ORGS)' OPENINGS_PER_ORG='$(OPENINGS_PER_ORG)' \
-	POSTS_PER_USER='$(POSTS_PER_USER)' FOLLOWS_PER_USER='$(FOLLOWS_PER_USER)' \
-	APPLICATIONS_PER_USER='$(APPLICATIONS_PER_USER)' \
-		./load.sh
-
 # Validates the sizings file and VMSIZING, and prints the names it will run in
 # the file's order. `make profiling` runs it before any host changes.
 sizings-check:
 	@case '$(VMSIZING)' in *[!a-z0-9,-]*) \
 		echo "VMSIZING '$(VMSIZING)' must be sizing names of lowercase letters, digits, and hyphens, separated by commas"; exit 2;; esac
-	@$(sizing) check --file '$(SIZINGS_PATH)' --select '$(VMSIZING)'
+	@$(sizing) check --file '$(SIZINGS_PATH)' --select '$(VMSIZING)' --config-dir '$(CURDIR)'
 
 # The container name, status, restart count, and OOM flag of every profiling
 # container on the three hosts, one line each, prefixed by the host's name.
@@ -401,50 +378,70 @@ done
 endef
 
 # Runs the selected sizings in the file's order on the deployed environment
-# and stops after the first that is not a pass (PRF-SIZ-008). Verdicts are
+# and stops after the first that is not a pass (PRF-SIZ-008). The run reads
+# only the copy of the sizings file in the report directory. Verdicts are
 # results, so a fail or an inconclusive verdict ends the loop with success;
-# any other failure stops the target. The runner is built first, because `go
-# run` turns every non-zero exit code into 1, which would hide the verdicts.
+# any other failure stops the target. load.sh exits 0, 99 for a crossed k6
+# threshold, or 3 for a tool failure (PRF-LOAD-014). The runner is built
+# first, because `go run` turns every non-zero exit code into 1, which would
+# hide the verdicts.
 sizings:
 	$(require_hosts)
+	@test -f $(SECRETS)/profiling_user_password || \
+		{ echo "no $(SECRETS)/profiling_user_password; the deploy has not run"; exit 1; }
+	@docker compose --file monitoring.json --project-name $(MONITORING_PROJECT) \
+		ps --status running --services | grep -qx victoriametrics || \
+		{ echo "the monitoring project is not running"; exit 1; }
 	@set -eu; \
 	work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \
 	bin=$$work/profiling-sizing; \
 	(cd ../../backend && go build -o "$$bin" ./cmd/profiling-sizing); \
-	names=$$("$$bin" check --file '$(SIZINGS_PATH)' --select '$(VMSIZING)'); \
+	dir='$(CURDIR)/$(REPORTS)/$(PROFILING_RUN)'; file=$$dir/vmsizing.json; \
+	install -d "$$dir"; cp '$(SIZINGS_PATH)' "$$file"; \
+	names=$$("$$bin" check --file "$$file" --select '$(VMSIZING)' --config-dir '$(CURDIR)'); \
 	selection=$$(printf '%s' "$$names" | tr '\n' ','); selection=$${selection%,}; \
-	dir='$(CURDIR)/$(REPORTS)/$(PROFILING_RUN)'; \
-	echo "==> sizings $$selection; report $$dir/report.md"; \
+	echo "==> sizings $$selection from $$file; report $$dir/report.md"; \
+	export LOAD_HOSTS='$(LOAD_HOSTS)' PROFILING_RUN='$(PROFILING_RUN)' \
+		PROFILING_SSH_USER='$(PROFILING_SSH_USER)' PROFILING_SSH_OPTS='$(PROFILING_SSH_OPTS)' \
+		PROFILING_REMOTE_DIR='$(PROFILING_REMOTE_DIR)' STATE='$(STATE)' REPORTS='$(REPORTS)' \
+		MONITORING_NETWORK='$(MONITORING_NETWORK)'; \
 	for name in $$names; do \
 		echo; echo "==> sizing $$name"; \
-		eval "$$("$$bin" env --file '$(SIZINGS_PATH)' --select "$$selection" --name "$$name")"; \
+		envs=$$("$$bin" env --file "$$file" --select "$$selection" --name "$$name") || \
+			{ echo "profiling-sizing env failed for $$name"; exit 1; }; \
+		set -a; eval "$$envs"; set +a; \
+		$(call snapshot_containers,$$work/before); \
 		started=$$(date +%s); \
 		$(MAKE) --no-print-directory seed HUB_USERS=$$HUB_USERS ORGS=$$ORGS ORG_USERS=$$ORG_USERS; \
 		seed_accounts=$$(($$(date +%s) - started)); \
 		echo "==> accounts: $$seed_accounts s"; \
 		started=$$(date +%s); content_ok=true; \
-		$(MAKE) --no-print-directory load SCENARIO=seed-content SIZING=$$name \
-			PREV_HUB_USERS=$$PREV_HUB_USERS PREV_ORGS=$$PREV_ORGS \
-			OPENINGS_PER_ORG=$$OPENINGS_PER_ORG POSTS_PER_USER=$$POSTS_PER_USER \
-			FOLLOWS_PER_USER=$$FOLLOWS_PER_USER APPLICATIONS_PER_USER=$$APPLICATIONS_PER_USER \
-			SEED_VUS=$$SEED_VUS || content_ok=false; \
+		for phase in seed-orgs seed-hub seed-pipeline; do \
+			code=0; SCENARIO=$$phase SIZING=$$name ./load.sh || code=$$?; \
+			case $$code in \
+				0) ;; \
+				99) content_ok=false; echo "==> $$phase crossed a k6 threshold: the content is incomplete"; break;; \
+				*) echo "$$phase failed with exit code $$code"; exit 1;; \
+			esac; \
+		done; \
 		seed_content=$$(($$(date +%s) - started)); \
 		echo "==> content: $$seed_content s, ok: $$content_ok"; \
 		hold_start=0; hold_end=0; \
 		if test $$content_ok = true; then \
-			$(call snapshot_containers,$$work/before); \
 			result=$$work/result; rm -rf "$$result"; \
 			echo "==> mixed at $$RATE iterations/s: $$WARMUP warmup, $$HOLD hold"; \
-			$(MAKE) --no-print-directory load SCENARIO=mixed SIZING=$$name RESULT_DIR=$$result \
-				RATE=$$RATE WARMUP=$$WARMUP HOLD=$$HOLD || \
-				echo "k6 exited non-zero; the evaluation decides whether the sizing carried it"; \
-			test -f "$$result/hold.env" || { echo "mixed left no hold times"; exit 1; }; \
+			code=0; SCENARIO=mixed SIZING=$$name RESULT_DIR=$$result ./load.sh || code=$$?; \
+			case $$code in \
+				0) ;; \
+				99) echo "k6 crossed a threshold; the evaluation decides whether the sizing carried the load";; \
+				*) echo "mixed failed with exit code $$code"; exit 1;; \
+			esac; \
 			. "$$result/hold.env"; hold_start=$$HOLD_START; hold_end=$$HOLD_END; \
 			echo "==> waiting $(SCRAPE_WAIT) s for the last scrape"; sleep $(SCRAPE_WAIT); \
 			$(call snapshot_containers,$$work/after); \
 		fi; \
 		code=0; \
-		"$$bin" evaluate --file '$(SIZINGS_PATH)' --name "$$name" --run '$(PROFILING_RUN)' \
+		"$$bin" evaluate --file "$$file" --name "$$name" --run '$(PROFILING_RUN)' \
 			--report-dir "$$dir" --vm-url $(VICTORIAMETRICS_URL) \
 			--hold-start $$hold_start --hold-end $$hold_end \
 			--seed-accounts-seconds $$seed_accounts --seed-content-seconds $$seed_content \

@@ -7,7 +7,7 @@ import {
 } from "../lib/workloads.ts";
 
 // The measured traffic: 60% of RATE reads and writes the Timeline, 30% browses
-// Openings, and 10% works the hiring pipeline (PRF-LOAD-006). Every share ramps
+// Openings, and 10% works the hiring pipeline (PRF-LOAD-009). Every share ramps
 // over WARMUP, then holds for HOLD.
 export const options = loadOptions({
   timeline: arrivalScenario("timeline", 0.6),

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs one k6 scenario for one sizing (PRF-LOAD-002, PRF-LOAD-012). `make
-# profiling` calls it from deploy/profiling, once for `seed-content` and once
-# for `mixed`, with the variables below in the environment.
+# profiling` calls it from deploy/profiling for the content phases
+# `seed-orgs`, `seed-hub`, and `seed-pipeline`, then for `mixed`, with the
+# variables below in the environment.
 #
 # Without LOAD_HOSTS, k6 runs on this machine, on the monitoring network.
 # With LOAD_HOSTS, every load host runs one execution segment of the scenario
@@ -13,13 +14,14 @@
 # from the k6 logs) and $RESULT_DIR/load-cpu.txt (each load host's average CPU
 # busy ratio over the hold, PRF-LOAD-011).
 #
+# Exit status (PRF-LOAD-014): 0 when every k6 exited 0; 99 when every k6
+# exited 0 or 99 (a crossed threshold) and one exited 99; 3 for any other k6
+# status, such as a crash, an OOM kill, or a lost SSH session, and for any
+# failure of this script.
+#
 # The script runs on macOS's bash 3.2: an empty array expands as
 # ${a[@]+"${a[@]}"} because "${a[@]}" fails under `set -u` there.
 set -euo pipefail
-
-: "${SCENARIO:?}" "${SIZING:?}" "${PROFILING_RUN:?}" "${PROFILING_SSH_USER:?}"
-: "${PROFILING_REMOTE_DIR:?}" "${STATE:?}" "${REPORTS:?}"
-: "${MONITORING_NETWORK:?}"
 
 K6_IMAGE=grafana/k6:1.4.2@sha256:3656673de3f30424e8ebcfa46acd9558d83b6a43612d0f668ffeac953950c6c7
 # The dashboards read these trend statistics (PRF-LOAD-002).
@@ -27,10 +29,62 @@ TREND_STATS='p(50),p(95),p(99),min,max'
 VICTORIAMETRICS_PORT=28428
 # Seconds between the CPU samples of a load host; the hold is minutes long.
 SAMPLE_SECONDS=20
+# Seconds a load host's clock may differ from this machine's: the hold times
+# come from the load hosts' clocks, the CPU sample times from this machine's.
+MAX_CLOCK_SKEW=30
 # One fixed name, so a later run or `make profiling-clean` can stop a k6 that
 # lost its SSH session.
 K6_CONTAINER=vetchium-profiling-k6
 
+# Holds the stop signal and the CPU samples of the load hosts.
+work=$(mktemp -d)
+stop_file=$work/stop
+samplers=()
+sample_files=()
+pids=()
+# The load hosts that may hold a copy of the session tokens.
+copied_to=()
+stage=
+
+# Stops the CPU samplers and every segment, and deletes the copied tokens,
+# also after Ctrl-C, a closed terminal, or a failed copy. A segment that runs
+# in the background ignores SIGINT, so the cleanup stops its container on the
+# load host; its ssh then ends. Any status other than 0 and 99 becomes 3.
+on_exit() {
+	local code=$? pid host
+	# A second Ctrl-C must not stop the cleanup halfway.
+	trap - EXIT
+	trap '' INT TERM HUP
+	touch "$stop_file" 2>/dev/null || true
+	for pid in ${pids[@]+"${pids[@]}"} ${samplers[@]+"${samplers[@]}"}; do
+		kill "$pid" 2>/dev/null || true
+	done
+	rm -rf "$work"
+	for host in ${copied_to[@]+"${copied_to[@]}"}; do
+		# Ctrl-C no longer interrupts the cleanup, so bound each attempt.
+		ssh_to -o ConnectTimeout=10 "$PROFILING_SSH_USER@$host" \
+			"docker rm --force $K6_CONTAINER >/dev/null 2>&1; rm -rf $LOAD_DIR" ||
+			echo "$host: cleanup failed; delete ~/$LOAD_DIR there, because it holds session tokens"
+	done
+	if [ -n "$stage" ]; then rm -rf "$stage"; fi
+	case $code in 0 | 99) ;; *) code=3 ;; esac
+	exit "$code"
+}
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+: "${SCENARIO:?}" "${SIZING:?}" "${PROFILING_RUN:?}" "${PROFILING_SSH_USER:?}"
+: "${PROFILING_REMOTE_DIR:?}" "${STATE:?}" "${REPORTS:?}"
+: "${MONITORING_NETWORK:?}"
+
+case "$SCENARIO" in mixed | seed-orgs | seed-hub | seed-pipeline) ;;
+*)
+	echo "SCENARIO must be mixed, seed-orgs, seed-hub, or seed-pipeline"
+	exit 1
+	;;
+esac
 # LOAD_DIR goes unquoted into a remote `rm -rf`.
 case "$PROFILING_REMOTE_DIR" in '' | / | . | .. | *..* | *' '* | '~'* | */*)
 	echo "PROFILING_REMOTE_DIR must be one directory name, without a slash"
@@ -67,13 +121,6 @@ for name in RATE WARMUP HOLD SEED_VUS PREV_HUB_USERS PREV_ORGS \
 	fi
 	env_args+=(-e "$name=$value")
 done
-
-# Holds the stop signal and the CPU samples of the load hosts.
-work=$(mktemp -d)
-stop_file=$work/stop
-trap 'rm -rf "$work"' EXIT
-samplers=()
-sample_files=()
 
 # One /proc/stat line of a machine, read in the k6 image so it also works on a
 # control host whose Docker runs in a virtual machine.
@@ -116,11 +163,11 @@ stop_samplers() {
 	samplers=()
 }
 
-# The busy share of the CPU between the first and last sample inside the hold,
-# padded by one sample interval; fails with fewer than two samples.
+# The busy share of the CPU between the first and last sample inside the
+# hold, so no warmup or teardown counts; fails with fewer than two samples.
 busy_ratio() {
-	awk -v s="$2" -v e="$3" -v pad="$SAMPLE_SECONDS" '
-		$1 >= s - pad && $1 <= e + pad {
+	awk -v s="$2" -v e="$3" '
+		$1 >= s && $1 <= e {
 			total = 0
 			for (i = 3; i <= 10; i++) total += $i
 			idle = $6 + $7
@@ -164,13 +211,16 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)
 reports="$REPORTS/$PROFILING_RUN"
 install -d "$reports"
 
+# The exit status of one k6 for this script: 0, 99, or 3 (see the top).
+k6_status() {
+	case $1 in 0 | 99) echo "$1" ;; *) echo 3 ;; esac
+}
+
 load_names=()
 if [ -z "${LOAD_HOSTS:-}" ]; then
 	report="$SCENARIO-$SIZING-$stamp.html"
 	log="$reports/$SCENARIO-$SIZING-$stamp.log"
 	status=0
-	# The samplers must not outlive the script, also after Ctrl-C.
-	trap 'touch "$stop_file"; rm -rf "$work"' EXIT
 	if [ "$SCENARIO" = mixed ]; then
 		load_names=(control)
 		start_sampler control "$work/cpu-control"
@@ -190,8 +240,9 @@ if [ -z "${LOAD_HOSTS:-}" ]; then
 		"/scripts/scenarios/$SCENARIO.ts" 2>&1 | tee "$log" || status=$?
 	stop_samplers
 	echo "report: $PWD/$reports/$report"
+	status=$(k6_status "$status")
 	if [ "$SCENARIO" = mixed ]; then
-		write_results "$log" || status=1
+		write_results "$log" || status=3
 	fi
 	exit "$status"
 fi
@@ -211,10 +262,10 @@ for host in "${hosts[@]}"; do
 	esac
 	seen+="$host "
 done
-# setup() and teardown() run once per k6 instance, so a second instance
-# would repeat the Org phases of seed-content.
-if [ "$SCENARIO" = seed-content ] && [ "${#hosts[@]}" -gt 1 ]; then
-	echo "seed-content runs on one load host: ${hosts[0]}"
+# A content phase's iterations threshold counts one instance's iterations,
+# so the phase runs whole on one load host.
+if [ "$SCENARIO" != mixed ] && [ "${#hosts[@]}" -gt 1 ]; then
+	echo "$SCENARIO runs on one load host: ${hosts[0]}"
 	hosts=("${hosts[0]}")
 fi
 count=${#hosts[@]}
@@ -226,6 +277,16 @@ for host in "${hosts[@]}"; do
 	echo "==> check load host $host"
 	if ! err=$(ssh_to "$PROFILING_SSH_USER@$host" true 2>&1); then
 		echo "$host: ssh as $PROFILING_SSH_USER failed: $err"
+		exit 1
+	fi
+	remote_time=$(ssh_to "$PROFILING_SSH_USER@$host" "date -u +%s" 2>/dev/null || true)
+	if ! [[ $remote_time =~ ^[0-9]+$ ]]; then
+		echo "$host: could not read the clock"
+		exit 1
+	fi
+	skew=$((remote_time - $(date -u +%s)))
+	if [ "${skew#-}" -gt "$MAX_CLOCK_SKEW" ]; then
+		echo "$host: the clock is $skew s off this machine's; sync it, for example with chrony's 'makestep 1 -1', because the hold times and the CPU samples must agree"
 		exit 1
 	fi
 	if ! err=$(ssh_to -o ExitOnForwardFailure=yes \
@@ -243,33 +304,8 @@ for host in "${hosts[@]}"; do
 	fi
 done
 
-# Stops every segment and deletes the copied tokens, also after Ctrl-C, a
-# closed terminal, or a failed copy. A segment that runs in the background
-# ignores SIGINT, so the trap stops its container on the load host; its ssh
-# then ends.
 stage="$STATE/load"
-pids=()
-cleanup() {
-	# A second Ctrl-C must not stop the cleanup halfway.
-	trap - EXIT
-	trap '' INT TERM HUP
-	touch "$stop_file"
-	for pid in ${pids[@]+"${pids[@]}"} ${samplers[@]+"${samplers[@]}"}; do
-		kill "$pid" 2>/dev/null || true
-	done
-	rm -rf "$work"
-	for host in "${hosts[@]}"; do
-		# Ctrl-C no longer interrupts the cleanup, so bound each attempt.
-		ssh_to -o ConnectTimeout=10 "$PROFILING_SSH_USER@$host" \
-			"docker rm --force $K6_CONTAINER >/dev/null 2>&1; rm -rf $LOAD_DIR" ||
-			echo "$host: cleanup failed; delete ~/$LOAD_DIR there, because it holds session tokens"
-	done
-	rm -rf "$stage"
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+copied_to=("${hosts[@]}")
 
 # What each load host receives: the scenarios and the accounts they read.
 rm -rf "$stage"
@@ -321,7 +357,8 @@ for ((i = 0; i < count; i++)); do
 	run_on "$i" "${hosts[i]}" &
 	pids+=("$!")
 done
-failed=0
+threshold=false
+failed=false
 logs=()
 for ((i = 0; i < count; i++)); do
 	status=0
@@ -332,12 +369,18 @@ for ((i = 0; i < count; i++)); do
 	echo "==> ${hosts[i]} exited $status; log $PWD/$base.log"
 	tail -n 45 "$base.log" 2>/dev/null || true
 	if [ -f "$base.html" ]; then echo "report: $PWD/$base.html"; fi
-	if [ "$status" -ne 0 ]; then failed=1; fi
+	case $(k6_status "$status") in
+	0) ;;
+	99) threshold=true ;;
+	*) failed=true ;;
+	esac
 done
-# The segments are reaped, so cleanup must not signal their reused PIDs.
+# The segments are reaped, so the cleanup must not signal their reused PIDs.
 pids=()
 stop_samplers
+if [ "$failed" = true ]; then exit 3; fi
 if [ "$SCENARIO" = mixed ]; then
-	write_results "${logs[@]}" || failed=1
+	write_results "${logs[@]}" || exit 3
 fi
-exit "$failed"
+if [ "$threshold" = true ]; then exit 99; fi
+exit 0

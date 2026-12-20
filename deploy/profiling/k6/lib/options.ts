@@ -16,10 +16,10 @@ export const thresholds: NonNullable<Options["thresholds"]> = {
 /**
  * A scenario that ramps from 0 to `share` of RATE over WARMUP, then holds that
  * rate for HOLD. The rate is counted per 10 seconds, so a small share of a
- * small RATE stays a whole number. A VU serves about a second of an
- * iteration's latency, so four VUs for each iteration per second cover a
- * server that answers slowly; more would only hide a slow server as memory
- * use on the load host.
+ * small RATE stays a whole number. k6 starts with a few VUs and adds more up
+ * to 20 for each iteration per second, so iterations of up to 20 s keep the
+ * rate. k6 drops an iteration only when every VU waits, which then fails the
+ * sizing (PRF-SIZ-005).
  */
 export function arrivalScenario(exec: string, share: number): Scenario {
   const perSecond = rate * share;
@@ -34,7 +34,7 @@ export function arrivalScenario(exec: string, share: number): Scenario {
       { duration: hold, target },
     ],
     preAllocatedVUs: Math.max(10, Math.ceil(perSecond)),
-    maxVUs: Math.max(100, Math.ceil(perSecond * 4)),
+    maxVUs: Math.max(100, Math.ceil(perSecond * 20)),
   };
 }
 
