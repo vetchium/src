@@ -15,7 +15,9 @@
       "!!**/tsp-output",
       "!!**/test-results",
       "!!**/playwright-report",
-      "!!**/.secrets"
+      "!!**/.secrets",
+      "!!**/deploy/profiling/.state",
+      "!!**/deploy/profiling/reports"
     ],
     "ignoreUnknown": true
   },
