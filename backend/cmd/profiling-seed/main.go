@@ -42,8 +42,12 @@
 //     these commands.
 //   - global_outbox_events: no program reads it.
 //
-// The seeder refuses to run when a target database already holds a seeded
-// handle or domain: profiling seeds once for each deploy.
+// HUB_USERS, ORGS, and ORG_USERS are target totals for each region. The
+// seeder inserts only the accounts that the databases lack, so a run with
+// larger totals extends the data of an earlier run. It refuses a database
+// that holds more than the targets, numbers that are not 1..n, or an Org with
+// another user count. Session tokens derive from a per-deploy key, so each run
+// lists the tokens of every account, old and new, in the accounts file.
 package main
 
 import (

@@ -1,13 +1,21 @@
--- name: CountSeededHubUsers :one
-SELECT count(*) AS seeded
+-- The seeded Hub users of a tenant: how many, and the highest number in their
+-- handles. The numbers are exactly 1..count when the two are equal.
+-- name: SummarizeSeededHubUsers :one
+SELECT
+    count(*) AS seeded,
+    coalesce(max(CASE WHEN right(handle, 11) ~ '^[0-9]{11}$'
+        THEN right(handle, 11)::bigint END), 0)::bigint AS highest
 FROM vetchium.hub_users
 WHERE starts_with(handle, sqlc.arg(handle_prefix)::text);
 
--- name: CountSeededOrgUsers :one
-SELECT count(*) AS seeded
-FROM vetchium.org_users
-WHERE right(email_address, length(sqlc.arg(email_suffix)::text))
-    = sqlc.arg(email_suffix)::text;
+-- The seeded Orgs of a tenant by domain, with their user counts.
+-- name: ListSeededOrgs :many
+SELECT d.domain, count(u.org_user_id) AS users
+FROM vetchium.org_domains AS d
+LEFT JOIN vetchium.org_users AS u USING (org_did)
+WHERE right(d.domain, length(sqlc.arg(domain_suffix)::text))
+    = sqlc.arg(domain_suffix)::text
+GROUP BY d.domain;
 
 -- A seeded Hub user is what a completed Hub signup leaves: an active user on
 -- a plan, with the audit events of its creation and subscription. A paid plan

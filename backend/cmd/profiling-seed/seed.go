@@ -48,7 +48,8 @@ func run(ctx context.Context, log *slog.Logger, cfg config) error {
 		return err
 	}
 	defer dbs.close()
-	if err := refuseSeeded(ctx, cfg, dbs); err != nil {
+	found, err := findExisting(ctx, cfg, dbs)
+	if err != nil {
 		return err
 	}
 
@@ -60,6 +61,7 @@ func run(ctx context.Context, log *slog.Logger, cfg config) error {
 			seeder := regionSeeder{
 				cfg: cfg, region: region, passwordHash: passwordHash,
 				tenant: dbs.tenants[region.id], global: dbs.global, log: log,
+				have: found[region.id],
 			}
 			result, err := seeder.seed(groupCtx)
 			if err != nil {
@@ -113,39 +115,102 @@ func (d databases) close() {
 	}
 }
 
-// refuseSeeded stops before any write when a database already holds the
-// accounts of this seeder.
-func refuseSeeded(
+// existing is what a tenant already holds of the seeded accounts.
+type existing struct {
+	hubUsers int
+	orgs     int
+}
+
+// findExisting reads what each region holds and refuses, before any write,
+// a database that holds more than the target, a set that is not the numbers
+// 1..n, an Org with another user count, or a global directory that disagrees
+// with its tenant (PRF-SEED-005).
+func findExisting(
 	ctx context.Context, cfg config, dbs databases,
-) error {
+) (map[string]existing, error) {
 	globalQueries := globaldb.New(dbs.global)
+	found := map[string]existing{}
 	for _, region := range cfg.regions {
 		tenantQueries := tenantdb.New(dbs.tenants[region.id])
 		prefix := handlePrefix(region.id)
-		hubUsers, err := tenantQueries.CountSeededHubUsers(ctx, prefix)
+		hub, err := tenantQueries.SummarizeSeededHubUsers(ctx, prefix)
 		if err != nil {
-			return fmt.Errorf("check %s Hub users: %w", region.id, err)
+			return nil, fmt.Errorf("check %s Hub users: %w", region.id, err)
 		}
-		orgUsers, err := tenantQueries.CountSeededOrgUsers(
-			ctx, orgDomainSuffix(region.id),
-		)
-		if err != nil {
-			return fmt.Errorf("check %s Org users: %w", region.id, err)
+		if hub.Seeded != hub.Highest {
+			return nil, fmt.Errorf(
+				"%s holds %d seeded Hub users that are not the numbers 1 to "+
+					"%d; deploy again first", region.id, hub.Seeded, hub.Highest,
+			)
+		}
+		if int(hub.Seeded) > cfg.hubUsers {
+			return nil, fmt.Errorf(
+				"%s holds %d seeded Hub users, more than HUB_USERS=%d; "+
+					"deploy again first", region.id, hub.Seeded, cfg.hubUsers,
+			)
 		}
 		handles, err := globalQueries.CountSeededHandles(ctx, prefix)
 		if err != nil {
-			return fmt.Errorf("check %s handles: %w", region.id, err)
+			return nil, fmt.Errorf("check %s handles: %w", region.id, err)
+		}
+		if handles != hub.Seeded {
+			return nil, fmt.Errorf(
+				"%s holds %d seeded Hub users but its global directory %d "+
+					"handles; deploy again first", region.id, hub.Seeded, handles,
+			)
+		}
+		orgs, err := tenantQueries.ListSeededOrgs(ctx, orgDomainSuffix(region.id))
+		if err != nil {
+			return nil, fmt.Errorf("check %s Orgs: %w", region.id, err)
+		}
+		if err := checkOrgs(region.id, cfg, orgs); err != nil {
+			return nil, err
 		}
 		domains, err := globalQueries.CountSeededOrgDomains(
 			ctx, orgDomainSuffix(region.id),
 		)
 		if err != nil {
-			return fmt.Errorf("check %s Org domains: %w", region.id, err)
+			return nil, fmt.Errorf("check %s Org domains: %w", region.id, err)
 		}
-		if hubUsers+orgUsers+handles+domains > 0 {
+		if int(domains) != len(orgs) {
+			return nil, fmt.Errorf(
+				"%s holds %d seeded Orgs but its global directory %d "+
+					"domains; deploy again first", region.id, len(orgs), domains,
+			)
+		}
+		found[region.id] = existing{hubUsers: int(hub.Seeded), orgs: len(orgs)}
+	}
+	return found, nil
+}
+
+// checkOrgs requires the Orgs to be 1..n with ORG_USERS users each.
+func checkOrgs(
+	region string, cfg config, orgs []tenantdb.ListSeededOrgsRow,
+) error {
+	if len(orgs) > cfg.orgs {
+		return fmt.Errorf(
+			"%s holds %d seeded Orgs, more than ORGS=%d; deploy again first",
+			region, len(orgs), cfg.orgs,
+		)
+	}
+	have := map[string]int64{}
+	for _, org := range orgs {
+		have[org.Domain] = org.Users
+	}
+	for number := 1; number <= len(orgs); number++ {
+		users, ok := have[orgDomain(region, number)]
+		if !ok {
 			return fmt.Errorf(
-				"%s already holds seeded accounts; profiling seeds once for "+
-					"each deploy, so deploy again first", region.id,
+				"%s holds %d seeded Orgs that are not the numbers 1 to %d "+
+					"(no %s); deploy again first",
+				region, len(orgs), len(orgs), orgDomain(region, number),
+			)
+		}
+		if int(users) != cfg.orgUsers {
+			return fmt.Errorf(
+				"%s: %s has %d users, not ORG_USERS=%d; ORG_USERS must not "+
+					"change on one deploy", region, orgDomain(region, number),
+				users, cfg.orgUsers,
 			)
 		}
 	}
@@ -159,6 +224,7 @@ type regionSeeder struct {
 	tenant       *pgxpool.Pool
 	global       *pgxpool.Pool
 	log          *slog.Logger
+	have         existing
 }
 
 func (s regionSeeder) seed(ctx context.Context) (*regionAccounts, error) {
@@ -172,9 +238,14 @@ func (s regionSeeder) seed(ctx context.Context) (*regionAccounts, error) {
 	s.log.InfoContext(
 		ctx, "seeded region", "region", s.region.id,
 		"hubUsers", s.cfg.hubUsers, "orgs", s.cfg.orgs,
-		"orgUsers", s.cfg.orgUsers,
+		"orgUsers", s.cfg.orgUsers, "newHubUsers", s.cfg.hubUsers-s.have.hubUsers,
+		"newOrgs", s.cfg.orgs-s.have.orgs,
 	)
 	return result, nil
+}
+
+func (s regionSeeder) token(kind string, account, user int) (string, []byte) {
+	return sessionToken(s.cfg.sessionKey, s.region.id, kind, account, user)
 }
 
 func inTransaction(
@@ -201,7 +272,14 @@ func (s regionSeeder) seedHubUsers(
 			Valid:                      true,
 		}
 	}
-	for start := 1; start <= s.cfg.hubUsers; start += batchSize {
+	// Accounts that exist keep their rows; only their tokens are listed.
+	for number := 1; number <= s.have.hubUsers; number++ {
+		token, _ := s.token("hub", number, 0)
+		result.HubUsers = append(result.HubUsers, hubAccount{
+			Handle: hubHandle(s.region.id, number), Token: token,
+		})
+	}
+	for start := s.have.hubUsers + 1; start <= s.cfg.hubUsers; start += batchSize {
 		end := min(start+batchSize, s.cfg.hubUsers+1)
 		rows := end - start
 		users := tenantdb.InsertHubUsersParams{
@@ -221,10 +299,7 @@ func (s regionSeeder) seedHubUsers(
 			if err != nil {
 				return err
 			}
-			token, tokenHash, err := credentials.NewToken()
-			if err != nil {
-				return err
-			}
+			token, tokenHash := s.token("hub", number, 0)
 			reserveID, err := dbvalue.NewUUID()
 			if err != nil {
 				return err
@@ -311,8 +386,18 @@ func (s regionSeeder) seedOrgs(
 			Valid:                      true,
 		}
 	}
+	for number := 1; number <= s.have.orgs; number++ {
+		account := orgAccount{Domain: orgDomain(s.region.id, number)}
+		for user := 1; user <= s.cfg.orgUsers; user++ {
+			token, _ := s.token("org", number, user)
+			account.Users = append(account.Users, orgUserAccount{
+				Email: orgUserEmail(s.region.id, number, user), Token: token,
+			})
+		}
+		result.Orgs = append(result.Orgs, account)
+	}
 	orgsPerBatch := max(1, batchSize/s.cfg.orgUsers)
-	for start := 1; start <= s.cfg.orgs; start += orgsPerBatch {
+	for start := s.have.orgs + 1; start <= s.cfg.orgs; start += orgsPerBatch {
 		end := min(start+orgsPerBatch, s.cfg.orgs+1)
 		orgRows := tenantdb.InsertOrgsParams{
 			Country: s.region.country, OrgPlanOid: string(s.region.orgPlan),
@@ -375,10 +460,7 @@ func (s regionSeeder) seedOrgs(
 				if err != nil {
 					return err
 				}
-				token, tokenHash, err := credentials.NewToken()
-				if err != nil {
-					return err
-				}
+				token, tokenHash := s.token("org", number, user)
 				email := orgUserEmail(s.region.id, number, user)
 				userRows.OrgUserIds = append(userRows.OrgUserIds, userID)
 				userRows.OrgDids = append(userRows.OrgDids, did)

@@ -153,8 +153,14 @@ code, targets, or text: it can be any Linux or macOS machine.
   `backend/cmd/profiling-seed/internal/globaldb/`, which `make sqlc` empties
   and regenerates. Insert in batches of 1000 rows with `unnest` array
   parameters, one transaction per batch.
-- **PRF-SEED-005** Sizes per region: `HUB_USERS` (default 1000), `ORGS`
-  (default 20), `ORG_USERS` per Org (default 5). Hub user `n` of region `r`
+- **PRF-SEED-005** `HUB_USERS` (default 1000), `ORGS` (default 20), and
+  `ORG_USERS` per Org (default 5) are target totals per region. The seeder
+  finds the seeded accounts each tenant and the global database already hold
+  and inserts only the missing ones. It exits non-zero, naming the region and
+  count, before any write when a database holds more than a target, holds
+  numbers other than 1..n, has a tenant and global count that differ, or holds
+  an Org whose user count is not `ORG_USERS`. The same totals again insert
+  nothing. Hub user `n` of region `r`
   has handle `prf<r>00-<n>` (`<n>` as 11 digits, because the handle shape
   is 8 characters, a hyphen, and 11 characters) and email
   `user<n>@<r>.profiling.test`. Org `n`
@@ -164,10 +170,13 @@ code, targets, or text: it can be any Linux or macOS machine.
   highest offered Org plan with enough seats for `ORG_USERS`. Every Org user
   holds every Org role. Plan limits must not cap the load.
 - **PRF-SEED-007** Each seeded Hub user and Org user gets one remembered
-  session that expires after 365 days. The token has the format the login
-  API issues; the row stores its SHA-256. The seeder writes
+  session that expires after 365 days. The token is the HMAC-SHA256, keyed by
+  `deploy/profiling/.secrets/profiling_session_key`, of region, kind (`hub` or
+  `org`), account number, and Org user number, in hex: the 64-character shape
+  the login API issues. The row stores its SHA-256. Each run writes
   `deploy/profiling/.state/accounts.json` with each region's base URLs, Hub
-  users (handle, token), and Orgs (domain, users with email and token).
+  users (handle, token), and Orgs (domain, users with email and token) for
+  every account, old and new.
 - **PRF-SEED-008** `make profiling-seed` runs the seeder on the control host
   through SSH local forwards to each host's PostgreSQL, which binds
   `127.0.0.1:5432` only.

@@ -147,7 +147,8 @@ secrets:
 		printf '%s' "$$(openssl rand -hex 32)" > "$(SECRETS)/$$name"; \
 	done; \
 	printf '%s' "$$(openssl rand -hex 16)" > $(SECRETS)/admin_password; \
-	printf '%s' "$$(openssl rand -hex 16)" > $(SECRETS)/profiling_user_password
+	printf '%s' "$$(openssl rand -hex 16)" > $(SECRETS)/profiling_user_password; \
+	printf '%s' "$$(openssl rand -hex 32)" > $(SECRETS)/profiling_session_key
 	@find $(SECRETS) -type f -exec chmod 600 {} +
 	@echo "generated $(SECRETS)/"
 
