@@ -6,11 +6,14 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"backend/internal/appconfig"
+	"backend/internal/metrics"
 )
 
 func TestNewUsesConfiguredJobInterval(t *testing.T) {
@@ -280,5 +283,44 @@ func TestNextBackoffStartsAtOneSecondAndCapsAtLimit(t *testing.T) {
 func newTestWorker(log *slog.Logger) *Worker {
 	return &Worker{
 		log: log, tenantID: "test", retryBackoffLimit: time.Millisecond,
+	}
+}
+
+func TestRunPeriodicJobRecordsRunTimeAndInterval(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var runs int
+	worker := newTestWorker(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	job := periodicJob{
+		name:     "metered",
+		interval: 1500 * time.Millisecond,
+		run: func(context.Context) error {
+			runs++
+			if runs == 2 {
+				cancel()
+			}
+			return errors.New("boom")
+		},
+	}
+	// Both runs fail; the second ends in cancellation and is not recorded.
+	worker.retryBackoffLimit = time.Millisecond
+
+	worker.runPeriodicJob(ctx, job)
+
+	recorder := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(
+		recorder, httptest.NewRequest("GET", "/metrics", nil),
+	)
+	body := recorder.Body.String()
+	for _, want := range []string{
+		`workers_job_interval_seconds{job="metered"} 1.5`,
+		`workers_job_duration_seconds_count{job="metered",result="error"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics lack %q", want)
+		}
+	}
+	if strings.Contains(body, `job="metered",result="success"`) {
+		t.Error("a failed job was recorded as a success")
 	}
 }

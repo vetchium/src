@@ -1,0 +1,51 @@
+package metrics
+
+import (
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+// jobResult is the result label of one job run.
+type jobResult string
+
+const (
+	jobSucceeded jobResult = "success"
+	jobFailed    jobResult = "error"
+)
+
+var jobDuration = prometheus.NewHistogramVec(
+	prometheus.HistogramOpts{
+		Name: "workers_job_duration_seconds",
+		Help: "Time one run of a periodic worker job took, by job and result.",
+		// Jobs range from a single-row claim to a long batch sweep.
+		Buckets: []float64{
+			0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
+			120, 300,
+		},
+	},
+	[]string{"job", "result"},
+)
+
+var jobInterval = prometheus.NewGaugeVec(
+	prometheus.GaugeOpts{
+		Name: "workers_job_interval_seconds",
+		Help: "Configured wait between two runs of a periodic worker job.",
+	},
+	[]string{"job"},
+)
+
+// SetJobInterval records the wait a job takes between runs. A job whose run
+// time approaches it never idles.
+func SetJobInterval(job string, interval time.Duration) {
+	jobInterval.WithLabelValues(job).Set(interval.Seconds())
+}
+
+// ObserveJobRun records how long one run of a job took.
+func ObserveJobRun(job string, took time.Duration, err error) {
+	result := jobSucceeded
+	if err != nil {
+		result = jobFailed
+	}
+	jobDuration.WithLabelValues(job, string(result)).Observe(took.Seconds())
+}

@@ -11,6 +11,7 @@ import (
 
 	"backend/internal/appconfig"
 	"backend/internal/db/sqlc"
+	"backend/internal/metrics"
 )
 
 type periodicJob struct {
@@ -365,6 +366,7 @@ func (w *Worker) runPeriodicJob(ctx context.Context, job periodicJob) {
 		return
 	}
 
+	metrics.SetJobInterval(job.name, job.interval)
 	var backoff time.Duration
 	for {
 		if contextErr := ctx.Err(); contextErr != nil {
@@ -375,7 +377,12 @@ func (w *Worker) runPeriodicJob(ctx context.Context, job periodicJob) {
 			)
 			return
 		}
+		started := time.Now()
 		err := job.run(ctx)
+		if ctx.Err() == nil {
+			// A run that shutdown cut short says nothing about the job.
+			metrics.ObserveJobRun(job.name, time.Since(started), err)
+		}
 		if err != nil {
 			if contextErr := ctx.Err(); contextErr != nil {
 				log.Info(
