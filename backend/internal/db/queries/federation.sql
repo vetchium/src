@@ -382,7 +382,7 @@ SELECT unnest(sqlc.arg(event_ids)::uuid[]),
 -- deliverers claim disjoint rows; an expired lease makes a row due again. A
 -- claim writes no audit event: the attempt count, logs, and metrics keep it.
 -- name: ClaimFederationOutboxEvents :many
-WITH candidate AS (
+WITH candidate AS MATERIALIZED (
     SELECT event_id
     FROM vetchium.federation_outbox
     WHERE failed_at IS NULL

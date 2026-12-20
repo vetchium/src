@@ -16,15 +16,16 @@ SELECT pg_try_advisory_xact_lock(
 -- take the signed sum; a new row starts at the sum clamped at 0. The child
 -- row count of a parent reply adds only the positive part (PST-RPL-014).
 -- name: ApplyHubPostCountDeltas :one
-WITH taken AS (
+WITH picked AS MATERIALIZED (
+    SELECT t.delta_id
+    FROM vetchium.hub_post_count_deltas AS t
+    ORDER BY t.delta_id
+    LIMIT sqlc.arg(batch)::int
+    FOR UPDATE SKIP LOCKED
+), taken AS (
     DELETE FROM vetchium.hub_post_count_deltas AS d
-    WHERE d.delta_id IN (
-        SELECT t.delta_id
-        FROM vetchium.hub_post_count_deltas AS t
-        ORDER BY t.delta_id
-        LIMIT sqlc.arg(batch)::int
-        FOR UPDATE SKIP LOCKED
-    )
+    USING picked
+    WHERE d.delta_id = picked.delta_id
     RETURNING d.post_id, d.parent_reply_id, d.reply_delta, d.child_delta,
         d.child_row_delta, d.quote_delta, d.repeat_delta
 ), per_post AS (
@@ -83,15 +84,16 @@ SELECT (SELECT count(*) FROM taken)::bigint AS delta_rows,
 
 -- Takes up to batch follower deltas and applies their sums in one statement.
 -- name: ApplyHubUserCountDeltas :one
-WITH taken AS (
+WITH picked AS MATERIALIZED (
+    SELECT t.delta_id
+    FROM vetchium.hub_user_count_deltas AS t
+    ORDER BY t.delta_id
+    LIMIT sqlc.arg(batch)::int
+    FOR UPDATE SKIP LOCKED
+), taken AS (
     DELETE FROM vetchium.hub_user_count_deltas AS d
-    WHERE d.delta_id IN (
-        SELECT t.delta_id
-        FROM vetchium.hub_user_count_deltas AS t
-        ORDER BY t.delta_id
-        LIMIT sqlc.arg(batch)::int
-        FOR UPDATE SKIP LOCKED
-    )
+    USING picked
+    WHERE d.delta_id = picked.delta_id
     RETURNING d.hub_user_did, d.follower_delta
 ), per_user AS (
     SELECT t.hub_user_did, sum(t.follower_delta)::integer AS follower_delta

@@ -197,15 +197,17 @@ WHERE e.reader_hub_user_did = doomed.reader_hub_user_did
   AND e.post_id = doomed.post_id;
 
 -- name: DeleteOldHubFollowLog :execrows
-DELETE FROM vetchium.hub_follow_log AS l
-WHERE l.follow_log_id IN (
+WITH picked AS MATERIALIZED (
     SELECT o.follow_log_id
     FROM vetchium.hub_follow_log AS o
     WHERE o.followed_at < sqlc.arg(before)::timestamptz
     ORDER BY o.followed_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
-);
+)
+DELETE FROM vetchium.hub_follow_log AS l
+USING picked
+WHERE l.follow_log_id = picked.follow_log_id;
 
 -- Posts whose fan-out is pending (PST-TL-003): the oldest oldest_limit, then
 -- the newest newest_limit of the rest, so a backlog of one account's posts

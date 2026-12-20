@@ -52,6 +52,10 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
 - A `FOR UPDATE` CTE locks only if the plan reads it; a join whose other side
   finds no rows can skip it. Take a lock that must always happen in a plain
   `SELECT ... FOR UPDATE` of its own.
+- Take a bounded batch (`LIMIT ... FOR UPDATE SKIP LOCKED`) in a
+  `MATERIALIZED` CTE and join the write to it. Inside `IN (...)` or an
+  inlined CTE the plan may rescan the subquery, and each rescan skips the
+  rows it just locked, so one statement takes more than the limit.
 - A handler commits once per request. Two commits only where an external call
   must sit between them (an object-store upload, an identity-provider
   exchange), and then never hold a transaction open across that call.

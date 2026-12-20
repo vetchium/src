@@ -336,6 +336,11 @@ Not built:
 
 ## Profiling
 
+- Bounded batches: about 20 older claim, purge, and expiry queries take
+  their batch as `IN (SELECT ... LIMIT ... FOR UPDATE SKIP LOCKED)`, which
+  can take more rows than the limit (`database.md`). Move each to a
+  `MATERIALIZED` CTE: find them with a search for `SKIP LOCKED` in
+  `backend/internal/db/queries/` and skip the ones that already use one.
 - Dataset snapshots: every `make profiling` run seeds from scratch. Decide how
   to save and restore a seeded dataset (a PostgreSQL dump or a volume copy)
   before large datasets make seeding the slowest step.
