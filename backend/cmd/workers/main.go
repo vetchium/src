@@ -106,7 +106,7 @@ func run(log *slog.Logger) error {
 		digestKey, log, nil,
 	)
 	worker := workers.New(
-		pool, log, cfg.TenantID, cfg.Workers, cfg.Marketplace,
+		pool, log, cfg.TenantID, cfg.Workers, cfg.Marketplace, cfg.Retention,
 		&workers.HubEmailDelivery{
 			TenantID: cfg.TenantID,
 			Renderer: renderer,
@@ -194,7 +194,8 @@ func run(log *slog.Logger) error {
 			cfg.MeshAPIServer.BaseURL, meshCredential,
 			cfg.MeshAPIServer.RequestTimeout,
 		),
-		Log: log,
+		Log:    log,
+		MaxAge: cfg.Workers.FederationEventMaxAge,
 	}))
 	if cfg.AI != nil {
 		worker.EnableOrgAI(*cfg.AI)

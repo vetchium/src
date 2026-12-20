@@ -211,6 +211,31 @@ SQL
         exit 1
         ;;
     esac
+    expect_denied "$database" "deleting from an audit partition" <<'SQL'
+DELETE FROM vetchium.audit_events_default;
+SQL
+    expect_denied "$database" "deleting from a monthly audit partition" <<SQL
+DELETE FROM vetchium.audit_events_$(date -u +%Y_%m);
+SQL
+    expect_accepted "$database" "dropping no expired partitions" <<'SQL'
+SELECT vetchium.drop_expired_partitions(
+    'vetchium.audit_events', now() - interval '365 days', 'check'
+);
+SQL
+    if output=$(as_app "$database" 2>&1 <<'SQL'
+SELECT vetchium.drop_expired_partitions('vetchium.hub_users', now(), 'check');
+SQL
+    ); then
+        echo "app role check: a partition of a table outside the allowlist was dropped" >&2
+        exit 1
+    fi
+    case "$output" in
+    *"is not partitioned by month"*) ;;
+    *)
+        echo "app role check: the drop allowlist failed for another reason: $output" >&2
+        exit 1
+        ;;
+    esac
 }
 
 check_global_audit() {

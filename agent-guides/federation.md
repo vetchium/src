@@ -354,6 +354,24 @@ command-result ledger at the authority; no per-feature reliability protocol.
     everything else, including a whole-call failure, retries only the events
     it covers. Retries back off from 2 seconds to 5 minutes; from the tenth
     attempt each failure logs at error.
+  - The sender stops retrying an event older than
+    `workers.federationEventMaxAge` (`720h`, 30 days): the deliverer marks it
+    failed with `event older than the delivery age limit` and audits
+    `federation.event.delivery-failed`, without contacting the destination.
+    A receiver prunes the receipt of an event, and the watermark of an
+    aggregate, `retention.federationHistory` (`8760h`) after they were
+    written; a redelivery after that would apply twice or out of order. The
+    margin rule: `federationEventMaxAge` must not exceed half of
+    `retention.federationHistory`, which the config loader enforces. Other
+    tenants' retention cannot be checked locally, so every tenant keeps
+    `retention.federationHistory` at least twice the longest
+    `federationEventMaxAge` of any tenant.
+  - The `prune-federation-history` job deletes receipts
+    (`federation_inbox.received_at`), watermarks of both kinds
+    (`updated_at`), failed outbox rows (`failed_at`) and pending outbox rows
+    whose lease ended (`created_at`) older than `retention.federationHistory`,
+    and resolved federation operations past their `expires_at`. The history
+    partitions are dropped by `drop-expired-partitions`.
   - Delivery mechanics write no audit event: the claim, the delivery, and a
     retry live in the outbox row's `attempt_count` and `last_error`, in logs,
     and in the `federation_events_total` and `federation_delivery_batch_size`

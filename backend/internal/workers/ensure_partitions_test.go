@@ -34,9 +34,10 @@ func TestEnsurePartitionsAsksForTheCurrentAndNextMonth(t *testing.T) {
 	if err := worker.ensurePartitions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(querier.asked) != 1 ||
+	if len(querier.asked) != 2 ||
 		querier.asked[0].Parent != "vetchium.federation_outbox_history" ||
-		querier.asked[0].MonthsAhead != 1 ||
+		querier.asked[1].Parent != "vetchium.audit_events" ||
+		querier.asked[0].MonthsAhead != 1 || querier.asked[1].MonthsAhead != 1 ||
 		!bytes.Contains(logs.Bytes(), []byte("count=2")) {
 		t.Fatalf("asked = %+v, logs = %s", querier.asked, logs.String())
 	}

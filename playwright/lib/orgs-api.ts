@@ -149,6 +149,7 @@ import {
   AUDIT_FAULT_LOCK,
   type AuditEvent,
   auditEventJSONForTenant,
+  auditFaultTable,
   globalSQLScalar,
   sqlLiteral,
   sqlScalarForTenant,
@@ -1809,7 +1810,7 @@ export function installOrgAuditInsertFailure(
     CREATE FUNCTION vetchium.${name}() RETURNS trigger LANGUAGE plpgsql
     AS $function$ BEGIN RAISE EXCEPTION 'injected Org audit failure'; END
     $function$;
-    CREATE TRIGGER ${name} BEFORE INSERT ON vetchium.audit_events
+    CREATE TRIGGER ${name} BEFORE INSERT ON ${auditFaultTable()}
     FOR EACH ROW WHEN (${predicates.join(" AND ")})
     EXECUTE FUNCTION vetchium.${name}();
     `,
@@ -1820,7 +1821,7 @@ export function installOrgAuditInsertFailure(
     sqlScalarForTenant(
       tenant,
       `${AUDIT_FAULT_LOCK}
-       DROP TRIGGER ${name} ON vetchium.audit_events;
+       DROP TRIGGER ${name} ON ${auditFaultTable()};
        DROP FUNCTION vetchium.${name}();`,
     );
     installed = false;

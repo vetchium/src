@@ -58,6 +58,13 @@ export type TestTenant = "deu" | "sgp" | "ind1" | "usa1";
 export const AUDIT_FAULT_LOCK =
   "SELECT pg_advisory_xact_lock(hashtext('vetchium-e2e-audit-faults'));";
 
+// The partition of audit_events that takes rows written now (UTC month). A
+// fault trigger sits on it, not on the partitioned parent: a trigger change on
+// the parent locks every partition and deadlocks with concurrent audit writes.
+export function auditFaultTable(): string {
+  return `vetchium.audit_events_${new Date().toISOString().slice(0, 7).replace("-", "_")}`;
+}
+
 /**
  * A psql session on a tenant database that stays open between statements, so
  * a test can hold a lock while an API request waits on it, then commit.
@@ -1692,7 +1699,7 @@ export function installAdminAuditInsertFailure(match: {
     END
     $function$;
     CREATE TRIGGER ${triggerName}
-    BEFORE INSERT ON vetchium.audit_events
+    BEFORE INSERT ON ${auditFaultTable()}
     FOR EACH ROW
     WHEN (${predicates.join(" AND ")})
     EXECUTE FUNCTION vetchium.${functionName}();
@@ -1703,7 +1710,7 @@ export function installAdminAuditInsertFailure(match: {
     if (!installed) return;
     sqlScalar(`
       ${AUDIT_FAULT_LOCK}
-      DROP TRIGGER ${triggerName} ON vetchium.audit_events;
+      DROP TRIGGER ${triggerName} ON ${auditFaultTable()};
       DROP FUNCTION vetchium.${functionName}();
     `);
     installed = false;
@@ -1916,7 +1923,7 @@ export function installHubAuditInsertFailure(match: {
     END
     $function$;
     CREATE TRIGGER ${triggerName}
-    BEFORE INSERT ON vetchium.audit_events
+    BEFORE INSERT ON ${auditFaultTable()}
     FOR EACH ROW
     WHEN (${predicates.join(" AND ")})
     EXECUTE FUNCTION vetchium.${functionName}();
@@ -1927,7 +1934,7 @@ export function installHubAuditInsertFailure(match: {
     if (!installed) return;
     sqlScalar(`
       ${AUDIT_FAULT_LOCK}
-      DROP TRIGGER ${triggerName} ON vetchium.audit_events;
+      DROP TRIGGER ${triggerName} ON ${auditFaultTable()};
       DROP FUNCTION vetchium.${functionName}();
     `);
     installed = false;

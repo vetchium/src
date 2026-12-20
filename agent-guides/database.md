@@ -142,6 +142,32 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   `audit_required` trigger on the parent or a partition unless it needs one.
 - Rows leave a partitioned history table by dropping a partition, not by
   `DELETE`; the application role cannot update or delete its rows.
+  `vetchium.drop_expired_partitions(parent regclass, older_than timestamptz,
+  audited_tenant text)` is a second `SECURITY DEFINER` function with the same
+  allowlist: it drops each monthly partition whose whole range ended at or
+  before `older_than`, writes one `database.partition.dropped` audit event
+  for each (partition and range) in the same transaction, refuses a cutoff in
+  the future, and never drops a default partition. The workers'
+  `drop-expired-partitions` job (`workers.dropExpiredPartitionsTimer`, daily)
+  calls it with `now()` minus the retention. A table added to one allowlist
+  goes into both.
+- `audit_events` is partitioned by month on `created_at`; its primary key is
+  `(created_at, audit_event_id)` and nothing references an event. A page
+  keyset is `(created_at, audit_event_id)`, never the id alone.
+  `audit_events_default` takes a row that no monthly partition holds, so an
+  audit write never fails; retention never drops it. Every partition the
+  function creates has `UPDATE`, `DELETE`, and `TRUNCATE` revoked from
+  `vetchium_app`. `global_audit_events` stays unpartitioned and unpruned: the
+  coordinator is a separate database with its own config, and it audits only
+  directory commands, which grow with sign-ups and aliases, not with content.
+- Retention (D8) is configured in `retention.auditEvents` and
+  `retention.federationHistory`, both `8760h` (365 days) in every shipped
+  config. A partition is dropped when its whole month is older than the
+  value, so a row may outlive it by up to a month. The prune jobs for tables
+  that are not partitioned (`prune-federation-history`,
+  `workers.pruneFederationHistoryTimer`, daily) delete at most 1,000 rows
+  per commit of one table, with one audit event per commit, and each scan has
+  an index.
 
 ## Generation
 

@@ -448,6 +448,9 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "deliverFederationEventsTimer": "1m",
     "deliverFederationEventsConcurrency": 4,
     "ensurePartitionsTimer": "24h",
+    "dropExpiredPartitionsTimer": "24h",
+    "pruneFederationHistoryTimer": "24h",
+    "federationEventMaxAge": "720h",
     "deliverOrgEmailTimer": "1s",
     "orgEmailLeaseTTL": "1m",
     "orgEmailMaxAttempts": 5,
@@ -517,6 +520,10 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
   },
   "orgBilling": {
     "offeredPlans": ["org-free-tier", "org-silver-tier", "org-gold-tier"]
+  },
+  "retention": {
+    "auditEvents": "8760h",
+    "federationHistory": "8760h"
   },
   "marketplace": {
     "deletedPartyConversationRetention": "8760h",
@@ -762,6 +769,36 @@ func TestLoadFileBoundsFederationDeliveryConcurrencyAndPartitionTimer(t *testing
 			`"ensurePartitionsTimer": "24h"`,
 			"workers.ensurePartitionsTimer must be positive",
 		},
+		{
+			"drop timer", `"dropExpiredPartitionsTimer": "0s"`,
+			`"dropExpiredPartitionsTimer": "24h"`,
+			"workers.dropExpiredPartitionsTimer must be positive",
+		},
+		{
+			"prune timer", `"pruneFederationHistoryTimer": "-1h"`,
+			`"pruneFederationHistoryTimer": "24h"`,
+			"workers.pruneFederationHistoryTimer must be positive",
+		},
+		{
+			"age limit", `"federationEventMaxAge": "0s"`,
+			`"federationEventMaxAge": "720h"`,
+			"workers.federationEventMaxAge must be positive",
+		},
+		{
+			"age limit above half the history",
+			`"federationEventMaxAge": "4381h"`,
+			`"federationEventMaxAge": "720h"`,
+			"workers.federationEventMaxAge must not exceed half of retention.federationHistory",
+		},
+		{
+			"audit retention", `"auditEvents": "0s"`, `"auditEvents": "8760h"`,
+			"retention.auditEvents must be positive",
+		},
+		{
+			"federation retention", `"federationHistory": ""`,
+			`"federationHistory": "8760h"`,
+			"missing retention.federationHistory",
+		},
 	} {
 		path := writeConfig(t, passwordFile, "")
 		contents, err := os.ReadFile(path)
@@ -783,7 +820,10 @@ func TestLoadFileBoundsFederationDeliveryConcurrencyAndPartitionTimer(t *testing
 	path := writeConfig(t, passwordFile, "")
 	config, err := LoadFile(path)
 	if err != nil || config.Workers.DeliverFederationEventsConcurrency != 4 ||
-		config.Workers.EnsurePartitionsTimer != 24*time.Hour {
+		config.Workers.EnsurePartitionsTimer != 24*time.Hour ||
+		config.Workers.FederationEventMaxAge != 720*time.Hour ||
+		config.Retention.AuditEvents != 8760*time.Hour ||
+		config.Retention.FederationHistory != 8760*time.Hour {
 		t.Fatalf("workers = %+v, err = %v", config.Workers, err)
 	}
 }
@@ -1024,6 +1064,9 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "deliverFederationEventsTimer": "1m",
     "deliverFederationEventsConcurrency": 4,
     "ensurePartitionsTimer": "24h",
+    "dropExpiredPartitionsTimer": "24h",
+    "pruneFederationHistoryTimer": "24h",
+    "federationEventMaxAge": "720h",
     "deliverOrgEmailTimer": "1s",
     "orgEmailLeaseTTL": "1m",
     "orgEmailMaxAttempts": 5,
@@ -1093,6 +1136,10 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
   },
   "orgBilling": {
     "offeredPlans": ["org-free-tier", "org-silver-tier", "org-gold-tier"]
+  },
+  "retention": {
+    "auditEvents": "8760h",
+    "federationHistory": "8760h"
   },
   "marketplace": {
     "deletedPartyConversationRetention": "8760h",

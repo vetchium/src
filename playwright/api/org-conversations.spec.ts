@@ -17,6 +17,7 @@ import { expectProblem } from "../lib/admin-api.ts";
 import {
   AUDIT_FAULT_LOCK,
   auditEventJSONForTenant,
+  auditFaultTable,
   hubAuditEventsByIdempotencyKey,
   sqlLiteral,
   sqlScalarForTenant,
@@ -76,7 +77,7 @@ function failHubMessageDeletion(tenant: TestTenant, handle: string) {
      CREATE FUNCTION vetchium.${name}() RETURNS trigger LANGUAGE plpgsql
      AS $function$ BEGIN RAISE EXCEPTION 'injected message deletion failure';
      END $function$;
-     CREATE TRIGGER ${name} BEFORE INSERT ON vetchium.audit_events
+     CREATE TRIGGER ${name} BEFORE INSERT ON ${auditFaultTable()}
      FOR EACH ROW WHEN (
        NEW.action = 'org.conversation.message_deleted'
        AND NEW.actor_type = 'hub_user'
@@ -87,7 +88,7 @@ function failHubMessageDeletion(tenant: TestTenant, handle: string) {
     sqlScalarForTenant(
       tenant,
       `${AUDIT_FAULT_LOCK}
-       DROP TRIGGER ${name} ON vetchium.audit_events;
+       DROP TRIGGER ${name} ON ${auditFaultTable()};
        DROP FUNCTION vetchium.${name}();`,
     );
 }

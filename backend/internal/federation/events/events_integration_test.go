@@ -747,6 +747,51 @@ func TestUnknownDestinationFailsTheEvent(t *testing.T) {
 	}
 }
 
+// An event older than the delivery age limit fails with an audit event and
+// is never sent; a younger one is retried (D8).
+func TestEventOlderThanTheAgeLimitFailsAndYoungerOnesRetry(t *testing.T) {
+	h := newHarness(t)
+	relay := &scriptedRelay{fallback: func(
+		federationspec.DeliverEventRequest,
+	) (Delivery, error) {
+		return Delivery{}, errors.New("destination unreachable")
+	}}
+	d := NewDeliverer(DelivererConfig{
+		Pool: h.app, TenantID: "sgp", MaxAge: 24 * time.Hour,
+		Receiver: h.receiver("sgp", fixedLocator(false)), Relay: relay,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	age := func(eventID pgtype.UUID, interval string) {
+		if _, err := h.owner.Exec(context.Background(),
+			`UPDATE vetchium.federation_outbox
+            SET created_at = now() - $2::interval WHERE event_id = $1`,
+			eventID, interval); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+
+	young := h.enqueue(1, namePayload{DisplayName: "Young"})
+	age(young, "23 hours")
+	old := h.enqueue(2, namePayload{DisplayName: "Old"})
+	age(old, "90 days")
+	for _, eventID := range []pgtype.UUID{young, old} {
+		h.makeDue(eventID)
+	}
+	state := h.deliver(d, old)
+	if !state.failed || !strings.Contains(state.lastError, "delivery age limit") ||
+		relay.sent(old) != 0 ||
+		h.auditCount("federation.event.delivery-failed", old) != 1 {
+		t.Fatalf("old event: %+v, sent %d, failed audits %d", state,
+			relay.sent(old), h.auditCount("federation.event.delivery-failed", old))
+	}
+	// A stack worker may have claimed the young event first; either way it
+	// is still pending with an attempt recorded.
+	if state := h.outbox(young); state.failed || state.delivered ||
+		h.auditCount("federation.event.delivery-failed", young) != 0 {
+		t.Fatalf("young event: %+v", state)
+	}
+}
+
 func TestRemoteEventFromATenantNotHomingItsOriginIsRefused(t *testing.T) {
 	h := newHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))

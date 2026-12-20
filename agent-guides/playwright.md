@@ -40,7 +40,9 @@ count. Any test may run at any moment, on any worker, repeatedly.
   newest.
 - Fault-injection triggers on shared tables take `AUDIT_FAULT_LOCK`
   (`lib/admin-db.ts`) in the same transaction; parallel DDL deadlocks without
-  it.
+  it. An audit-failure trigger goes on `auditFaultTable()`, the current
+  month's `audit_events` partition, never on the partitioned parent: DDL on
+  the parent locks every partition and deadlocks with audit writes.
 - Cleanup takes row locks in the order a running server transaction does, or
   in separate transactions. A deliverer applying an event locally locks the
   watermark, then the projection or agency pointer row, then `hub_users` (a

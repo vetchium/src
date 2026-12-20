@@ -9,7 +9,9 @@ import (
 
 // monthlyPartitioned lists the tables partitioned by month, which the
 // database function vetchium.ensure_monthly_partitions allows.
-var monthlyPartitioned = []string{"vetchium.federation_outbox_history"}
+var monthlyPartitioned = []string{
+	"vetchium.federation_outbox_history", "vetchium.audit_events",
+}
 
 // partitionMonthsAhead keeps the next month's partition ready for a month of
 // missed runs.

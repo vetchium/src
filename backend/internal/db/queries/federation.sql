@@ -166,9 +166,18 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     authority_principal_type, authority_principal_did
 FROM resolved;
 
+-- Deletes at most batch resolved operations whose replay window has ended.
 -- name: PruneExpiredFederationOperations :execrows
+WITH doomed AS MATERIALIZED (
+    SELECT o.operation_id
+    FROM vetchium.federation_operations AS o
+    WHERE o.state IN ('succeeded', 'failed') AND o.expires_at <= now()
+    ORDER BY o.expires_at
+    LIMIT sqlc.arg(batch)::int
+    FOR UPDATE SKIP LOCKED
+)
 DELETE FROM vetchium.federation_operations
-WHERE state IN ('succeeded', 'failed') AND expires_at <= now();
+WHERE operation_id IN (SELECT operation_id FROM doomed);
 
 -- A command for the home tenant of an authority principal. next_attempt_at
 -- starts in the future so recovery does not race the sender's first attempt.

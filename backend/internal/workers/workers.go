@@ -54,6 +54,8 @@ type Worker struct {
 	federationEventConcurrency        int
 	federationEvents                  FederationEventDelivery
 	ensurePartitionsTimer             time.Duration
+	retention                         appconfig.Retention
+	retentionDB                       *pgxpool.Pool
 	pictureQueries                    pictureDeletionQueries
 	pictureStore                      PictureStore
 	logoStore                         LogoStore
@@ -95,6 +97,7 @@ func New(
 	tenantID string,
 	config appconfig.Workers,
 	marketplace appconfig.Marketplace,
+	retention appconfig.Retention,
 	hubEmailDelivery *HubEmailDelivery,
 	hubSignupRecovery HubSignupRecovery,
 	hubEmailChangeRecovery HubEmailChangeRecovery,
@@ -115,6 +118,8 @@ func New(
 		federationEventTimer:              config.DeliverFederationEventsTimer,
 		federationEventConcurrency:        config.DeliverFederationEventsConcurrency,
 		ensurePartitionsTimer:             config.EnsurePartitionsTimer,
+		retention:                         retention,
+		retentionDB:                       db,
 		pictureQueries:                    queries,
 		logoQueries:                       queries,
 		offerLetterQueries:                queries,
@@ -235,6 +240,16 @@ func New(
 			name:     "ensure-partitions",
 			interval: config.EnsurePartitionsTimer,
 			run:      w.ensurePartitions,
+		},
+		{
+			name:     "drop-expired-partitions",
+			interval: config.DropExpiredPartitionsTimer,
+			run:      w.dropExpiredPartitions,
+		},
+		{
+			name:     "prune-federation-history",
+			interval: config.PruneFederationHistoryTimer,
+			run:      w.pruneFederationHistory,
 		},
 	}
 	if hubEmailDelivery != nil {

@@ -28,7 +28,7 @@ func TestEnableFederationEventsSchedulesDelivery(t *testing.T) {
 	worker := New(nil, log, "test", appconfig.Workers{
 		DeliverFederationEventsTimer:       3 * time.Second,
 		DeliverFederationEventsConcurrency: 3,
-	}, appconfig.Marketplace{}, nil, nil, nil)
+	}, appconfig.Marketplace{}, appconfig.Retention{}, nil, nil, nil)
 	before := len(worker.jobs)
 	delivery := &deliveryStub{delivered: 2}
 	worker.EnableFederationEvents(delivery)

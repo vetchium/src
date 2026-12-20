@@ -43,6 +43,7 @@ type Config struct {
 	OrgDomainVerification OrgDomainVerification
 	OrgBilling            OrgBilling
 	Marketplace           Marketplace
+	Retention             Retention
 	MCPServer             Server
 	// AI is nil when the tenant offers no AI.
 	AI *AI
@@ -118,11 +119,16 @@ type Workers struct {
 	DeliverFederationEventsTimer       time.Duration
 	DeliverFederationEventsConcurrency int
 	EnsurePartitionsTimer              time.Duration
-	DeliverOrgEmailTimer               time.Duration
-	OrgEmailLeaseTTL                   time.Duration
-	OrgEmailMaxAttempts                int
-	ReconcileOrgSignupTimer            time.Duration
-	VerifyOrgDomainsTimer              time.Duration
+	DropExpiredPartitionsTimer         time.Duration
+	PruneFederationHistoryTimer        time.Duration
+	// FederationEventMaxAge is the age after which the sender stops
+	// retrying an event and marks it failed.
+	FederationEventMaxAge   time.Duration
+	DeliverOrgEmailTimer    time.Duration
+	OrgEmailLeaseTTL        time.Duration
+	OrgEmailMaxAttempts     int
+	ReconcileOrgSignupTimer time.Duration
+	VerifyOrgDomainsTimer   time.Duration
 }
 
 type HubAPIServer struct {
@@ -164,6 +170,16 @@ type OrgDomainVerification struct {
 	FailingGracePeriod   time.Duration
 	InconclusiveRetry    time.Duration
 	InconclusiveLimit    time.Duration
+}
+
+// Retention is how long the tenant keeps records that no product feature
+// reads again. Whole monthly partitions older than it are dropped, so a
+// record may outlive it by up to a month.
+type Retention struct {
+	AuditEvents time.Duration
+	// FederationHistory covers delivered outbox rows, received-event
+	// receipts and watermarks, and failed outbox rows.
+	FederationHistory time.Duration
 }
 
 type Marketplace struct {
@@ -250,8 +266,14 @@ type fileConfig struct {
 	OrgDomainVerification *fileOrgDomainVerification `json:"orgDomainVerification"`
 	OrgBilling            *fileOrgBilling            `json:"orgBilling"`
 	Marketplace           *fileMarketplace           `json:"marketplace"`
+	Retention             *fileRetention             `json:"retention"`
 	MCPServer             *Server                    `json:"mcpServer"`
 	AI                    *fileAI                    `json:"ai"`
+}
+
+type fileRetention struct {
+	AuditEvents       string `json:"auditEvents"`
+	FederationHistory string `json:"federationHistory"`
 }
 
 type fileMarketplace struct {
@@ -339,6 +361,9 @@ type fileWorkers struct {
 	DeliverFederationEventsTimer       string `json:"deliverFederationEventsTimer"`
 	DeliverFederationEventsConcurrency int    `json:"deliverFederationEventsConcurrency"`
 	EnsurePartitionsTimer              string `json:"ensurePartitionsTimer"`
+	DropExpiredPartitionsTimer         string `json:"dropExpiredPartitionsTimer"`
+	PruneFederationHistoryTimer        string `json:"pruneFederationHistoryTimer"`
+	FederationEventMaxAge              string `json:"federationEventMaxAge"`
 	DeliverOrgEmailTimer               string `json:"deliverOrgEmailTimer"`
 	OrgEmailLeaseTTL                   string `json:"orgEmailLeaseTTL"`
 	OrgEmailMaxAttempts                int    `json:"orgEmailMaxAttempts"`
@@ -861,6 +886,50 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
+	dropExpiredPartitionsTimer, err := positiveDuration(
+		"workers.dropExpiredPartitionsTimer",
+		raw.Workers.DropExpiredPartitionsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	pruneFederationHistoryTimer, err := positiveDuration(
+		"workers.pruneFederationHistoryTimer",
+		raw.Workers.PruneFederationHistoryTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	federationEventMaxAge, err := positiveDuration(
+		"workers.federationEventMaxAge", raw.Workers.FederationEventMaxAge,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	if raw.Retention == nil {
+		return Config{}, configError(path, fmt.Errorf("missing retention"))
+	}
+	auditRetention, err := positiveDuration(
+		"retention.auditEvents", raw.Retention.AuditEvents,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	federationRetention, err := positiveDuration(
+		"retention.federationHistory", raw.Retention.FederationHistory,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	// A receiver prunes its receipt and watermark of an event after its own
+	// retention, and a late redelivery would then apply twice or out of order;
+	// the sender stops retrying well before that. Other tenants' retention
+	// cannot be checked here, so the rule is on this tenant's two values.
+	if federationEventMaxAge > federationRetention/2 {
+		return Config{}, configError(path, fmt.Errorf(
+			"workers.federationEventMaxAge must not exceed half of "+
+				"retention.federationHistory"))
+	}
 	orgWorkers, err := parseOrgWorkers(raw.Workers)
 	if err != nil {
 		return Config{}, configError(path, err)
@@ -952,6 +1021,9 @@ func LoadFile(path string) (Config, error) {
 			DeliverFederationEventsTimer:       deliverFederationEventsTimer,
 			DeliverFederationEventsConcurrency: raw.Workers.DeliverFederationEventsConcurrency,
 			EnsurePartitionsTimer:              ensurePartitionsTimer,
+			DropExpiredPartitionsTimer:         dropExpiredPartitionsTimer,
+			PruneFederationHistoryTimer:        pruneFederationHistoryTimer,
+			FederationEventMaxAge:              federationEventMaxAge,
 			DeliverOrgEmailTimer:               orgWorkers.DeliverOrgEmailTimer,
 			OrgEmailLeaseTTL:                   orgWorkers.OrgEmailLeaseTTL,
 			OrgEmailMaxAttempts:                orgWorkers.OrgEmailMaxAttempts,
@@ -978,6 +1050,10 @@ func LoadFile(path string) (Config, error) {
 		Marketplace: Marketplace{
 			DeletedPartyConversationRetention: deletedPartyConversationRetention,
 			ConversationWindow:                conversationWindow,
+		},
+		Retention: Retention{
+			AuditEvents:       auditRetention,
+			FederationHistory: federationRetention,
 		},
 		AI:        aiConfig,
 		MCPServer: Server{},

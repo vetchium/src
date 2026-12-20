@@ -30,6 +30,9 @@ const (
 	// Retries back off to five minutes; from this attempt on, about twenty
 	// minutes after the first, every failure is logged for alerting.
 	stalledAttempts = 10
+	// defaultMaxAge is the delivery age limit when none is configured; the
+	// shipped configs set workers.federationEventMaxAge to the same value.
+	defaultMaxAge = 30 * 24 * time.Hour
 )
 
 type DelivererConfig struct {
@@ -42,7 +45,11 @@ type DelivererConfig struct {
 	Log      *slog.Logger
 	// LeaseTTL defaults to one minute.
 	LeaseTTL time.Duration
-	Now      func() time.Time
+	// MaxAge is the age after which an undelivered event is marked failed
+	// instead of retried, so a receiver that pruned its receipt and watermark
+	// never sees it. It defaults to 30 days.
+	MaxAge time.Duration
+	Now    func() time.Time
 }
 
 // Deliverer drains this tenant's outbox: at least once, with bounded
@@ -59,6 +66,9 @@ func NewDeliverer(config DelivererConfig) *Deliverer {
 	}
 	if config.LeaseTTL <= 0 {
 		config.LeaseTTL = defaultLeaseTTL
+	}
+	if config.MaxAge <= 0 {
+		config.MaxAge = defaultMaxAge
 	}
 	if config.Now == nil {
 		config.Now = time.Now
@@ -151,6 +161,12 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 	}
 
 	settled := make([]disposition, len(claims))
+	now := d.config.Now()
+	for i, claim := range claims {
+		if now.Sub(claim.row.CreatedAt.Time) > d.config.MaxAge {
+			settled[i] = disposition{fail: true, reason: "event older than the delivery age limit"}
+		}
+	}
 	remote, err := d.deliverLocally(ctx, claims, leaseToken, settled)
 	if err != nil {
 		return result, err
@@ -208,6 +224,9 @@ func (d *Deliverer) deliverLocally(
 	local := map[destination]bool{}
 	var remote []int
 	for i, claim := range claims {
+		if settled[i].fail {
+			continue
+		}
 		key := destination{claim.event.Destination, claim.event.DestinationTenantID}
 		isLocal, known := local[key]
 		if !known {

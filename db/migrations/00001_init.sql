@@ -66,8 +66,14 @@ AS $$
 $$;
 -- +goose StatementEnd
 
+-- Partitioned by month on created_at so retention drops whole partitions
+-- (vetchium.drop_expired_partitions). The primary key leads with the
+-- partition key, which it must contain; nothing references an event.
+-- audit_events_default takes a row that no monthly partition holds, so an
+-- audit write never fails for a missed ensure-partitions run or a backdated
+-- fixture; retention never drops it.
 CREATE TABLE vetchium.audit_events (
-    audit_event_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    audit_event_id uuid NOT NULL DEFAULT gen_random_uuid(),
     tenant_id text NOT NULL,
     action text NOT NULL,
     entity_type text NOT NULL,
@@ -89,8 +95,15 @@ CREATE TABLE vetchium.audit_events (
         length(btrim(entity_id)) > 0 AND
         length(btrim(actor_type)) > 0 AND
         length(btrim(source)) > 0
-    )
-);
+    ),
+    PRIMARY KEY (created_at, audit_event_id)
+) PARTITION BY RANGE (created_at);
+
+CREATE TABLE vetchium.audit_events_default
+    PARTITION OF vetchium.audit_events DEFAULT;
+
+REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.audit_events_default
+    FROM vetchium_app;
 
 CREATE TYPE vetchium.hub_user_state AS ENUM (
 	'provisioning',
@@ -653,6 +666,11 @@ CREATE INDEX federation_operations_recoverable_commands_idx
     ON vetchium.federation_operations (next_attempt_at, created_at, operation_id)
     WHERE state = 'pending' AND target_authority = 'tenant';
 
+-- The retention job prunes resolved operations once they expire.
+CREATE INDEX federation_operations_expired_idx
+    ON vetchium.federation_operations (expires_at)
+    WHERE state IN ('succeeded', 'failed');
+
 CREATE TABLE vetchium.federation_command_ledger (
     command_id uuid PRIMARY KEY,
     source_tenant_id text NOT NULL
@@ -712,6 +730,15 @@ CREATE INDEX federation_outbox_due_idx
     ON vetchium.federation_outbox (next_attempt_at, created_at, event_id)
     WHERE failed_at IS NULL;
 
+-- The retention job prunes failed rows by the time they failed, and pending
+-- rows that no deliverer settled by their age.
+CREATE INDEX federation_outbox_failed_idx
+    ON vetchium.federation_outbox (failed_at)
+    WHERE failed_at IS NOT NULL;
+CREATE INDEX federation_outbox_stalled_idx
+    ON vetchium.federation_outbox (created_at)
+    WHERE failed_at IS NULL;
+
 -- The reap-hub-relationships job asks whether an event for a pair is still
 -- undelivered (PST-REL-015).
 CREATE INDEX federation_outbox_undelivered_aggregate_idx
@@ -746,8 +773,11 @@ REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.federation_outbox_history
 
 -- The application role has no DDL rights, so a job asks this function, which
 -- runs as the table owner, to create the partitions of a monthly-partitioned
--- table. Months are UTC calendar months. The allowlist is the only table list;
--- add a table here when it becomes partitioned by month.
+-- table. Months are UTC calendar months. The allowlist is the only table list
+-- (vetchium.drop_expired_partitions repeats it); add a table to both when it
+-- becomes partitioned by month. Default privileges would let the application
+-- role update and delete rows of a new partition directly, so the function
+-- revokes them.
 -- +goose StatementBegin
 CREATE FUNCTION vetchium.ensure_monthly_partitions(
     parent regclass, months_ahead integer
@@ -762,7 +792,10 @@ DECLARE
     partition_name text;
     created integer := 0;
 BEGIN
-    IF parent NOT IN ('vetchium.federation_outbox_history'::regclass) THEN
+    IF parent NOT IN (
+        'vetchium.federation_outbox_history'::regclass,
+        'vetchium.audit_events'::regclass
+    ) THEN
         RAISE EXCEPTION '% is not partitioned by month', parent
             USING ERRCODE = 'invalid_parameter_value';
     END IF;
@@ -785,6 +818,11 @@ BEGIN
                 month_start AT TIME ZONE 'UTC',
                 (month_start + interval '1 month') AT TIME ZONE 'UTC'
             );
+            EXECUTE pg_catalog.format(
+                'REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.%I '
+                'FROM vetchium_app',
+                partition_name
+            );
             created := created + 1;
         END IF;
     END LOOP;
@@ -798,9 +836,86 @@ REVOKE ALL ON FUNCTION vetchium.ensure_monthly_partitions(regclass, integer)
 GRANT EXECUTE ON FUNCTION vetchium.ensure_monthly_partitions(regclass, integer)
     TO vetchium_app;
 
+-- Drops the monthly partitions of an allowlisted table whose whole range ends
+-- at or before older_than, which is how retention removes rows the application
+-- role cannot delete. Each drop writes one audit event for audited_tenant in
+-- the same transaction, naming the partition and its range. A partition that holds
+-- the present never qualifies, and the default partition has no range.
+-- +goose StatementBegin
+CREATE FUNCTION vetchium.drop_expired_partitions(
+    parent regclass, older_than timestamptz, audited_tenant text
+)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+SET lock_timeout = '10s'
+AS $$
+DECLARE
+    expired record;
+    range_start timestamptz;
+    range_end timestamptz;
+    dropped integer := 0;
+BEGIN
+    IF parent NOT IN (
+        'vetchium.federation_outbox_history'::regclass,
+        'vetchium.audit_events'::regclass
+    ) THEN
+        RAISE EXCEPTION '% is not partitioned by month', parent
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    IF older_than IS NULL OR older_than > now() THEN
+        RAISE EXCEPTION 'older_than must not be in the future'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    FOR expired IN
+        SELECT child.oid::regclass AS partition, child.relname AS name,
+            pg_catalog.pg_get_expr(child.relpartbound, child.oid) AS bound
+        FROM pg_catalog.pg_inherits AS link
+        JOIN pg_catalog.pg_class AS child ON child.oid = link.inhrelid
+        WHERE link.inhparent = parent
+        ORDER BY child.relname
+    LOOP
+        range_start := substring(
+            expired.bound FROM 'FROM \(''([^'']+)''\)'
+        )::timestamptz;
+        range_end := substring(
+            expired.bound FROM 'TO \(''([^'']+)''\)'
+        )::timestamptz;
+        CONTINUE WHEN range_end IS NULL OR range_end > older_than;
+        INSERT INTO vetchium.audit_events (
+            tenant_id, action, entity_type, entity_id, actor_type, actor_id,
+            source, payload
+        ) VALUES (
+            audited_tenant, 'database.partition.dropped', 'database_partition',
+            expired.name, 'worker', 'workers', 'workers',
+            pg_catalog.jsonb_build_object(
+                'schema_version', 1,
+                'parent', (SELECT relname FROM pg_catalog.pg_class
+                    WHERE oid = parent),
+                'partition', expired.name,
+                'range_start', range_start, 'range_end', range_end
+            )
+        );
+        EXECUTE pg_catalog.format('DROP TABLE %s', expired.partition);
+        dropped := dropped + 1;
+    END LOOP;
+    RETURN dropped;
+END;
+$$;
+-- +goose StatementEnd
+
+REVOKE ALL ON FUNCTION vetchium.drop_expired_partitions(
+    regclass, timestamptz, text
+) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION vetchium.drop_expired_partitions(
+    regclass, timestamptz, text
+) TO vetchium_app;
+
 SELECT vetchium.ensure_monthly_partitions(
-    'vetchium.federation_outbox_history', 1
+    'vetchium.federation_outbox_history', 2
 );
+SELECT vetchium.ensure_monthly_partitions('vetchium.audit_events', 2);
 
 -- One receipt per event ever received, so a redelivery is a no-op.
 CREATE TABLE vetchium.federation_inbox (
@@ -817,6 +932,10 @@ CREATE TABLE vetchium.federation_inbox (
     received_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- The retention job prunes receipts by age.
+CREATE INDEX federation_inbox_received_idx
+    ON vetchium.federation_inbox (received_at);
+
 -- The newest aggregate version applied per event kind and destination
 -- principal, so an older event never overwrites newer state. Kind and
 -- destination are part of the key because one aggregate change may feed
@@ -831,6 +950,10 @@ CREATE TABLE vetchium.federation_event_watermarks (
     PRIMARY KEY (kind, destination_principal_did, aggregate_type, aggregate_id)
 );
 
+-- The retention job prunes watermarks by the time they last advanced.
+CREATE INDEX federation_event_watermarks_updated_idx
+    ON vetchium.federation_event_watermarks (updated_at);
+
 -- The same watermark for an event addressed to a tenant, which is this one:
 -- one row for each kind and aggregate, not for each reader.
 CREATE TABLE vetchium.federation_tenant_event_watermarks (
@@ -843,6 +966,9 @@ CREATE TABLE vetchium.federation_tenant_event_watermarks (
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (kind, destination_tenant_id, aggregate_type, aggregate_id)
 );
+
+CREATE INDEX federation_tenant_event_watermarks_updated_idx
+    ON vetchium.federation_tenant_event_watermarks (updated_at);
 
 CREATE TABLE vetchium.hub_sessions (
     hub_session_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -4914,6 +5040,9 @@ DROP TABLE IF EXISTS vetchium.federation_tenant_event_watermarks;
 DROP TABLE IF EXISTS vetchium.federation_event_watermarks;
 DROP TABLE IF EXISTS vetchium.federation_inbox;
 DROP TABLE IF EXISTS vetchium.federation_outbox_history;
+DROP FUNCTION IF EXISTS vetchium.drop_expired_partitions(
+    regclass, timestamptz, text
+);
 DROP FUNCTION IF EXISTS vetchium.ensure_monthly_partitions(regclass, integer);
 DROP TABLE IF EXISTS vetchium.federation_outbox;
 DROP TABLE IF EXISTS vetchium.federation_command_ledger;
