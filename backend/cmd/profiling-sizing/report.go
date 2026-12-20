@@ -168,13 +168,16 @@ func (res SizingResult) markdown(b *strings.Builder) {
 		fmt.Fprintf(b, "| %s | %s | %s | %s |\n", c.Name, c.Measured, c.Limit, met)
 	}
 	fmt.Fprintf(b, "\nServer-side p99 latency (Go services): %.0f ms. "+
-		"k6 sent %.0f requests and %.0f iterations.\n",
-		1000*m.ServerP99Seconds, m.Requests, m.Iterations)
+		"Slowest operation p99 (k6, whole run): %.0f ms.\n",
+		1000*m.ServerP99Seconds, m.SlowestOperationP99Ms)
+	fmt.Fprintf(b, "\nk6 sent %.0f requests and %.0f iterations, and dropped "+
+		"%.0f. Peak k6 VUs: %.0f active of %.0f initialized.\n",
+		m.Requests, m.Iterations, m.DroppedIterations, m.VUsPeak, m.VUsMaxPeak)
 	if len(m.Workers) > 0 {
-		b.WriteString("\n### Worker jobs\n\n| Tenant | Job | p95 run time | Interval | Failures |\n| --- | --- | --- | --- | --- |\n")
+		b.WriteString("\n### Worker jobs\n\n| Tenant | Job | p95 run time | Interval | Runs | Failures |\n| --- | --- | --- | --- | --- | --- |\n")
 		for _, j := range m.Workers {
-			fmt.Fprintf(b, "| %s | %s | %.2f s | %.0f s | %.0f |\n",
-				j.Tenant, j.Job, j.P95Seconds, j.IntervalSeconds, j.Failures)
+			fmt.Fprintf(b, "| %s | %s | %.2f s | %.0f s | %.0f | %.0f |\n",
+				j.Tenant, j.Job, j.P95Seconds, j.IntervalSeconds, j.Runs, j.Failures)
 		}
 	}
 	res.headroom(b)
@@ -192,8 +195,8 @@ func (res SizingResult) headroom(b *strings.Builder) {
 	if h.Closest != "" {
 		fmt.Fprintf(b, "Closest to its limit: %s.\n\n", h.Closest)
 	}
-	b.WriteString("| Host | CPU average | CPU peak | Memory average | Memory peak | Disk busy average | Disk busy peak | PostgreSQL connections peak | Traefik open connections peak | Network in | Network out |\n")
-	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	b.WriteString("| Host | CPU average | CPU peak | Memory average | Memory peak | Disk busy average | Disk busy peak | Filesystem free | PostgreSQL connections peak | Traefik open connections peak | Network in | Network out |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	tenants := map[string]bool{}
 	for _, list := range [][]TenantValue{h.CPUAverage, h.CPUPeak, h.MemoryPeak, h.DiskBusyPeak, h.PGConnectionsPeak} {
 		for _, v := range list {
@@ -214,38 +217,88 @@ func (res SizingResult) headroom(b *strings.Builder) {
 				pg += fmt.Sprintf(" of %.0f", pgMax)
 			}
 		}
-		fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+		fsFree := "n/a"
+		if v, ok := lookup(h.FilesystemFree, t); ok {
+			fsFree = gib(v)
+			if u, ok := lookup(h.FilesystemUsed, t); ok {
+				fsFree += fmt.Sprintf(" (%.0f%% used)", 100*u)
+			}
+		}
+		fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
 			t,
 			fmtPct(h.CPUAverage, t), fmtPct(h.CPUPeak, t),
 			fmtPct(h.MemoryAverage, t), fmtPct(h.MemoryPeak, t),
 			fmtPct(h.DiskBusyAverage, t), fmtPct(h.DiskBusyPeak, t),
-			pg, fmtNum(h.OpenConnections, t, "%.0f"),
+			fsFree, pg, fmtNum(h.OpenConnections, t, "%.0f"),
 			fmtRate(h.NetworkReceive, t), fmtRate(h.NetworkTransmit, t))
 	}
-	b.WriteString("\n#### Top containers\n\n| Host | Container | CPU (cores) | Memory peak |\n| --- | --- | --- | --- |\n")
-	for _, c := range h.TopContainerCPU {
-		mem := "n/a"
-		for _, x := range h.TopContainerMem {
-			if x.Tenant == c.Tenant && x.Name == c.Name {
-				mem = mib(x.Value)
-			}
-		}
-		fmt.Fprintf(b, "| %s | %s | %.2f | %s |\n", c.Tenant, c.Name, c.Value, mem)
-	}
-	for _, c := range h.TopContainerMem {
-		listed := false
-		for _, x := range h.TopContainerCPU {
-			listed = listed || (x.Tenant == c.Tenant && x.Name == c.Name)
-		}
-		if !listed {
-			fmt.Fprintf(b, "| %s | %s | n/a | %s |\n", c.Tenant, c.Name, mib(c.Value))
-		}
-	}
+	res.topContainers(b)
 	perMonth := h.ResponseBytesPerS * 30 * 24 * 3600 / (1 << 30)
-	fmt.Fprintf(b, "\nTraefik sent %.0f bytes for each request, %s per second. "+
+	fmt.Fprintf(b, "\nTraefik sent %.0f bytes for each request, %s. "+
 		"At this rate the two tenants send %.0f GiB in 30 days; multiply it by "+
 		"the provider's price for each GiB to estimate the egress cost.\n",
-		h.ResponseBytesPerR, mib(h.ResponseBytesPerS), perMonth)
+		h.ResponseBytesPerR, byteRate(h.ResponseBytesPerS), perMonth)
+}
+
+// topContainers lists each host's busiest containers by CPU, then those
+// among the largest by memory that the CPU list lacks.
+func (res SizingResult) topContainers(b *strings.Builder) {
+	h := res.Measurements.Headroom
+	type row struct {
+		host, name string
+		cpu, mem   float64
+		hasCPU     bool
+		hasMem     bool
+	}
+	rows := map[[2]string]*row{}
+	get := func(v TenantValue) *row {
+		key := [2]string{v.Tenant, v.Name}
+		if rows[key] == nil {
+			rows[key] = &row{host: v.Tenant, name: v.Name}
+		}
+		return rows[key]
+	}
+	for _, v := range h.TopContainerCPU {
+		r := get(v)
+		r.cpu, r.hasCPU = v.Value, true
+	}
+	for _, v := range h.TopContainerMem {
+		r := get(v)
+		r.mem, r.hasMem = v.Value, true
+	}
+	list := make([]*row, 0, len(rows))
+	for _, r := range rows {
+		list = append(list, r)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		a, c := list[i], list[j]
+		if a.host != c.host {
+			return a.host < c.host
+		}
+		if a.cpu != c.cpu {
+			return a.cpu > c.cpu
+		}
+		if a.mem != c.mem {
+			return a.mem > c.mem
+		}
+		return a.name < c.name
+	})
+	b.WriteString("\n#### Top containers of each host\n\n")
+	if len(list) == 0 {
+		b.WriteString("cAdvisor reported no container in the hold.\n")
+		return
+	}
+	b.WriteString("| Host | Container | CPU (cores) | Memory peak |\n| --- | --- | --- | --- |\n")
+	for _, r := range list {
+		cpu, mem := "n/a", "n/a"
+		if r.hasCPU {
+			cpu = fmt.Sprintf("%.2f", r.cpu)
+		}
+		if r.hasMem {
+			mem = mib(r.mem)
+		}
+		fmt.Fprintf(b, "| %s | %s | %s | %s |\n", r.host, r.name, cpu, mem)
+	}
 }
 
 func lookup(v []TenantValue, tenant string) (float64, bool) {
@@ -273,9 +326,18 @@ func fmtPct(v []TenantValue, tenant string) string {
 
 func fmtRate(v []TenantValue, tenant string) string {
 	if x, ok := lookup(v, tenant); ok {
-		return mib(x) + "/s"
+		return byteRate(x)
 	}
 	return "n/a"
+}
+
+// byteRate prints bytes per second in KiB/s below 1 MiB/s, so a small rate
+// does not round to zero.
+func byteRate(b float64) string {
+	if b < 1<<20 {
+		return fmt.Sprintf("%.1f KiB/s", b/(1<<10))
+	}
+	return fmt.Sprintf("%.1f MiB/s", b/(1<<20))
 }
 
 // unixTime converts a Unix second count to a time.

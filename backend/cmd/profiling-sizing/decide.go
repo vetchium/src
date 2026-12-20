@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// Verdicts of PRF-SIZ-004.
+// Verdicts of PRF-SIZ-005.
 const (
 	verdictPass         = "pass"
 	verdictFail         = "fail"
@@ -165,10 +165,82 @@ func sumValues(v []TenantValue) float64 {
 
 func pct(r float64) string { return strconv.FormatFloat(100*r, 'f', 3, 64) + "%" }
 
-// Decide applies PRF-SIZ-004. Server-side failures (errors answered,
-// containers, kernel OOM, workers) fail the sizing. A saturated load
-// generator corrupts the client-side figures only, so when it saturated the
-// verdict is inconclusive unless a server-side failure already shows.
+// hosts are the profiling hosts that run node-exporter and Docker.
+var hosts = []string{"global", "sgp", "deu"}
+
+// CheckComplete returns an error that names every series or file the
+// verdict needs and lacks, because a missing series must never pass a
+// sizing (PRF-SIZ-004).
+func CheckComplete(c Criteria, in EvalInput, m Measurements) error {
+	var missing []string
+	miss := func(format string, args ...any) {
+		missing = append(missing, fmt.Sprintf(format, args...))
+	}
+	if m.Requests == 0 {
+		miss("no k6 requests for run %q and sizing %q in the hold: k6 metrics are missing",
+			in.Run, in.Sizing.Name)
+	}
+	holdSecs := in.HoldEnd.Sub(in.HoldStart).Seconds()
+	scheduled := float64(in.Sizing.Rate) * holdSecs
+	if reported := m.Iterations + m.DroppedIterations; reported < (1-c.MaxDroppedIterationRatio)*scheduled {
+		miss("k6 reported %.0f iterations and dropped iterations in the hold, "+
+			"below %s of the %.0f that %d per second for %.0f s schedules: k6 metrics were lost",
+			reported, pct(1-c.MaxDroppedIterationRatio), scheduled, in.Sizing.Rate, holdSecs)
+	}
+	for _, t := range tenants {
+		if v, ok := lookup(m.ServerRequests, t); !ok || v <= 0 {
+			miss("no Traefik requests (traefik_service_requests_total) for %s", t)
+		}
+	}
+	if !m.gatewayFound {
+		miss("no Traefik latency for the web entrypoint " +
+			"(traefik_entrypoint_request_duration_seconds_bucket)")
+	}
+	for _, h := range hosts {
+		if _, ok := lookup(m.KernelOOM, h); !ok {
+			miss("no node_vmstat_oom_kill for host %s", h)
+		}
+	}
+	for _, t := range tenants {
+		found := false
+		for _, j := range m.Workers {
+			found = found || (j.Tenant == t && j.IntervalSeconds > 0)
+		}
+		if !found {
+			miss("no workers_job_interval_seconds for %s: the images predate the "+
+				"workers job metrics; deploy a TAG built from this checkout or a later one", t)
+		}
+	}
+	for _, snap := range []struct {
+		when string
+		list []ContainerState
+	}{
+		{"before the sizing", in.ContainersBefore},
+		{"after the hold", in.ContainersAfter},
+	} {
+		for _, h := range hosts {
+			found := false
+			for _, c := range snap.list {
+				found = found || c.Host == h
+			}
+			if !found {
+				miss("the container snapshot %s has no line for host %s", snap.when, h)
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("the evaluation lacks data and decides no verdict:\n- %s",
+		strings.Join(missing, "\n- "))
+}
+
+// Decide applies PRF-SIZ-005. Server-side failures (errors and unexpected
+// answers, gateway latency, containers, kernel OOM, workers) fail the
+// sizing. A saturated load host corrupts the client-side figures only, so
+// then the verdict is inconclusive unless a server-side failure already
+// shows. Otherwise connection errors or dropped iterations fail it: k6 drops
+// an iteration when every VU waits for a slow answer.
 func Decide(c Criteria, in EvalInput, m Measurements) Decision {
 	var d Decision
 	if !in.SeedContentOK {
@@ -207,19 +279,25 @@ func Decide(c Criteria, in EvalInput, m Measurements) Decision {
 		}
 	}
 
-	conn := ratio(m.ConnectionErrors, m.Requests)
-	add("Connection error ratio (k6 status 0)", pct(conn),
-		"at most "+pct(c.MaxConnectionErrorRatio), conn <= c.MaxConnectionErrorRatio)
-	if conn > c.MaxConnectionErrorRatio {
-		clientFail = append(clientFail, fmt.Sprintf(
-			"connection error ratio %s is above %s", pct(conn), pct(c.MaxConnectionErrorRatio)))
+	unexpected := ratio(m.UnexpectedResponses, m.Requests)
+	add("Unexpected answer ratio (k6, a status the call does not accept)",
+		pct(unexpected), "at most "+pct(c.MaxUnexpectedResponseRatio),
+		unexpected <= c.MaxUnexpectedResponseRatio)
+	if unexpected > c.MaxUnexpectedResponseRatio {
+		serverFail = append(serverFail, fmt.Sprintf(
+			"unexpected answer ratio %s is above %s",
+			pct(unexpected), pct(c.MaxUnexpectedResponseRatio)))
 	}
-	add("p99 latency (k6 client)", fmt.Sprintf("%.0f ms", m.P99Milliseconds),
+
+	p99 := 1000 * m.GatewayP99Seconds
+	add("p99 latency at the gateway (Traefik web entrypoint)",
+		fmt.Sprintf("%.0f ms", p99),
 		fmt.Sprintf("at most %.0f ms", c.MaxP99Milliseconds),
-		m.P99Milliseconds <= c.MaxP99Milliseconds)
-	if m.P99Milliseconds > c.MaxP99Milliseconds {
-		clientFail = append(clientFail, fmt.Sprintf(
-			"p99 latency %.0f ms is above %.0f ms", m.P99Milliseconds, c.MaxP99Milliseconds))
+		p99 <= c.MaxP99Milliseconds)
+	if p99 > c.MaxP99Milliseconds {
+		serverFail = append(serverFail, fmt.Sprintf(
+			"p99 latency at the gateway %.0f ms is above %.0f ms",
+			p99, c.MaxP99Milliseconds))
 	}
 
 	d.Containers = ContainerProblems(in.ContainersBefore, in.ContainersAfter)
@@ -234,6 +312,7 @@ func Decide(c Criteria, in EvalInput, m Measurements) Decision {
 			"the kernel OOM-killed %.0f process(es)", oom))
 	}
 
+	holdSecs := in.HoldEnd.Sub(in.HoldStart).Seconds()
 	var jobFail []string
 	for _, j := range m.Workers {
 		name := j.Tenant + " " + j.Job
@@ -245,19 +324,17 @@ func Decide(c Criteria, in EvalInput, m Measurements) Decision {
 				"worker job %s p95 run time %.2f s exceeds its interval %.0f s",
 				name, j.P95Seconds, j.IntervalSeconds))
 		}
+		// A run longer than the hold records nothing in it.
+		if j.IntervalSeconds > 0 && j.IntervalSeconds < holdSecs && j.Runs < 0.5 {
+			jobFail = append(jobFail, fmt.Sprintf(
+				"worker job %s completed no run in the %.0f s hold, though its interval is %.0f s",
+				name, holdSecs, j.IntervalSeconds))
+		}
 	}
-	add("Worker jobs that failed or ran longer than their interval (p95)",
+	add("Worker jobs that failed, ran longer than their interval (p95), or completed no run",
 		strconv.Itoa(len(jobFail)), "none", len(jobFail) == 0)
 	serverFail = append(serverFail, jobFail...)
 
-	dropped := ratio(m.DroppedIterations, m.Iterations+m.DroppedIterations)
-	add("Dropped iterations (k6)", pct(dropped),
-		"at most "+pct(c.MaxDroppedIterationRatio), dropped <= c.MaxDroppedIterationRatio)
-	if dropped > c.MaxDroppedIterationRatio {
-		loadLimited = append(loadLimited, fmt.Sprintf(
-			"k6 dropped %s of the iterations, above %s",
-			pct(dropped), pct(c.MaxDroppedIterationRatio)))
-	}
 	for _, l := range in.LoadCPU {
 		met := l.Ratio <= c.MaxLoadHostCPURatio
 		add("Load host CPU, "+l.Host, pct(l.Ratio),
@@ -267,6 +344,23 @@ func Decide(c Criteria, in EvalInput, m Measurements) Decision {
 				"load host %s averaged %s CPU, above %s",
 				l.Host, pct(l.Ratio), pct(c.MaxLoadHostCPURatio)))
 		}
+	}
+
+	conn := ratio(m.ConnectionErrors, m.Requests)
+	add("Connection error ratio (k6 status 0)", pct(conn),
+		"at most "+pct(c.MaxConnectionErrorRatio), conn <= c.MaxConnectionErrorRatio)
+	if conn > c.MaxConnectionErrorRatio {
+		clientFail = append(clientFail, fmt.Sprintf(
+			"connection error ratio %s is above %s", pct(conn), pct(c.MaxConnectionErrorRatio)))
+	}
+	dropped := ratio(m.DroppedIterations, m.Iterations+m.DroppedIterations)
+	add("Dropped iterations (k6)", pct(dropped),
+		"at most "+pct(c.MaxDroppedIterationRatio), dropped <= c.MaxDroppedIterationRatio)
+	if dropped > c.MaxDroppedIterationRatio {
+		clientFail = append(clientFail, fmt.Sprintf(
+			"k6 dropped %s of the iterations, above %s: the servers answered "+
+				"too slowly for k6 to keep the rate",
+			pct(dropped), pct(c.MaxDroppedIterationRatio)))
 	}
 
 	switch {

@@ -1,6 +1,7 @@
 {
   "criteria": {
     "maxServerErrorRatio": 0.001,
+    "maxUnexpectedResponseRatio": 0.001,
     "maxConnectionErrorRatio": 0.001,
     "maxP99Milliseconds": 1000,
     "maxDroppedIterationRatio": 0.01,

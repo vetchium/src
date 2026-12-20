@@ -5,13 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/vetchium/src/typespec/orgs/subscriptions"
 )
 
 // Rolling 24-hour limits that answer 429 (PST-POS-003, PST-FOL-004), and the
-// share of the measured traffic that posts and follows (PRF-LOAD-009).
+// share of the measured traffic that posts and follows: 10% and 5% of the
+// Timeline workload (PRF-LOAD-006), which is 60% of RATE (PRF-LOAD-009).
 const (
 	postLimit    = 100
 	followLimit  = 200
@@ -19,17 +23,28 @@ const (
 	followShare  = 0.03
 	regionCount  = 2
 	maxCountEach = 1_000_000_000
+	// load.sh samples load host CPU every 20 s and needs two samples inside
+	// the hold (PRF-LOAD-011).
+	minHold = time.Minute
 )
 
-var nameShape = regexp.MustCompile(`^[a-z0-9-]+$`)
+var (
+	nameShape = regexp.MustCompile(`^[a-z0-9-]+$`)
+	// durationShape is the duration form k6/lib/env.ts accepts, exactly.
+	durationShape = regexp.MustCompile(`^\d+(ms|s|m|h)$`)
+)
 
-// Criteria are the pass limits of PRF-SIZ-003.
+// tenants are the profiling tenants whose config.json lists the Org plans.
+var tenants = []string{"sgp", "deu"}
+
+// Criteria are the pass limits of PRF-SIZ-001.
 type Criteria struct {
-	MaxServerErrorRatio      float64 `json:"maxServerErrorRatio"`
-	MaxConnectionErrorRatio  float64 `json:"maxConnectionErrorRatio"`
-	MaxP99Milliseconds       float64 `json:"maxP99Milliseconds"`
-	MaxDroppedIterationRatio float64 `json:"maxDroppedIterationRatio"`
-	MaxLoadHostCPURatio      float64 `json:"maxLoadHostCpuRatio"`
+	MaxServerErrorRatio        float64 `json:"maxServerErrorRatio"`
+	MaxUnexpectedResponseRatio float64 `json:"maxUnexpectedResponseRatio"`
+	MaxConnectionErrorRatio    float64 `json:"maxConnectionErrorRatio"`
+	MaxP99Milliseconds         float64 `json:"maxP99Milliseconds"`
+	MaxDroppedIterationRatio   float64 `json:"maxDroppedIterationRatio"`
+	MaxLoadHostCPURatio        float64 `json:"maxLoadHostCpuRatio"`
 }
 
 // Sizing is one size of accounts, content, and traffic. Counts are per
@@ -73,8 +88,8 @@ func LoadFile(path string) (*File, error) {
 	return &f, nil
 }
 
-// Validate applies the rules of PRF-SIZ-002 and PRF-SIZ-003 and returns every
-// problem, each naming the sizing and the field.
+// Validate applies the rules of PRF-SIZ-002 and returns every problem, each
+// naming the sizing and the field.
 func (f *File) Validate() error {
 	var errs []error
 	add := func(format string, args ...any) {
@@ -87,6 +102,7 @@ func (f *File) Validate() error {
 		value float64
 	}{
 		{"maxServerErrorRatio", c.MaxServerErrorRatio},
+		{"maxUnexpectedResponseRatio", c.MaxUnexpectedResponseRatio},
 		{"maxConnectionErrorRatio", c.MaxConnectionErrorRatio},
 		{"maxDroppedIterationRatio", c.MaxDroppedIterationRatio},
 		{"maxLoadHostCpuRatio", c.MaxLoadHostCPURatio},
@@ -134,14 +150,27 @@ func (f *File) Validate() error {
 					label, n.field, n.value)
 			}
 		}
-		for _, d := range []struct{ field, value string }{
-			{"warmup", s.Warmup}, {"hold", s.Hold},
+		for _, d := range []struct {
+			field string
+			value string
+			min   time.Duration
+		}{
+			{"warmup", s.Warmup, time.Nanosecond}, {"hold", s.Hold, minHold},
 		} {
-			dur, err := time.ParseDuration(d.value)
-			if err != nil || dur <= 0 || !shellSafe.MatchString(d.value) {
-				add("%s: %s must be a positive duration of digits, dots, and letters such as 10m, got %q",
+			dur, ok := parseDuration(d.value)
+			switch {
+			case !ok || dur <= 0:
+				add("%s: %s must be a positive whole number with ms, s, m, or h, such as 10m, got %q",
 					label, d.field, d.value)
+			case dur < d.min:
+				add("%s: %s must be at least %s, got %q",
+					label, d.field, d.min, d.value)
 			}
+		}
+		if i > 0 && s.OrgUsers != f.Sizings[0].OrgUsers {
+			add("%s: orgUsers %d must equal %d of sizing %q, because the seeder "+
+				"refuses Orgs of another size", label, s.OrgUsers,
+				f.Sizings[0].OrgUsers, f.Sizings[0].Name)
 		}
 
 		if i > 0 {
@@ -181,9 +210,9 @@ func (f *File) Validate() error {
 // perUserLoad returns the measured posts and follows each Hub user makes in
 // one run, or false when the sizing lacks the numbers to compute them.
 func perUserLoad(s Sizing) (posts, follows float64, ok bool) {
-	warmup, err1 := time.ParseDuration(s.Warmup)
-	hold, err2 := time.ParseDuration(s.Hold)
-	if err1 != nil || err2 != nil || s.HubUsers < 1 || s.Rate < 1 {
+	warmup, ok1 := parseDuration(s.Warmup)
+	hold, ok2 := parseDuration(s.Hold)
+	if !ok1 || !ok2 || s.HubUsers < 1 || s.Rate < 1 {
 		return 0, 0, false
 	}
 	iterations := float64(s.Rate) * (warmup + hold).Seconds()
@@ -237,7 +266,7 @@ func EnvLines(selected []Sizing, name string) ([]string, error) {
 	if !found {
 		return nil, fmt.Errorf("sizing %q is not in the selection", name)
 	}
-	if !shellSafe.MatchString(cur.Warmup) || !shellSafe.MatchString(cur.Hold) {
+	if !durationShape.MatchString(cur.Warmup) || !durationShape.MatchString(cur.Hold) {
 		return nil, fmt.Errorf("sizing %q: duration is not shell safe", name)
 	}
 	return []string{
@@ -257,4 +286,48 @@ func EnvLines(selected []Sizing, name string) ([]string, error) {
 	}, nil
 }
 
-var shellSafe = regexp.MustCompile(`^[0-9a-z.]+$`)
+// parseDuration reads a duration of the form durationShape allows.
+func parseDuration(s string) (time.Duration, bool) {
+	if !durationShape.MatchString(s) {
+		return 0, false
+	}
+	d, err := time.ParseDuration(s)
+	return d, err == nil
+}
+
+// CheckSeats reports an error when no Org plan that a tenant's config.json
+// offers has a seat for each Org user of the sizings, because the seeder
+// refuses such a sizing after the deploy (PRF-SEED-006).
+func (f *File) CheckSeats(configDir string) error {
+	need := 0
+	for _, s := range f.Sizings {
+		need = max(need, s.OrgUsers)
+	}
+	var errs []error
+	for _, tenant := range tenants {
+		path := filepath.Join(configDir, tenant, "config.json")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		var cfg struct {
+			OrgBilling struct {
+				OfferedPlans []string `json:"offeredPlans"`
+			} `json:"orgBilling"`
+		}
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", path, err))
+			continue
+		}
+		seats := 0
+		for _, plan := range cfg.OrgBilling.OfferedPlans {
+			seats = max(seats, subscriptions.MaxUsers(subscriptions.Plan(plan)))
+		}
+		if seats < need {
+			errs = append(errs, fmt.Errorf("orgUsers %d: no Org plan that %s "+
+				"offers has that many seats (the most is %d)", need, path, seats))
+		}
+	}
+	return errors.Join(errs...)
+}

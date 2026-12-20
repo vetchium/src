@@ -71,6 +71,7 @@ func runCheck(args []string, stdout io.Writer) (int, error) {
 	fs := newFlags("check")
 	file := fs.String("file", "", "sizings file")
 	sel := fs.String("select", "", "comma-separated sizing names")
+	configDir := fs.String("config-dir", "", "directory of <tenant>/config.json")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage, err
 	}
@@ -81,6 +82,11 @@ func runCheck(args []string, stdout io.Writer) (int, error) {
 	selected, err := f.Select(splitList(*sel))
 	if err != nil {
 		return exitUsage, err
+	}
+	if *configDir != "" {
+		if err := f.CheckSeats(*configDir); err != nil {
+			return exitUsage, err
+		}
 	}
 	for _, s := range selected {
 		_, _ = fmt.Fprintln(stdout, s.Name)
@@ -229,9 +235,8 @@ func Evaluate(
 		if err != nil {
 			return res, err
 		}
-		if res.Measurements.Requests == 0 {
-			return res, fmt.Errorf("no k6 requests for run %q and sizing %q "+
-				"in the hold: k6 metrics are missing", in.Run, in.Sizing.Name)
+		if err := CheckComplete(f.Criteria, in, res.Measurements); err != nil {
+			return res, err
 		}
 		report.Hosts = res.Measurements.Hosts
 	}

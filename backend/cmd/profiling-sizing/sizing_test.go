@@ -20,8 +20,9 @@ func goodFile() File {
 	}
 	return File{
 		Criteria: Criteria{
-			MaxServerErrorRatio: 0.001, MaxConnectionErrorRatio: 0.001,
-			MaxP99Milliseconds: 1000, MaxDroppedIterationRatio: 0.01,
+			MaxServerErrorRatio: 0.001, MaxUnexpectedResponseRatio: 0.001,
+			MaxConnectionErrorRatio: 0.001,
+			MaxP99Milliseconds:      1000, MaxDroppedIterationRatio: 0.01,
 			MaxLoadHostCPURatio: 0.85,
 		},
 		Sizings: []Sizing{mk("xs", 500, 10, 25), mk("s", 2000, 40, 100), mk("m", 8000, 160, 400)},
@@ -49,9 +50,17 @@ func TestValidate(t *testing.T) {
 		{"zero applicationsPerUser", func(f *File) { f.Sizings[0].ApplicationsPerUser = 0 }, "applicationsPerUser must be"},
 		{"zero seedVUs", func(f *File) { f.Sizings[0].SeedVUs = 0 }, "seedVUs must be"},
 		{"zero rate", func(f *File) { f.Sizings[0].Rate = 0 }, "rate must be"},
-		{"bad warmup", func(f *File) { f.Sizings[0].Warmup = "soon" }, `warmup must be a positive duration`},
-		{"zero hold", func(f *File) { f.Sizings[0].Hold = "0s" }, `hold must be a positive duration`},
-		{"unsafe duration", func(f *File) { f.Sizings[0].Hold = "-5m" }, "hold must be a positive duration"},
+		{"bad warmup", func(f *File) { f.Sizings[0].Warmup = "soon" }, `warmup must be a positive whole number with ms, s, m, or h`},
+		{"zero hold", func(f *File) { f.Sizings[0].Hold = "0s" }, `hold must be a positive whole number`},
+		{"unsafe duration", func(f *File) { f.Sizings[0].Hold = "-5m" }, "hold must be a positive whole number"},
+		{"compound duration", func(f *File) { f.Sizings[0].Hold = "1h30m" }, `hold must be a positive whole number with ms, s, m, or h, such as 10m, got "1h30m"`},
+		{"fractional duration", func(f *File) { f.Sizings[0].Warmup = "1.5m" }, `warmup must be a positive whole number`},
+		{"microseconds", func(f *File) { f.Sizings[0].Warmup = "5us" }, `warmup must be a positive whole number`},
+		{"milliseconds warmup", func(f *File) { f.Sizings[0].Warmup = "500ms" }, ""},
+		{"seconds hold", func(f *File) { f.Sizings[0].Hold = "90s" }, ""},
+		{"short hold", func(f *File) { f.Sizings[0].Hold = "59s" }, `sizing "xs": hold must be at least 1m0s, got "59s"`},
+		{"orgUsers differ", func(f *File) { f.Sizings[2].OrgUsers = 6 }, `sizing "m": orgUsers 6 must equal 5 of sizing "xs"`},
+		{"unexpected ratio zero", func(f *File) { f.Criteria.MaxUnexpectedResponseRatio = 0 }, "criteria.maxUnexpectedResponseRatio"},
 		{"hubUsers not increasing", func(f *File) { f.Sizings[1].HubUsers = 500 }, `sizing "s": hubUsers 500 must exceed 500 of sizing "xs"`},
 		{"orgs not increasing", func(f *File) { f.Sizings[2].Orgs = 40 }, `sizing "m": orgs 40 must exceed 40`},
 		{"rate not increasing", func(f *File) { f.Sizings[1].Rate = 20 }, `sizing "s": rate 20 must exceed 25`},
@@ -168,7 +177,7 @@ func TestRunCheckAndEnv(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	good := filepath.Join(dir, "good.json")
-	data := `{"criteria":{"maxServerErrorRatio":0.1,"maxConnectionErrorRatio":0.1,"maxP99Milliseconds":1,"maxDroppedIterationRatio":0.1,"maxLoadHostCpuRatio":0.5},
+	data := `{"criteria":{"maxServerErrorRatio":0.1,"maxUnexpectedResponseRatio":0.1,"maxConnectionErrorRatio":0.1,"maxP99Milliseconds":1,"maxDroppedIterationRatio":0.1,"maxLoadHostCpuRatio":0.5},
 "sizings":[{"name":"a","hubUsers":1,"orgs":1,"orgUsers":1,"openingsPerOrg":1,"postsPerUser":1,"followsPerUser":1,"applicationsPerUser":1,"seedVUs":1,"rate":1,"warmup":"1m","hold":"1m"},
 {"name":"b","hubUsers":2,"orgs":2,"orgUsers":1,"openingsPerOrg":1,"postsPerUser":1,"followsPerUser":1,"applicationsPerUser":1,"seedVUs":1,"rate":2,"warmup":"1m","hold":"1m"}]}`
 	if err := os.WriteFile(good, []byte(data), 0o644); err != nil {
@@ -224,3 +233,42 @@ func TestDefaultSizingsFile(t *testing.T) {
 }
 
 var regexpEnv = regexp.MustCompile(`^[A-Z_]+=[0-9a-z.]+$`)
+
+func TestCheckSeats(t *testing.T) {
+	t.Parallel()
+	f := goodFile()
+	if err := f.CheckSeats("../../../deploy/profiling"); err != nil {
+		t.Fatalf("the default config must seat 5 Org users: %v", err)
+	}
+	dir := t.TempDir()
+	for _, tenant := range []string{"sgp", "deu"} {
+		if err := os.MkdirAll(filepath.Join(dir, tenant), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		plans := `{"orgBilling":{"offeredPlans":["org-free-tier","org-silver-tier"]}}`
+		if err := os.WriteFile(filepath.Join(dir, tenant, "config.json"), []byte(plans), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range f.Sizings {
+		f.Sizings[i].OrgUsers = 60
+	}
+	err := f.CheckSeats(dir)
+	if err == nil || !strings.Contains(err.Error(), "orgUsers 60: no Org plan that "+filepath.Join(dir, "sgp", "config.json")) {
+		t.Errorf("err = %v", err)
+	}
+	if err := f.CheckSeats(t.TempDir()); err == nil {
+		t.Error("a missing config.json must fail")
+	}
+	var out, errOut bytes.Buffer
+	code := run([]string{"check", "--file", "../../../deploy/profiling/vmsizing.json",
+		"--config-dir", dir}, &out, &errOut)
+	if code != 0 {
+		t.Errorf("5 Org users fit silver: %d %q", code, errOut.String())
+	}
+	code = run([]string{"check", "--file", "../../../deploy/profiling/vmsizing.json",
+		"--config-dir", t.TempDir()}, &out, &errOut)
+	if code != exitUsage {
+		t.Errorf("missing config: code %d", code)
+	}
+}

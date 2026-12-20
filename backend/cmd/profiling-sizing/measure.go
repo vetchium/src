@@ -46,23 +46,33 @@ type WorkerJob struct {
 	Job             string  `json:"job"`
 	P95Seconds      float64 `json:"p95Seconds"`
 	IntervalSeconds float64 `json:"intervalSeconds"`
+	Runs            float64 `json:"runs"`
 	Failures        float64 `json:"failures"`
 }
 
 // Measurements are the numbers a verdict rests on.
 type Measurements struct {
-	Requests          float64       `json:"requests"`
-	ConnectionErrors  float64       `json:"connectionErrors"`
-	P99Milliseconds   float64       `json:"p99Milliseconds"`
-	Iterations        float64       `json:"iterations"`
-	DroppedIterations float64       `json:"droppedIterations"`
-	ServerRequests    []TenantValue `json:"serverRequests"`
-	ServerErrors      []TenantValue `json:"serverErrors"`
-	ServerP99Seconds  float64       `json:"serverP99Seconds"`
-	KernelOOM         []TenantValue `json:"kernelOom"`
-	Workers           []WorkerJob   `json:"workers"`
-	Headroom          Headroom      `json:"headroom"`
-	Hosts             []HostFact    `json:"hosts"`
+	Requests            float64 `json:"requests"`
+	ConnectionErrors    float64 `json:"connectionErrors"`
+	UnexpectedResponses float64 `json:"unexpectedResponses"`
+	GatewayP99Seconds   float64 `json:"gatewayP99Seconds"`
+	// SlowestOperationP99Ms is the highest k6 p99 of any one operation. k6
+	// computes it over the whole test, so it is information only.
+	SlowestOperationP99Ms float64       `json:"slowestOperationP99Milliseconds"`
+	Iterations            float64       `json:"iterations"`
+	DroppedIterations     float64       `json:"droppedIterations"`
+	VUsPeak               float64       `json:"vusPeak"`
+	VUsMaxPeak            float64       `json:"vusMaxPeak"`
+	ServerRequests        []TenantValue `json:"serverRequests"`
+	ServerErrors          []TenantValue `json:"serverErrors"`
+	ServerP99Seconds      float64       `json:"serverP99Seconds"`
+	KernelOOM             []TenantValue `json:"kernelOom"`
+	Workers               []WorkerJob   `json:"workers"`
+	Headroom              Headroom      `json:"headroom"`
+	Hosts                 []HostFact    `json:"hosts"`
+	// gatewayFound is false when the gateway latency histogram has no
+	// samples in the hold, which a p99 of 0 would hide.
+	gatewayFound bool
 }
 
 // Headroom is how much of each resource the hold used.
@@ -77,6 +87,11 @@ type Headroom struct {
 	PGMaxConnections  []TenantValue `json:"pgMaxConnections"`
 	DiskBusyAverage   []TenantValue `json:"diskBusyAverage"`
 	DiskBusyPeak      []TenantValue `json:"diskBusyPeak"`
+	// FilesystemFree and FilesystemUsed are the least free bytes and the
+	// highest used share of the filesystem that holds /var/lib/docker; Name
+	// is its mount point.
+	FilesystemFree    []TenantValue `json:"filesystemFreeBytes"`
+	FilesystemUsed    []TenantValue `json:"filesystemUsedRatio"`
 	NetworkReceive    []TenantValue `json:"networkReceiveBytesPerSecond"`
 	NetworkTransmit   []TenantValue `json:"networkTransmitBytesPerSecond"`
 	OpenConnections   []TenantValue `json:"traefikOpenConnectionsPeak"`
@@ -127,12 +142,7 @@ func (g *gatherer) byTenant(expr, nameLabel string) []TenantValue {
 			Value:  s.Value,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Tenant != out[j].Tenant {
-			return out[i].Tenant < out[j].Tenant
-		}
-		return out[i].Name < out[j].Name
-	})
+	sortValues(out)
 	return out
 }
 
@@ -161,14 +171,29 @@ func Gather(
 		`sum(increase(k6_http_reqs_total{%s}[%s]))`, k, w))
 	m.ConnectionErrors = g.total(fmt.Sprintf(
 		`sum(increase(k6_http_reqs_total{%s,status="0"}[%s]))`, k, w))
+	// k6/lib/client.ts marks each status a call accepts, such as a 409 for
+	// a stale version, as expected.
+	m.UnexpectedResponses = g.total(fmt.Sprintf(
+		`sum(increase(k6_http_reqs_total{%s,expected_response="false",status!="0"}[%s]))`, k, w))
 	m.Iterations = g.total(fmt.Sprintf(
 		`sum(increase(k6_iterations_total{%s}[%s]))`, k, w))
 	m.DroppedIterations = g.total(fmt.Sprintf(
 		`sum(increase(k6_dropped_iterations_total{%s}[%s]))`, k, w))
-	// k6 reports its trend percentiles in seconds as running gauges over the
-	// whole test, so the peak during the hold is the figure to judge.
-	m.P99Milliseconds = 1000 * g.total(fmt.Sprintf(
+	// Each load host's peak; their sum bounds the peak of all of them.
+	m.VUsPeak = g.total(fmt.Sprintf(
+		`sum(max_over_time(k6_vus{%s}[%s]))`, k, w))
+	m.VUsMaxPeak = g.total(fmt.Sprintf(
+		`sum(max_over_time(k6_vus_max{%s}[%s]))`, k, w))
+	// k6 trend percentiles are running gauges over the whole test, one for
+	// each operation and status.
+	m.SlowestOperationP99Ms = 1000 * g.total(fmt.Sprintf(
 		`max(max_over_time(k6_http_req_duration_p99{%s}[%s]))`, k, w))
+	gateway := g.query(fmt.Sprintf(
+		`histogram_quantile(0.99, sum by (le) (increase(traefik_entrypoint_request_duration_seconds_bucket{%s,entrypoint="web"}[%s])))`,
+		r, w))
+	if len(gateway) > 0 {
+		m.GatewayP99Seconds, m.gatewayFound = gateway[0].Value, true
+	}
 
 	m.ServerRequests = g.byTenant(fmt.Sprintf(
 		`sum by (tenant) (increase(traefik_service_requests_total{%s}[%s]))`,
@@ -210,10 +235,10 @@ func Gather(
 	h.MemoryPeak = g.byTenant(fmt.Sprintf(
 		`max_over_time((%s)%s)`, used, sub), "")
 	h.TopContainerCPU = g.byTenant(fmt.Sprintf(
-		`topk(5, sum by (tenant, name) (rate(container_cpu_usage_seconds_total{%s,name!=""}[%s])))`,
+		`topk by (tenant) (5, sum by (tenant, name) (rate(container_cpu_usage_seconds_total{%s,name!=""}[%s])))`,
 		r, w), "name")
 	h.TopContainerMem = g.byTenant(fmt.Sprintf(
-		`topk(5, max by (tenant, name) (max_over_time(container_memory_working_set_bytes{%s,name!=""}[%s])))`,
+		`topk by (tenant) (5, max by (tenant, name) (max_over_time(container_memory_working_set_bytes{%s,name!=""}[%s])))`,
 		r, w), "name")
 	h.PGConnectionsPeak = g.byTenant(fmt.Sprintf(
 		`max_over_time((sum by (tenant) (pg_stat_activity_count{%s}))%s)`,
@@ -223,6 +248,7 @@ func Gather(
 	disk := fmt.Sprintf(`max by (tenant) (rate(node_disk_io_time_seconds_total{%s}[1m]))`, r)
 	h.DiskBusyAverage = g.byTenant(fmt.Sprintf(`avg_over_time((%s)%s)`, disk, sub), "")
 	h.DiskBusyPeak = g.byTenant(fmt.Sprintf(`max_over_time((%s)%s)`, disk, sub), "")
+	h.FilesystemFree, h.FilesystemUsed = g.dockerFilesystem(r, w)
 	nic := `device!~"lo|veth.*|br-.*|docker.*"`
 	h.NetworkReceive = g.byTenant(fmt.Sprintf(
 		`sum by (tenant) (rate(node_network_receive_bytes_total{%s,%s}[%s]))`, r, nic, w), "")
@@ -242,12 +268,56 @@ func Gather(
 	return m, g.err
 }
 
+// dockerFilesystem returns, for each host, the least free bytes and the
+// highest used share of the filesystem that holds /var/lib/docker: the
+// longest of these mount points that node-exporter reports.
+func (g *gatherer) dockerFilesystem(r, w string) (free, used []TenantValue) {
+	fs := `mountpoint=~"/|/var|/var/lib|/var/lib/docker",fstype!~"tmpfs|ramfs"`
+	avail := g.byTenant(fmt.Sprintf(
+		`min by (tenant, mountpoint) (min_over_time(node_filesystem_avail_bytes{%s,%s}[%s]))`,
+		r, fs, w), "mountpoint")
+	size := g.byTenant(fmt.Sprintf(
+		`max by (tenant, mountpoint) (node_filesystem_size_bytes{%s,%s})`,
+		r, fs), "mountpoint")
+	best := map[string]TenantValue{}
+	for _, a := range avail {
+		if b, ok := best[a.Tenant]; !ok || len(a.Name) > len(b.Name) {
+			best[a.Tenant] = a
+		}
+	}
+	for _, a := range best {
+		for _, sz := range size {
+			if sz.Tenant == a.Tenant && sz.Name == a.Name && sz.Value > 0 {
+				free = append(free, a)
+				used = append(used, TenantValue{
+					Tenant: a.Tenant, Name: a.Name, Value: 1 - a.Value/sz.Value,
+				})
+			}
+		}
+	}
+	sortValues(free)
+	sortValues(used)
+	return free, used
+}
+
+func sortValues(v []TenantValue) {
+	sort.Slice(v, func(i, j int) bool {
+		if v[i].Tenant != v[j].Tenant {
+			return v[i].Tenant < v[j].Tenant
+		}
+		return v[i].Name < v[j].Name
+	})
+}
+
 func (g *gatherer) workers(r, w string) []WorkerJob {
 	p95 := g.byTenant(fmt.Sprintf(
 		`histogram_quantile(0.95, sum by (le, tenant, job) (increase(workers_job_duration_seconds_bucket{%s}[%s])))`,
 		r, w), "job")
 	interval := g.byTenant(fmt.Sprintf(
 		`max by (tenant, job) (workers_job_interval_seconds{%s})`, r), "job")
+	runs := g.byTenant(fmt.Sprintf(
+		`sum by (tenant, job) (increase(workers_job_duration_seconds_count{%s}[%s]))`,
+		r, w), "job")
 	fails := g.byTenant(fmt.Sprintf(
 		`sum by (tenant, job) (increase(workers_job_duration_seconds_count{%s,result="error"}[%s]))`,
 		r, w), "job")
@@ -264,6 +334,9 @@ func (g *gatherer) workers(r, w string) []WorkerJob {
 	}
 	for _, v := range interval {
 		get(v).IntervalSeconds = v.Value
+	}
+	for _, v := range runs {
+		get(v).Runs = v.Value
 	}
 	for _, v := range fails {
 		get(v).Failures = v.Value
@@ -299,6 +372,9 @@ func closestToLimit(m *Measurements) string {
 	}
 	for _, v := range h.DiskBusyPeak {
 		consider(v.Tenant+" disk busy peak", v.Value)
+	}
+	for _, v := range h.FilesystemUsed {
+		consider(v.Tenant+" filesystem "+v.Name+" used", v.Value)
 	}
 	for _, c := range h.PGConnectionsPeak {
 		for _, mx := range h.PGMaxConnections {
