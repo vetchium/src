@@ -131,7 +131,9 @@ today protects a rule:
 
 - A reply may land for a few seconds after the owner closes replies.
 - Reply counts may lag, if they become correct later.
-- The 24-hour caps stay exact.
+- The 24-hour caps are enforced eventually and can overshoot by one user's
+  in-flight requests. This replaces an earlier "caps stay exact" decision;
+  see [`database-throughput.md`](database-throughput.md) D1.
 
 ### 3.4 Proposed architecture
 
@@ -154,9 +156,8 @@ today protects a rule:
    (`post_id`, `cursor`). Insert the row with the post. Delete it when fanout
    ends. The worker claims these rows and never locks `hub_posts`. This
    removes P1's double update and P3.
-6. **Cap lock.** Use `pg_advisory_xact_lock` on the user's DID for
-   PST-POS-003 and PST-RPL-001. The repository uses the same pattern in
-   `backend/internal/db/queries/idempotency.sql`.
+6. **No cap lock.** Remove `LockHubUserForPosting`. Count the user's posts
+   or replies in the window, then insert, for PST-POS-003 and PST-RPL-001.
 7. **Removal race.** Without the post lock, a reply can read `live`, then
    commit after the post is removed and cleaned up. Post cleanup
    (PST-RPL-013) then never tells that reply author's tenant, and the reply
@@ -164,22 +165,24 @@ today protects a rule:
    database statement timeout. If the post row is already gone, the foreign
    key rejects the insert as not found.
 
-Replies to one post then run in parallel. Each transaction holds at most one
-exclusive lock, its author's advisory lock, so no lock cycle can form.
+Replies to one post then run in parallel. Each transaction locks only the
+rows it inserts, so no lock cycle can form.
 
 ### 3.5 Rules to change in `agent-guides/posts.md`
 
 | Rule | Change |
 | --- | --- |
 | PST-RPL-014 | Counts are applied by a worker and lag by seconds |
-| PST-POS-003 | The cap lock is an advisory lock, not the `hub_users` row |
+| PST-POS-003, PST-RPL-001 | Caps are counted without a lock and can overshoot |
 | Replies section | A reply can land shortly after the owner closes replies |
 | PST-RPL-013 | Cleanup starts after a delay longer than the statement timeout |
 
 ## 4. Open items
 
-- The delay value for post cleanup, and the statement timeout it depends on.
-- The count worker's interval and batch size.
-- Whether quotes and repeats move to the delta table in the same change.
+- The delay value for post cleanup. It depends on the statement timeout that
+  `database-throughput.md` C2 sets.
+- The count worker's batch size. Its interval keeps counts at most 1 minute
+  late (`database-throughput.md` D2). Quotes and repeats move to the delta
+  table in the same change (C4).
 - A profiling run of `seed-content` at a higher rate after the change, to
   measure P6.

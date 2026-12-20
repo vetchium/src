@@ -121,7 +121,8 @@ serving_services = $$(docker compose -f $(1) config --services | \
 	repository-json-check video-demos-deps video-demos-check \
 	video-demos-check-ready video-demo video-demos-voice-deps \
 	docker publish staging staging-clean profiling profiling-info profiling-seed \
-	profiling-clean profiling-load profiling-k6-deps profiling-k6-check \
+	profiling-clean profiling-load profiling-lima profiling-lima-delete \
+	profiling-k6-deps profiling-k6-check \
 	profiling-k6-check-ready \
 	clean docker-test test-runner
 
@@ -771,6 +772,17 @@ profiling-load:
 # addresses and SSH settings default to the last deploy's.
 profiling-clean:
 	$(MAKE) -C deploy/profiling clean
+
+# macOS with Lima only: starts the three profiling hosts as Lima VMs and prints
+# the `make profiling` command for their addresses. PROFILING_VM_CPUS (4),
+# PROFILING_VM_MEMORY_GIB (8), and PROFILING_VM_DISK_GIB (50) size a new VM.
+# `make profiling` never depends on it, so other control hosts need no Lima.
+profiling-lima:
+	$(MAKE) -C deploy/profiling lima
+
+# Deletes the three Lima VMs with everything on them.
+profiling-lima-delete:
+	$(MAKE) -C deploy/profiling lima-delete
 
 clean:
 	docker compose -f docker-compose-ci.json down --remove-orphans --volumes

@@ -26,8 +26,8 @@ Each item: what is not done, and what must be decided first.
   `users.state.disabledManual` is unused in every locale.
 - Federation retention: `PruneExpiredFederationOperations` has no caller, so
   expired operations and delivered or failed `federation_outbox` rows are
-  never pruned. Decide retention for each (inbox receipts and watermarks must
-  outlive any possible redelivery), then prune in bounded, audited batches.
+  never pruned. The retention decision and plan are D8 and C9 in
+  `docs/database-throughput.md`.
 - `public_org_openings.sql` hides the Org logo with a hard-coded
   `org_plan_oid <> 'org-free-tier'`, a second authority beside
   `subscriptions.AllowsLogo`. Rely on the downgrade removing the logo, or pass
@@ -98,10 +98,13 @@ Each item: what is not done, and what must be decided first.
 - Hub replies deadlock with the fan-out worker, and replies to one post run
   one at a time. The problems, the product decisions, and a proposed design
   are in `docs/hub-replies-throughput.md`.
+- Database throughput: the connection pool, the serial deliverer, counters on
+  hot rows, audit volume, and retention. The decisions and the build order are
+  in `docs/database-throughput.md`.
 - Timeline fan-out sends one event per follower (`fan-out-hub-posts`, 1,000
-  events a commit). For large accounts, consider a gRPC stream or a shared
-  firehose so a followed user's tenant does not enqueue millions of events
-  (PST-TL-009).
+  events a commit). `docs/database-throughput.md` C8 sends one event per
+  tenant instead. For very large accounts, a gRPC stream or a shared firehose
+  stays an option (PST-TL-009).
 - Timeline posts, not built: communities, votes, moderators, and rank;
   reactions, media in posts, mentions, and notifications; Admin takedown,
   reports, and appeals (the schema keeps `taken_down`); direct messages, Org
@@ -137,9 +140,9 @@ Each item: what is not done, and what must be decided first.
   Delete the watermarks, receipts, and scrubbed rows only after the DID is
   retired, because a late event or command for a live DID needs them.
 - `hub-timeline-post-added` watermarks, one for each follower and post, are
-  never pruned and grow with followers times posts. The federation retention
-  item above covers their pruning; the post and reader counts make it a first
-  candidate.
+  never pruned and grow with followers times posts. Per-tenant fan-out
+  (`docs/database-throughput.md` C8) stops making them; retention (C9) prunes
+  the old ones.
 - Tags on posts have no tag pages and no Timeline or post filters by tag;
   tags come only from the catalog.
 

@@ -82,10 +82,12 @@ code, targets, or text: it can be any Linux or macOS machine.
   comparable across deploys.
 - **PRF-DEP-003** A host needs Docker Engine and Compose v2 that the SSH user
   runs without sudo, with the data root `/var/lib/docker` and support for
-  `no-new-privileges`, which rules out the Ubuntu snap. Before it changes any
-  host, the target checks SSH (printing its error), both commands, the data
-  root, and a `no-new-privileges` container, and stops with a message. It
-  installs nothing.
+  `no-new-privileges`, which rules out the Ubuntu snap. Its clock must be
+  within 30 s of the control host's, because a run's certificates start when
+  they are made. Before it changes any host, the target checks SSH (printing
+  its error), the clock offset, both commands, the data root, and a
+  `no-new-privileges` container, and stops with a message. It installs
+  nothing.
 - **PRF-DEP-004** The target copies each host's files over SSH with
   `tar --no-xattrs` into `PROFILING_REMOTE_DIR`. Secret files are mode 0600
   on the control host. On a host they sit in a 0700 `secrets/` directory with
@@ -122,6 +124,15 @@ code, targets, or text: it can be any Linux or macOS machine.
   A deploy stops before any goal runs when `reports/<run>/` exists, so two
   deploys never share a run name and a refused deploy keeps the running
   environment's secrets.
+- **PRF-DEP-012** `make profiling-lima` runs only on macOS with Lima. It
+  creates or starts `vetchium-profiling-global`, `-sgp`, and `-deu` from
+  `deploy/profiling/lima/host.yaml`: Ubuntu 26.04, `vz`, Lima's `shared`
+  network (vzNAT keeps VMs apart), no mounts, no
+  port forwards, Docker Engine from Docker's script, chrony with
+  `makestep 1 -1`, and the control host's `~/.ssh/*.pub` keys. It records
+  each VM's host key and prints the `make profiling` command.
+  `make profiling-lima-delete` deletes the three VMs. No other target calls
+  Lima, so a Linux control host needs none.
 
 ## Seeding
 
