@@ -8,11 +8,18 @@
 -- Quoter side
 -- ---------------------------------------------------------------------------
 
--- Creates a quote post (PST-QTE-001, PST-QTE-004). Every tier quotes, so the
--- statement has no plan gate. The caller locks the user (LockHubUserForPosting)
--- and counts first. Zero inserted rows means the user is not active.
+-- Creates a quote post (PST-QTE-001, PST-QTE-004) and its pending fan-out row.
+-- Every tier quotes, so the statement has no plan gate. It counts the
+-- author's posts since `since` and inserts only below cap_limit, with no lock
+-- (PST-POS-003). Zero inserted rows means the cap is reached (cap_reached) or
+-- the user is not active (user_active false).
 -- name: InsertHubQuotePost :one
-WITH inserted AS (
+WITH recent AS (
+    SELECT count(*)::bigint AS posts
+    FROM vetchium.hub_posts AS r
+    WHERE r.author_hub_user_did = sqlc.arg(author_hub_user_did)
+      AND r.created_at > sqlc.arg(since)::timestamptz
+), inserted AS (
     INSERT INTO vetchium.hub_posts (
         post_id, author_hub_user_did, kind, body, allow_replies, tag_oids,
         quote_target_type, quote_owner_principal_type, quote_owner_did,
@@ -26,7 +33,12 @@ WITH inserted AS (
     FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(author_hub_user_did)
       AND u.hub_user_state = 'active'
-    RETURNING post_id, author_hub_user_did, kind, version
+      AND (SELECT recent.posts FROM recent) < sqlc.arg(cap_limit)::bigint
+    RETURNING post_id, author_hub_user_did, kind, version, created_at
+), fanout AS (
+    INSERT INTO vetchium.hub_post_fanouts (post_id, created_at)
+    SELECT inserted.post_id, inserted.created_at FROM inserted
+    RETURNING post_id
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
@@ -42,8 +54,11 @@ WITH inserted AS (
 )
 SELECT (SELECT count(*) FROM inserted)::bigint AS inserted_rows,
     (SELECT count(*) FROM audit)::bigint AS audit_rows,
+    (SELECT count(*) FROM fanout)::bigint AS fanout_rows,
     COALESCE((SELECT max(inserted.version) FROM inserted), 0)::bigint
-        AS version;
+        AS version,
+    ((SELECT recent.posts FROM recent) >= sqlc.arg(cap_limit)::bigint)::boolean
+        AS cap_reached;
 
 -- Locks a live post of the author and returns its quote target, so removal
 -- can tell the target owner (PST-QTE-006). No row means the post is not the
@@ -61,21 +76,13 @@ FOR UPDATE;
 -- Target owner side
 -- ---------------------------------------------------------------------------
 
--- The state and the author of a target post (PST-QTE-003).
+-- The state and the author of a target post (PST-QTE-003). A plain read:
+-- counts move through hub_post_count_deltas, so no receiver locks the post.
 -- name: GetHubPostForQuote :one
-SELECT p.post_id, p.author_hub_user_did, p.state, p.quote_count
+SELECT p.post_id, p.author_hub_user_did, p.state
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
   AND p.kind <> 'repeat';
-
--- Locks a target post for a quote event (PST-QTE-005, PST-QTE-006). The
--- receivers lock the post before the quote row. A Repeat is never a target.
--- name: LockHubPostForQuote :one
-SELECT p.post_id, p.author_hub_user_did, p.state, p.quote_count
-FROM vetchium.hub_posts AS p
-WHERE p.post_id = sqlc.arg(post_id)
-  AND p.kind <> 'repeat'
-FOR UPDATE;
 
 -- The quote rows of quote posts, for embed reads (PST-QTE-009).
 -- name: GetHubPostQuotesByQuoteIDs :many
@@ -83,24 +90,29 @@ SELECT q.target_post_id, q.quoter_hub_user_did, q.quote_post_id
 FROM vetchium.hub_post_quotes AS q
 WHERE q.quote_post_id = ANY(sqlc.arg(quote_post_ids)::text[]);
 
--- A redelivered event inserts nothing; zero rows tells the caller to skip the
--- count change.
+-- A redelivered event inserts nothing, and neither does one whose target is
+-- not live at the insert (a removal can commit after the receiver's read, and
+-- cleanup waits longer than the statement timeout, PST-RPL-013); zero rows
+-- tells the caller to skip the count change.
 -- name: InsertHubPostQuote :execrows
 INSERT INTO vetchium.hub_post_quotes (
     target_post_id, quoter_hub_user_did, quoter_handle, quoter_tenant_id,
     quote_post_id
 )
-VALUES (
-    sqlc.arg(target_post_id), sqlc.arg(quoter_hub_user_did),
-    sqlc.arg(quoter_handle), sqlc.arg(quoter_tenant_id),
-    sqlc.arg(quote_post_id)
+SELECT sqlc.arg(target_post_id)::text, sqlc.arg(quoter_hub_user_did)::uuid,
+    sqlc.arg(quoter_handle)::text, sqlc.arg(quoter_tenant_id)::text,
+    sqlc.arg(quote_post_id)::text
+WHERE EXISTS (
+    SELECT 1 FROM vetchium.hub_posts AS p
+    WHERE p.post_id = sqlc.arg(target_post_id) AND p.state = 'live'
 )
 ON CONFLICT (target_post_id, quote_post_id) DO NOTHING;
 
--- name: IncrementHubPostQuoteCount :execrows
-UPDATE vetchium.hub_posts AS p
-SET quote_count = p.quote_count + 1
-WHERE p.post_id = sqlc.arg(post_id);
+-- Records one change to a post's quote count, applied by the count job
+-- (PST-QTE-006).
+-- name: InsertHubPostQuoteDelta :exec
+INSERT INTO vetchium.hub_post_count_deltas (post_id, quote_delta)
+VALUES (sqlc.arg(post_id), sqlc.arg(delta)::integer);
 
 -- The receiver of hub-post-unquoted (PST-QTE-006). Zero rows means the quote
 -- was never recorded, so the caller reduces no count.
@@ -108,11 +120,6 @@ WHERE p.post_id = sqlc.arg(post_id);
 DELETE FROM vetchium.hub_post_quotes AS q
 WHERE q.target_post_id = sqlc.arg(target_post_id)
   AND q.quote_post_id = sqlc.arg(quote_post_id);
-
--- name: DecrementHubPostQuoteCount :execrows
-UPDATE vetchium.hub_posts AS p
-SET quote_count = GREATEST(p.quote_count - 1, 0)
-WHERE p.post_id = sqlc.arg(post_id);
 
 -- name: GetHubPostQuote :one
 SELECT q.target_post_id, q.quoter_hub_user_did, q.quoter_handle,

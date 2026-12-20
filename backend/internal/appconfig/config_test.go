@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -415,7 +416,8 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "user": "pguser",
     "name": "tenant_db",
     "passwordFile": %q,
-    "sslMode": "disable"
+    "sslMode": "disable",
+    "maxConnections": {"adminAPI": 5, "hubAPI": 20, "orgsAPI": 10, "meshAPI": 10, "mcpServer": 5, "workers": 10}
   },
   "workers": {
     "retryBackoffLimit": "0s",
@@ -437,12 +439,18 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "cleanRemovedHubPostsTimer": "1m",
     "purgeHubPostsTimer": "1m",
     "fanOutHubPostsTimer": "1m",
+    "applyHubCountsTimer": "1m",
     "trimHubTimelinesTimer": "1m",
     "reapHubRelationshipsTimer": "1m",
     "reconcileHubSignupTimer": "1m",
     "reconcileHubEmailChangeTimer": "1m",
     "driveFederationCommandsTimer": "1m",
     "deliverFederationEventsTimer": "1m",
+    "deliverFederationEventsConcurrency": 4,
+    "ensurePartitionsTimer": "24h",
+    "dropExpiredPartitionsTimer": "24h",
+    "pruneFederationHistoryTimer": "24h",
+    "federationEventMaxAge": "720h",
     "deliverOrgEmailTimer": "1s",
     "orgEmailLeaseTTL": "1m",
     "orgEmailMaxAttempts": 5,
@@ -466,6 +474,8 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "baseURL": "http://mesh-api-sgp:8080",
     "credentialFile": "/run/secrets/mesh_credential",
     "requestTimeout": "5s",
+    "eventBatchTimeout": "30s",
+    "eventPeerTimeout": "20s",
     "peerAddress": ":8443",
     "peerTLS": {
       "certificateFile": "/run/secrets/mesh_server_certificate",
@@ -512,6 +522,10 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
   },
   "orgBilling": {
     "offeredPlans": ["org-free-tier", "org-silver-tier", "org-gold-tier"]
+  },
+  "retention": {
+    "auditEvents": "8760h",
+    "federationHistory": "8760h"
   },
   "marketplace": {
     "deletedPartyConversationRetention": "8760h",
@@ -666,7 +680,7 @@ func TestLoadFileRequiresPositiveApplicationTimers(t *testing.T) {
 		"refreshHubApplicationsTimer", "reapHubPendingRepliesTimer",
 		"reapHubPendingFollowsTimer",
 		"cleanRemovedHubPostsTimer", "purgeHubPostsTimer",
-		"fanOutHubPostsTimer", "trimHubTimelinesTimer", "reapHubRelationshipsTimer",
+		"fanOutHubPostsTimer", "applyHubCountsTimer", "trimHubTimelinesTimer", "reapHubRelationshipsTimer",
 	} {
 		passwordFile := filepath.Join(t.TempDir(), "password")
 		path := writeConfig(t, passwordFile, "")
@@ -731,6 +745,113 @@ func TestLoadFileRequiresPositiveDeliverFederationEventsTimer(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(),
 		"workers.deliverFederationEventsTimer must be positive") {
 		t.Fatalf("LoadFile() error = %v, want positive timer error", err)
+	}
+}
+
+func TestLoadFileBoundsFederationDeliveryConcurrencyAndPartitionTimer(t *testing.T) {
+	passwordFile := filepath.Join(t.TempDir(), "password")
+	for _, test := range []struct {
+		name        string
+		replacement string
+		old         string
+		want        string
+	}{
+		{
+			"zero deliverers", `"deliverFederationEventsConcurrency": 0`,
+			`"deliverFederationEventsConcurrency": 4`,
+			"workers.deliverFederationEventsConcurrency must be between 1 and 16",
+		},
+		{
+			"too many deliverers", `"deliverFederationEventsConcurrency": 17`,
+			`"deliverFederationEventsConcurrency": 4`,
+			"workers.deliverFederationEventsConcurrency must be between 1 and 16",
+		},
+		{
+			"partition timer", `"ensurePartitionsTimer": "0s"`,
+			`"ensurePartitionsTimer": "24h"`,
+			"workers.ensurePartitionsTimer must be positive",
+		},
+		{
+			"drop timer", `"dropExpiredPartitionsTimer": "0s"`,
+			`"dropExpiredPartitionsTimer": "24h"`,
+			"workers.dropExpiredPartitionsTimer must be positive",
+		},
+		{
+			"prune timer", `"pruneFederationHistoryTimer": "-1h"`,
+			`"pruneFederationHistoryTimer": "24h"`,
+			"workers.pruneFederationHistoryTimer must be positive",
+		},
+		{
+			"age limit", `"federationEventMaxAge": "0s"`,
+			`"federationEventMaxAge": "720h"`,
+			"workers.federationEventMaxAge must be positive",
+		},
+		{
+			"age limit above half the history",
+			`"federationEventMaxAge": "4381h"`,
+			`"federationEventMaxAge": "720h"`,
+			"workers.federationEventMaxAge must not exceed half of retention.federationHistory",
+		},
+		{
+			"audit retention", `"auditEvents": "0s"`, `"auditEvents": "8760h"`,
+			"retention.auditEvents must be positive",
+		},
+		{
+			"batch timeout missing", `"eventBatchTimeout": ""`,
+			`"eventBatchTimeout": "30s"`,
+			"missing meshAPIServer.eventBatchTimeout",
+		},
+		{
+			"peer timeout not shorter than the batch timeout",
+			`"eventPeerTimeout": "30s"`, `"eventPeerTimeout": "20s"`,
+			"eventPeerTimeout must be shorter than eventBatchTimeout",
+		},
+		{
+			"batch timeout not shorter than the lease",
+			`"eventBatchTimeout": "60s"`, `"eventBatchTimeout": "30s"`,
+			"must be shorter than the 1m0s federation event lease",
+		},
+		{
+			"audit retention below the floor", `"auditEvents": "8760m"`,
+			`"auditEvents": "8760h"`,
+			"retention.auditEvents must be at least 2160h0m0s",
+		},
+		{
+			"federation retention below the floor",
+			`"federationHistory": "2159h"`, `"federationHistory": "8760h"`,
+			"retention.federationHistory must be at least 2160h0m0s",
+		},
+		{
+			"federation retention", `"federationHistory": ""`,
+			`"federationHistory": "8760h"`,
+			"missing retention.federationHistory",
+		},
+	} {
+		path := writeConfig(t, passwordFile, "")
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(contents), test.old) {
+			t.Fatalf("%s: base config lacks %s", test.name, test.old)
+		}
+		if err := os.WriteFile(path, []byte(strings.Replace(
+			string(contents), test.old, test.replacement, 1,
+		)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadFile(path); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: LoadFile() error = %v, want %q", test.name, err, test.want)
+		}
+	}
+	path := writeConfig(t, passwordFile, "")
+	config, err := LoadFile(path)
+	if err != nil || config.Workers.DeliverFederationEventsConcurrency != 4 ||
+		config.Workers.EnsurePartitionsTimer != 24*time.Hour ||
+		config.Workers.FederationEventMaxAge != 720*time.Hour ||
+		config.Retention.AuditEvents != 8760*time.Hour ||
+		config.Retention.FederationHistory != 8760*time.Hour {
+		t.Fatalf("workers = %+v, err = %v", config.Workers, err)
 	}
 }
 
@@ -808,6 +929,46 @@ func TestLoadFileRejectsMissingOfferedPlans(t *testing.T) {
 	}
 }
 
+func TestLoadFileRequiresPositiveMaxConnections(t *testing.T) {
+	passwordFile := filepath.Join(t.TempDir(), "password")
+	valid, err := os.ReadFile(writeConfig(t, passwordFile, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(writeConfig(t, passwordFile, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Database.MaxConnections; got != (MaxConnections{
+		AdminAPI: 5, HubAPI: 20, OrgsAPI: 10, MeshAPI: 10,
+		MCPServer: 5, Workers: 10,
+	}) {
+		t.Fatalf("max connections = %+v", got)
+	}
+	for _, service := range []string{
+		"adminAPI", "hubAPI", "orgsAPI", "meshAPI", "mcpServer", "workers",
+	} {
+		for _, value := range []string{"0", "-1", "null"} {
+			t.Run(service+"="+value, func(t *testing.T) {
+				pattern := regexp.MustCompile(`"` + service + `": \d+`)
+				changed := pattern.ReplaceAllString(
+					string(valid), `"`+service+`": `+value,
+				)
+				path := filepath.Join(t.TempDir(), "config.json")
+				if err := os.WriteFile(path, []byte(changed), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				_, err := LoadFile(path)
+				want := "database.maxConnections." + service +
+					" must be a positive integer"
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("LoadFile() error = %v, want %q", err, want)
+				}
+			})
+		}
+	}
+}
+
 func TestCheckedInConfigs(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
 	for _, region := range []string{"deu", "ind1", "sgp", "usa1"} {
@@ -842,6 +1003,13 @@ func TestCheckedInConfigs(t *testing.T) {
 						"config identifies tenant %q in %q, want tenant %q in %q",
 						cfg.TenantID, cfg.Env, region, test.env,
 					)
+				}
+				// PostgreSQL's default max_connections is 100; migrations,
+				// exporters, and administrators need the rest.
+				pools := cfg.Database.MaxConnections
+				if got := pools.AdminAPI + pools.HubAPI + pools.OrgsAPI +
+					pools.MeshAPI + pools.MCPServer + pools.Workers; got > 70 {
+					t.Fatalf("pool sizes add up to %d, want at most 70", got)
 				}
 			})
 		}
@@ -893,7 +1061,8 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "user": "pguser",
     "name": "tenant_db",
     "passwordFile": %q,
-    "sslMode": "verify-full"
+    "sslMode": "verify-full",
+    "maxConnections": {"adminAPI": 5, "hubAPI": 20, "orgsAPI": 10, "meshAPI": 10, "mcpServer": 5, "workers": 10}
   },
   "workers": {
     "retryBackoffLimit": "5m",
@@ -915,12 +1084,18 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "cleanRemovedHubPostsTimer": "1m",
     "purgeHubPostsTimer": "1m",
     "fanOutHubPostsTimer": "1m",
+    "applyHubCountsTimer": "1m",
     "trimHubTimelinesTimer": "1m",
     "reapHubRelationshipsTimer": "1m",
     "reconcileHubSignupTimer": "1m",
     "reconcileHubEmailChangeTimer": "1m",
     "driveFederationCommandsTimer": "1m",
     "deliverFederationEventsTimer": "1m",
+    "deliverFederationEventsConcurrency": 4,
+    "ensurePartitionsTimer": "24h",
+    "dropExpiredPartitionsTimer": "24h",
+    "pruneFederationHistoryTimer": "24h",
+    "federationEventMaxAge": "720h",
     "deliverOrgEmailTimer": "1s",
     "orgEmailLeaseTTL": "1m",
     "orgEmailMaxAttempts": 5,
@@ -944,6 +1119,8 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "baseURL": "http://mesh-api-sgp:8080",
     "credentialFile": "/run/secrets/mesh_credential",
     "requestTimeout": "5s",
+    "eventBatchTimeout": "30s",
+    "eventPeerTimeout": "20s",
     "peerAddress": ":8443",
     "peerTLS": {
       "certificateFile": "/run/secrets/mesh_server_certificate",
@@ -990,6 +1167,10 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
   },
   "orgBilling": {
     "offeredPlans": ["org-free-tier", "org-silver-tier", "org-gold-tier"]
+  },
+  "retention": {
+    "auditEvents": "8760h",
+    "federationHistory": "8760h"
   },
   "marketplace": {
     "deletedPartyConversationRetention": "8760h",

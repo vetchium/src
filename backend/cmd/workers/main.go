@@ -44,7 +44,7 @@ func run(log *slog.Logger) error {
 	ctx, stop := service.SignalContext()
 	defer stop()
 
-	pool, err := db.Connect(ctx, databaseURL, log)
+	pool, err := db.Connect(ctx, databaseURL, cfg.Database.MaxConnections.Workers, log)
 	if err != nil {
 		return err
 	}
@@ -106,7 +106,7 @@ func run(log *slog.Logger) error {
 		digestKey, log, nil,
 	)
 	worker := workers.New(
-		pool, log, cfg.TenantID, cfg.Workers, cfg.Marketplace,
+		pool, log, cfg.TenantID, cfg.Workers, cfg.Marketplace, cfg.Retention,
 		&workers.HubEmailDelivery{
 			TenantID: cfg.TenantID,
 			Renderer: renderer,
@@ -192,9 +192,10 @@ func run(log *slog.Logger) error {
 		}),
 		Relay: events.NewRelay(
 			cfg.MeshAPIServer.BaseURL, meshCredential,
-			cfg.MeshAPIServer.RequestTimeout,
+			cfg.MeshAPIServer.EventBatchTimeout,
 		),
-		Log: log,
+		Log:    log,
+		MaxAge: cfg.Workers.FederationEventMaxAge,
 	}))
 	if cfg.AI != nil {
 		worker.EnableOrgAI(*cfg.AI)

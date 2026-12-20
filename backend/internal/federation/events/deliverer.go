@@ -1,13 +1,15 @@
 package events
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -15,18 +17,25 @@ import (
 	federationspec "github.com/vetchium/src/typespec/federation"
 	federationproblem "github.com/vetchium/src/typespec/problem/federation"
 
+	"backend/internal/appconfig"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/metrics"
 )
 
 const (
 	deliveryBatchSize = 100
-	// A lease outlives any one attempt, bounded by the relay timeout, so it
+	// A lease outlives one whole batch: the local applies, which stop after a
+	// third of it, then the relay call, bounded by
+	// meshAPIServer.eventBatchTimeout (30s), then the settling commits. It
 	// only expires after a worker stopped mid-delivery.
-	defaultLeaseTTL = time.Minute
+	defaultLeaseTTL = appconfig.FederationEventLease
 	// Retries back off to five minutes; from this attempt on, about twenty
 	// minutes after the first, every failure is logged for alerting.
 	stalledAttempts = 10
+	// defaultMaxAge is the delivery age limit when none is configured; the
+	// shipped configs set workers.federationEventMaxAge to the same value.
+	defaultMaxAge = 30 * 24 * time.Hour
 )
 
 type DelivererConfig struct {
@@ -37,13 +46,18 @@ type DelivererConfig struct {
 	Receiver *Receiver
 	Relay    Relay
 	Log      *slog.Logger
-	// LeaseTTL defaults to one minute.
+	// LeaseTTL defaults to appconfig.FederationEventLease.
 	LeaseTTL time.Duration
-	Now      func() time.Time
+	// MaxAge is the age after which an undelivered event is marked failed
+	// instead of retried, so a receiver that pruned its receipt and watermark
+	// never sees it. It defaults to 30 days.
+	MaxAge time.Duration
+	Now    func() time.Time
 }
 
 // Deliverer drains this tenant's outbox: at least once, with bounded
-// exponential backoff, to the destination principal's home tenant.
+// exponential backoff, to the destination principal's home tenant. Several
+// Deliverers may run at once; each claims its own rows.
 type Deliverer struct {
 	config  DelivererConfig
 	queries *sqlc.Queries
@@ -56,196 +70,390 @@ func NewDeliverer(config DelivererConfig) *Deliverer {
 	if config.LeaseTTL <= 0 {
 		config.LeaseTTL = defaultLeaseTTL
 	}
+	if config.MaxAge <= 0 {
+		config.MaxAge = defaultMaxAge
+	}
 	if config.Now == nil {
 		config.Now = time.Now
 	}
 	return &Deliverer{config: config, queries: sqlc.New(config.Pool)}
 }
 
-// Deliver attempts up to one batch of due events and returns how many were
-// delivered. A failed attempt is scheduled for retry, not returned as an
-// error; errors are database failures.
-//
-//vetchium:multiple-commits commits each event's lease before contacting its destination tenant, then records the outcome
+// Deliver delivers batches of due events, without a pause while they are
+// full, and returns how many events were delivered. A failed attempt is
+// scheduled for retry, not returned as an error; errors are database
+// failures.
 func (d *Deliverer) Deliver(ctx context.Context) (int, error) {
 	delivered := 0
-	for range deliveryBatchSize {
-		done, attempted, err := d.deliverNext(ctx)
-		if err != nil {
+	for {
+		batch, err := d.deliverBatch(ctx)
+		delivered += batch.delivered
+		if err != nil || batch.claimed < deliveryBatchSize || ctx.Err() != nil {
 			return delivered, err
 		}
-		if !attempted {
-			return delivered, nil
-		}
-		if done {
-			delivered++
-		}
 	}
-	return delivered, nil
 }
 
-// deliverNext reports whether it delivered an event and whether there was
-// one to attempt.
-func (d *Deliverer) deliverNext(ctx context.Context) (bool, bool, error) {
+type batchResult struct {
+	claimed, delivered, retried, failed int
+}
+
+// disposition is what became of one claimed event.
+type disposition struct {
+	outcome federationspec.EventDeliveryOutcome
+	// moved is set for a local event whose row already left the outbox in
+	// the transaction that applied it.
+	moved bool
+	// fail stops delivery for good, for the reason; otherwise a blank outcome
+	// schedules a retry for the reason.
+	fail   bool
+	reason string
+	// deferred leaves a local event untouched because the batch spent its
+	// share of the lease; its lease expires and a later claim takes it.
+	deferred bool
+}
+
+func (d disposition) delivered() bool { return d.outcome != "" }
+
+type claimedEvent struct {
+	row   sqlc.ClaimFederationOutboxEventsRow
+	event Event
+}
+
+// deliverBatch claims one batch and settles every claimed event.
+//
+//vetchium:multiple-commits commits the claim before contacting destination tenants, then each local event and the batch outcomes
+func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 	leaseToken, err := dbvalue.NewUUID()
 	if err != nil {
-		return false, false, err
+		return batchResult{}, err
 	}
-	row, err := d.queries.ClaimFederationOutboxEvent(ctx,
-		sqlc.ClaimFederationOutboxEventParams{
+	rows, err := d.queries.ClaimFederationOutboxEvents(ctx,
+		sqlc.ClaimFederationOutboxEventsParams{
 			LeaseToken: leaseToken,
 			LeasedUntil: dbvalue.Timestamp(
 				d.config.Now().Add(d.config.LeaseTTL),
 			),
-			TenantID: d.config.TenantID,
+			BatchSize: deliveryBatchSize,
 		})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, nil
-	}
 	if err != nil {
-		return false, false, fmt.Errorf("claim federation event: %w", err)
+		return batchResult{}, fmt.Errorf("claim federation events: %w", err)
 	}
-	event := Event{
-		EventID: row.EventID, SourceTenantID: d.config.TenantID,
-		Kind: federationspec.EventKind(row.Kind),
-		Destination: Principal{
-			Type: directoryspec.PrincipalType(row.DestinationPrincipalType),
-			DID:  row.DestinationPrincipalDid,
-		},
-		AggregateType:    federationspec.AggregateType(row.AggregateType),
-		AggregateID:      row.AggregateID,
-		AggregateVersion: row.AggregateVersion,
-		Payload:          row.PayloadBytes,
+	result := batchResult{claimed: len(rows)}
+	if len(rows) == 0 {
+		return result, nil
 	}
-	claim := claimed{row: row, leaseToken: leaseToken}
-	local, done, err := d.deliverLocally(ctx, event, claim)
-	if local || err != nil {
-		return done, true, err
-	}
-	delivery, err := d.config.Relay.Deliver(ctx, wireRequest(event))
-	switch {
-	case err != nil:
-		return false, true, d.retry(ctx, claim, err.Error())
-	case delivery.Receipt != nil:
-		return true, true, d.complete(
-			ctx, d.queries, claim, delivery.Receipt.Outcome,
+	metrics.ObserveFederationBatch(len(rows))
+	// Oldest first, so events of one aggregate usually arrive in version
+	// order; the watermark keeps any other order correct.
+	slices.SortFunc(rows, func(a, b sqlc.ClaimFederationOutboxEventsRow) int {
+		return cmp.Or(
+			a.CreatedAt.Time.Compare(b.CreatedAt.Time),
+			bytes.Compare(a.EventID.Bytes[:], b.EventID.Bytes[:]),
 		)
-	case delivery.Problem != nil &&
-		delivery.Problem.Type == federationproblem.EventConflictError.Type:
-		return false, true, d.fail(ctx, claim, "event id conflict at destination")
-	case delivery.Problem != nil && delivery.Problem.Type ==
-		federationproblem.DestinationNotFoundError.Type:
-		return false, true, d.fail(ctx, claim, "destination principal not found")
-	case delivery.Problem != nil && delivery.Problem.Type ==
-		federationproblem.EventOriginMismatchError.Type:
-		return false, true, d.fail(ctx, claim, "event origin refused at destination")
-	default:
-		return false, true, d.retry(ctx, claim, "relay gave no definite answer")
+	})
+	claims := make([]claimedEvent, len(rows))
+	for i, row := range rows {
+		claims[i] = claimedEvent{row: row, event: Event{
+			EventID: row.EventID, SourceTenantID: d.config.TenantID,
+			Kind:                federationspec.EventKind(row.Kind),
+			Destination:         claimedDestination(row),
+			DestinationTenantID: row.DestinationTenantID.String,
+			AggregateType:       federationspec.AggregateType(row.AggregateType),
+			AggregateID:         row.AggregateID,
+			AggregateVersion:    row.AggregateVersion,
+			Payload:             row.PayloadBytes,
+		}}
 	}
+
+	settled := make([]disposition, len(claims))
+	now := d.config.Now()
+	for i, claim := range claims {
+		if now.Sub(claim.row.CreatedAt.Time) > d.config.MaxAge {
+			settled[i] = disposition{fail: true, reason: "event older than the delivery age limit"}
+		}
+	}
+	remote, err := d.deliverLocally(
+		ctx, claims, leaseToken, settled, now.Add(d.config.LeaseTTL/3),
+	)
+	if err != nil {
+		return result, err
+	}
+	if len(remote) > 0 {
+		d.deliverRemotely(ctx, claims, remote, settled)
+	}
+
+	var completed, retried []int
+	for i, outcome := range settled {
+		switch {
+		case outcome.delivered():
+			if !outcome.moved {
+				completed = append(completed, i)
+			}
+			result.delivered++
+		case outcome.deferred:
+		case outcome.fail:
+			if err := d.fail(ctx, claims[i], leaseToken, outcome.reason); err != nil {
+				return result, err
+			}
+			result.failed++
+		default:
+			retried = append(retried, i)
+			result.retried++
+		}
+	}
+	if err := d.completeRemote(ctx, claims, completed, settled, leaseToken); err != nil {
+		return result, err
+	}
+	if err := d.retry(ctx, claims, retried, settled, leaseToken); err != nil {
+		return result, err
+	}
+	metrics.CountFederationEvents(metrics.FederationDelivered, result.delivered)
+	metrics.CountFederationEvents(metrics.FederationFailed, result.failed)
+	metrics.CountFederationEvents(metrics.FederationRetried, result.retried)
+	d.config.Log.Info("federation event batch settled",
+		"event", "federation_events_delivered", "claimed", result.claimed,
+		"count", result.delivered, "retried", result.retried,
+		"failed", result.failed)
+	return result, nil
 }
 
-type claimed struct {
-	row        sqlc.ClaimFederationOutboxEventRow
-	leaseToken pgtype.UUID
-}
-
-// deliverLocally applies an event this tenant homes and completes it in one
-// transaction, or schedules its retry. local is false, with nothing
-// written, for a destination homed elsewhere.
+// deliverLocally applies each event this tenant homes in a transaction of its
+// own that also completes it, so one failing event never rolls back another.
+// It returns the indexes of the events homed elsewhere, which settled leaves
+// for deliverRemotely; every local event is settled, or deferred once applyUntil
+// has passed so the relay call and the settling commits fit in the lease.
 func (d *Deliverer) deliverLocally(
-	ctx context.Context, event Event, claim claimed,
-) (local bool, delivered bool, err error) {
+	ctx context.Context, claims []claimedEvent, leaseToken pgtype.UUID,
+	settled []disposition, applyUntil time.Time,
+) ([]int, error) {
+	type destination struct {
+		principal Principal
+		tenantID  string
+	}
+	local := map[destination]bool{}
+	var remote []int
+	for i, claim := range claims {
+		if settled[i].fail {
+			continue
+		}
+		key := destination{claim.event.Destination, claim.event.DestinationTenantID}
+		isLocal, known := local[key]
+		if !known {
+			if key.tenantID != "" {
+				isLocal = d.config.Receiver.IsLocalTenant(key.tenantID)
+			} else {
+				var err error
+				isLocal, err = d.config.Receiver.IsLocal(ctx, key.principal)
+				if err != nil {
+					settled[i] = disposition{reason: "locate destination: " + err.Error()}
+					continue
+				}
+			}
+			local[key] = isLocal
+		}
+		if !isLocal {
+			remote = append(remote, i)
+			continue
+		}
+		if d.config.Now().After(applyUntil) {
+			settled[i] = disposition{deferred: true}
+			continue
+		}
+		outcome, err := d.applyLocally(ctx, claim, leaseToken)
+		if err != nil {
+			return nil, err
+		}
+		settled[i] = outcome
+	}
+	return remote, nil
+}
+
+// applyLocally receives claim in a transaction that also moves its outbox row
+// to the history. A refusal or a handler error is the event's disposition; an
+// error is a database failure.
+func (d *Deliverer) applyLocally(
+	ctx context.Context, claim claimedEvent, leaseToken pgtype.UUID,
+) (disposition, error) {
 	tx, err := d.config.Pool.Begin(ctx)
 	if err != nil {
-		return true, false, fmt.Errorf("begin federation event: %w", err)
+		return disposition{}, fmt.Errorf("begin federation event: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	outcome, err := d.config.Receiver.receiveInTx(ctx, tx, event, nil)
+	outcome, err := d.config.Receiver.receiveInTx(ctx, tx, claim.event, nil)
 	switch {
 	case errors.Is(err, ErrMisdirected):
-		return false, false, nil
+		// The principal moved after it was located.
+		return disposition{reason: err.Error()}, nil
 	case errors.Is(err, ErrEventConflict):
-		_ = tx.Rollback(ctx)
-		return true, false, d.fail(ctx, claim, "event id conflict at destination")
+		return disposition{fail: true, reason: "event id conflict at destination"}, nil
 	case errors.Is(err, ErrOriginMismatch):
-		_ = tx.Rollback(ctx)
-		return true, false, d.fail(ctx, claim, "event origin not homed here")
+		return disposition{fail: true, reason: "event origin not homed here"}, nil
+	case errors.Is(err, ErrWrongDestinationForm):
+		return disposition{fail: true, reason: err.Error()}, nil
 	case err != nil:
-		_ = tx.Rollback(ctx)
-		return true, false, d.retry(ctx, claim, err.Error())
+		return disposition{reason: err.Error()}, nil
 	}
-	if err := d.complete(ctx, sqlc.New(tx), claim, outcome); err != nil {
-		return true, false, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return true, false, fmt.Errorf("commit federation event: %w", err)
-	}
-	return true, true, nil
-}
-
-func (d *Deliverer) complete(
-	ctx context.Context, q *sqlc.Queries, claim claimed,
-	outcome federationspec.EventDeliveryOutcome,
-) error {
-	rows, err := q.CompleteFederationOutboxEvent(ctx,
-		sqlc.CompleteFederationOutboxEventParams{
-			EventID: claim.row.EventID, LeaseToken: claim.leaseToken,
-			TenantID: d.config.TenantID, Outcome: string(outcome),
+	moved, err := sqlc.New(tx).CompleteFederationOutboxEvents(ctx,
+		sqlc.CompleteFederationOutboxEventsParams{
+			EventIds:   []pgtype.UUID{claim.row.EventID},
+			Outcomes:   []string{string(outcome)},
+			LeaseToken: leaseToken,
 		})
 	if err != nil {
-		return fmt.Errorf("complete federation event: %w", err)
+		return disposition{}, fmt.Errorf("complete federation event: %w", err)
 	}
-	if rows != 1 {
-		return fmt.Errorf("federation event %s lease was lost",
-			dbvalue.FormatUUID(claim.row.EventID))
+	if moved != 1 {
+		d.leaseLost(ctx, 1-int(moved))
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return disposition{}, fmt.Errorf("commit federation event: %w", err)
+	}
+	return disposition{outcome: outcome, moved: true}, nil
+}
+
+// claimedDestination is the principal of a claimed row, or the zero value for
+// a row addressed to a tenant.
+func claimedDestination(row sqlc.ClaimFederationOutboxEventsRow) Principal {
+	if row.DestinationTenantID.Valid {
+		return Principal{}
+	}
+	return Principal{
+		Type: directoryspec.PrincipalType(row.DestinationPrincipalType),
+		DID:  row.DestinationPrincipalDid,
+	}
+}
+
+// deliverRemotely sends the events at remote in one relay call and records
+// each answer in settled.
+func (d *Deliverer) deliverRemotely(
+	ctx context.Context, claims []claimedEvent, remote []int,
+	settled []disposition,
+) {
+	requests := make([]federationspec.DeliverEventRequest, len(remote))
+	for i, index := range remote {
+		requests[i] = wireRequest(claims[index].event)
+	}
+	deliveries, err := d.config.Relay.DeliverBatch(ctx, requests)
+	if err == nil && len(deliveries) != len(remote) {
+		err = fmt.Errorf("relay answered %d of %d events",
+			len(deliveries), len(remote))
+	}
+	for i, index := range remote {
+		if err != nil {
+			settled[index] = disposition{reason: err.Error()}
+			continue
+		}
+		settled[index] = answer(deliveries[i])
+	}
+}
+
+// answer classifies one relay answer: a receipt, a problem that redelivery
+// cannot change, or anything else, which is retried.
+func answer(delivery Delivery) disposition {
+	switch {
+	case delivery.Outcome != "":
+		return disposition{outcome: delivery.Outcome}
+	case delivery.Problem == nil:
+		return disposition{reason: "relay gave no definite answer"}
+	case delivery.Problem.Type == federationproblem.EventConflictError.Type:
+		return disposition{fail: true, reason: "event id conflict at destination"}
+	case delivery.Problem.Type == federationproblem.DestinationNotFoundError.Type:
+		return disposition{fail: true, reason: "destination principal not found"}
+	case delivery.Problem.Type == federationproblem.EventOriginMismatchError.Type:
+		return disposition{fail: true, reason: "event origin refused at destination"}
+	default:
+		return disposition{reason: "relay answered " + delivery.Problem.Type}
+	}
+}
+
+// completeRemote moves the delivered remote events to the history in one
+// statement.
+func (d *Deliverer) completeRemote(
+	ctx context.Context, claims []claimedEvent, indexes []int,
+	settled []disposition, leaseToken pgtype.UUID,
+) error {
+	if len(indexes) == 0 {
+		return nil
+	}
+	params := sqlc.CompleteFederationOutboxEventsParams{LeaseToken: leaseToken}
+	for _, i := range indexes {
+		params.EventIds = append(params.EventIds, claims[i].row.EventID)
+		params.Outcomes = append(params.Outcomes, string(settled[i].outcome))
+	}
+	moved, err := d.queries.CompleteFederationOutboxEvents(ctx, params)
+	if err != nil {
+		return fmt.Errorf("complete federation events: %w", err)
+	}
+	if moved != int64(len(indexes)) {
+		d.leaseLost(ctx, len(indexes)-int(moved))
 	}
 	return nil
 }
 
-func (d *Deliverer) retry(ctx context.Context, claim claimed, reason string) error {
-	level := slog.LevelWarn
-	if claim.row.AttemptCount >= stalledAttempts {
-		level = slog.LevelError
+// retry schedules the next attempt of each event at indexes and logs each
+// attempt; from the stalled attempt on, every failure logs at error.
+func (d *Deliverer) retry(
+	ctx context.Context, claims []claimedEvent, indexes []int,
+	settled []disposition, leaseToken pgtype.UUID,
+) error {
+	if len(indexes) == 0 {
+		return nil
 	}
-	d.config.Log.Log(ctx, level, "federation event delivery attempt failed",
-		"event", "federation_event_delivery_retry",
-		"eventID", dbvalue.FormatUUID(claim.row.EventID),
-		"kind", claim.row.Kind, "attempt", claim.row.AttemptCount,
-		"stalled", claim.row.AttemptCount >= stalledAttempts,
-		"error", reason)
-	rows, err := d.queries.RetryFederationOutboxEvent(ctx,
-		sqlc.RetryFederationOutboxEventParams{
-			LastError: reason, EventID: claim.row.EventID,
-			LeaseToken: claim.leaseToken, TenantID: d.config.TenantID,
-		})
+	params := sqlc.RetryFederationOutboxEventsParams{LeaseToken: leaseToken}
+	for _, i := range indexes {
+		row := claims[i].row
+		stalled := row.AttemptCount >= stalledAttempts
+		level := slog.LevelWarn
+		if stalled {
+			level = slog.LevelError
+		}
+		d.config.Log.Log(ctx, level, "federation event delivery attempt failed",
+			"event", "federation_event_delivery_retry",
+			"eventID", dbvalue.FormatUUID(row.EventID),
+			"kind", row.Kind, "attempt", row.AttemptCount,
+			"stalled", stalled, "error", settled[i].reason)
+		params.EventIds = append(params.EventIds, row.EventID)
+		params.Reasons = append(params.Reasons, settled[i].reason)
+	}
+	rescheduled, err := d.queries.RetryFederationOutboxEvents(ctx, params)
 	if err != nil {
-		return fmt.Errorf("schedule federation event retry: %w", err)
+		return fmt.Errorf("schedule federation event retries: %w", err)
 	}
-	if rows != 1 {
-		return fmt.Errorf("federation event %s lease was lost",
-			dbvalue.FormatUUID(claim.row.EventID))
+	if rescheduled != int64(len(indexes)) {
+		d.leaseLost(ctx, len(indexes)-int(rescheduled))
 	}
 	return nil
 }
 
 // fail stops delivering an event that no redelivery can deliver.
-func (d *Deliverer) fail(ctx context.Context, claim claimed, reason string) error {
+func (d *Deliverer) fail(
+	ctx context.Context, claim claimedEvent, leaseToken pgtype.UUID, reason string,
+) error {
+	row := claim.row
 	d.config.Log.Error("federation event undeliverable",
 		"event", "federation_event_delivery_failed",
-		"eventID", dbvalue.FormatUUID(claim.row.EventID),
-		"kind", claim.row.Kind, "attempt", claim.row.AttemptCount,
+		"eventID", dbvalue.FormatUUID(row.EventID),
+		"kind", row.Kind, "attempt", row.AttemptCount,
 		"error", reason)
 	rows, err := d.queries.FailFederationOutboxEvent(ctx,
 		sqlc.FailFederationOutboxEventParams{
-			LastError: reason, EventID: claim.row.EventID,
-			LeaseToken: claim.leaseToken, TenantID: d.config.TenantID,
+			LastError: reason, EventID: row.EventID,
+			LeaseToken: leaseToken, TenantID: d.config.TenantID,
 		})
 	if err != nil {
 		return fmt.Errorf("fail federation event: %w", err)
 	}
 	if rows != 1 {
-		return fmt.Errorf("federation event %s lease was lost",
-			dbvalue.FormatUUID(claim.row.EventID))
+		d.leaseLost(ctx, 1)
 	}
 	return nil
+}
+
+// leaseLost reports rows of the batch that were deleted or claimed by
+// another deliverer after their lease expired. The receiver treats a
+// redelivery as a duplicate, so the rest of the batch still settles.
+func (d *Deliverer) leaseLost(ctx context.Context, count int) {
+	d.config.Log.WarnContext(ctx, "federation events lost their lease",
+		"event", "federation_event_lease_lost", "count", count)
 }

@@ -119,7 +119,7 @@ func run(log *slog.Logger, address string) error {
 	ctx, stop := service.SignalContext()
 	defer stop()
 
-	pool, err := db.Connect(ctx, databaseURL, log)
+	pool, err := db.Connect(ctx, databaseURL, cfg.Database.MaxConnections.MeshAPI, log)
 	if err != nil {
 		return err
 	}
@@ -166,7 +166,7 @@ func run(log *slog.Logger, address string) error {
 			Registry: eventkinds.Registry(), Directory: directory,
 		}),
 		EventPeers: events.NewPeer(
-			coordinatorTLS, cfg.GlobalCoordinator.RequestTimeout,
+			coordinatorTLS, cfg.MeshAPIServer.EventPeerTimeout,
 		),
 	}
 	mux := http.NewServeMux()

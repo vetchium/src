@@ -2,21 +2,6 @@
 -- the words. A write that runs alone carries its audit event; the audit never
 -- holds words.
 
--- Serializes one author's creates so the daily cap and the insert agree
--- (PST-POS-003). The caller reads the plan from the returned row.
--- name: LockHubUserForPosting :one
-SELECT u.hub_user_did, u.hub_plan_oid
-FROM vetchium.hub_users AS u
-WHERE u.hub_user_did = sqlc.arg(hub_user_did)
-  AND u.hub_user_state = 'active'
-FOR UPDATE;
-
--- name: CountHubPostsSince :one
-SELECT count(*)::bigint AS post_count
-FROM vetchium.hub_posts AS p
-WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
-  AND p.created_at > sqlc.arg(since)::timestamptz;
-
 -- The OIDs in the argument that the Opening tag catalog lacks, each once, in
 -- input order (PST-TAG-003).
 -- name: UnknownOpeningTags :many
@@ -28,11 +13,20 @@ WHERE NOT EXISTS (
 GROUP BY t.tag_oid
 ORDER BY min(t.position);
 
--- Creates a top-level post (PST-POS-001). Zero inserted rows means the plan
--- refused: the plan gate sits in the statement, not in the caller. A NULL
--- tag_oids stores no tags.
+-- Creates a top-level post (PST-POS-001) and its pending fan-out row. The
+-- statement counts the author's posts since `since` and inserts only below
+-- cap_limit, with no lock: parallel requests of one author can overshoot the
+-- cap by the number in flight (PST-POS-003). Zero inserted rows means the cap
+-- is reached (cap_reached), the user is not active (user_active false), or
+-- the plan refused: the plan gate sits in the statement, not in the caller. A
+-- NULL tag_oids stores no tags.
 -- name: InsertHubPost :one
-WITH inserted AS (
+WITH recent AS (
+    SELECT count(*)::bigint AS posts
+    FROM vetchium.hub_posts AS r
+    WHERE r.author_hub_user_did = sqlc.arg(author_hub_user_did)
+      AND r.created_at > sqlc.arg(since)::timestamptz
+), inserted AS (
     INSERT INTO vetchium.hub_posts (
         post_id, author_hub_user_did, kind, body, allow_replies, tag_oids
     )
@@ -42,7 +36,12 @@ WITH inserted AS (
     WHERE u.hub_user_did = sqlc.arg(author_hub_user_did)
       AND u.hub_user_state = 'active'
       AND u.hub_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[])
-    RETURNING post_id, author_hub_user_did, kind
+      AND (SELECT recent.posts FROM recent) < sqlc.arg(cap_limit)::bigint
+    RETURNING post_id, author_hub_user_did, kind, created_at
+), fanout AS (
+    INSERT INTO vetchium.hub_post_fanouts (post_id, created_at)
+    SELECT inserted.post_id, inserted.created_at FROM inserted
+    RETURNING post_id
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
@@ -57,7 +56,15 @@ WITH inserted AS (
     RETURNING audit_event_id
 )
 SELECT (SELECT count(*) FROM inserted)::bigint AS inserted_rows,
-    (SELECT count(*) FROM audit)::bigint AS audit_rows;
+    (SELECT count(*) FROM audit)::bigint AS audit_rows,
+    (SELECT count(*) FROM fanout)::bigint AS fanout_rows,
+    ((SELECT recent.posts FROM recent) >= sqlc.arg(cap_limit)::bigint)::boolean
+        AS cap_reached,
+    EXISTS (
+        SELECT 1 FROM vetchium.hub_users AS a
+        WHERE a.hub_user_did = sqlc.arg(author_hub_user_did)
+          AND a.hub_user_state = 'active'
+    )::boolean AS user_active;
 
 -- Edits a live post inside its 30-minute window (PST-POS-006). It keeps the
 -- old body and tags as a revision in the same statement. A NULL tag_oids
@@ -193,11 +200,14 @@ SELECT (SELECT count(*) FROM updated)::bigint AS updated_rows,
 
 -- name: ListHubPostsByAuthor :many
 SELECT p.post_id, p.kind, p.body, p.allow_replies, p.tag_oids,
-    p.reply_count, p.quote_count, p.repeat_count, p.revision, p.version,
+    COALESCE(c.reply_count, 0)::integer AS reply_count,
+    COALESCE(c.quote_count, 0)::integer AS quote_count,
+    COALESCE(c.repeat_count, 0)::integer AS repeat_count, p.revision, p.version,
     p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
     p.quote_owner_tenant_id, p.quote_target_id
 FROM vetchium.hub_posts AS p
+LEFT JOIN vetchium.hub_post_counters AS c ON c.post_id = p.post_id
 WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.state = 'live'
   AND (
@@ -212,11 +222,14 @@ LIMIT sqlc.arg(page_limit);
 
 -- name: GetHubPostsByIDs :many
 SELECT p.post_id, p.kind, p.body, p.allow_replies, p.tag_oids,
-    p.reply_count, p.quote_count, p.repeat_count, p.revision, p.version,
+    COALESCE(c.reply_count, 0)::integer AS reply_count,
+    COALESCE(c.quote_count, 0)::integer AS quote_count,
+    COALESCE(c.repeat_count, 0)::integer AS repeat_count, p.revision, p.version,
     p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
     p.quote_owner_tenant_id, p.quote_target_id
 FROM vetchium.hub_posts AS p
+LEFT JOIN vetchium.hub_post_counters AS c ON c.post_id = p.post_id
 WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.post_id = ANY(sqlc.arg(post_ids)::text[])
   AND p.kind <> 'repeat'
@@ -254,11 +267,14 @@ WHERE u.handle = ANY(sqlc.arg(handles)::text[])
 -- (PST-QTE-009). The caller matches each post to the owner it asked about.
 -- name: GetHubLivePostsByIDs :many
 SELECT p.post_id, p.author_hub_user_did, p.kind, p.body, p.allow_replies,
-    p.tag_oids, p.reply_count, p.quote_count, p.repeat_count, p.revision,
+    p.tag_oids, COALESCE(c.reply_count, 0)::integer AS reply_count,
+    COALESCE(c.quote_count, 0)::integer AS quote_count,
+    COALESCE(c.repeat_count, 0)::integer AS repeat_count, p.revision,
     p.version, p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
     p.quote_owner_tenant_id, p.quote_target_id
 FROM vetchium.hub_posts AS p
+LEFT JOIN vetchium.hub_post_counters AS c ON c.post_id = p.post_id
 WHERE p.post_id = ANY(sqlc.arg(post_ids)::text[])
   AND p.kind <> 'repeat'
   AND p.state = 'live';

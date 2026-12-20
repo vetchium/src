@@ -5,6 +5,7 @@
     "passwordFile": "/run/secrets/global_app_postgres_password",
     "port": 5432,
     "sslMode": "disable",
+    "maxConnections": 10,
     "user": "vetchium_app"
   },
   "env": "ci",

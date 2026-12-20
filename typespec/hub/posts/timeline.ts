@@ -25,6 +25,5 @@ export function validateListTimelineRequest(
  */
 export interface ListTimelineResponse {
   posts: Post[];
-  following_count: number;
   next_pagination_key?: PaginationKey;
 }

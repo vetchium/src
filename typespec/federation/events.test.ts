@@ -5,7 +5,9 @@ import {
   isAggregateType,
   isEventDeliveryOutcome,
   isEventKind,
+  MaxDeliverEvents,
   validateDeliverEventRequest,
+  validateDeliverEventsRequest,
 } from "./events.ts";
 
 const valid: DeliverEventRequest = {
@@ -25,6 +27,47 @@ test("event kinds and aggregate types are closed name syntaxes", () => {
   assert.equal(isAggregateType("org_application"), true);
   assert.equal(isAggregateType("org-application"), false);
   assert.equal(isAggregateType(`a${"b".repeat(100)}`), false);
+});
+
+test("a tenant destination excludes the principal fields", () => {
+  const { destination_principal_type, destination_principal_did, ...rest } =
+    valid;
+  void destination_principal_type;
+  void destination_principal_did;
+  assert.deepEqual(
+    validateDeliverEventRequest({ ...rest, destination_tenant_id: "sgp" }),
+    [],
+  );
+  assert.deepEqual(
+    validateDeliverEventRequest({ ...rest, destination_tenant_id: "Sgp-1" }),
+    ["destination_tenant_id"],
+  );
+  assert.deepEqual(
+    validateDeliverEventRequest({ ...valid, destination_tenant_id: "sgp" }),
+    ["destination_principal_type", "destination_principal_did"],
+  );
+  assert.deepEqual(validateDeliverEventRequest(rest as DeliverEventRequest), [
+    "destination_principal_type",
+  ]);
+});
+
+test("an empty tenant destination is present and invalid", () => {
+  assert.deepEqual(
+    validateDeliverEventRequest({ ...valid, destination_tenant_id: "" }),
+    [
+      "destination_tenant_id",
+      "destination_principal_type",
+      "destination_principal_did",
+    ],
+  );
+  const { destination_principal_type, destination_principal_did, ...rest } =
+    valid;
+  void destination_principal_type;
+  void destination_principal_did;
+  assert.deepEqual(
+    validateDeliverEventRequest({ ...rest, destination_tenant_id: "" }),
+    ["destination_tenant_id"],
+  );
 });
 
 test("deliver event requests validate every field", () => {
@@ -65,4 +108,20 @@ test("delivery outcomes are applied, superseded, or duplicate", () => {
     assert.equal(isEventDeliveryOutcome(outcome), true);
   }
   assert.equal(isEventDeliveryOutcome("delivered"), false);
+});
+
+test("delivery batches hold 1 to 100 events and name each bad field", () => {
+  const batch = (count: number) => ({
+    events: Array.from({ length: count }, () => valid),
+  });
+  assert.deepEqual(validateDeliverEventsRequest(batch(MaxDeliverEvents)), []);
+  for (const count of [0, MaxDeliverEvents + 1]) {
+    assert.deepEqual(validateDeliverEventsRequest(batch(count)), ["events"]);
+  }
+  const bad = batch(3);
+  bad.events[2] = { ...valid, kind: "Bad", aggregate_version: 0 };
+  assert.deepEqual(validateDeliverEventsRequest(bad), [
+    "events[2].kind",
+    "events[2].aggregate_version",
+  ]);
 });

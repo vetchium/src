@@ -2,6 +2,10 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type {
+  DeliverEventRequest,
+  DeliverEventsResponse,
+} from "typespec/federation/events";
 import type { TestTenant } from "./admin-db.ts";
 import type { APIObservation } from "./admin-fixtures.ts";
 import { ciLoopbackPort } from "./ci-stack.ts";
@@ -155,5 +159,54 @@ export function meshPeerRequest(
     ],
     observations,
     path,
+  );
+}
+
+export const EVENT_RELAY_PATH = "/mesh/events/deliver-batch";
+export const EVENT_PEER_PATH = "/api/mesh/events/deliver-batch";
+
+/**
+ * Reads the answer for a one-event batch as a single delivery: a receipt
+ * answers 200 with its outcome, a problem answers its own status, and a
+ * refusal of the whole request passes through.
+ */
+function singleEventAnswer(response: MeshResponse): MeshResponse {
+  if (response.status !== 200) return response;
+  const [result] = (response.body as DeliverEventsResponse).results;
+  if (result === undefined) {
+    throw new Error("a one-event batch was answered with no result");
+  }
+  return result.problem === undefined
+    ? { status: 200, body: { outcome: result.outcome } }
+    : { status: result.problem.status, body: result.problem };
+}
+
+/** Delivers one event through the relay's batch route. */
+export function meshRelayDeliverEvent(
+  tenant: TestTenant,
+  event: DeliverEventRequest,
+  observations: APIObservation[],
+): MeshResponse {
+  return singleEventAnswer(
+    meshRelayRequest(
+      tenant,
+      EVENT_RELAY_PATH,
+      { events: [event] },
+      observations,
+    ),
+  );
+}
+
+/** Delivers one event through the peer's batch route as the `from` tenant. */
+export function meshPeerDeliverEvent(
+  from: TestTenant,
+  to: TestTenant,
+  event: DeliverEventRequest,
+  observations: APIObservation[],
+): MeshResponse {
+  return singleEventAnswer(
+    meshPeerRequest(from, to, { events: [event] }, observations, {
+      path: EVENT_PEER_PATH,
+    }),
   );
 }

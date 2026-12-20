@@ -1,0 +1,72 @@
+-- Each statement deletes at most batch rows older than retention_seconds by
+-- the database clock and returns the count; the worker audits the batch in
+-- the same transaction. SKIP LOCKED keeps a prune off rows a handler holds;
+-- the materialized CTE makes the LIMIT apply once.
+
+-- name: DeleteExpiredFederationInbox :execrows
+WITH doomed AS MATERIALIZED (
+    SELECT i.event_id
+    FROM vetchium.federation_inbox AS i
+    WHERE i.received_at
+        < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8)
+    ORDER BY i.received_at
+    LIMIT sqlc.arg(batch)::int
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM vetchium.federation_inbox
+WHERE event_id IN (SELECT event_id FROM doomed);
+
+-- name: DeleteStaleFederationEventWatermarks :execrows
+WITH stale AS MATERIALIZED (
+    SELECT s.kind, s.destination_principal_did, s.aggregate_type, s.aggregate_id
+    FROM vetchium.federation_event_watermarks AS s
+    WHERE s.updated_at
+        < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8)
+    ORDER BY s.updated_at
+    LIMIT sqlc.arg(batch)::int
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM vetchium.federation_event_watermarks AS w
+USING stale
+WHERE w.kind = stale.kind
+  AND w.destination_principal_did = stale.destination_principal_did
+  AND w.aggregate_type = stale.aggregate_type
+  AND w.aggregate_id = stale.aggregate_id;
+
+-- name: DeleteStaleFederationTenantEventWatermarks :execrows
+WITH stale AS MATERIALIZED (
+    SELECT s.kind, s.destination_tenant_id, s.aggregate_type, s.aggregate_id
+    FROM vetchium.federation_tenant_event_watermarks AS s
+    WHERE s.updated_at
+        < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8)
+    ORDER BY s.updated_at
+    LIMIT sqlc.arg(batch)::int
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM vetchium.federation_tenant_event_watermarks AS w
+USING stale
+WHERE w.kind = stale.kind
+  AND w.destination_tenant_id = stale.destination_tenant_id
+  AND w.aggregate_type = stale.aggregate_type
+  AND w.aggregate_id = stale.aggregate_id;
+
+-- Failed rows by the time they failed; pending rows that are still undelivered
+-- after the retention (the delivery age limit fails them long before) by
+-- their age. A row a deliverer holds a lease on stays.
+-- name: DeleteExpiredFederationOutbox :execrows
+WITH doomed AS MATERIALIZED (
+    SELECT o.event_id
+    FROM vetchium.federation_outbox AS o
+    WHERE (o.failed_at IS NOT NULL
+            AND o.failed_at < now()
+                - make_interval(secs => sqlc.arg(retention_seconds)::float8))
+        OR (o.failed_at IS NULL
+            AND o.created_at < now()
+                - make_interval(secs => sqlc.arg(retention_seconds)::float8)
+            AND (o.leased_until IS NULL OR o.leased_until <= now()))
+    ORDER BY o.created_at
+    LIMIT sqlc.arg(batch)::int
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM vetchium.federation_outbox
+WHERE event_id IN (SELECT event_id FROM doomed);

@@ -382,7 +382,7 @@ for (const scenario of scenarios) {
       );
       await expectProblem(await attempt(), 403, HubPostQuoteRefusedError.type);
       expect((await quotesOf(w, w.owner, w.at)).posts).toHaveLength(2);
-      expect(await quoteCount(w)).toBe(2);
+      await awaitCount(w, 2);
       expect(
         (await reread(w, kept)).embed,
         "the block does not hide the post from the quoter",
@@ -493,7 +493,7 @@ for (const scenario of scenarios) {
         422,
         HubPostQuoteOwnPostError.type,
       );
-      expect(await quoteCount(w)).toBe(1);
+      await awaitCount(w, 1);
     } finally {
       cast.cleanup();
     }
@@ -520,7 +520,7 @@ for (const scenario of scenarios) {
         unknown,
         unknown.replace("unknown", "missing"),
       ]);
-      expect(await quoteCount(w)).toBe(0);
+      await awaitCount(w, 0);
     } finally {
       cast.cleanup();
     }
@@ -545,7 +545,7 @@ for (const scenario of scenarios) {
         404,
         HubPostNotFoundError.type,
       );
-      expect(await quoteCount(w)).toBe(1);
+      await awaitCount(w, 1);
       expect(
         (await quotesOf(w, w.owner, w.at)).posts.map((p) => p.post_id),
       ).toEqual([one.post_id]);
@@ -601,7 +601,7 @@ for (const scenario of scenarios) {
         state: "opening",
       });
       // An Opening quote enqueues no event, so no tenant counts it.
-      expect(await quoteCount(w)).toBe(0);
+      await awaitCount(w, 0);
 
       await expectProblem(
         await quote(draft.opening_number),
@@ -747,7 +747,7 @@ for (const scenario of scenarios) {
         "two",
         "one",
       ]);
-      expect(await quoteCount(w)).toBe(4);
+      await awaitCount(w, 4);
 
       await expectProblem(
         await w.at.quotes.list(
@@ -816,7 +816,7 @@ for (const scenario of scenarios) {
         await w.from.posts.list({ owner: w.quoter.handle }, w.quoter.token),
       );
       expect(mine.posts.map((post) => post.post_id)).toEqual([first.post_id]);
-      expect(await quoteCount(w)).toBe(1);
+      await awaitCount(w, 1);
     } finally {
       if (owner !== undefined) setHubHome(owner.did, owner.tenant);
       cast.cleanup();

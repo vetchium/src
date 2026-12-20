@@ -97,7 +97,7 @@ func RegisterMeshRoutes(mux *http.ServeMux, s *meshapi.Server) {
 	mux.HandleFunc("POST /mesh/hub-applications/get", mesh.RelayGetHubApplication(s))
 	mux.HandleFunc("POST /mesh/conversations/read", mesh.RelayReadConversation(s))
 	mux.HandleFunc("POST /mesh/commands/execute", mesh.RelayExecuteCommand(s))
-	mux.HandleFunc("POST /mesh/events/deliver", mesh.RelayDeliverEvent(s))
+	mux.HandleFunc("POST /mesh/events/deliver-batch", mesh.RelayDeliverEvents(s))
 }
 
 // RegisterMeshPeerRoutes is deliberately separate from the tenant-local relay.
@@ -136,5 +136,5 @@ func RegisterMeshPeerRoutes(mux *http.ServeMux, s *meshapi.Server) {
 	mux.HandleFunc("POST /api/mesh/hub-applications/get", mesh.PeerGetHubApplication(s))
 	mux.HandleFunc("POST /api/mesh/conversations/read", mesh.PeerReadConversation(s))
 	mux.HandleFunc("POST /api/mesh/commands/execute", mesh.PeerExecuteCommand(s))
-	mux.HandleFunc("POST /api/mesh/events/deliver", mesh.PeerDeliverEvent(s))
+	mux.HandleFunc("POST /api/mesh/events/deliver-batch", mesh.PeerDeliverEvents(s))
 }

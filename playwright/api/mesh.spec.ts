@@ -17,7 +17,8 @@ import type {
 } from "typespec/federation/commands";
 import type {
   DeliverEventRequest,
-  EventReceipt,
+  DeliverEventsResponse,
+  EventDeliveryResult,
 } from "typespec/federation/events";
 import type {
   PeerReadProfileRequest,
@@ -40,7 +41,12 @@ import {
 import { type APIObservation, expect, test } from "../lib/admin-fixtures.ts";
 import { signup } from "../lib/hub-signup.ts";
 import type { MeshResponse } from "../lib/mesh.ts";
-import { meshPeerRequest, meshRelayRequest } from "../lib/mesh.ts";
+import {
+  EVENT_PEER_PATH,
+  EVENT_RELAY_PATH,
+  meshPeerRequest,
+  meshRelayRequest,
+} from "../lib/mesh.ts";
 
 // Crockford base32 without i, l, o, u, matching the Hub handle suffix shape.
 const HANDLE_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
@@ -1590,8 +1596,34 @@ test("mesh command peer replays stored results for the calling tenant and refuse
 // no receiver registers: an inbox receipt is seeded exactly as a first
 // delivery would record it, and a redelivery of that event is a duplicate.
 
-const EVENT_RELAY = "/mesh/events/deliver";
-const EVENT_PEER = "/api/mesh/events/deliver";
+const EVENT_RELAY = EVENT_RELAY_PATH;
+const EVENT_PEER = EVENT_PEER_PATH;
+
+function eventBatch(...events: DeliverEventRequest[]): {
+  events: DeliverEventRequest[];
+} {
+  return { events };
+}
+
+// A batch answers 200 with one result for each event, in order.
+function eventResults(response: MeshResponse): EventDeliveryResult[] {
+  expect(response.status, JSON.stringify(response.body)).toBe(200);
+  return (response.body as DeliverEventsResponse).results;
+}
+
+function expectEventProblem(
+  result: EventDeliveryResult | undefined,
+  eventID: string,
+  type: string,
+  fields?: string[],
+): void {
+  expect(result?.event_id).toBe(eventID);
+  expect(result?.outcome).toBeUndefined();
+  expect(result?.problem).toMatchObject({
+    type: `vetchium-problem-details/${type}`,
+    ...(fields === undefined ? {} : { fields }),
+  });
+}
 
 function eventRequest(
   destinationDID: string,
@@ -1676,7 +1708,7 @@ function eventDestinationEmail(): string {
 test("mesh event relay refuses callers without the relay credential", async ({
   apiCoverage,
 }) => {
-  const body = eventRequest(randomHubUserDID());
+  const body = eventBatch(eventRequest(randomHubUserDID()));
   for (const authorization of [null, "wrong-credential"]) {
     const response = meshRelayRequest("sgp", EVENT_RELAY, body, apiCoverage, {
       authorization,
@@ -1685,7 +1717,7 @@ test("mesh event relay refuses callers without the relay credential", async ({
   }
 });
 
-test("mesh event relay rejects malformed JSON and an invalid field", async ({
+test("mesh event relay rejects malformed JSON, an invalid event, and a batch of the wrong size", async ({
   apiCoverage,
 }) => {
   const malformed = meshRelayRequest(
@@ -1699,42 +1731,58 @@ test("mesh event relay rejects malformed JSON and an invalid field", async ({
   const invalid = meshRelayRequest(
     "sgp",
     EVENT_RELAY,
-    eventRequest(randomHubUserDID(), { aggregate_version: 0 }),
+    eventBatch(
+      eventRequest(randomHubUserDID()),
+      eventRequest(randomHubUserDID(), { aggregate_version: 0 }),
+    ),
     apiCoverage,
   );
   expectCommandProblem(invalid, 400, "validation-failed");
   expect((invalid.body as { fields?: string[] }).fields).toEqual([
-    "aggregate_version",
+    "events[1].aggregate_version",
   ]);
+  for (const events of [
+    [],
+    Array.from({ length: 101 }, () => eventRequest(randomHubUserDID())),
+  ]) {
+    const response = meshRelayRequest(
+      "sgp",
+      EVENT_RELAY,
+      eventBatch(...events),
+      apiCoverage,
+    );
+    expectCommandProblem(response, 400, "validation-failed");
+    expect((response.body as { fields?: string[] }).fields).toEqual(["events"]);
+  }
 });
 
 test("mesh event relay reports a destination principal the directory does not know", async ({
   apiCoverage,
 }) => {
-  const response = meshRelayRequest(
-    "sgp",
-    EVENT_RELAY,
-    eventRequest(randomHubUserDID()),
-    apiCoverage,
+  const event = eventRequest(randomHubUserDID());
+  const [result] = eventResults(
+    meshRelayRequest("sgp", EVENT_RELAY, eventBatch(event), apiCoverage),
   );
-  expectCommandProblem(response, 404, "federation-destination-not-found");
+  expectEventProblem(
+    result,
+    event.event_id,
+    "federation-destination-not-found",
+  );
 });
 
 // config/ci/ind1.json points ind1 at an unreachable coordinator, so routing
 // fails and delivery stays unconfirmed.
-test("mesh event relay reports the event undelivered when routing fails", async ({
+test("mesh event relay reports an event undelivered when routing fails", async ({
   apiCoverage,
 }) => {
-  const response = meshRelayRequest(
-    "ind1",
-    EVENT_RELAY,
-    eventRequest(randomHubUserDID()),
-    apiCoverage,
+  const event = eventRequest(randomHubUserDID());
+  const [result] = eventResults(
+    meshRelayRequest("ind1", EVENT_RELAY, eventBatch(event), apiCoverage),
   );
-  expectCommandProblem(response, 503, "federation-event-undelivered");
+  expectEventProblem(result, event.event_id, "federation-event-undelivered");
 });
 
-test("mesh event relay delivers to the destination's home tenant, which drops duplicates and refuses what it will not record", async ({
+test("mesh event relay delivers to the destination's home tenant and answers each event alone", async ({
   apiCoverage,
 }) => {
   const email = eventDestinationEmail();
@@ -1749,42 +1797,38 @@ test("mesh event relay delivers to the destination's home tenant, which drops du
     const seeded = eventRequest(homed.hubUserDID);
     aggregates.push(seeded.aggregate_id);
     seedEventReceipt("usa1", "sgp", seeded);
-
-    const duplicate = meshRelayRequest("sgp", EVENT_RELAY, seeded, apiCoverage);
-    expect(duplicate.status, JSON.stringify(duplicate.body)).toBe(200);
-    expect(duplicate.body as EventReceipt).toEqual({ outcome: "duplicate" });
-
-    const changed = meshRelayRequest(
-      "sgp",
-      EVENT_RELAY,
-      { ...seeded, payload: { probe: randomUUID() } },
-      apiCoverage,
-    );
-    expectCommandProblem(changed, 409, "federation-event-conflict");
-
+    const changed = { ...seeded, payload: { probe: randomUUID() } };
     const unknownKind = eventRequest(homed.hubUserDID, {
       kind: "e2e-unregistered",
     });
     aggregates.push(unknownKind.aggregate_id);
-    const refused = meshRelayRequest(
-      "sgp",
-      EVENT_RELAY,
-      unknownKind,
-      apiCoverage,
-    );
-    expectCommandProblem(refused, 400, "validation-failed");
-    expect((refused.body as { fields?: string[] }).fields).toEqual(["kind"]);
-
     // The directory homes this principal at usa1, which has no such user.
-    const misdirected = meshRelayRequest(
-      "sgp",
-      EVENT_RELAY,
-      eventRequest(stale),
-      apiCoverage,
+    const misdirected = eventRequest(stale);
+
+    const results = eventResults(
+      meshRelayRequest(
+        "sgp",
+        EVENT_RELAY,
+        eventBatch(seeded, changed, unknownKind, misdirected),
+        apiCoverage,
+      ),
     );
-    expectCommandProblem(
-      misdirected,
-      421,
+    expect(results).toHaveLength(4);
+    expect(results[0]).toEqual({
+      event_id: seeded.event_id,
+      outcome: "duplicate",
+    });
+    expectEventProblem(
+      results[1],
+      seeded.event_id,
+      "federation-event-conflict",
+    );
+    expectEventProblem(results[2], unknownKind.event_id, "validation-failed", [
+      "kind",
+    ]);
+    expectEventProblem(
+      results[3],
+      misdirected.event_id,
       "federation-destination-misdirected",
     );
     expect(eventReceiptCount("usa1", seeded.aggregate_id)).toBe("1");
@@ -1800,7 +1844,7 @@ test("mesh event relay delivers to the destination's home tenant, which drops du
 test("mesh event peer refuses callers without a tenant mesh certificate", async ({
   apiCoverage,
 }) => {
-  const body = eventRequest(randomHubUserDID());
+  const body = eventBatch(eventRequest(randomHubUserDID()));
   const withoutCertificate = meshPeerRequest("sgp", "usa1", body, [], {
     path: EVENT_PEER,
     withoutCertificate: true,
@@ -1828,36 +1872,73 @@ test("mesh event peer drops duplicates from the sending tenant and refuses what 
         path: EVENT_PEER,
         ...(rawBody === undefined ? {} : { rawBody }),
       });
-
-    const duplicate = peer(seeded);
-    expect(duplicate.status, JSON.stringify(duplicate.body)).toBe(200);
-    expect(duplicate.body as EventReceipt).toEqual({ outcome: "duplicate" });
-    // The receipt belongs to the tenant that sent the event.
-    const otherCaller = meshPeerRequest("deu", "usa1", seeded, apiCoverage, {
-      path: EVENT_PEER,
-    });
-    expectCommandProblem(otherCaller, 409, "federation-event-conflict");
-    expectCommandProblem(
-      peer({ ...seeded, aggregate_version: 4 }),
-      409,
-      "federation-event-conflict",
-    );
-    expectCommandProblem(
-      peer(eventRequest(randomHubUserDID())),
-      421,
-      "federation-destination-misdirected",
-    );
     const unknownKind = eventRequest(homed.hubUserDID, {
       kind: "e2e-unregistered",
     });
     aggregates.push(unknownKind.aggregate_id);
-    expectCommandProblem(peer(unknownKind), 400, "validation-failed");
-    expectCommandProblem(peer(undefined, "{not json"), 400, "invalid-json");
-    expectCommandProblem(
-      peer({ ...seeded, payload: ["not", "an", "object"] }),
-      400,
-      "validation-failed",
+    const misdirected = eventRequest(randomHubUserDID());
+    const changedVersion = { ...seeded, aggregate_version: 4 };
+
+    const results = eventResults(
+      peer(eventBatch(seeded, changedVersion, misdirected, unknownKind)),
     );
+    expect(results).toHaveLength(4);
+    expect(results[0]).toEqual({
+      event_id: seeded.event_id,
+      outcome: "duplicate",
+    });
+    expectEventProblem(
+      results[1],
+      seeded.event_id,
+      "federation-event-conflict",
+    );
+    expectEventProblem(
+      results[2],
+      misdirected.event_id,
+      "federation-destination-misdirected",
+    );
+    expectEventProblem(results[3], unknownKind.event_id, "validation-failed", [
+      "kind",
+    ]);
+    // A tenant destination is accepted only by the tenant it names.
+    const {
+      destination_principal_type: _type,
+      destination_principal_did: _did,
+      ...principalFree
+    } = eventRequest(homed.hubUserDID);
+    const forAnotherTenant: DeliverEventRequest = {
+      ...principalFree,
+      destination_tenant_id: "deu",
+    };
+    aggregates.push(forAnotherTenant.aggregate_id);
+    const [tenantElsewhere] = eventResults(peer(eventBatch(forAnotherTenant)));
+    expectEventProblem(
+      tenantElsewhere,
+      forAnotherTenant.event_id,
+      "federation-destination-misdirected",
+    );
+    // The receipt belongs to the tenant that sent the event.
+    const [otherCaller] = eventResults(
+      meshPeerRequest("deu", "usa1", eventBatch(seeded), apiCoverage, {
+        path: EVENT_PEER,
+      }),
+    );
+    expectEventProblem(
+      otherCaller,
+      seeded.event_id,
+      "federation-event-conflict",
+    );
+    expectCommandProblem(peer(undefined, "{not json"), 400, "invalid-json");
+    const refused = peer(
+      eventBatch({
+        ...seeded,
+        payload: ["not", "an", "object"],
+      } as unknown as DeliverEventRequest),
+    );
+    expectCommandProblem(refused, 400, "validation-failed");
+    expect((refused.body as { fields?: string[] }).fields).toEqual([
+      "events[0].payload",
+    ]);
     expect(eventReceiptCount("usa1", unknownKind.aggregate_id)).toBe("0");
   } finally {
     cleanupEventReceipts("usa1", aggregates);

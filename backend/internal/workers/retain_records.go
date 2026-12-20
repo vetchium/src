@@ -1,0 +1,140 @@
+package workers
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"backend/internal/db/sqlc"
+)
+
+// retentionBatch bounds the rows one commit deletes (D8).
+const retentionBatch = 1000
+
+type retainedTable struct {
+	table string
+	keep  float64
+}
+
+// retainedPartitions pairs each table partitioned by month with the retention
+// that governs it.
+func (w *Worker) retainedPartitions() []retainedTable {
+	return []retainedTable{
+		{"vetchium.audit_events", w.retention.AuditEvents.Seconds()},
+		{"vetchium.federation_outbox_history",
+			w.retention.FederationHistory.Seconds()},
+	}
+}
+
+// dropExpiredPartitions drops each monthly partition whose whole range ended
+// before the retention. The application role cannot delete these rows or run
+// DDL, so the database function drops them and audits each drop.
+func (w *Worker) dropExpiredPartitions(ctx context.Context) error {
+	for _, retained := range w.retainedPartitions() {
+		dropped, err := w.queries.DropExpiredPartitions(ctx,
+			sqlc.DropExpiredPartitionsParams{
+				Parent: retained.table, RetentionSeconds: retained.keep,
+				TenantID: w.tenantID,
+			})
+		if err != nil {
+			return fmt.Errorf("drop expired partitions of %s: %w", retained.table, err)
+		}
+		if dropped > 0 {
+			w.log.Info("expired partitions dropped",
+				"event", "expired_partitions_dropped",
+				"table", retained.table, "count", dropped)
+		}
+	}
+	return nil
+}
+
+// pruneFederationHistory deletes what the sender and receiver no longer need
+// once the federation history retention passed: received-event receipts and
+// watermarks, failed or stalled outbox rows, and resolved federation
+// operations past their replay window. Each commit deletes at most 1,000
+// rows of one table and writes one audit event.
+func (w *Worker) pruneFederationHistory(ctx context.Context) error {
+	keep := w.retention.FederationHistory.Seconds()
+	steps := []trimStep{
+		{table: "federation_inbox",
+			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
+				return q.DeleteExpiredFederationInbox(ctx,
+					sqlc.DeleteExpiredFederationInboxParams{
+						RetentionSeconds: keep, Batch: retentionBatch,
+					})
+			}},
+		{table: "federation_event_watermarks",
+			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
+				return q.DeleteStaleFederationEventWatermarks(ctx,
+					sqlc.DeleteStaleFederationEventWatermarksParams{
+						RetentionSeconds: keep, Batch: retentionBatch,
+					})
+			}},
+		{table: "federation_tenant_event_watermarks",
+			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
+				return q.DeleteStaleFederationTenantEventWatermarks(ctx,
+					sqlc.DeleteStaleFederationTenantEventWatermarksParams{
+						RetentionSeconds: keep, Batch: retentionBatch,
+					})
+			}},
+		{table: "federation_outbox",
+			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
+				return q.DeleteExpiredFederationOutbox(ctx,
+					sqlc.DeleteExpiredFederationOutboxParams{
+						RetentionSeconds: keep, Batch: retentionBatch,
+					})
+			}},
+		{table: "federation_operations",
+			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
+				return q.PruneExpiredFederationOperations(ctx, retentionBatch)
+			}},
+	}
+	for _, step := range steps {
+		for {
+			count, err := w.pruneBatch(ctx, step, keep)
+			if err != nil {
+				return fmt.Errorf("prune %s: %w", step.table, err)
+			}
+			if count < retentionBatch {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// pruneBatch runs one batch of step and its audit event in one transaction. A
+// batch that deletes nothing commits nothing.
+func (w *Worker) pruneBatch(
+	ctx context.Context, step trimStep, keepSeconds float64,
+) (int64, error) {
+	tx, err := w.retentionDB.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := sqlc.New(tx)
+	count, err := step.run(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	if count == 0 {
+		return 0, nil
+	}
+	payload, err := json.Marshal(map[string]any{
+		"schema_version": 1, "table": step.table, "count": count,
+		"retention_seconds": int64(keepSeconds),
+	})
+	if err != nil {
+		return 0, err
+	}
+	if err := q.InsertHubPostAuditEvent(ctx, sqlc.InsertHubPostAuditEventParams{
+		TenantID: w.tenantID, Action: "federation.history.pruned",
+		EntityType: "federation_table", EntityID: step.table,
+		ActorType: "worker", ActorID: "workers", Source: "workers",
+		Payload: payload,
+	}); err != nil {
+		return 0, err
+	}
+	return count, tx.Commit(ctx)
+}

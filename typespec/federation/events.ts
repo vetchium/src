@@ -2,9 +2,12 @@ import {
   isCommandID,
   isPrincipalDID,
   isPrincipalType,
+  isTenantID,
   type PrincipalDID,
   type PrincipalType,
+  type TenantID,
 } from "../directory/directory.ts";
+import type { Details } from "../problem/details.ts";
 import { isCommandKind } from "./commands.ts";
 
 export type EventKind = string;
@@ -30,8 +33,11 @@ export function isAggregateType(value: unknown): value is AggregateType {
 export interface DeliverEventRequest {
   event_id: EventID;
   kind: EventKind;
-  destination_principal_type: PrincipalType;
-  destination_principal_did: PrincipalDID;
+  destination_principal_type?: PrincipalType;
+  destination_principal_did?: PrincipalDID;
+  /** Addresses a tenant instead of a principal; excludes the two principal
+   * fields. */
+  destination_tenant_id?: TenantID;
   aggregate_type: AggregateType;
   aggregate_id: string;
   aggregate_version: number;
@@ -44,7 +50,17 @@ export function validateDeliverEventRequest(
   const fields: string[] = [];
   if (!isEventID(request.event_id)) fields.push("event_id");
   if (!isEventKind(request.kind)) fields.push("kind");
-  if (!isPrincipalType(request.destination_principal_type)) {
+  if (request.destination_tenant_id !== undefined) {
+    if (!isTenantID(request.destination_tenant_id)) {
+      fields.push("destination_tenant_id");
+    }
+    if (request.destination_principal_type !== undefined) {
+      fields.push("destination_principal_type");
+    }
+    if (request.destination_principal_did !== undefined) {
+      fields.push("destination_principal_did");
+    }
+  } else if (!isPrincipalType(request.destination_principal_type)) {
     fields.push("destination_principal_type");
   } else if (!isPrincipalDID(request.destination_principal_did)) {
     fields.push("destination_principal_did");
@@ -88,6 +104,39 @@ export function isEventDeliveryOutcome(
   );
 }
 
-export interface EventReceipt {
-  outcome: EventDeliveryOutcome;
+export const MaxDeliverEvents = 100;
+
+export interface DeliverEventsRequest {
+  events: DeliverEventRequest[];
+}
+
+/** Names a field of an event as `events[i].field`. */
+export function validateDeliverEventsRequest(
+  request: DeliverEventsRequest,
+): string[] {
+  if (
+    !Array.isArray(request.events) ||
+    request.events.length < 1 ||
+    request.events.length > MaxDeliverEvents
+  ) {
+    return ["events"];
+  }
+  return request.events.flatMap((event, index) =>
+    validateDeliverEventRequest(event).map(
+      (field) => `events[${index}].${field}`,
+    ),
+  );
+}
+
+/** A receipt's outcome or the problem that refused the event; exactly one is
+ * present. */
+export interface EventDeliveryResult {
+  event_id: EventID;
+  outcome?: EventDeliveryOutcome;
+  problem?: Details;
+}
+
+/** One result for each request event, in request order. */
+export interface DeliverEventsResponse {
+  results: EventDeliveryResult[];
 }

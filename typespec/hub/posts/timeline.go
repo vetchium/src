@@ -22,6 +22,5 @@ func (r ListTimelineRequest) Validate() []string {
 // NextPaginationKey is absent (PST-TL-006).
 type ListTimelineResponse struct {
 	Posts             []Post                `json:"posts"`
-	FollowingCount    int32                 `json:"following_count"`
 	NextPaginationKey *common.PaginationKey `json:"next_pagination_key,omitempty"`
 }

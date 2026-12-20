@@ -87,8 +87,11 @@ mesh reads, commands, events, workers, and Hub portal screens.
   Refuse with `hub-plan-required`.
 - **PST-POS-002** Every tier creates a quote post (PST-QTE-001).
 - **PST-POS-003** A Hub user creates at most 100 posts (top-level, quote, and
-  Repeat, any state) in a rolling 24 hours. Lock the `hub_users` row, count, and
-  insert in one transaction. Refuse with `hub-post-limit-reached` (`429`).
+  Repeat, any state) in a rolling 24 hours. The insert statement counts the
+  author's rows in the window and inserts only below the cap, with no lock
+  (`InsertHubPost`, `InsertHubQuotePost`, `InsertHubRepeatPost`). One user's
+  parallel requests can overshoot the cap by the number in flight. Refuse with
+  `hub-post-limit-reached` (`429`).
 - **PST-POS-013** `create` and `create-quote` take an `Idempotency-Key`
   (`handlerauth.RunIdempotent`, 24-hour replay, bound to the author's DID).
   Read the new post in the same transaction, so a replay answers the same
@@ -116,7 +119,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-POS-009** A post read returns `post_id`, owner card fields from the
   owner's tenant (handle, active alias, display name, picture URL), `kind`,
   body, `tags` (omitted when none), `allow_replies`, reply count, quote count,
-  repeat count, `edited` (`revision > 1`), `created_at`, the quote target,
+  repeat count (read from `hub_post_counters`; a post with no row reads 0;
+  the counts lag by up to 1 minute, PST-RPL-014), `edited` (`revision > 1`), `created_at`, the quote target,
   `blocked_by_owner` (PST-REL-008), and `viewer_repeated` (PST-RPT-008).
 - **PST-POS-010** A removed or taken-down post returns `hub-post-not-found`.
 - **PST-POS-011** Profile posts list newest first by `(created_at, post_id)`,
@@ -144,9 +148,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
 ## Replies
 
 - **PST-RPL-001** Every tier replies. A Hub user writes at most 500 replies
-  (any state) in a rolling 24 hours. The replier's tenant counts them in the
-  `Prepare` hook transaction (PST-RPL-005). Refuse with
-  `hub-post-limit-reached`.
+  (any state) in a rolling 24 hours. The `Prepare` hook transaction
+  (PST-RPL-005) inserts the pending row only below the cap: the insert counts
+  the replier's rows, with no lock. One user's parallel requests can overshoot
+  the cap by the number in flight. Refuse with `hub-post-limit-reached`.
 - **PST-RPL-002** Nesting is post, top-level reply, sub-reply. A sub-reply's
   parent is a top-level reply. A `parent_reply_id` that names a sub-reply is
   refused as `validation-failed`. A reply that answers a sub-reply is a
@@ -156,7 +161,11 @@ mesh reads, commands, events, workers, and Hub portal screens.
   the post owner (`hub-post-replies-closed`, `409`), the post owner blocked
   the replier (`hub-post-reply-refused`, `403`), or the parent reply is not in
   the post or not live (`hub-reply-not-found`). The rule applies to top-level
-  replies and sub-replies.
+  replies and sub-replies. The handler reads the post and the parent with
+  plain `SELECT`s and takes no lock, so a reply can land shortly after the
+  owner closes replies or hides the parent. If the post row is gone, the
+  foreign key rejects the insert, and the handler answers `hub-post-not-found`
+  through a savepoint (`insertReply`).
 - **PST-RPL-004** Before a sub-reply, the replier's hub-api reads the parent
   reply's author from the post owner's tenant. If that author is not the post
   owner, it asks the parent author's tenant (`/mesh/blocks/check`). A block
@@ -171,8 +180,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-RPL-006** The `Prepare` hook inserts the `hub_reply_texts` row as
   `pending` with the operation ID and writes the audit event.
 - **PST-RPL-007** The handler inserts the `hub_post_replies` row with the reply
-  copy, adds 1 to the post's reply count, adds 1 to the parent's child count
-  and child row count, and writes the audit event, in one transaction.
+  copy, one `hub_post_count_deltas` row (reply 1, and for a sub-reply child 1
+  and child row 1), and the audit event, in one transaction. It updates no
+  shared row, so replies to one post run in parallel and never wait for the
+  fan-out job (PST-TL-003).
 - **PST-RPL-008** The `Settle` hook changes a `pending` row to `live` and
   clears the operation ID on success. It deletes a `pending` row on a
   rejection or an abandon. It changes no row in another state.
@@ -212,7 +223,14 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-RPL-012** The post owner hides and unhides a reply (`hidden_by_owner`,
   `live`). The words stay in the reply author's tenant.
 - **PST-RPL-013** Post cleanup: the `clean-removed-hub-posts` job runs one
-  step in each commit and audits it. Steps, in order: enqueue
+  step in each commit and audits it. It starts a post one minute after
+  `removed_at`, longer than the 30 s `statement_timeout`. The reply, quote,
+  and Repeat receivers insert their row only `WHERE EXISTS` a live post (and,
+  for a sub-reply, a live parent), in the one statement that inserts it, so a
+  removal that commits after their reads leaves a race window of that
+  statement, which has committed or aborted by then. A refused reply answers
+  `hub-post-not-found` or `hub-reply-not-found`, as does a foreign-key
+  violation of a purged post or parent. Steps, in order: enqueue
   `hub-post-removed` to at most 100 distinct reply authors and record the
   last one; delete at most 1,000 structure rows that have no child row; delete
   at most 1,000 quote rows; delete at most 1,000 repeat index rows; mark the
@@ -222,6 +240,23 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-RPL-014** Count rule: the reply count and the parent's child count go
   down only when a structure row leaves `live`, and up when it returns. The
   child row count never goes down.
+  - Each change inserts one `hub_post_count_deltas` row in its own
+    transaction: a reply registered, hidden, unhidden, or removed by its
+    author, a quote or Repeat received or ended (PST-QTE-005, PST-RPT-007).
+    The table has no key and no foreign key.
+  - The `apply-hub-counts` job (every 15 s; 1 s in CI) takes up to 5,000 rows
+    of each delta table in one `DELETE ... RETURNING`, sums them for each post,
+    parent reply, and user, applies each sum with one `UPDATE` or upsert, and
+    writes one audit event `hub.counts.applied` with a bounded summary and an
+    operation ID, in one commit. It keeps committing while a batch is full and
+    its budget (3/4 of the timer) lasts. A sum never takes a count below 0, and
+    a parent reply gains only the positive part of the child row sums.
+  - Counts live in `hub_post_counters` (`reply_count`, `quote_count`,
+    `repeat_count`) and `hub_user_counters` (`follower_count`); a missing row
+    reads 0. `child_count` and `child_row_count` stay on the structure row,
+    which only this job updates. A count lags the change by up to 1 minute.
+    hub-ui shows reply, quote, and Repeat counts exact below 1,000, then
+    compact in the active locale (`1.2K`, `3.4M`).
 - **PST-RPL-015** `hub-reply-edited` and `hub-reply-removed` use aggregate
   type `hub_reply`, the reply ID, and the reply's `version`. They share a
   watermark (`Registry.ShareWatermark`). Their origin is the reply author,
@@ -317,18 +352,18 @@ mesh reads, commands, events, workers, and Hub portal screens.
   audit event, and enqueues `hub-post-quoted` in one transaction.
 - **PST-QTE-005** The `hub-post-quoted` receiver records nothing for a target
   that is missing or not live, or whose owner now blocks the quoter.
-  Otherwise it inserts the `hub_post_quotes` row and adds 1 to the quote
-  count.
+  Otherwise it inserts the `hub_post_quotes` row and a quote delta of 1
+  (PST-RPL-014).
 - **PST-QTE-006** Removal of a quote post enqueues `hub-post-unquoted`. The
-  receiver deletes the row and reduces the quote count when a row was
+  receiver deletes the row and records a quote delta of -1 when a row was
   deleted.
 - **PST-QTE-007** `hub-post-quoted` and `hub-post-unquoted` use aggregate type
   `hub_post`, the quote post ID, and the quote post's `version`. They share a
   watermark. Their origin is the quoter, so each payload carries
   `quoter_hub_user_did`.
-- **PST-QTE-013** A receiver that changes a post's quote count locks the post
-  row (`LockHubPostForQuote`) before it reads or writes the quote row. Every
-  writer takes the post lock first, so two writers never deadlock.
+- **PST-QTE-013** A receiver reads the post with a plain `SELECT`
+  (`GetHubPostForQuote`) and locks nothing on it: a quote or Repeat changes
+  counts only through `hub_post_count_deltas` (PST-RPL-014).
 - **PST-QTE-009** An embed reads the target from the owner's tenant
   (`/mesh/posts/read-embeds`), batched by region. A removed or missing target
   returns `unavailable`. The portal shows "This post is not available".
@@ -397,8 +432,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   partial unique index on (`author_hub_user_did`, `quote_target_id`) where
   `kind` is `repeat` and `state` is `live`. A repeat of a post the caller
   already repeats answers `200` with the existing `repeat_post_id` and writes
-  nothing. Otherwise, in one transaction: the PST-POS-003 lock and count, the
-  insert, the audit event `hub.post.repeated`, and `hub-post-repeated`; the
+  nothing. Otherwise, in one transaction: the insert with the PST-POS-003
+  cap count, the audit event `hub.post.repeated`, and `hub-post-repeated`; the
   answer is `201`. A Repeat adds no Timeline entry for the repeater.
 - **PST-RPT-005** `/api/hub/posts/undo-repeat` takes the original's
   `post_id`. The repeater's tenant removes the live Repeat as PST-POS-007
@@ -412,12 +447,14 @@ mesh reads, commands, events, workers, and Hub portal screens.
   type `hub_post`, the Repeat's ID, and the Repeat's `version`. They share a
   watermark. Their origin is the repeater, named in the payload field
   `repeater_hub_user_did`. The receivers run in the original owner's tenant
-  and lock the original first (PST-QTE-013). `hub-post-repeated` records
+  and read the original without a lock (PST-QTE-013). `hub-post-repeated` records
   nothing when the original is missing or not live, or when its owner now
   blocks a repeater other than the owner. Otherwise it inserts the
-  `hub_post_repeats` row and adds 1 to `repeat_count`. `hub-post-unrepeated`
-  deletes the row and reduces `repeat_count` when a row was deleted.
-- **PST-RPT-008** Every post read and embed carries `repeat_count`. A `Post`
+  `hub_post_repeats` row and a repeat delta of 1. `hub-post-unrepeated`
+  deletes the row and records a repeat delta of -1 when a row was deleted
+  (PST-RPL-014).
+- **PST-RPT-008** Every post read and embed carries `repeat_count`, which lags
+  by up to 1 minute (PST-RPL-014). A `Post`
   carries `viewer_repeated`: the viewer's own tenant holds a live Repeat of it
   by the viewer. No one lists who repeated a post.
 - **PST-RPT-009** A live Repeat fans out to the repeater's followers as
@@ -472,11 +509,11 @@ mesh reads, commands, events, workers, and Hub portal screens.
   a follow and a block for the same pair serialize in A's tenant.
   Every change a user starts (follow, unfollow, block, unblock, mute) first
   takes an advisory lock for that user, key `hub-follow:` plus the DID, before
-  any row lock. It never locks the user's `hub_users` row: a follow in the
-  same tenant updates the followee's `follower_count`, so two users who follow
-  each other would deadlock on those rows. The lock also serializes one
-  user's follow caps (PST-FOL-004) and orders the copy and relationship row
-  locks of a follow and a block of that user.
+  any row lock. It never locks the user's `hub_users` row, which every insert
+  that names the user key-shares, so two users who follow each other would
+  wait on each other's rows. The lock also serializes one user's follow caps
+  (PST-FOL-004), which stay exact under it, and orders the copy and
+  relationship row locks of a follow and a block of that user.
 - **PST-REL-003** A block is one-way. When A blocks B, B cannot follow A,
   reply to A's posts, reply below A's replies, edit existing replies on A's
   posts or below A's replies, or quote A's posts. B still reads A's posts and
@@ -556,7 +593,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
     follow with the same sequence would show `following`, and the late event
     would end it at the authority. The two keep rules above prevent this.
   - Once no such event or operation is open, a restart is safe. The
-    `hub-timeline-post-added` watermark is keyed by post, not by the copy.
+    `hub-timeline-post-added` watermark is keyed by post and tenant, not by the
+    copy.
   - The job changes at most 1,000 rows of one table in each commit and
     audits each commit.
   - A reaped copy sends `follow_seq` 1 and gets `following` false with the
@@ -592,8 +630,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-FOL-005** The authority handler locks the relationship row. A
   `follow_seq` at or below `follower_seq` answers success without a change.
   A row with `is_blocked` rejects with `hub-follow-refused` (`403`).
-  Otherwise it sets `is_follower`, `followed_at`, and `follower_seq`, adds 1
-  to the follower count when `is_follower` was false, audits, and answers the
+  Otherwise it sets `is_follower`, `followed_at`, and `follower_seq`, records
+  a follower delta of 1 when `is_follower` was false (PST-FOL-010), audits, and answers the
   followed user's latest 20 live posts and quote posts as (post ID,
   `created_at`) and `follower_seq`. It never answers a Repeat. A `follow_seq` at or below `follower_seq`
   from a user who is not a follower answers `following` false.
@@ -614,14 +652,18 @@ mesh reads, commands, events, workers, and Hub portal screens.
   own follow by PST-FOL-007 in their own transaction.
 - **PST-FOL-009** The `hub-follow-ended` receiver locks the relationship row.
   When the payload `follow_seq` is above `follower_seq`, it clears
-  `is_follower`, sets `follower_seq`, and reduces the follower count when
-  `is_follower` was true. The event uses aggregate type `hub_follow`, the
+  `is_follower`, sets `follower_seq`, and records a follower delta of -1 when
+  `is_follower` was true (PST-FOL-010). The event uses aggregate type `hub_follow`, the
   aggregate ID the follower's DID, and the version `follow_seq`. Its origin
   is the follower, named in the payload field `follower_hub_user_did`.
-- **PST-FOL-010** The followed user's tenant keeps `hub_users.follower_count`
-  in the same transactions as `is_follower`.
+- **PST-FOL-010** The followed user's tenant inserts one
+  `hub_user_count_deltas` row (follower 1 or -1) in the same transaction as the
+  `is_follower` change, and the `apply-hub-counts` job applies it to
+  `hub_user_counters.follower_count` (PST-RPL-014). The count lags by up to
+  1 minute. `hub_users` has no count column and no follow updates it.
 - **PST-FOL-011** No one reads a followers list. `profile/read` returns
-  `follower_range` from the profile's home tenant: `none` (0), `1-9`,
+  `follower_range` from the profile's home tenant, read from `hub_user_counters`
+  (a missing row is `none`), up to 1 minute late: `none` (0), `1-9`,
   `10-99`, `100-999`, `1000-9999`, `10000-99999`, `100000+`. It never returns
   the number.
 - **PST-FOL-012** `/api/hub/follows/list` returns only the caller's copies in
@@ -646,45 +688,80 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `created_at`; a repeat entry's is the Repeat's `created_at`.
 - **PST-TL-002** `create` and `create-quote` insert the author's own Timeline
   entry in the post's transaction.
-- **PST-TL-003** A new live post or quote sets `fanout_done_at` `NULL`. The
-  `fan-out-hub-posts` job runs every minute and keeps committing while posts
-  are pending and its time budget (3/4 of the timer) lasts. Each commit claims
-  with `SKIP LOCKED` the oldest 50 pending posts and the newest 50 of the
-  rest, so one account's backlog cannot hold back the newer posts of other
-  authors. It shares at most 1,000 events among them in equal parts (a post that needs fewer leaves its share to the
-  others), pages each author's relationship rows with `is_follower` by remote
-  DID after `fanout_cursor`, records each cursor, and audits each post. A page
-  under its share sets `fanout_done_at`. A post that is no longer live sets
-  `fanout_done_at` without enqueuing.
+- **PST-TL-003** A new live post, quote, or Repeat inserts its
+  `hub_post_fanouts` row (`post_id`, `created_at`) in the statement that
+  creates it. The `fan-out-hub-posts` job runs every minute and keeps
+  committing while rows are pending and its time budget (3/4 of the timer)
+  lasts. Each commit claims with `SKIP LOCKED` the oldest 50 pending rows and
+  the newest 50 of the rest, so one account's backlog cannot hold back the
+  newer posts of other authors. For each live post it reads the distinct
+  `remote_tenant_id` of the author's `hub_relationships` rows with
+  `is_follower` (a skip scan over `hub_relationships_followers_idx`, so the
+  cost follows the number of tenants, not of followers), enqueues one
+  `hub-timeline-post-added` event for each tenant, deletes the post's row,
+  and audits it, all in the commit. A post that is no longer live deletes the
+  row without enqueuing. The author's own tenant is one of the tenants when
+  local users follow. The job locks only `hub_post_fanouts` rows and reads
+  `hub_posts` without a lock, so it never blocks a reply or a removal.
+  - `remote_tenant_id` is a routing hint (federation.md). The authority sets
+    it from the source tenant of each `hub-follow-set` command, so a
+    follower's next follow command refreshes it. No code moves a Hub user to
+    another tenant yet. When one does, it must send `hub-follow-set` again
+    for every follow of that user, or the user's Timeline misses new posts
+    until it does: the old tenant has no copy and the new tenant gets no
+    event. A hint that names a tenant that does not exist leaves its event
+    retrying at the 5-minute backoff.
 - **PST-TL-004** `hub-timeline-post-added` carries the author's DID, handle,
   and tenant, the post ID, `post_created_at`, and for a Repeat `repeat_of`
-  (PST-RPT-009). It uses aggregate type
-  `hub_post`, the post ID, and the post's `version`. Its origin is the
-  author, named in the payload field `author_hub_user_did`.
-- **PST-TL-005** The receiver inserts the entry only when the reader's copy
-  for the author is `following` or `pending`: the authority fans out only to
-  accepted followers, so a post that arrives while the copy is `pending` was
-  made after the accept and before the settle (PST-FOL-006). A second event
-  for the same post is a no-op. A direct entry replaces a repeat entry for the
-  same post (PST-RPT-011). Then it deletes the reader's entries beyond the
-  newest 1,000 by `entry_at`.
+  (PST-RPT-009). It uses aggregate type `hub_post`, the post ID, and the
+  post's `version`. Its destination is a tenant, not a principal: the
+  receiver accepts it only when it names itself, and its watermark is one row
+  for the post and the tenant (federation.md). Its origin is the author,
+  named in the payload field `author_hub_user_did`.
+- **PST-TL-005** The receiver applies an event in the transaction of its
+  inbox receipt. In one `INSERT ... SELECT` it inserts the entry for every
+  local reader whose `hub_relationship_copies` row for the author is
+  `following` or `pending`, found by `hub_relationship_copies_author_idx`. A
+  `pending` copy gets the entry because the receiver fills every pending or
+  following copy at its tenant: a post that arrives while the copy is
+  `pending` was made after the accept and before the settle (PST-FOL-006), or
+  the follow is still in flight. The statement share-locks the copies it reads, so an
+  unfollow or block that commits first leaves its reader out and one that
+  waits deletes the entry after (PST-TL-007). A second delivery of the event
+  is a `duplicate` and a second event for the same post is `superseded`. A
+  direct entry replaces a repeat entry for the same post (PST-RPT-011). It,
+  the follow settle, own-post inserts, and Repeat receivers never trim: a
+  Timeline can hold more than 1,000 entries until the `trim-hub-timelines`
+  job runs (PST-TL-008). The statement is not batched: with 100,000 readers
+  of one author in one tenant it takes about 1.5 s (`EXPLAIN ANALYZE` on a
+  scratch database, index scan), so the 30 s statement timeout allows about
+  1.5 million. Batch it through a local queue before one tenant can hold
+  that many readers of one author.
 - **PST-TL-006** `/api/hub/timeline/list` reads the reader's entries, then
   reads the posts from each author's tenant in parallel through the fan-out
   helper (PST-RD-001) with `/mesh/posts/get-many`. A post that is removed or
   in a region that does not answer is left out with no notice. A page can be
-  short; the list ends only when the next key is absent. The response has
-  `following_count`.
+  short; the list ends only when the next key is absent. The response has no
+  `following_count`; hub-ui reads the count from `follows/list` only.
 - **PST-TL-007** Unfollow, block, the block receiver, a settle that ends the
   follow, and the pending-follow reaper delete the entries that came through
   the other user from the reader's Timeline: direct entries of that author and
   repeat entries of that repeater (PST-FOL-007, PST-REL-006). A repeat entry
   of the other user's post that a third user repeated stays.
-- **PST-TL-008** The daily `trim-hub-timelines` job deletes entries with
-  `entry_at` more than 90 days old and `hub_follow_log` rows more than
-  24 hours old, at most 1,000 rows of one table in each commit, and audits
-  each commit.
-- **PST-TL-009** Fan-out sends one event per follower. A shared stream for
-  large accounts is deferred (`docs/todo.md`).
+- **PST-TL-008** The hourly `trim-hub-timelines` job deletes entries with
+  `entry_at` more than 90 days old, each Timeline's entries beyond its newest
+  1,000 by `(entry_at, post_id)`, and `hub_follow_log` rows more than 24 hours
+  old, at most 1,000 rows of one table in each commit, and audits each
+  commit. It finds over-limit readers with one grouped count in an
+  index-only scan, 100 readers at a time (about 100 ms for 1 million entries).
+- **PST-TL-009** Fan-out sends one event for each post and tenant, not for
+  each follower. A new post reaches every follower's Timeline within 2
+  minutes at p99 while the tenants are healthy: at most the 1-minute job timer
+  (`fanOutHubPostsTimer`), the 5-second deliverer timer in production
+  (`deliverFederationEventsTimer`), and one relay call and one statement per
+  tenant. A tenant that is down delays only its own readers; its event retries
+  (federation.md). A shared stream for very large accounts is deferred
+  (`docs/todo.md`).
 
 ## Reads
 

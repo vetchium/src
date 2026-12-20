@@ -1,5 +1,23 @@
 -- +goose Up
 
+-- Application connections give up on a runaway statement, a lock wait, or a
+-- transaction left open. The settings are per database: role settings are
+-- cluster-wide, and parallel migrations of different databases would collide.
+-- The owner role that runs migrations, db-seed, and the Playwright fixtures is
+-- unaffected.
+-- +goose StatementBegin
+DO $$
+BEGIN
+    EXECUTE format('ALTER ROLE vetchium_app IN DATABASE %I SET statement_timeout = ''30s''',
+        current_database());
+    EXECUTE format('ALTER ROLE vetchium_app IN DATABASE %I SET lock_timeout = ''10s''',
+        current_database());
+    EXECUTE format('ALTER ROLE vetchium_app IN DATABASE %I SET idle_in_transaction_session_timeout = ''60s''',
+        current_database());
+END
+$$;
+-- +goose StatementEnd
+
 -- The bootstrap creates this schema and establishes its privileges before
 -- Goose runs. Keeping the idempotent declaration here also makes the migration
 -- a complete schema source for tools such as sqlc.
@@ -49,8 +67,14 @@ AS $$
 $$;
 -- +goose StatementEnd
 
+-- Partitioned by month on created_at so retention drops whole partitions
+-- (vetchium.drop_expired_partitions). The primary key leads with the
+-- partition key, which it must contain; nothing references an event.
+-- audit_events_default takes a row that no monthly partition holds, so an
+-- audit write never fails for a missed ensure-partitions run or a backdated
+-- fixture; retention never drops it.
 CREATE TABLE vetchium.audit_events (
-    audit_event_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    audit_event_id uuid NOT NULL DEFAULT uuidv7(),
     tenant_id text NOT NULL,
     action text NOT NULL,
     entity_type text NOT NULL,
@@ -72,8 +96,15 @@ CREATE TABLE vetchium.audit_events (
         length(btrim(entity_id)) > 0 AND
         length(btrim(actor_type)) > 0 AND
         length(btrim(source)) > 0
-    )
-);
+    ),
+    PRIMARY KEY (created_at, audit_event_id)
+) PARTITION BY RANGE (created_at);
+
+CREATE TABLE vetchium.audit_events_default
+    PARTITION OF vetchium.audit_events DEFAULT;
+
+REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.audit_events_default
+    FROM vetchium_app;
 
 CREATE TYPE vetchium.hub_user_state AS ENUM (
 	'provisioning',
@@ -126,8 +157,6 @@ CREATE TABLE vetchium.hub_users (
             char_length(ideal_job) BETWEEN 1 AND 2000
         )
     ),
-    -- Maintained with hub_relationships.is_follower (PST-FOL-010).
-    follower_count integer NOT NULL DEFAULT 0 CHECK (follower_count >= 0),
     totp_secret_ciphertext bytea,
     totp_enabled boolean NOT NULL DEFAULT false,
     totp_last_timestep bigint,
@@ -405,6 +434,9 @@ CREATE TABLE vetchium.hub_work_experiences (
     )
 );
 
+CREATE INDEX hub_work_experiences_user_idx
+    ON vetchium.hub_work_experiences (hub_user_did);
+
 CREATE TABLE vetchium.hub_certifications (
     certification_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
@@ -425,6 +457,9 @@ CREATE TABLE vetchium.hub_certifications (
         updated_at >= created_at
     )
 );
+
+CREATE INDEX hub_certifications_user_idx
+    ON vetchium.hub_certifications (hub_user_did);
 
 CREATE TABLE vetchium.hub_websites (
     website_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -508,6 +543,9 @@ CREATE TABLE vetchium.hub_educational_qualifications (
         updated_at >= created_at
     )
 );
+
+CREATE INDEX hub_educational_qualifications_user_idx
+    ON vetchium.hub_educational_qualifications (hub_user_did);
 
 -- Serialize bounded profile-entry inserts through the owner row. The API also
 -- checks limits to return a useful problem, while these triggers preserve the
@@ -638,6 +676,11 @@ CREATE INDEX federation_operations_recoverable_commands_idx
     ON vetchium.federation_operations (next_attempt_at, created_at, operation_id)
     WHERE state = 'pending' AND target_authority = 'tenant';
 
+-- The retention job prunes resolved operations once they expire.
+CREATE INDEX federation_operations_expired_idx
+    ON vetchium.federation_operations (expires_at)
+    WHERE state IN ('succeeded', 'failed');
+
 CREATE TABLE vetchium.federation_command_ledger (
     command_id uuid PRIMARY KEY,
     source_tenant_id text NOT NULL
@@ -653,14 +696,20 @@ CREATE TABLE vetchium.federation_command_ledger (
 -- Effects of committed authoritative changes, delivered at least once to the
 -- home tenant of the destination principal, re-resolved on every attempt.
 -- payload_bytes keeps the enqueued JSON byte for byte; jsonb would rewrite
--- it.
+-- it. A delivered row leaves for federation_outbox_history, so the table
+-- holds only pending and failed rows.
 CREATE TABLE vetchium.federation_outbox (
     event_id uuid PRIMARY KEY,
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
     destination_principal_type text NOT NULL CHECK (
-        destination_principal_type IN ('hub_user', 'org')
+        destination_principal_type IN ('hub_user', 'org', 'tenant')
     ),
-    destination_principal_did uuid NOT NULL,
+    destination_principal_did uuid,
+    -- Set for a tenant destination: one event of a post for each tenant
+    -- (hub-timeline-post-added) names the tenant, not a principal.
+    destination_tenant_id text CHECK (
+        destination_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'
+    ),
     aggregate_type text NOT NULL CHECK (
         length(btrim(aggregate_type)) BETWEEN 1 AND 100
     ),
@@ -674,26 +723,258 @@ CREATE TABLE vetchium.federation_outbox (
     lease_token uuid,
     leased_until timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
-    delivered_at timestamptz,
     failed_at timestamptz,
     last_error text,
     CONSTRAINT federation_outbox_lease_check CHECK (
         (lease_token IS NULL) = (leased_until IS NULL)
     ),
-    CONSTRAINT federation_outbox_result_check CHECK (
-        NOT (delivered_at IS NOT NULL AND failed_at IS NOT NULL)
+    CONSTRAINT federation_outbox_destination_check CHECK (
+        (destination_principal_type = 'tenant')
+            = (destination_tenant_id IS NOT NULL)
+        AND (destination_principal_type = 'tenant')
+            = (destination_principal_did IS NULL)
     )
 );
 
 CREATE INDEX federation_outbox_due_idx
     ON vetchium.federation_outbox (next_attempt_at, created_at, event_id)
-    WHERE delivered_at IS NULL AND failed_at IS NULL;
+    WHERE failed_at IS NULL;
+
+-- The retention job prunes failed rows by the time they failed, and pending
+-- rows that no deliverer settled by their age.
+CREATE INDEX federation_outbox_failed_idx
+    ON vetchium.federation_outbox (failed_at)
+    WHERE failed_at IS NOT NULL;
+CREATE INDEX federation_outbox_stalled_idx
+    ON vetchium.federation_outbox (created_at)
+    WHERE failed_at IS NULL;
 
 -- The reap-hub-relationships job asks whether an event for a pair is still
 -- undelivered (PST-REL-015).
 CREATE INDEX federation_outbox_undelivered_aggregate_idx
     ON vetchium.federation_outbox (kind, destination_principal_did, aggregate_id)
-    WHERE delivered_at IS NULL AND failed_at IS NULL;
+    WHERE failed_at IS NULL;
+
+-- What an operator needs to trace a delivered event: no payload, which may
+-- carry personal data and which nothing reads once the event is delivered.
+-- The primary key leads with event_id for lookups; the partition key
+-- delivered_at must be part of it.
+CREATE TABLE vetchium.federation_outbox_history (
+    event_id uuid NOT NULL,
+    kind text NOT NULL,
+    destination_principal_type text NOT NULL,
+    destination_principal_did uuid,
+    destination_tenant_id text,
+    aggregate_type text NOT NULL,
+    aggregate_id text NOT NULL,
+    aggregate_version bigint NOT NULL,
+    attempt_count integer NOT NULL,
+    enqueued_at timestamptz NOT NULL,
+    delivered_at timestamptz NOT NULL,
+    -- The receiver's answer.
+    outcome text NOT NULL CHECK (
+        outcome IN ('applied', 'superseded', 'duplicate')
+    ),
+    PRIMARY KEY (event_id, delivered_at)
+) PARTITION BY RANGE (delivered_at);
+
+REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.federation_outbox_history
+    FROM vetchium_app;
+
+-- Takes a row that no monthly partition holds, so a lapsed ensure-partitions
+-- job never stops delivery; retention never drops it.
+CREATE TABLE vetchium.federation_outbox_history_default
+    PARTITION OF vetchium.federation_outbox_history DEFAULT;
+
+REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.federation_outbox_history_default
+    FROM vetchium_app;
+
+-- The application role has no DDL rights, so a job asks this function, which
+-- runs as the table owner, to create the partitions of a monthly-partitioned
+-- table. Months are UTC calendar months. The allowlist is the only table list
+-- (vetchium.drop_expired_partitions repeats it); add a table to both when it
+-- becomes partitioned by month. Default privileges would let the application
+-- role update and delete rows of a new partition directly, so the function
+-- revokes them.
+--
+-- A partition is built as a standalone table and then attached: ATTACH takes
+-- a lighter lock on the parent than CREATE ... PARTITION OF, and the 1 s lock
+-- timeout makes a busy parent fail the job fast instead of queueing every
+-- audited write behind it; the job retries on its next run. A month whose
+-- range already holds rows in the default partition cannot be attached; it is
+-- skipped with a warning, and the job reports the default partition's rows.
+-- +goose StatementBegin
+CREATE FUNCTION vetchium.ensure_monthly_partitions(
+    parent regclass, months_ahead integer
+)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+SET lock_timeout = '1s'
+AS $$
+DECLARE
+    month_start timestamp;
+    range_start timestamptz;
+    range_end timestamptz;
+    parent_name text;
+    key_column text;
+    partition_name text;
+    stranded boolean;
+    created integer := 0;
+BEGIN
+    IF parent NOT IN (
+        'vetchium.federation_outbox_history'::regclass,
+        'vetchium.audit_events'::regclass
+    ) THEN
+        RAISE EXCEPTION '% is not partitioned by month', parent
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    IF months_ahead IS NULL OR months_ahead NOT BETWEEN 0 AND 12 THEN
+        RAISE EXCEPTION 'months_ahead must be between 0 and 12'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    SELECT relname INTO parent_name FROM pg_class WHERE oid = parent;
+    key_column := CASE parent_name
+        WHEN 'audit_events' THEN 'created_at'
+        ELSE 'delivered_at'
+    END;
+    FOR offset_months IN 0..months_ahead LOOP
+        month_start := date_trunc('month', now() AT TIME ZONE 'UTC')
+            + make_interval(months => offset_months);
+        range_start := month_start AT TIME ZONE 'UTC';
+        range_end := (month_start + interval '1 month') AT TIME ZONE 'UTC';
+        partition_name := pg_catalog.format(
+            '%s_%s', parent_name, to_char(month_start, 'YYYY_MM')
+        );
+        CONTINUE WHEN to_regclass(
+            pg_catalog.format('vetchium.%I', partition_name)
+        ) IS NOT NULL;
+        EXECUTE pg_catalog.format(
+            'SELECT EXISTS (SELECT 1 FROM vetchium.%I '
+            'WHERE %I >= %L AND %I < %L)',
+            parent_name || '_default', key_column, range_start,
+            key_column, range_end
+        ) INTO stranded;
+        IF stranded THEN
+            RAISE WARNING '%_default holds rows of %; skipping the partition',
+                parent_name, to_char(month_start, 'YYYY-MM');
+            CONTINUE;
+        END IF;
+        EXECUTE pg_catalog.format(
+            'CREATE TABLE vetchium.%I (LIKE %s INCLUDING ALL)',
+            partition_name, parent
+        );
+        EXECUTE pg_catalog.format(
+            'REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.%I FROM vetchium_app',
+            partition_name
+        );
+        EXECUTE pg_catalog.format(
+            'ALTER TABLE %s ATTACH PARTITION vetchium.%I '
+            'FOR VALUES FROM (%L) TO (%L)',
+            parent, partition_name, range_start, range_end
+        );
+        created := created + 1;
+    END LOOP;
+    RETURN created;
+END;
+$$;
+-- +goose StatementEnd
+
+REVOKE ALL ON FUNCTION vetchium.ensure_monthly_partitions(regclass, integer)
+    FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION vetchium.ensure_monthly_partitions(regclass, integer)
+    TO vetchium_app;
+
+-- Drops the monthly partitions of an allowlisted table whose whole range ends
+-- at or before older_than, which is how retention removes rows the application
+-- role cannot delete. Each drop writes one audit event for audited_tenant in
+-- the same transaction, naming the partition and its range. A partition that
+-- holds the present never qualifies, and the default partition has no range.
+-- older_than must be at least 90 days in the past, so a misconfigured
+-- retention cannot drop recent history; the 1 s lock timeout makes a busy
+-- parent fail the job fast, and it retries on its next run.
+-- +goose StatementBegin
+CREATE FUNCTION vetchium.drop_expired_partitions(
+    parent regclass, older_than timestamptz, audited_tenant text
+)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+SET lock_timeout = '1s'
+AS $$
+DECLARE
+    expired record;
+    range_start timestamptz;
+    range_end timestamptz;
+    dropped integer := 0;
+BEGIN
+    IF parent NOT IN (
+        'vetchium.federation_outbox_history'::regclass,
+        'vetchium.audit_events'::regclass
+    ) THEN
+        RAISE EXCEPTION '% is not partitioned by month', parent
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    IF older_than IS NULL OR older_than > now() - interval '90 days' THEN
+        RAISE EXCEPTION 'older_than must be at least 90 days in the past'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    -- The database stores no tenant identity to compare with, so the check is
+    -- the tenant id syntax; the caller passes its configured tenant.
+    IF audited_tenant IS NULL OR audited_tenant !~ '^[a-z][a-z0-9]{2,15}$' THEN
+        RAISE EXCEPTION 'audited_tenant must be a tenant id'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    FOR expired IN
+        SELECT child.oid::regclass AS partition, child.relname AS name,
+            pg_catalog.pg_get_expr(child.relpartbound, child.oid) AS bound
+        FROM pg_catalog.pg_inherits AS link
+        JOIN pg_catalog.pg_class AS child ON child.oid = link.inhrelid
+        WHERE link.inhparent = parent
+        ORDER BY child.relname
+    LOOP
+        range_start := substring(
+            expired.bound FROM 'FROM \(''([^'']+)''\)'
+        )::timestamptz;
+        range_end := substring(
+            expired.bound FROM 'TO \(''([^'']+)''\)'
+        )::timestamptz;
+        CONTINUE WHEN range_end IS NULL OR range_end > older_than;
+        INSERT INTO vetchium.audit_events (
+            tenant_id, action, entity_type, entity_id, actor_type, actor_id,
+            source, payload
+        ) VALUES (
+            audited_tenant, 'database.partition.dropped', 'database_partition',
+            expired.name, 'worker', 'workers', 'workers',
+            pg_catalog.jsonb_build_object(
+                'schema_version', 1,
+                'parent', (SELECT relname FROM pg_catalog.pg_class
+                    WHERE oid = parent),
+                'partition', expired.name,
+                'range_start', range_start, 'range_end', range_end
+            )
+        );
+        EXECUTE pg_catalog.format('DROP TABLE %s', expired.partition);
+        dropped := dropped + 1;
+    END LOOP;
+    RETURN dropped;
+END;
+$$;
+-- +goose StatementEnd
+
+REVOKE ALL ON FUNCTION vetchium.drop_expired_partitions(
+    regclass, timestamptz, text
+) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION vetchium.drop_expired_partitions(
+    regclass, timestamptz, text
+) TO vetchium_app;
+
+SELECT vetchium.ensure_monthly_partitions(
+    'vetchium.federation_outbox_history', 3
+);
+SELECT vetchium.ensure_monthly_partitions('vetchium.audit_events', 3);
 
 -- One receipt per event ever received, so a redelivery is a no-op.
 CREATE TABLE vetchium.federation_inbox (
@@ -710,6 +991,10 @@ CREATE TABLE vetchium.federation_inbox (
     received_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- The retention job prunes receipts by age.
+CREATE INDEX federation_inbox_received_idx
+    ON vetchium.federation_inbox (received_at);
+
 -- The newest aggregate version applied per event kind and destination
 -- principal, so an older event never overwrites newer state. Kind and
 -- destination are part of the key because one aggregate change may feed
@@ -724,8 +1009,28 @@ CREATE TABLE vetchium.federation_event_watermarks (
     PRIMARY KEY (kind, destination_principal_did, aggregate_type, aggregate_id)
 );
 
+-- The retention job prunes watermarks by the time they last advanced.
+CREATE INDEX federation_event_watermarks_updated_idx
+    ON vetchium.federation_event_watermarks (updated_at);
+
+-- The same watermark for an event addressed to a tenant, which is this one:
+-- one row for each kind and aggregate, not for each reader.
+CREATE TABLE vetchium.federation_tenant_event_watermarks (
+    kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
+    destination_tenant_id text NOT NULL
+        CHECK (destination_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'),
+    aggregate_type text NOT NULL CHECK (length(btrim(aggregate_type)) > 0),
+    aggregate_id text NOT NULL CHECK (length(btrim(aggregate_id)) > 0),
+    aggregate_version bigint NOT NULL CHECK (aggregate_version > 0),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (kind, destination_tenant_id, aggregate_type, aggregate_id)
+);
+
+CREATE INDEX federation_tenant_event_watermarks_updated_idx
+    ON vetchium.federation_tenant_event_watermarks (updated_at);
+
 CREATE TABLE vetchium.hub_sessions (
-    hub_session_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    hub_session_id uuid PRIMARY KEY DEFAULT uuidv7(),
     hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
         ON DELETE CASCADE,
     session_token_hash bytea NOT NULL UNIQUE
@@ -739,6 +1044,9 @@ CREATE TABLE vetchium.hub_sessions (
         authenticated_at >= created_at AND authenticated_at <= expires_at
     )
 );
+
+CREATE INDEX hub_sessions_user_idx
+    ON vetchium.hub_sessions (hub_user_did);
 
 CREATE TABLE vetchium.hub_login_challenges (
     hub_login_challenge_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1062,7 +1370,7 @@ CREATE TABLE vetchium.admin_users (
 );
 
 CREATE TABLE vetchium.admin_sessions (
-    admin_session_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    admin_session_id uuid PRIMARY KEY DEFAULT uuidv7(),
     admin_user_id uuid NOT NULL REFERENCES vetchium.admin_users (admin_user_id)
         ON DELETE CASCADE,
     session_token_hash bytea NOT NULL,
@@ -1664,7 +1972,7 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 CREATE TABLE vetchium.org_sessions (
-    org_session_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_session_id uuid PRIMARY KEY DEFAULT uuidv7(),
     org_user_id uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
         ON DELETE CASCADE,
     session_token_hash bytea NOT NULL UNIQUE
@@ -1677,6 +1985,9 @@ CREATE TABLE vetchium.org_sessions (
         authenticated_at >= created_at AND authenticated_at <= expires_at
     )
 );
+
+CREATE INDEX org_sessions_user_idx
+    ON vetchium.org_sessions (org_user_id);
 
 CREATE TABLE vetchium.org_login_challenges (
     org_login_challenge_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -4053,8 +4364,10 @@ CREATE TABLE vetchium.hub_relationships (
 CREATE INDEX hub_relationships_blocks_idx ON vetchium.hub_relationships
     (local_hub_user_did, blocked_at DESC, remote_hub_user_did)
     WHERE is_blocked;
+-- The fan-out reads the distinct tenants of an author's followers by skipping
+-- from one tenant to the next (PST-TL-003).
 CREATE INDEX hub_relationships_followers_idx ON vetchium.hub_relationships
-    (local_hub_user_did, remote_hub_user_did) WHERE is_follower;
+    (local_hub_user_did, remote_tenant_id) WHERE is_follower;
 -- The reap-hub-relationships scan (PST-REL-015).
 CREATE INDEX hub_relationships_idle_idx ON vetchium.hub_relationships
     (updated_at) WHERE NOT is_follower AND NOT is_blocked
@@ -4096,6 +4409,10 @@ CREATE TABLE vetchium.hub_relationship_copies (
 CREATE INDEX hub_relationship_copies_following_idx
     ON vetchium.hub_relationship_copies
     (local_hub_user_did, followed_at DESC, remote_hub_user_did)
+    WHERE follow_state IN ('pending', 'following');
+-- The readers of one author, for the Timeline receiver (PST-TL-005).
+CREATE INDEX hub_relationship_copies_author_idx
+    ON vetchium.hub_relationship_copies (remote_hub_user_did)
     WHERE follow_state IN ('pending', 'following');
 -- Unfollow and block lookups by the stored handle (PST-REL-008, PST-REL-010).
 CREATE INDEX hub_relationship_copies_handle_idx
@@ -4190,9 +4507,6 @@ CREATE TABLE vetchium.hub_posts (
     allow_replies boolean NOT NULL DEFAULT true,
     -- 0 to 3 Opening catalog tags, NULL when none (PST-TAG-004).
     tag_oids text[],
-    reply_count integer NOT NULL DEFAULT 0 CHECK (reply_count >= 0),
-    quote_count integer NOT NULL DEFAULT 0 CHECK (quote_count >= 0),
-    repeat_count integer NOT NULL DEFAULT 0 CHECK (repeat_count >= 0),
     state vetchium.hub_post_state NOT NULL DEFAULT 'live',
     revision integer NOT NULL DEFAULT 1,
     version bigint NOT NULL DEFAULT 1,
@@ -4204,12 +4518,6 @@ CREATE TABLE vetchium.hub_posts (
     -- The last reply author whose hub-post-removed event a cleanup commit
     -- enqueued; the next commit resumes after it.
     cleanup_author_cursor uuid,
-    -- Set when fan-out to followers finished; NULL while it is pending
-    -- (PST-TL-003).
-    fanout_done_at timestamptz,
-    -- The last follower DID whose hub-timeline-post-added event a fan-out
-    -- commit enqueued; the next commit resumes after it.
-    fanout_cursor uuid,
     -- The quote target reference (PST-OWN-004, PST-QTE-002). The address is a
     -- handle or an Org domain; the tenant is a routing hint only
     -- (federation.md). The target ID is a post ID or an Opening number.
@@ -4279,13 +4587,72 @@ CREATE INDEX hub_posts_created_idx ON vetchium.hub_posts (created_at, post_id);
 -- The post cleanup scan (PST-RPL-013).
 CREATE INDEX hub_posts_cleanup_idx ON vetchium.hub_posts (removed_at, post_id)
     WHERE state <> 'live' AND cleanup_done_at IS NULL;
--- The fan-out scan (PST-TL-003).
-CREATE INDEX hub_posts_fanout_idx ON vetchium.hub_posts (created_at, post_id)
-    WHERE fanout_done_at IS NULL;
 -- One live Repeat of a post for each author (PST-RPT-004).
 CREATE UNIQUE INDEX hub_posts_live_repeat_idx ON vetchium.hub_posts
     (author_hub_user_did, quote_target_id)
     WHERE kind = 'repeat' AND state = 'live';
+
+-- The pending fan-out of a post to its author's followers (PST-TL-003). A new
+-- post, quote, or Repeat inserts its row; the fan-out job deletes it in the
+-- commit that enqueues the events. Only this table changes while a fan-out
+-- runs, never hub_posts.
+CREATE TABLE vetchium.hub_post_fanouts (
+    post_id text COLLATE "C" PRIMARY KEY
+        REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
+    -- The post's created_at, so the scan needs no join.
+    created_at timestamptz NOT NULL
+);
+-- The fan-out scan (PST-TL-003).
+CREATE INDEX hub_post_fanouts_scan_idx ON vetchium.hub_post_fanouts
+    (created_at, post_id);
+
+-- The reply, quote, and Repeat counts of a post (PST-RPL-014). Only the count
+-- job writes it, so no request waits on a counter row. No row reads as 0.
+CREATE TABLE vetchium.hub_post_counters (
+    post_id text COLLATE "C" PRIMARY KEY
+        REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
+    reply_count integer NOT NULL DEFAULT 0 CHECK (reply_count >= 0),
+    quote_count integer NOT NULL DEFAULT 0 CHECK (quote_count >= 0),
+    repeat_count integer NOT NULL DEFAULT 0 CHECK (repeat_count >= 0)
+);
+
+-- One row for each change to a post's counts, inserted in the transaction of
+-- the change and applied once by the count job. No key and no foreign key, so
+-- an insert locks no shared row.
+CREATE TABLE vetchium.hub_post_count_deltas (
+    -- Orders the count job's batches; not a key.
+    delta_id bigint GENERATED ALWAYS AS IDENTITY,
+    post_id text COLLATE "C" NOT NULL,
+    -- The parent reply whose child_count and child_row_count change.
+    parent_reply_id text COLLATE "C",
+    reply_delta integer NOT NULL DEFAULT 0,
+    child_delta integer NOT NULL DEFAULT 0,
+    -- Only a registered sub-reply adds to it; the job applies the positive
+    -- part, so the child row count never goes down (PST-RPL-014).
+    child_row_delta integer NOT NULL DEFAULT 0,
+    quote_delta integer NOT NULL DEFAULT 0,
+    repeat_delta integer NOT NULL DEFAULT 0
+);
+-- The count job's scan (PST-RPL-014).
+CREATE INDEX hub_post_count_deltas_scan_idx
+    ON vetchium.hub_post_count_deltas (delta_id);
+
+-- The follower counts of Hub users (PST-FOL-010).
+CREATE TABLE vetchium.hub_user_counters (
+    hub_user_did uuid PRIMARY KEY
+        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    follower_count integer NOT NULL DEFAULT 0 CHECK (follower_count >= 0)
+);
+
+-- One row for each follow or follow end at this user's tenant, applied once
+-- by the count job.
+CREATE TABLE vetchium.hub_user_count_deltas (
+    delta_id bigint GENERATED ALWAYS AS IDENTITY,
+    hub_user_did uuid NOT NULL,
+    follower_delta integer NOT NULL
+);
+CREATE INDEX hub_user_count_deltas_scan_idx
+    ON vetchium.hub_user_count_deltas (delta_id);
 
 CREATE TABLE vetchium.hub_post_revisions (
     post_id text COLLATE "C" NOT NULL
@@ -4504,7 +4871,9 @@ CREATE INDEX idempotency_expiry_idx
 -- without it. Sessions of the table owner (migrations, fixtures, operators)
 -- are not application writes. Exempt: idempotency_ledger and
 -- federation_command_ledger, the replay ledgers, which record responses
--- rather than changes.
+-- rather than changes; federation_outbox_history, which has no trigger; and
+-- the delivery updates and deletes of federation_outbox, whose trigger fires
+-- on insert only (an enqueue happens beside an audited change).
 -- +goose StatementBegin
 CREATE FUNCTION vetchium.mark_transaction_audited()
 RETURNS trigger
@@ -4558,7 +4927,8 @@ BEGIN
         FROM pg_catalog.pg_class AS c
         WHERE c.relnamespace = 'vetchium'::regnamespace
           AND c.relkind = 'r'
-          AND c.relname <> 'audit_events'
+          AND NOT c.relispartition
+          AND c.relname NOT IN ('audit_events', 'federation_outbox')
     LOOP
         EXECUTE pg_catalog.format(
             'CREATE CONSTRAINT TRIGGER audit_required '
@@ -4572,7 +4942,19 @@ END;
 $$;
 -- +goose StatementEnd
 
+-- Claiming, retrying, failing, and completing an outbox row write no audit
+-- event of their own (a failure audits itself).
+CREATE CONSTRAINT TRIGGER audit_required
+AFTER INSERT ON vetchium.federation_outbox
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION vetchium.require_audit();
+
 -- +goose Down
+DROP TABLE IF EXISTS vetchium.hub_user_count_deltas;
+DROP TABLE IF EXISTS vetchium.hub_user_counters;
+DROP TABLE IF EXISTS vetchium.hub_post_count_deltas;
+DROP TABLE IF EXISTS vetchium.hub_post_counters;
+DROP TABLE IF EXISTS vetchium.hub_post_fanouts;
 DROP TABLE IF EXISTS vetchium.hub_post_replies;
 DROP TABLE IF EXISTS vetchium.hub_post_repeats;
 DROP TABLE IF EXISTS vetchium.hub_post_quotes;
@@ -4719,8 +5101,14 @@ DROP TABLE IF EXISTS vetchium.orgs;
 DROP TYPE IF EXISTS vetchium.org_state;
 DROP TYPE IF EXISTS vetchium.org_billing_interval;
 DROP TABLE IF EXISTS vetchium.org_plans;
+DROP TABLE IF EXISTS vetchium.federation_tenant_event_watermarks;
 DROP TABLE IF EXISTS vetchium.federation_event_watermarks;
 DROP TABLE IF EXISTS vetchium.federation_inbox;
+DROP TABLE IF EXISTS vetchium.federation_outbox_history;
+DROP FUNCTION IF EXISTS vetchium.drop_expired_partitions(
+    regclass, timestamptz, text
+);
+DROP FUNCTION IF EXISTS vetchium.ensure_monthly_partitions(regclass, integer);
 DROP TABLE IF EXISTS vetchium.federation_outbox;
 DROP TABLE IF EXISTS vetchium.federation_command_ledger;
 DROP TABLE IF EXISTS vetchium.hub_account_email_changes;
@@ -4781,3 +5169,15 @@ DROP FUNCTION IF EXISTS vetchium.array_is_distinct(text[]);
 DROP FUNCTION IF EXISTS vetchium.require_audit();
 DROP FUNCTION IF EXISTS vetchium.touch_hub_relationship();
 DROP FUNCTION IF EXISTS vetchium.mark_transaction_audited();
+-- +goose StatementBegin
+DO $$
+BEGIN
+    EXECUTE format('ALTER ROLE vetchium_app IN DATABASE %I RESET idle_in_transaction_session_timeout',
+        current_database());
+    EXECUTE format('ALTER ROLE vetchium_app IN DATABASE %I RESET lock_timeout',
+        current_database());
+    EXECUTE format('ALTER ROLE vetchium_app IN DATABASE %I RESET statement_timeout',
+        current_database());
+END
+$$;
+-- +goose StatementEnd

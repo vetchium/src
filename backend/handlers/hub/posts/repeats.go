@@ -101,26 +101,19 @@ func Repeat(s *hubruntime.Server) http.HandlerFunc {
 						},
 					}, true, nil
 				}
-				// The existing Repeat is read under the lock and before the
-				// cap: a concurrent Repeat of the same post, with another key,
-				// has then committed, and the cap must not refuse it.
-				refused, err := lockPoster(ctx, q, identity.UserDID)
-				if err != nil || refused != nil {
-					return handlerauth.Result[postsspec.RepeatPostResponse]{}, refused, err
-				}
+				// The existing Repeat is read before the insert, so a repeat
+				// of a post the user already repeats answers `200` even at
+				// the cap.
 				if result, found, err := existing(); err != nil || found {
 					return result, nil, err
-				}
-				refused, err = checkPostCap(ctx, s, q, identity.UserDID)
-				if err != nil || refused != nil {
-					return handlerauth.Result[postsspec.RepeatPostResponse]{}, refused, err
 				}
 				id, err := postid.New()
 				if err != nil {
 					return handlerauth.Result[postsspec.RepeatPostResponse]{}, nil, err
 				}
+				since, capLimit := postCap(s)
 				inserted, err := q.InsertHubRepeatPost(ctx, sqlc.InsertHubRepeatPostParams{
-					PostID: id, QuoteOwnerDid: target.did,
+					Since: since, CapLimit: capLimit, PostID: id, QuoteOwnerDid: target.did,
 					QuoteOwnerAddress:  target.address,
 					QuoteOwnerTenantID: target.tenantID, QuoteTargetID: target.id,
 					AuthorHubUserDid: identity.UserDID, TenantID: s.TenantID,
@@ -134,6 +127,10 @@ func Repeat(s *hubruntime.Server) http.HandlerFunc {
 					// request wrote first.
 					if result, found, err := existing(); err != nil || found {
 						return result, nil, err
+					}
+					if inserted.CapReached {
+						return handlerauth.Failure[postsspec.RepeatPostResponse](
+							hubproblem.HubPostLimitReachedError)
 					}
 					return handlerauth.AuthenticationFailure[postsspec.RepeatPostResponse](
 						hubproblem.AuthenticationRequiredError,

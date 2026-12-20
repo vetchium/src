@@ -50,6 +50,8 @@ func (h *postsHarness) create(author pgtype.UUID, body string) (string, int64) {
 		PostID: id, AuthorHubUserDid: author, Body: pgtype.Text{String: body, Valid: true},
 		AllowReplies:     true,
 		EntitledPlanOids: silverPlans, TenantID: "tenant-a",
+		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
+		CapLimit: 100,
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -81,6 +83,11 @@ func (h *postsHarness) backdate(id string, age time.Duration) {
 		id, age.String()); err != nil {
 		h.t.Fatal(err)
 	}
+	if _, err := h.tx.Exec(h.ctx,
+		`UPDATE vetchium.hub_post_fanouts SET created_at = now() - $2::interval WHERE post_id = $1`,
+		id, age.String()); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 func (h *postsHarness) revisions(id string) int {
@@ -104,16 +111,41 @@ func TestHubPostPlanGate(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("silver inserted %d rows, want 1", n)
 	}
-	locked, err := h.q.LockHubUserForPosting(h.ctx, u)
-	if err != nil || locked.HubPlanOid != "hub-silver-tier" {
-		t.Fatalf("lock = %+v, %v", locked, err)
+	var fanouts int
+	if err := h.tx.QueryRow(h.ctx,
+		`SELECT count(*) FROM vetchium.hub_post_fanouts WHERE post_id = $1`, id).Scan(&fanouts); err != nil || fanouts != 1 {
+		t.Fatalf("fan-out rows = %d, %v", fanouts, err)
 	}
-	count, err := h.q.CountHubPostsSince(h.ctx, sqlc.CountHubPostsSinceParams{
-		AuthorHubUserDid: u,
-		Since:            pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
-	})
-	if err != nil || count != 1 {
-		t.Fatalf("count = %d, %v; post %s", count, err, id)
+}
+
+// The cap is counted inside the insert, with no lock (PST-POS-003).
+func TestHubPostCapCountsInsideTheInsert(t *testing.T) {
+	h := newPostsHarness(t)
+	u := h.user("post-cap")
+	h.setPlan(u, "hub-silver-tier")
+	insert := func(limit int64) sqlc.InsertHubPostRow {
+		id, err := postid.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, err := h.q.InsertHubPost(h.ctx, sqlc.InsertHubPostParams{
+			PostID: id, AuthorHubUserDid: u, Body: pgtype.Text{String: "x", Valid: true},
+			AllowReplies: true, EntitledPlanOids: silverPlans, TenantID: "tenant-a",
+			Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
+			CapLimit: limit,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	for range 2 {
+		if row := insert(2); row.InsertedRows != 1 || row.CapReached {
+			t.Fatalf("below the cap = %+v", row)
+		}
+	}
+	if row := insert(2); row.InsertedRows != 0 || !row.CapReached || !row.UserActive {
+		t.Fatalf("at the cap = %+v", row)
 	}
 }
 
@@ -284,6 +316,8 @@ func (h *postsHarness) createTagged(author pgtype.UUID, tags []string) error {
 	_, err = sqlc.New(sp).InsertHubPost(h.ctx, sqlc.InsertHubPostParams{
 		PostID: id, AuthorHubUserDid: author, Body: pgtype.Text{String: "tagged", Valid: true},
 		AllowReplies: true, TagOids: tags, EntitledPlanOids: silverPlans, TenantID: "tenant-a",
+		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
+		CapLimit: 100,
 	})
 	if err != nil {
 		return err

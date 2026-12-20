@@ -8,7 +8,15 @@
     "user": "vetchium_app",
     "name": "tenant_db",
     "passwordFile": "/run/secrets/app_postgres_password",
-    "sslMode": "disable"
+    "sslMode": "disable",
+    "maxConnections": {
+      "adminAPI": 5,
+      "hubAPI": 20,
+      "orgsAPI": 10,
+      "meshAPI": 10,
+      "mcpServer": 5,
+      "workers": 10
+    }
   },
   "workers": {
     "retryBackoffLimit": "5m",
@@ -30,12 +38,18 @@
     "cleanRemovedHubPostsTimer": "1m",
     "purgeHubPostsTimer": "24h",
     "fanOutHubPostsTimer": "1m",
-    "trimHubTimelinesTimer": "24h",
+    "applyHubCountsTimer": "15s",
+    "trimHubTimelinesTimer": "1h",
     "reapHubRelationshipsTimer": "24h",
     "reconcileHubSignupTimer": "10s",
     "reconcileHubEmailChangeTimer": "10s",
     "driveFederationCommandsTimer": "10s",
     "deliverFederationEventsTimer": "5s",
+    "deliverFederationEventsConcurrency": 4,
+    "ensurePartitionsTimer": "24h",
+    "dropExpiredPartitionsTimer": "24h",
+    "pruneFederationHistoryTimer": "24h",
+    "federationEventMaxAge": "720h",
     "deliverOrgEmailTimer": "5s",
     "orgEmailLeaseTTL": "1m",
     "orgEmailMaxAttempts": 5,
@@ -59,6 +73,8 @@
     "baseURL": "http://mesh-api:8080",
     "credentialFile": "/run/secrets/mesh_credential",
     "requestTimeout": "5s",
+    "eventBatchTimeout": "30s",
+    "eventPeerTimeout": "20s",
     "peerAddress": ":8443",
     "peerTLS": {
       "certificateFile": "/run/secrets/mesh_server_certificate",
@@ -160,6 +176,10 @@
         "priceAmountMinor": 4000
       }
     ]
+  },
+  "retention": {
+    "auditEvents": "8760h",
+    "federationHistory": "8760h"
   },
   "marketplace": {
     "deletedPartyConversationRetention": "8760h",

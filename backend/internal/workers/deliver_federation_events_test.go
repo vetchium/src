@@ -26,18 +26,24 @@ func TestEnableFederationEventsSchedulesDelivery(t *testing.T) {
 	t.Parallel()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	worker := New(nil, log, "test", appconfig.Workers{
-		DeliverFederationEventsTimer: 3 * time.Second,
-	}, appconfig.Marketplace{}, nil, nil, nil)
+		DeliverFederationEventsTimer:       3 * time.Second,
+		DeliverFederationEventsConcurrency: 3,
+	}, appconfig.Marketplace{}, appconfig.Retention{}, nil, nil, nil)
 	before := len(worker.jobs)
 	delivery := &deliveryStub{delivered: 2}
 	worker.EnableFederationEvents(delivery)
-	if len(worker.jobs) != before+1 {
-		t.Fatalf("jobs = %d, want %d", len(worker.jobs), before+1)
+	if len(worker.jobs) != before+3 {
+		t.Fatalf("jobs = %d, want %d", len(worker.jobs), before+3)
+	}
+	for i, name := range []string{
+		"deliver-federation-events", "deliver-federation-events-2",
+		"deliver-federation-events-3",
+	} {
+		if job := worker.jobs[before+i]; job.name != name || job.interval != 3*time.Second {
+			t.Fatalf("job = %q every %s, want %q", job.name, job.interval, name)
+		}
 	}
 	job := worker.jobs[len(worker.jobs)-1]
-	if job.name != "deliver-federation-events" || job.interval != 3*time.Second {
-		t.Fatalf("job = %q every %s", job.name, job.interval)
-	}
 	if err := job.run(context.Background()); err != nil || delivery.calls != 1 {
 		t.Fatalf("run = %v after %d calls", err, delivery.calls)
 	}

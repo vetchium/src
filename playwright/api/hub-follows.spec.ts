@@ -158,6 +158,17 @@ async function rangeOf(
   return ((await response.json()) as PublicProfile).follower_range;
 }
 
+/** The count worker applies follower counts, so a range follows a follow or
+ * an unfollow after the worker's interval (PST-FOL-010). */
+async function awaitRange(w: World, range: string): Promise<void> {
+  await expect
+    .poll(() => rangeOf(w.from, w.b, w.a), {
+      timeout: 30_000,
+      intervals: [250],
+    })
+    .toBe(range);
+}
+
 for (const scenario of scenarios) {
   test(`follow (${scenario.name}) reads following, repeats as a no-op, replays one key, lists the user, shows a range, and audits`, async ({
     request,
@@ -205,7 +216,7 @@ for (const scenario of scenarios) {
       expect(mirror).toMatchObject({ users: [], following_count: 0 });
 
       // The follower count is public only as a range, never a number.
-      expect(await rangeOf(w.from, w.b, w.a)).toBe("1-9");
+      await awaitRange(w, "1-9");
       const read = await w.from.hub.readProfile(
         { address: w.a.handle },
         w.b.token,
@@ -246,7 +257,7 @@ for (const scenario of scenarios) {
         (await expectFollowList(await w.from.follows.list({}, w.b.token)))
           .following_count,
       ).toBe(0);
-      await expect.poll(() => rangeOf(w.from, w.b, w.a)).toBe("none");
+      await awaitRange(w, "none");
       expect(
         hubAuditEventsForActor(w.b.did, "hub.follow.ended", w.b.tenant),
       ).toHaveLength(1);
@@ -263,7 +274,7 @@ for (const scenario of scenarios) {
       const w = await world(cast, request, scenario);
       await follow(cast, w.from, w.b, w.a);
       await follow(cast, w.at, w.a, w.b);
-      await expect.poll(() => rangeOf(w.from, w.b, w.a)).toBe("1-9");
+      await awaitRange(w, "1-9");
 
       await expectNoContent(
         await w.at.blocks.block({ user: w.b.handle }, w.a.token),
@@ -292,8 +303,10 @@ for (const scenario of scenarios) {
             .following_count,
         ).toBe(0);
       }
-      await expect.poll(() => rangeOf(w.from, w.b, w.a)).toBe("none");
-      await expect.poll(() => rangeOf(w.at, w.a, w.b)).toBe("none");
+      await awaitRange(w, "none");
+      await expect
+        .poll(() => rangeOf(w.at, w.a, w.b), { timeout: 30_000 })
+        .toBe("none");
 
       // The blocked user cannot follow; the blocker cannot follow either.
       await expectProblem(
@@ -345,7 +358,7 @@ for (const scenario of scenarios) {
       const w = await world(cast, request, scenario);
       await follow(cast, w.from, w.b, w.a);
       await expectFollowing(w.from.follows, w.b.token, w.a.handle);
-      await expect.poll(() => rangeOf(w.from, w.b, w.a)).toBe("1-9");
+      await awaitRange(w, "1-9");
 
       await expectNoContent(
         await w.from.blocks.mute({ user: w.a.handle }, w.b.token),
@@ -356,7 +369,7 @@ for (const scenario of scenarios) {
         muted: true,
         blocked_by_them: false,
       });
-      await expect.poll(() => rangeOf(w.from, w.b, w.a)).toBe("none");
+      await awaitRange(w, "none");
 
       await follow(cast, w.from, w.b, w.a);
       await expectFollowing(w.from.follows, w.b.token, w.a.handle);
@@ -535,7 +548,7 @@ test("follow answers 202 while the followed user's region does not home them, th
     }
     await follow(cast, w.from, w.b, w.a, key);
     await expectFollowing(w.from.follows, w.b.token, w.a.handle);
-    await expect.poll(() => rangeOf(w.from, w.b, w.a)).toBe("1-9");
+    await awaitRange(w, "1-9");
   } finally {
     if (followee !== undefined) setHubHome(followee.did, followee.tenant);
     cast.cleanup();
@@ -597,7 +610,7 @@ test("follow refuses a follower who blocked the user and leaves the state unchan
       follow: "none",
       blocked: true,
     });
-    expect(await rangeOf(w.from, w.b, w.a)).toBe("none");
+    await awaitRange(w, "none");
   } finally {
     cast.cleanup();
   }
@@ -629,7 +642,7 @@ test("follow answers 429 hub-follow-limit-reached at 200 follows a day and at 5,
     await expectProblem(capped, 429, HubFollowLimitReachedError.type);
     expect((await capped.json()).limit).toBe("following");
     expect((await stateOf(w.from, other, w.a)).follow).toBe("none");
-    expect(await rangeOf(w.from, w.b, w.a)).toBe("none");
+    await awaitRange(w, "none");
   } finally {
     cast.cleanup();
   }
@@ -830,7 +843,7 @@ test("follow succeeds after the follower's copy was reaped following an unfollow
     );
     // The followed user's tenant has applied the unfollow once the follower
     // count is gone, so its follower_seq is ahead of a reaped copy's.
-    await expect.poll(() => rangeOf(w.from, w.b, w.a)).toBe("none");
+    await awaitRange(w, "none");
     deleteHubRelationshipCopy(w.b.tenant, w.b.did, w.a.did);
 
     await follow(cast, w.from, w.b, w.a);

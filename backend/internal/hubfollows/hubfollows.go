@@ -45,60 +45,24 @@ const (
 	MaxFollowConflictRetries = 3
 )
 
-// MaxTimelineEntries is the most entries one Timeline keeps (PST-TL-005).
+// MaxTimelineEntries is the most entries one Timeline keeps. Writes never
+// trim; the trim-hub-timelines job enforces it (PST-TL-005, PST-TL-008).
 const MaxTimelineEntries = 1000
 
-// AddTimelinePost inserts one Timeline entry for reader and then trims the
-// Timeline to its newest MaxTimelineEntries (PST-TL-005). A repeat inserts
+// AddTimelinePost inserts one Timeline entry for reader. A repeat inserts
 // nothing, and it replaces a repeat entry of the same post (PST-RPT-011). It
 // runs in the caller's transaction.
 func AddTimelinePost(
 	ctx context.Context, q *sqlc.Queries, reader pgtype.UUID, author User,
 	postID string, createdAt time.Time,
 ) error {
-	inserted, err := q.InsertHubTimelineEntry(ctx, sqlc.InsertHubTimelineEntryParams{
+	_, err := q.InsertHubTimelineEntry(ctx, sqlc.InsertHubTimelineEntryParams{
 		ReaderHubUserDid: reader, AuthorHubUserDid: author.DID,
 		AuthorHandle: author.Handle, AuthorTenantID: author.TenantID,
 		PostID: postID, EntryAt: dbvalue.Timestamp(createdAt),
 	})
 	if err != nil {
 		return fmt.Errorf("insert timeline entry: %w", err)
-	}
-	if inserted == 0 {
-		return nil
-	}
-	return trimTimeline(ctx, q, reader)
-}
-
-// AddTimelineRepeat inserts a repeat entry for reader: the original post of
-// owner, shown at the Repeat's time with repeater named. An existing entry of
-// either kind keeps the post as seen (PST-RPT-010).
-func AddTimelineRepeat(
-	ctx context.Context, q *sqlc.Queries, reader pgtype.UUID, repeater, owner User,
-	originalPostID string, repeatedAt time.Time,
-) error {
-	inserted, err := q.InsertHubTimelineRepeatEntry(ctx,
-		sqlc.InsertHubTimelineRepeatEntryParams{
-			ReaderHubUserDid: reader, AuthorHubUserDid: owner.DID,
-			AuthorHandle: owner.Handle, AuthorTenantID: owner.TenantID,
-			PostID: originalPostID, EntryAt: dbvalue.Timestamp(repeatedAt),
-			RepeaterHubUserDid: repeater.DID, RepeaterHandle: dbvalue.Text(repeater.Handle),
-			RepeaterTenantID: dbvalue.Text(repeater.TenantID),
-		})
-	if err != nil {
-		return fmt.Errorf("insert timeline repeat entry: %w", err)
-	}
-	if inserted == 0 {
-		return nil
-	}
-	return trimTimeline(ctx, q, reader)
-}
-
-func trimTimeline(ctx context.Context, q *sqlc.Queries, reader pgtype.UUID) error {
-	if _, err := q.TrimHubTimeline(ctx, sqlc.TrimHubTimelineParams{
-		ReaderHubUserDid: reader, Keep: MaxTimelineEntries,
-	}); err != nil {
-		return fmt.Errorf("trim timeline: %w", err)
 	}
 	return nil
 }
@@ -132,7 +96,7 @@ func insertBackfill(
 	}); err != nil {
 		return fmt.Errorf("insert timeline entries: %w", err)
 	}
-	return trimTimeline(ctx, q, reader)
+	return nil
 }
 
 // deleteTimelineEntries removes the entries of author from reader's Timeline
@@ -232,9 +196,9 @@ func Follower(command commands.Command) (commands.Principal, bool) {
 // lock, so two of one user's changes never hold the copy and the relationship
 // row in opposite orders. A follow takes the copy first and the followee's
 // relationship row second; a block takes them the other way round. The lock
-// is advisory because a follow in the same tenant updates the followee's
-// hub_users row (follower_count), and a row lock on the follower would make
-// two users who follow each other wait for each other's row.
+// is advisory because a row lock on the follower's hub_users row would make
+// two users who follow each other wait for each other's row. It also keeps
+// the follow caps (PST-FOL-004) exact: the count and the insert run under it.
 func lockUser(ctx context.Context, q *sqlc.Queries, did pgtype.UUID) error {
 	if err := q.LockIdempotency(ctx, "hub-follow:"+dbvalue.FormatUUID(did)); err != nil {
 		return fmt.Errorf("lock user relationship changes: %w", err)
@@ -416,10 +380,10 @@ func handleSet(
 			return commands.Result{}, fmt.Errorf("set follower: %w", err)
 		}
 		if set.BecameFollower {
-			if err := q.AddHubFollowerCount(ctx, sqlc.AddHubFollowerCountParams{
+			if err := q.InsertHubFollowerDelta(ctx, sqlc.InsertHubFollowerDeltaParams{
 				HubUserDid: followee, Delta: 1,
 			}); err != nil {
-				return commands.Result{}, fmt.Errorf("count follower: %w", err)
+				return commands.Result{}, fmt.Errorf("record follower count: %w", err)
 			}
 		}
 		following = following || set.UpdatedRows > 0
@@ -691,10 +655,10 @@ func Block(
 		return false, nil
 	}
 	if row.WasFollower {
-		if err := q.AddHubFollowerCount(ctx, sqlc.AddHubFollowerCountParams{
+		if err := q.InsertHubFollowerDelta(ctx, sqlc.InsertHubFollowerDeltaParams{
 			HubUserDid: blocker.DID, Delta: -1,
 		}); err != nil {
-			return false, fmt.Errorf("count follower: %w", err)
+			return false, fmt.Errorf("record follower count: %w", err)
 		}
 	}
 	if err := enqueueRelationshipChanged(ctx, q, tenantID, blocker, blocked,

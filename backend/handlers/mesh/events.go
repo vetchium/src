@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -16,60 +17,36 @@ import (
 	"backend/internal/meshidentity"
 )
 
-// RelayDeliverEvent routes an outbox event from this tenant's workers to
-// its destination principal's home tenant.
-func RelayDeliverEvent(s *meshapi.Server) http.HandlerFunc {
+// maxRoutingCalls bounds the concurrent coordinator and peer calls of one
+// relayed batch.
+const maxRoutingCalls = 8
+
+// RelayDeliverEvents routes a batch of outbox events from this tenant's
+// workers to their destination principals' home tenants, or to the tenant an
+// event names. It resolves each distinct destination principal once and no
+// tenant destination, receives the events this tenant homes in process, and
+// sends each other tenant's events in one peer call; the answer holds one
+// result for each event.
+//
+//vetchium:multiple-commits each event is received in a transaction of its own, so one refused event never fails the batch
+func RelayDeliverEvents(s *meshapi.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !authenticateRelay(s.Runtime, w, r, s.Credential) {
 			return
 		}
-		var request federationspec.DeliverEventRequest
+		var request federationspec.DeliverEventsRequest
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		resolved, details, err := s.Directory.ResolvePrincipal(r.Context(),
-			directoryspec.ResolvePrincipalRequest{
-				PrincipalType: request.DestinationPrincipalType,
-				PrincipalDID:  request.DestinationPrincipalDID,
-			})
-		if err != nil || (details != nil && details.Type !=
-			coordinatorproblem.DirectoryEntryNotFoundError.Type) {
-			s.WarnContext(r.Context(), "federation event destination unresolved",
-				"event", "federation_event_unrouted",
-				"kind", request.Kind, "error", err)
-			s.Problem(r.Context(), w, federationproblem.EventUndeliveredError)
-			return
-		}
-		if details != nil {
-			s.Problem(r.Context(), w, federationproblem.DestinationNotFoundError)
-			return
-		}
-		if string(resolved.HomeTenantID) == s.TenantID {
-			receiveEvent(s, w, r, request, s.TenantID)
-			return
-		}
-		delivery, err := s.EventPeers.Deliver(
-			r.Context(), resolved.HomeTenantID, request,
-		)
-		if err != nil {
-			s.WarnContext(r.Context(), "federation event peer delivery unconfirmed",
-				"event", "federation_event_undelivered",
-				"kind", request.Kind, "tenant", resolved.HomeTenantID,
-				"error", err)
-			s.Problem(r.Context(), w, federationproblem.EventUndeliveredError)
-			return
-		}
-		if delivery.Problem != nil {
-			s.Problem(r.Context(), w, peerEventProblem(*delivery.Problem))
-			return
-		}
-		writeEventReceipt(s, w, r, *delivery.Receipt)
+		writeEventResults(s, w, r, routeEvents(r.Context(), s, request.Events))
 	}
 }
 
-// PeerDeliverEvent records and applies an event another tenant sent,
-// attributing it to the tenant its client certificate names.
-func PeerDeliverEvent(s *meshapi.Server) http.HandlerFunc {
+// PeerDeliverEvents records and applies the events another tenant sent,
+// attributing them to the tenant its client certificate names.
+//
+//vetchium:multiple-commits each event is received in a transaction of its own, so one refused event never fails the batch
+func PeerDeliverEvents(s *meshapi.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		caller, ok := meshidentity.TenantFromContext(r.Context())
 		if !ok {
@@ -78,49 +55,193 @@ func PeerDeliverEvent(s *meshapi.Server) http.HandlerFunc {
 				`MutualTLS realm="mesh-api"`)
 			return
 		}
-		var request federationspec.DeliverEventRequest
+		var request federationspec.DeliverEventsRequest
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		receiveEvent(s, w, r, request, string(caller))
+		writeEventResults(s, w, r,
+			receiveEvents(r.Context(), s, request.Events, string(caller)))
 	}
 }
 
-func receiveEvent(
-	s *meshapi.Server, w http.ResponseWriter, r *http.Request,
-	request federationspec.DeliverEventRequest, sourceTenantID string,
-) {
-	event, err := events.FromWire(request, sourceTenantID)
-	if err != nil {
-		s.InternalError(r.Context(), w, "parse validated federation event", err)
-		return
-	}
-	outcome, err := s.Events.Receive(r.Context(), event)
-	switch {
-	case errors.Is(err, events.ErrEventConflict):
-		s.Problem(r.Context(), w, federationproblem.EventConflictError)
-	case errors.Is(err, events.ErrMisdirected):
-		s.Problem(r.Context(), w, federationproblem.DestinationMisdirectedError)
-	case errors.Is(err, events.ErrOriginMismatch):
-		s.WarnContext(r.Context(), "federation event origin refused",
-			"event", "federation_event_origin_mismatch",
-			"kind", request.Kind, "sourceTenant", sourceTenantID)
-		s.Problem(r.Context(), w, federationproblem.EventOriginMismatchError)
-	case errors.Is(err, events.ErrUnsupportedKind):
-		s.ValidationFailed(r.Context(), w, []string{"kind"})
-	case err != nil:
-		s.InternalError(r.Context(), w, "receive federation event", err)
-	default:
-		writeEventReceipt(s, w, r, federationspec.EventReceipt{Outcome: outcome})
-	}
+type principalKey struct {
+	principalType directoryspec.PrincipalType
+	did           directoryspec.PrincipalDID
 }
 
-func writeEventReceipt(
+// destinationHome is where the directory homes a destination principal.
+type destinationHome struct {
+	tenant directoryspec.TenantID
+	found  bool
+	err    error
+}
+
+// routeEvents answers each request; the events this tenant homes commit one
+// transaction each.
+//
+//vetchium:multiple-commits each event is received in a transaction of its own
+func routeEvents(
+	ctx context.Context, s *meshapi.Server,
+	requests []federationspec.DeliverEventRequest,
+) []federationspec.EventDeliveryResult {
+	results := make([]federationspec.EventDeliveryResult, len(requests))
+	var distinct []principalKey
+	homes := map[principalKey]*destinationHome{}
+	for i, request := range requests {
+		results[i].EventID = request.EventID
+		if request.DestinationTenantID != nil {
+			continue
+		}
+		key := principalKey{
+			request.DestinationPrincipalType, request.DestinationPrincipalDID,
+		}
+		if homes[key] == nil {
+			homes[key] = &destinationHome{}
+			distinct = append(distinct, key)
+		}
+	}
+	events.ForEach(maxRoutingCalls, len(distinct), func(i int) {
+		resolved, details, err := s.Directory.ResolvePrincipal(ctx,
+			directoryspec.ResolvePrincipalRequest{
+				PrincipalType: distinct[i].principalType,
+				PrincipalDID:  distinct[i].did,
+			})
+		home := homes[distinct[i]]
+		switch {
+		case err != nil:
+			home.err = err
+		case details != nil &&
+			details.Type == coordinatorproblem.DirectoryEntryNotFoundError.Type:
+		case details != nil:
+			home.err = errors.New(details.Type)
+		default:
+			home.tenant, home.found = resolved.HomeTenantID, true
+		}
+	})
+
+	var tenants []directoryspec.TenantID
+	groups := map[directoryspec.TenantID][]int{}
+	for i, request := range requests {
+		var home *destinationHome
+		if request.DestinationTenantID != nil {
+			home = &destinationHome{tenant: *request.DestinationTenantID, found: true}
+		} else {
+			home = homes[principalKey{
+				request.DestinationPrincipalType, request.DestinationPrincipalDID,
+			}]
+		}
+		switch {
+		case home.err != nil:
+			s.WarnContext(ctx, "federation event destination unresolved",
+				"event", "federation_event_unrouted",
+				"kind", request.Kind, "error", home.err)
+			results[i].Problem = &federationproblem.EventUndeliveredError
+		case !home.found:
+			results[i].Problem = &federationproblem.DestinationNotFoundError
+		default:
+			if _, seen := groups[home.tenant]; !seen {
+				tenants = append(tenants, home.tenant)
+			}
+			groups[home.tenant] = append(groups[home.tenant], i)
+		}
+	}
+	events.ForEach(maxRoutingCalls, len(tenants), func(g int) {
+		indexes := groups[tenants[g]]
+		batch := make([]federationspec.DeliverEventRequest, len(indexes))
+		for i, index := range indexes {
+			batch[i] = requests[index]
+		}
+		if string(tenants[g]) == s.TenantID {
+			for i, result := range receiveEvents(ctx, s, batch, s.TenantID) {
+				results[indexes[i]] = result
+			}
+			return
+		}
+		deliveries, err := s.EventPeers.DeliverBatch(ctx, tenants[g], batch)
+		if err == nil && len(deliveries) != len(batch) {
+			err = errors.New("peer answered a different number of events")
+		}
+		for i, index := range indexes {
+			if err != nil {
+				s.WarnContext(ctx, "federation event peer delivery unconfirmed",
+					"event", "federation_event_undelivered",
+					"kind", requests[index].Kind, "tenant", tenants[g],
+					"error", err)
+				results[index].Problem = &federationproblem.EventUndeliveredError
+				continue
+			}
+			if deliveries[i].Problem != nil {
+				passed := peerEventProblem(*deliveries[i].Problem)
+				results[index].Problem = &passed
+				continue
+			}
+			results[index].Outcome = deliveries[i].Outcome
+		}
+	})
+	return results
+}
+
+// receiveEvents applies the events in this tenant's database as sent by
+// sourceTenantID, and answers each.
+//
+//vetchium:multiple-commits each event is received in a transaction of its own
+func receiveEvents(
+	ctx context.Context, s *meshapi.Server,
+	requests []federationspec.DeliverEventRequest, sourceTenantID string,
+) []federationspec.EventDeliveryResult {
+	results := make([]federationspec.EventDeliveryResult, len(requests))
+	received := make([]events.Event, 0, len(requests))
+	// at maps each parsed event to its request.
+	at := make([]int, 0, len(requests))
+	for i, request := range requests {
+		results[i].EventID = request.EventID
+		event, err := events.FromWire(request, sourceTenantID)
+		if err != nil {
+			s.ErrorContext(ctx, "parse validated federation event",
+				"event", "federation_event_receive_failed", "error", err)
+			results[i].Problem = &problem.InternalServerError
+			continue
+		}
+		received = append(received, event)
+		at = append(at, i)
+	}
+	for i, answer := range s.Events.ReceiveBatch(ctx, received) {
+		result := &results[at[i]]
+		request := requests[at[i]]
+		switch err := answer.Err; {
+		case err == nil:
+			result.Outcome = answer.Outcome
+		case errors.Is(err, events.ErrEventConflict):
+			result.Problem = &federationproblem.EventConflictError
+		case errors.Is(err, events.ErrMisdirected):
+			result.Problem = &federationproblem.DestinationMisdirectedError
+		case errors.Is(err, events.ErrOriginMismatch):
+			s.WarnContext(ctx, "federation event origin refused",
+				"event", "federation_event_origin_mismatch",
+				"kind", request.Kind, "sourceTenant", sourceTenantID)
+			result.Problem = &federationproblem.EventOriginMismatchError
+		case errors.Is(err, events.ErrUnsupportedKind),
+			errors.Is(err, events.ErrWrongDestinationForm):
+			invalid := problem.ValidationFailedError
+			invalid.Fields = []string{"kind"}
+			result.Problem = &invalid
+		default:
+			s.ErrorContext(ctx, "receive federation event",
+				"event", "federation_event_receive_failed",
+				"kind", request.Kind, "error", err)
+			result.Problem = &problem.InternalServerError
+		}
+	}
+	return results
+}
+
+func writeEventResults(
 	s *meshapi.Server, w http.ResponseWriter, r *http.Request,
-	receipt federationspec.EventReceipt,
+	results []federationspec.EventDeliveryResult,
 ) {
 	w.Header().Set("Cache-Control", "no-store")
-	s.JSON(r.Context(), w, http.StatusOK, receipt)
+	s.JSON(r.Context(), w, http.StatusOK,
+		federationspec.DeliverEventsResponse{Results: results})
 }
 
 // peerEventProblem passes on only the problems the relay contract declares;
@@ -130,7 +251,6 @@ func peerEventProblem(details problem.Details) problem.Details {
 		federationproblem.EventConflictError,
 		federationproblem.EventOriginMismatchError,
 		federationproblem.DestinationMisdirectedError,
-		problem.InvalidJSONError,
 	} {
 		if details.Type == known.Type {
 			return known

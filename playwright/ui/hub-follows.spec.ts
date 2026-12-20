@@ -224,7 +224,14 @@ test("a user follows from a profile reached through Timeline, sees the range, an
   ).toBeVisible();
   await expect(unfollowButton(page)).toBeVisible();
   await expect(followButton(page)).toHaveCount(0);
-  await expect(page.getByText("1–9 followers")).toBeVisible();
+  // The count worker applies the follower count a moment later, and the page
+  // reads it once (PST-FOL-010).
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByText("1–9 followers")).toBeVisible({
+      timeout: 2_000,
+    });
+  }).toPass({ timeout: 30_000 });
 
   // The own profile counts the follow and lists it on its Following tab; the
   // sidebar keeps Timeline selected there.

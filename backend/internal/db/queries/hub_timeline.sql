@@ -23,21 +23,83 @@ SET author_hub_user_did = EXCLUDED.author_hub_user_did,
 WHERE e.repeater_hub_user_did IS NOT NULL
   AND e.author_hub_user_did = EXCLUDED.author_hub_user_did;
 
--- A repeat entry: the original's post ID and owner, entry_at the Repeat's
--- created_at, and the repeater. An existing entry of either kind wins: the
--- post counts as seen (PST-RPT-010).
--- name: InsertHubTimelineRepeatEntry :execrows
+-- The direct entry of one post for every local reader whose copy of the
+-- author is pending or following, in one statement (PST-TL-005). The share
+-- lock orders the insert against an unfollow or block, which updates the copy
+-- and then deletes the author's entries: an unfollow that commits first
+-- leaves the row out, one that waits deletes the entry after. A direct entry
+-- replaces a repeat entry for the same post (PST-RPT-011) and changes nothing
+-- over a direct entry.
+-- name: InsertHubTimelineEntriesForReaders :execrows
+WITH readers AS (
+    SELECT c.local_hub_user_did AS reader_hub_user_did
+    FROM vetchium.hub_relationship_copies AS c
+    WHERE c.remote_hub_user_did = sqlc.arg(author_hub_user_did)
+      AND c.follow_state IN ('pending', 'following')
+    FOR SHARE OF c
+)
+INSERT INTO vetchium.hub_timeline_entries AS e (
+    reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
+    post_id, entry_at
+)
+SELECT r.reader_hub_user_did, sqlc.arg(author_hub_user_did),
+    sqlc.arg(author_handle), sqlc.arg(author_tenant_id), sqlc.arg(post_id),
+    sqlc.arg(entry_at)
+FROM readers AS r
+ON CONFLICT (reader_hub_user_did, post_id) DO UPDATE
+SET author_hub_user_did = EXCLUDED.author_hub_user_did,
+    author_handle = EXCLUDED.author_handle,
+    author_tenant_id = EXCLUDED.author_tenant_id,
+    repeater_hub_user_did = NULL, repeater_handle = NULL,
+    repeater_tenant_id = NULL, entry_at = EXCLUDED.entry_at
+WHERE e.repeater_hub_user_did IS NOT NULL
+  AND e.author_hub_user_did = EXCLUDED.author_hub_user_did;
+
+-- The repeat entry of a Repeat for every local reader whose copy of the
+-- repeater is pending or following, in one statement (PST-RPT-010): the
+-- original's post ID and owner, entry_at the Repeat's created_at, and the
+-- repeater. It leaves out the owner, a reader who muted or blocked the owner,
+-- and a reader the owner blocked (blocked_by_remote). An existing entry of
+-- either kind wins: the post counts as seen.
+-- name: InsertHubTimelineRepeatEntriesForReaders :execrows
+WITH readers AS (
+    SELECT c.local_hub_user_did AS reader_hub_user_did
+    FROM vetchium.hub_relationship_copies AS c
+    WHERE c.remote_hub_user_did = sqlc.arg(repeater_hub_user_did)
+      AND c.follow_state IN ('pending', 'following')
+      AND c.local_hub_user_did <> sqlc.arg(author_hub_user_did)
+      AND NOT EXISTS (
+          SELECT 1
+          FROM vetchium.hub_user_mutes AS m
+          WHERE m.muter_hub_user_did = c.local_hub_user_did
+            AND m.muted_hub_user_did = sqlc.arg(author_hub_user_did)
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM vetchium.hub_relationships AS r
+          WHERE r.local_hub_user_did = c.local_hub_user_did
+            AND r.remote_hub_user_did = sqlc.arg(author_hub_user_did)
+            AND r.is_blocked
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM vetchium.hub_relationship_copies AS o
+          WHERE o.local_hub_user_did = c.local_hub_user_did
+            AND o.remote_hub_user_did = sqlc.arg(author_hub_user_did)
+            AND o.blocked_by_remote
+      )
+    FOR SHARE OF c
+)
 INSERT INTO vetchium.hub_timeline_entries (
     reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
     post_id, entry_at, repeater_hub_user_did, repeater_handle,
     repeater_tenant_id
 )
-VALUES (
-    sqlc.arg(reader_hub_user_did), sqlc.arg(author_hub_user_did),
+SELECT r.reader_hub_user_did, sqlc.arg(author_hub_user_did),
     sqlc.arg(author_handle), sqlc.arg(author_tenant_id), sqlc.arg(post_id),
     sqlc.arg(entry_at), sqlc.arg(repeater_hub_user_did),
     sqlc.arg(repeater_handle), sqlc.arg(repeater_tenant_id)
-)
+FROM readers AS r
 ON CONFLICT (reader_hub_user_did, post_id) DO NOTHING;
 
 -- The follow backfill: one author's posts for one reader (PST-FOL-006).
@@ -63,8 +125,21 @@ WHERE vetchium.hub_timeline_entries.repeater_hub_user_did IS NOT NULL
   AND vetchium.hub_timeline_entries.author_hub_user_did
       = EXCLUDED.author_hub_user_did;
 
--- Deletes the reader's entries beyond the newest `keep` (PST-TL-005).
--- name: TrimHubTimeline :execrows
+-- Readers with more than `keep` entries after `after_reader`, in reader order,
+-- found by one ordered index-only pass that stops at page_limit hits
+-- (PST-TL-008).
+-- name: ListOverLimitHubTimelineReaders :many
+SELECT e.reader_hub_user_did
+FROM vetchium.hub_timeline_entries AS e
+WHERE e.reader_hub_user_did > sqlc.arg(after_reader)::uuid
+GROUP BY e.reader_hub_user_did
+HAVING count(*) > sqlc.arg(keep)::int
+ORDER BY e.reader_hub_user_did
+LIMIT sqlc.arg(page_limit)::int;
+
+-- Deletes up to `batch` of the reader's entries beyond the newest `keep`
+-- (PST-TL-008).
+-- name: DeleteHubTimelineEntriesBeyondNewest :execrows
 DELETE FROM vetchium.hub_timeline_entries AS e
 USING (
     SELECT t.post_id
@@ -72,6 +147,7 @@ USING (
     WHERE t.reader_hub_user_did = sqlc.arg(reader_hub_user_did)
     ORDER BY t.entry_at DESC, t.post_id DESC
     OFFSET sqlc.arg(keep)::int
+    LIMIT sqlc.arg(batch)::int
 ) AS doomed
 WHERE e.reader_hub_user_did = sqlc.arg(reader_hub_user_did)
   AND e.post_id = doomed.post_id;
@@ -121,71 +197,85 @@ WHERE e.reader_hub_user_did = doomed.reader_hub_user_did
   AND e.post_id = doomed.post_id;
 
 -- name: DeleteOldHubFollowLog :execrows
-DELETE FROM vetchium.hub_follow_log AS l
-WHERE l.follow_log_id IN (
+WITH picked AS MATERIALIZED (
     SELECT o.follow_log_id
     FROM vetchium.hub_follow_log AS o
     WHERE o.followed_at < sqlc.arg(before)::timestamptz
     ORDER BY o.followed_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
-);
+)
+DELETE FROM vetchium.hub_follow_log AS l
+USING picked
+WHERE l.follow_log_id = picked.follow_log_id;
 
 -- Posts whose fan-out is pending (PST-TL-003): the oldest oldest_limit, then
 -- the newest newest_limit of the rest, so a backlog of one account's posts
--- never holds back the newer posts of other authors. The lock keeps two
--- workers off one post.
+-- never holds back the newer posts of other authors. The lock is on the
+-- progress row only and keeps two workers off one post; hub_posts is read
+-- without a lock.
 -- name: ListHubPostsToFanOut :many
 WITH oldest AS (
     SELECT o.post_id
-    FROM vetchium.hub_posts AS o
-    WHERE o.fanout_done_at IS NULL
+    FROM vetchium.hub_post_fanouts AS o
     ORDER BY o.created_at, o.post_id
     LIMIT sqlc.arg(oldest_limit)::int
 ), newest AS (
     SELECT n.post_id
-    FROM vetchium.hub_posts AS n
-    WHERE n.fanout_done_at IS NULL
-      AND n.post_id NOT IN (SELECT oldest.post_id FROM oldest)
+    FROM vetchium.hub_post_fanouts AS n
+    WHERE n.post_id NOT IN (SELECT oldest.post_id FROM oldest)
     ORDER BY n.created_at DESC, n.post_id DESC
     LIMIT sqlc.arg(newest_limit)::int
 )
 SELECT p.post_id, p.author_hub_user_did, u.handle AS author_handle, p.state,
-    p.version, p.created_at, p.fanout_cursor, p.kind, p.quote_owner_did,
+    p.version, p.created_at, p.kind, p.quote_owner_did,
     p.quote_owner_address, p.quote_owner_tenant_id, p.quote_target_id
-FROM vetchium.hub_posts AS p
+FROM vetchium.hub_post_fanouts AS f
+JOIN vetchium.hub_posts AS p ON p.post_id = f.post_id
 JOIN vetchium.hub_users AS u ON u.hub_user_did = p.author_hub_user_did
-WHERE p.fanout_done_at IS NULL
-  AND p.post_id IN (
-      SELECT oldest.post_id FROM oldest
-      UNION ALL
-      SELECT newest.post_id FROM newest
-  )
-ORDER BY p.created_at, p.post_id
-FOR UPDATE OF p SKIP LOCKED;
+WHERE f.post_id IN (
+    SELECT oldest.post_id FROM oldest
+    UNION ALL
+    SELECT newest.post_id FROM newest
+)
+ORDER BY f.created_at, f.post_id
+FOR UPDATE OF f SKIP LOCKED;
 
--- The author's followers after the cursor, by DID (PST-TL-003).
--- name: ListHubFollowersAfter :many
-SELECT r.remote_hub_user_did, r.remote_tenant_id
-FROM vetchium.hub_relationships AS r
-WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
-  AND r.is_follower
-  AND (
-        sqlc.narg(after_hub_user_did)::uuid IS NULL
-        OR r.remote_hub_user_did > sqlc.narg(after_hub_user_did)::uuid
+-- The distinct tenants of the author's followers (PST-TL-003), found by
+-- skipping from one tenant to the next in hub_relationships_followers_idx, so
+-- the cost follows the number of tenants and not of followers.
+-- name: ListHubFollowerTenants :many
+WITH RECURSIVE tenants AS (
+    (
+        SELECT r.remote_tenant_id
+        FROM vetchium.hub_relationships AS r
+        WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
+          AND r.is_follower AND r.remote_tenant_id <> ''
+        ORDER BY r.remote_tenant_id
+        LIMIT 1
     )
-ORDER BY r.remote_hub_user_did
-LIMIT sqlc.arg(page_limit);
+    UNION ALL
+    SELECT (
+        SELECT r.remote_tenant_id
+        FROM vetchium.hub_relationships AS r
+        WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
+          AND r.is_follower AND r.remote_tenant_id > t.remote_tenant_id
+        ORDER BY r.remote_tenant_id
+        LIMIT 1
+    )
+    FROM tenants AS t
+    WHERE t.remote_tenant_id IS NOT NULL
+)
+SELECT t.remote_tenant_id::text AS tenant_id
+FROM tenants AS t
+WHERE t.remote_tenant_id IS NOT NULL
+ORDER BY t.remote_tenant_id;
 
--- name: SetHubPostFanoutCursor :exec
-UPDATE vetchium.hub_posts
-SET fanout_cursor = sqlc.arg(fanout_cursor)
-WHERE post_id = sqlc.arg(post_id);
-
--- name: MarkHubPostFanoutDone :exec
-UPDATE vetchium.hub_posts
-SET fanout_done_at = now()
-WHERE post_id = sqlc.arg(post_id);
+-- Ends the fan-out of posts, whether it finished or the post is no longer
+-- live.
+-- name: DeleteHubPostFanouts :execrows
+DELETE FROM vetchium.hub_post_fanouts
+WHERE post_id = ANY(sqlc.arg(post_ids)::text[]);
 
 -- The database clock, so the trim job and the stored timestamps use one clock
 -- (PST-TL-008).

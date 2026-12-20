@@ -3,6 +3,7 @@ import type { Browser, Locator, Page } from "@playwright/test";
 import type { Post } from "typespec/hub/posts/posts";
 import type { Reply } from "typespec/hub/posts/replies";
 import {
+  moveHubPostRemovedAtBack,
   moveHubPostReplyCreatedAtBack,
   moveHubReplyCreatedAtBack,
 } from "../lib/admin-db.ts";
@@ -332,6 +333,22 @@ test("Load more pages the sub-replies of one reply", async ({
   for (let n = 1; n <= 24; n++) {
     await say(replier, owner, post, `Sub ${n}`, top.reply_id);
   }
+  // The button counts what the count worker applied (PST-RPL-014).
+  await expect
+    .poll(
+      async () =>
+        (
+          await expectPost(
+            await owner.posts.get(
+              { owner: post.owner.handle, post_id: post.post_id },
+              owner.token,
+            ),
+            200,
+          )
+        ).reply_count,
+      { timeout: 30_000, intervals: [500] },
+    )
+    .toBe(25);
   await signIn(page, replierUser);
   await page.goto(postURL(ownerUser, post));
 
@@ -666,6 +683,28 @@ test("a reply that stays pending shows that the region has not answered", async 
   await expect(page.locator("#reply-body-post")).not.toHaveValue("");
 });
 
+/** Waits until post cleanup told the replier's tenant that the post went. */
+async function awaitPostRemoved(
+  replier: Session,
+  replierUser: HubTestUser,
+  reply: Reply,
+): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const listed = await expectAuthorReplies(
+          await replier.replies.listByAuthor(
+            { owner: replierUser.handle },
+            replier.token,
+          ),
+        );
+        return listed.replies.find((r) => r.reply_id === reply.reply_id)?.state;
+      },
+      { timeout: 30_000, intervals: [500] },
+    )
+    .toBe("post_removed");
+}
+
 test("the author removes a reply from the Replies tab, also after the post was removed", async ({
   page,
   browser,
@@ -685,22 +724,9 @@ test("the author removes a reply from the Replies tab, also after the post was r
   await expectNoContent(
     await owner.posts.remove({ post_id: post.post_id }, owner.token),
   );
+  moveHubPostRemovedAtBack(post.post_id, "sgp");
   // Post cleanup tells the author's tenant after the removal commits.
-  await expect
-    .poll(
-      async () => {
-        const listed = await expectAuthorReplies(
-          await replier.replies.listByAuthor(
-            { owner: replierUser.handle },
-            replier.token,
-          ),
-        );
-        return listed.replies.find((r) => r.reply_id === onGone.reply_id)
-          ?.state;
-      },
-      { timeout: 30_000, intervals: [500] },
-    )
-    .toBe("post_removed");
+  await awaitPostRemoved(replier, replierUser, onGone);
 
   // Another viewer sees the context but no Remove.
   const viewer = await guest(browser, ownerUser);
@@ -759,6 +785,8 @@ test("the Replies tab lists the replies and marks one whose post was removed", a
   await expectNoContent(
     await owner.posts.remove({ post_id: post.post_id }, owner.token),
   );
+  moveHubPostRemovedAtBack(post.post_id, "sgp");
+  await awaitPostRemoved(replier, replierUser, onGone);
   await signIn(page, viewerUser);
   await page.goto(`${HUB_PORTAL}/u/${replierUser.handle}`);
   await page.getByRole("tab", { name: "Replies" }).click();

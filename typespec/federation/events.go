@@ -2,11 +2,13 @@ package federation
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/vetchium/src/typespec/directory"
+	"github.com/vetchium/src/typespec/problem"
 )
 
 type EventKind string
@@ -38,12 +40,16 @@ func IsAggregateID(value string) bool {
 type DeliverEventRequest struct {
 	EventID                  EventID                 `json:"event_id"`
 	Kind                     EventKind               `json:"kind"`
-	DestinationPrincipalType directory.PrincipalType `json:"destination_principal_type"`
-	DestinationPrincipalDID  directory.PrincipalDID  `json:"destination_principal_did"`
-	AggregateType            AggregateType           `json:"aggregate_type"`
-	AggregateID              string                  `json:"aggregate_id"`
-	AggregateVersion         int64                   `json:"aggregate_version"`
-	Payload                  json.RawMessage         `json:"payload"`
+	DestinationPrincipalType directory.PrincipalType `json:"destination_principal_type,omitempty"`
+	DestinationPrincipalDID  directory.PrincipalDID  `json:"destination_principal_did,omitempty"`
+	// DestinationTenantID addresses a tenant instead of a principal; it
+	// excludes the two principal fields. A pointer, so an empty string is
+	// present and invalid, as in the TypeScript validator.
+	DestinationTenantID *directory.TenantID `json:"destination_tenant_id,omitempty"`
+	AggregateType       AggregateType       `json:"aggregate_type"`
+	AggregateID         string              `json:"aggregate_id"`
+	AggregateVersion    int64               `json:"aggregate_version"`
+	Payload             json.RawMessage     `json:"payload"`
 }
 
 func (r *DeliverEventRequest) Normalize() {}
@@ -56,11 +62,22 @@ func (r DeliverEventRequest) Validate() []string {
 	if !IsEventKind(r.Kind) {
 		fields = append(fields, "kind")
 	}
-	if !directory.IsPrincipalType(r.DestinationPrincipalType) {
+	switch {
+	case r.DestinationTenantID != nil:
+		if !directory.IsTenantID(*r.DestinationTenantID) {
+			fields = append(fields, "destination_tenant_id")
+		}
+		if r.DestinationPrincipalType != "" {
+			fields = append(fields, "destination_principal_type")
+		}
+		if r.DestinationPrincipalDID != "" {
+			fields = append(fields, "destination_principal_did")
+		}
+	case !directory.IsPrincipalType(r.DestinationPrincipalType):
 		fields = append(fields, "destination_principal_type")
-	} else if !directory.IsPrincipal(
+	case !directory.IsPrincipal(
 		r.DestinationPrincipalType, r.DestinationPrincipalDID,
-	) {
+	):
 		fields = append(fields, "destination_principal_did")
 	}
 	if !IsAggregateType(r.AggregateType) {
@@ -95,6 +112,40 @@ func IsEventDeliveryOutcome(value EventDeliveryOutcome) bool {
 	}
 }
 
-type EventReceipt struct {
-	Outcome EventDeliveryOutcome `json:"outcome"`
+// MaxDeliverEvents is the most events one delivery carries.
+const MaxDeliverEvents = 100
+
+// DeliverEventsRequest carries events of one source tenant.
+type DeliverEventsRequest struct {
+	Events []DeliverEventRequest `json:"events"`
+}
+
+func (r *DeliverEventsRequest) Normalize() {}
+
+// Validate names a field of an event as events[i].field.
+func (r DeliverEventsRequest) Validate() []string {
+	if len(r.Events) < 1 || len(r.Events) > MaxDeliverEvents {
+		return []string{"events"}
+	}
+	fields := []string{}
+	for i, event := range r.Events {
+		for _, field := range event.Validate() {
+			fields = append(fields, fmt.Sprintf("events[%d].%s", i, field))
+		}
+	}
+	return fields
+}
+
+// EventDeliveryResult is a receipt's outcome or the problem that refused the
+// event; exactly one is set.
+type EventDeliveryResult struct {
+	EventID EventID              `json:"event_id"`
+	Outcome EventDeliveryOutcome `json:"outcome,omitempty"`
+	Problem *problem.Details     `json:"problem,omitempty"`
+}
+
+// DeliverEventsResponse holds one result for each request event, in request
+// order.
+type DeliverEventsResponse struct {
+	Results []EventDeliveryResult `json:"results"`
 }

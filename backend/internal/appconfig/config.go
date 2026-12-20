@@ -43,6 +43,7 @@ type Config struct {
 	OrgDomainVerification OrgDomainVerification
 	OrgBilling            OrgBilling
 	Marketplace           Marketplace
+	Retention             Retention
 	MCPServer             Server
 	// AI is nil when the tenant offers no AI.
 	AI *AI
@@ -65,6 +66,19 @@ type Database struct {
 	Name         string
 	PasswordFile string
 	SSLMode      string
+	// MaxConnections is the pgx pool size of each service. One tenant's
+	// services together must stay well below PostgreSQL max_connections
+	// (database.md).
+	MaxConnections MaxConnections
+}
+
+type MaxConnections struct {
+	AdminAPI  int32
+	HubAPI    int32
+	OrgsAPI   int32
+	MeshAPI   int32
+	MCPServer int32
+	Workers   int32
 }
 
 type AdminAPIServer struct {
@@ -72,36 +86,44 @@ type AdminAPIServer struct {
 }
 
 type Workers struct {
-	RetryBackoffLimit            time.Duration
-	PruneAdminSessionsTimer      time.Duration
-	PruneEphemeralDataTimer      time.Duration
-	DeliverHubEmailTimer         time.Duration
-	HubEmailLeaseTTL             time.Duration
-	HubEmailMaxAttempts          int
-	AdvanceHubSubscriptionsTimer time.Duration
-	ExpireOrgOpeningsTimer       time.Duration
-	ExpireOrgEngagementsTimer    time.Duration
-	ExpireApplicationOffersTimer time.Duration
-	RetainApplicationsTimer      time.Duration
-	RetainOrgContactsTimer       time.Duration
-	ExpireChatRequestsTimer      time.Duration
-	RefreshHubApplicationsTimer  time.Duration
-	ReapHubPendingRepliesTimer   time.Duration
-	ReapHubPendingFollowsTimer   time.Duration
-	CleanRemovedHubPostsTimer    time.Duration
-	PurgeHubPostsTimer           time.Duration
-	FanOutHubPostsTimer          time.Duration
-	TrimHubTimelinesTimer        time.Duration
-	ReapHubRelationshipsTimer    time.Duration
-	ReconcileHubSignupTimer      time.Duration
-	ReconcileHubEmailChangeTimer time.Duration
-	DriveFederationCommandsTimer time.Duration
-	DeliverFederationEventsTimer time.Duration
-	DeliverOrgEmailTimer         time.Duration
-	OrgEmailLeaseTTL             time.Duration
-	OrgEmailMaxAttempts          int
-	ReconcileOrgSignupTimer      time.Duration
-	VerifyOrgDomainsTimer        time.Duration
+	RetryBackoffLimit                  time.Duration
+	PruneAdminSessionsTimer            time.Duration
+	PruneEphemeralDataTimer            time.Duration
+	DeliverHubEmailTimer               time.Duration
+	HubEmailLeaseTTL                   time.Duration
+	HubEmailMaxAttempts                int
+	AdvanceHubSubscriptionsTimer       time.Duration
+	ExpireOrgOpeningsTimer             time.Duration
+	ExpireOrgEngagementsTimer          time.Duration
+	ExpireApplicationOffersTimer       time.Duration
+	RetainApplicationsTimer            time.Duration
+	RetainOrgContactsTimer             time.Duration
+	ExpireChatRequestsTimer            time.Duration
+	RefreshHubApplicationsTimer        time.Duration
+	ReapHubPendingRepliesTimer         time.Duration
+	ReapHubPendingFollowsTimer         time.Duration
+	CleanRemovedHubPostsTimer          time.Duration
+	PurgeHubPostsTimer                 time.Duration
+	FanOutHubPostsTimer                time.Duration
+	ApplyHubCountsTimer                time.Duration
+	TrimHubTimelinesTimer              time.Duration
+	ReapHubRelationshipsTimer          time.Duration
+	ReconcileHubSignupTimer            time.Duration
+	ReconcileHubEmailChangeTimer       time.Duration
+	DriveFederationCommandsTimer       time.Duration
+	DeliverFederationEventsTimer       time.Duration
+	DeliverFederationEventsConcurrency int
+	EnsurePartitionsTimer              time.Duration
+	DropExpiredPartitionsTimer         time.Duration
+	PruneFederationHistoryTimer        time.Duration
+	// FederationEventMaxAge is the age after which the sender stops
+	// retrying an event and marks it failed.
+	FederationEventMaxAge   time.Duration
+	DeliverOrgEmailTimer    time.Duration
+	OrgEmailLeaseTTL        time.Duration
+	OrgEmailMaxAttempts     int
+	ReconcileOrgSignupTimer time.Duration
+	VerifyOrgDomainsTimer   time.Duration
 }
 
 type HubAPIServer struct {
@@ -143,6 +165,20 @@ type OrgDomainVerification struct {
 	FailingGracePeriod   time.Duration
 	InconclusiveRetry    time.Duration
 	InconclusiveLimit    time.Duration
+}
+
+// MinimumRetention is the shortest retention of the audit and federation
+// history tables (90 days).
+const MinimumRetention = 2160 * time.Hour
+
+// Retention is how long the tenant keeps records that no product feature
+// reads again. Whole monthly partitions older than it are dropped, so a
+// record may outlive it by up to a month.
+type Retention struct {
+	AuditEvents time.Duration
+	// FederationHistory covers delivered outbox rows, received-event
+	// receipts and watermarks, and failed outbox rows.
+	FederationHistory time.Duration
 }
 
 type Marketplace struct {
@@ -207,9 +243,18 @@ type MeshAPIServer struct {
 	BaseURL        string
 	CredentialFile string
 	RequestTimeout time.Duration
-	PeerAddress    string
-	PeerTLS        MeshServerTLS
+	// EventBatchTimeout bounds the workers' relay call of one event batch,
+	// which covers up to 100 directory lookups and the peer calls;
+	// EventPeerTimeout bounds one peer call inside it.
+	EventBatchTimeout time.Duration
+	EventPeerTimeout  time.Duration
+	PeerAddress       string
+	PeerTLS           MeshServerTLS
 }
+
+// FederationEventLease is how long the event deliverer leases a claimed batch.
+// The batch relay timeout nests inside it.
+const FederationEventLease = time.Minute
 
 type Server struct{}
 
@@ -229,8 +274,14 @@ type fileConfig struct {
 	OrgDomainVerification *fileOrgDomainVerification `json:"orgDomainVerification"`
 	OrgBilling            *fileOrgBilling            `json:"orgBilling"`
 	Marketplace           *fileMarketplace           `json:"marketplace"`
+	Retention             *fileRetention             `json:"retention"`
 	MCPServer             *Server                    `json:"mcpServer"`
 	AI                    *fileAI                    `json:"ai"`
+}
+
+type fileRetention struct {
+	AuditEvents       string `json:"auditEvents"`
+	FederationHistory string `json:"federationHistory"`
 }
 
 type fileMarketplace struct {
@@ -252,11 +303,13 @@ type fileMeshClientTLS struct {
 }
 
 type fileMeshAPIServer struct {
-	BaseURL        string            `json:"baseURL"`
-	CredentialFile string            `json:"credentialFile"`
-	RequestTimeout string            `json:"requestTimeout"`
-	PeerAddress    string            `json:"peerAddress"`
-	PeerTLS        fileMeshServerTLS `json:"peerTLS"`
+	BaseURL           string            `json:"baseURL"`
+	CredentialFile    string            `json:"credentialFile"`
+	RequestTimeout    string            `json:"requestTimeout"`
+	EventBatchTimeout string            `json:"eventBatchTimeout"`
+	EventPeerTimeout  string            `json:"eventPeerTimeout"`
+	PeerAddress       string            `json:"peerAddress"`
+	PeerTLS           fileMeshServerTLS `json:"peerTLS"`
 }
 
 type fileMeshServerTLS struct {
@@ -272,6 +325,17 @@ type fileDatabase struct {
 	Name         string `json:"name"`
 	PasswordFile string `json:"passwordFile"`
 	SSLMode      string `json:"sslMode"`
+
+	MaxConnections fileMaxConnections `json:"maxConnections"`
+}
+
+type fileMaxConnections struct {
+	AdminAPI  int32 `json:"adminAPI"`
+	HubAPI    int32 `json:"hubAPI"`
+	OrgsAPI   int32 `json:"orgsAPI"`
+	MeshAPI   int32 `json:"meshAPI"`
+	MCPServer int32 `json:"mcpServer"`
+	Workers   int32 `json:"workers"`
 }
 
 type fileAdminAPIServer struct {
@@ -279,36 +343,42 @@ type fileAdminAPIServer struct {
 }
 
 type fileWorkers struct {
-	RetryBackoffLimit            string `json:"retryBackoffLimit"`
-	PruneAdminSessionsTimer      string `json:"pruneAdminSessionsTimer"`
-	PruneEphemeralDataTimer      string `json:"pruneEphemeralDataTimer"`
-	DeliverHubEmailTimer         string `json:"deliverHubEmailTimer"`
-	HubEmailLeaseTTL             string `json:"hubEmailLeaseTTL"`
-	HubEmailMaxAttempts          int    `json:"hubEmailMaxAttempts"`
-	AdvanceHubSubscriptionsTimer string `json:"advanceHubSubscriptionsTimer"`
-	ExpireOrgOpeningsTimer       string `json:"expireOrgOpeningsTimer"`
-	ExpireOrgEngagementsTimer    string `json:"expireOrgEngagementsTimer"`
-	ExpireApplicationOffersTimer string `json:"expireApplicationOffersTimer"`
-	RetainApplicationsTimer      string `json:"retainApplicationsTimer"`
-	RetainOrgContactsTimer       string `json:"retainOrgContactsTimer"`
-	ExpireChatRequestsTimer      string `json:"expireChatRequestsTimer"`
-	RefreshHubApplicationsTimer  string `json:"refreshHubApplicationsTimer"`
-	ReapHubPendingRepliesTimer   string `json:"reapHubPendingRepliesTimer"`
-	ReapHubPendingFollowsTimer   string `json:"reapHubPendingFollowsTimer"`
-	CleanRemovedHubPostsTimer    string `json:"cleanRemovedHubPostsTimer"`
-	PurgeHubPostsTimer           string `json:"purgeHubPostsTimer"`
-	FanOutHubPostsTimer          string `json:"fanOutHubPostsTimer"`
-	TrimHubTimelinesTimer        string `json:"trimHubTimelinesTimer"`
-	ReapHubRelationshipsTimer    string `json:"reapHubRelationshipsTimer"`
-	ReconcileHubSignupTimer      string `json:"reconcileHubSignupTimer"`
-	ReconcileHubEmailChangeTimer string `json:"reconcileHubEmailChangeTimer"`
-	DriveFederationCommandsTimer string `json:"driveFederationCommandsTimer"`
-	DeliverFederationEventsTimer string `json:"deliverFederationEventsTimer"`
-	DeliverOrgEmailTimer         string `json:"deliverOrgEmailTimer"`
-	OrgEmailLeaseTTL             string `json:"orgEmailLeaseTTL"`
-	OrgEmailMaxAttempts          int    `json:"orgEmailMaxAttempts"`
-	ReconcileOrgSignupTimer      string `json:"reconcileOrgSignupTimer"`
-	VerifyOrgDomainsTimer        string `json:"verifyOrgDomainsTimer"`
+	RetryBackoffLimit                  string `json:"retryBackoffLimit"`
+	PruneAdminSessionsTimer            string `json:"pruneAdminSessionsTimer"`
+	PruneEphemeralDataTimer            string `json:"pruneEphemeralDataTimer"`
+	DeliverHubEmailTimer               string `json:"deliverHubEmailTimer"`
+	HubEmailLeaseTTL                   string `json:"hubEmailLeaseTTL"`
+	HubEmailMaxAttempts                int    `json:"hubEmailMaxAttempts"`
+	AdvanceHubSubscriptionsTimer       string `json:"advanceHubSubscriptionsTimer"`
+	ExpireOrgOpeningsTimer             string `json:"expireOrgOpeningsTimer"`
+	ExpireOrgEngagementsTimer          string `json:"expireOrgEngagementsTimer"`
+	ExpireApplicationOffersTimer       string `json:"expireApplicationOffersTimer"`
+	RetainApplicationsTimer            string `json:"retainApplicationsTimer"`
+	RetainOrgContactsTimer             string `json:"retainOrgContactsTimer"`
+	ExpireChatRequestsTimer            string `json:"expireChatRequestsTimer"`
+	RefreshHubApplicationsTimer        string `json:"refreshHubApplicationsTimer"`
+	ReapHubPendingRepliesTimer         string `json:"reapHubPendingRepliesTimer"`
+	ReapHubPendingFollowsTimer         string `json:"reapHubPendingFollowsTimer"`
+	CleanRemovedHubPostsTimer          string `json:"cleanRemovedHubPostsTimer"`
+	PurgeHubPostsTimer                 string `json:"purgeHubPostsTimer"`
+	FanOutHubPostsTimer                string `json:"fanOutHubPostsTimer"`
+	ApplyHubCountsTimer                string `json:"applyHubCountsTimer"`
+	TrimHubTimelinesTimer              string `json:"trimHubTimelinesTimer"`
+	ReapHubRelationshipsTimer          string `json:"reapHubRelationshipsTimer"`
+	ReconcileHubSignupTimer            string `json:"reconcileHubSignupTimer"`
+	ReconcileHubEmailChangeTimer       string `json:"reconcileHubEmailChangeTimer"`
+	DriveFederationCommandsTimer       string `json:"driveFederationCommandsTimer"`
+	DeliverFederationEventsTimer       string `json:"deliverFederationEventsTimer"`
+	DeliverFederationEventsConcurrency int    `json:"deliverFederationEventsConcurrency"`
+	EnsurePartitionsTimer              string `json:"ensurePartitionsTimer"`
+	DropExpiredPartitionsTimer         string `json:"dropExpiredPartitionsTimer"`
+	PruneFederationHistoryTimer        string `json:"pruneFederationHistoryTimer"`
+	FederationEventMaxAge              string `json:"federationEventMaxAge"`
+	DeliverOrgEmailTimer               string `json:"deliverOrgEmailTimer"`
+	OrgEmailLeaseTTL                   string `json:"orgEmailLeaseTTL"`
+	OrgEmailMaxAttempts                int    `json:"orgEmailMaxAttempts"`
+	ReconcileOrgSignupTimer            string `json:"reconcileOrgSignupTimer"`
+	VerifyOrgDomainsTimer              string `json:"verifyOrgDomainsTimer"`
 }
 
 type fileHubAPIServer struct {
@@ -430,6 +500,19 @@ func LoadFile(path string) (Config, error) {
 			return Config{}, configError(path, err)
 		}
 	}
+	for name, value := range map[string]int32{
+		"database.maxConnections.adminAPI":  raw.Database.MaxConnections.AdminAPI,
+		"database.maxConnections.hubAPI":    raw.Database.MaxConnections.HubAPI,
+		"database.maxConnections.orgsAPI":   raw.Database.MaxConnections.OrgsAPI,
+		"database.maxConnections.meshAPI":   raw.Database.MaxConnections.MeshAPI,
+		"database.maxConnections.mcpServer": raw.Database.MaxConnections.MCPServer,
+		"database.maxConnections.workers":   raw.Database.MaxConnections.Workers,
+	} {
+		if value < 1 {
+			err := fmt.Errorf("%s must be a positive integer", name)
+			return Config{}, configError(path, err)
+		}
+	}
 
 	if raw.AdminAPIServer == nil {
 		err := fmt.Errorf("missing adminAPIServer")
@@ -527,6 +610,28 @@ func LoadFile(path string) (Config, error) {
 	)
 	if err != nil {
 		return Config{}, configError(path, err)
+	}
+	eventBatchTimeout, err := positiveDuration(
+		"meshAPIServer.eventBatchTimeout", raw.MeshAPIServer.EventBatchTimeout,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	eventPeerTimeout, err := positiveDuration(
+		"meshAPIServer.eventPeerTimeout", raw.MeshAPIServer.EventPeerTimeout,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	// The peer call nests inside the relay call, which nests inside the
+	// deliverer's lease; otherwise a slow batch outlives its lease and is
+	// delivered twice.
+	if eventPeerTimeout >= eventBatchTimeout ||
+		eventBatchTimeout >= FederationEventLease {
+		return Config{}, configError(path, fmt.Errorf(
+			"meshAPIServer.eventPeerTimeout must be shorter than "+
+				"eventBatchTimeout, which must be shorter than the %s "+
+				"federation event lease", FederationEventLease))
 	}
 	if _, err := net.ResolveTCPAddr("tcp", raw.MeshAPIServer.PeerAddress); err != nil {
 		return Config{}, configError(path, fmt.Errorf(
@@ -754,6 +859,12 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
+	applyHubCountsTimer, err := positiveDuration(
+		"workers.applyHubCountsTimer", raw.Workers.ApplyHubCountsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
 	trimHubTimelinesTimer, err := positiveDuration(
 		"workers.trimHubTimelinesTimer", raw.Workers.TrimHubTimelinesTimer,
 	)
@@ -794,6 +905,74 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
+	if raw.Workers.DeliverFederationEventsConcurrency < 1 ||
+		raw.Workers.DeliverFederationEventsConcurrency > 16 {
+		err := fmt.Errorf(
+			"workers.deliverFederationEventsConcurrency must be between 1 and 16",
+		)
+		return Config{}, configError(path, err)
+	}
+	ensurePartitionsTimer, err := positiveDuration(
+		"workers.ensurePartitionsTimer", raw.Workers.EnsurePartitionsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	dropExpiredPartitionsTimer, err := positiveDuration(
+		"workers.dropExpiredPartitionsTimer",
+		raw.Workers.DropExpiredPartitionsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	pruneFederationHistoryTimer, err := positiveDuration(
+		"workers.pruneFederationHistoryTimer",
+		raw.Workers.PruneFederationHistoryTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	federationEventMaxAge, err := positiveDuration(
+		"workers.federationEventMaxAge", raw.Workers.FederationEventMaxAge,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	if raw.Retention == nil {
+		return Config{}, configError(path, fmt.Errorf("missing retention"))
+	}
+	auditRetention, err := positiveDuration(
+		"retention.auditEvents", raw.Retention.AuditEvents,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	federationRetention, err := positiveDuration(
+		"retention.federationHistory", raw.Retention.FederationHistory,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	// The floor keeps a typo such as 8760m from dropping a year of history;
+	// the database function vetchium.drop_expired_partitions repeats it.
+	for name, value := range map[string]time.Duration{
+		"retention.auditEvents":       auditRetention,
+		"retention.federationHistory": federationRetention,
+	} {
+		if value < MinimumRetention {
+			return Config{}, configError(path, fmt.Errorf(
+				"%s must be at least %s", name, MinimumRetention))
+		}
+	}
+	// A receiver prunes its receipt and watermark of an event after its own
+	// retention, and a late redelivery would then apply twice or out of order;
+	// the sender stops retrying well before that. Other tenants' retention
+	// cannot be checked here, so the rule is on this tenant's two values.
+	if federationEventMaxAge > federationRetention/2 {
+		return Config{}, configError(path, fmt.Errorf(
+			"workers.federationEventMaxAge must not exceed half of "+
+				"retention.federationHistory"))
+	}
 	orgWorkers, err := parseOrgWorkers(raw.Workers)
 	if err != nil {
 		return Config{}, configError(path, err)
@@ -824,21 +1003,24 @@ func LoadFile(path string) (Config, error) {
 		TenantID:          raw.TenantID,
 		Env:               environment,
 		Database: Database{
-			Host:         raw.Database.Host,
-			Port:         uint16(raw.Database.Port),
-			User:         raw.Database.User,
-			Name:         raw.Database.Name,
-			PasswordFile: raw.Database.PasswordFile,
-			SSLMode:      raw.Database.SSLMode,
+			Host:           raw.Database.Host,
+			Port:           uint16(raw.Database.Port),
+			User:           raw.Database.User,
+			Name:           raw.Database.Name,
+			PasswordFile:   raw.Database.PasswordFile,
+			SSLMode:        raw.Database.SSLMode,
+			MaxConnections: MaxConnections(raw.Database.MaxConnections),
 		},
 		AdminAPIServer: AdminAPIServer{
 			SessionTTL: adminSessionTTL,
 		},
 		MeshAPIServer: MeshAPIServer{
-			BaseURL:        meshBaseURL,
-			CredentialFile: raw.MeshAPIServer.CredentialFile,
-			RequestTimeout: meshTimeout,
-			PeerAddress:    raw.MeshAPIServer.PeerAddress,
+			BaseURL:           meshBaseURL,
+			CredentialFile:    raw.MeshAPIServer.CredentialFile,
+			RequestTimeout:    meshTimeout,
+			EventBatchTimeout: eventBatchTimeout,
+			EventPeerTimeout:  eventPeerTimeout,
+			PeerAddress:       raw.MeshAPIServer.PeerAddress,
 			PeerTLS: MeshServerTLS{
 				CertificateFile: raw.MeshAPIServer.PeerTLS.CertificateFile,
 				KeyFile:         raw.MeshAPIServer.PeerTLS.KeyFile,
@@ -856,36 +1038,42 @@ func LoadFile(path string) (Config, error) {
 			},
 		},
 		Workers: Workers{
-			RetryBackoffLimit:            retryBackoffLimit,
-			PruneAdminSessionsTimer:      pruneTimer,
-			PruneEphemeralDataTimer:      pruneEphemeralTimer,
-			DeliverHubEmailTimer:         deliverHubEmailTimer,
-			HubEmailLeaseTTL:             hubEmailLeaseTTL,
-			HubEmailMaxAttempts:          raw.Workers.HubEmailMaxAttempts,
-			AdvanceHubSubscriptionsTimer: advanceHubSubscriptionsTimer,
-			ExpireOrgOpeningsTimer:       expireOrgOpeningsTimer,
-			ExpireOrgEngagementsTimer:    expireOrgEngagementsTimer,
-			ExpireApplicationOffersTimer: expireApplicationOffersTimer,
-			RetainApplicationsTimer:      retainApplicationsTimer,
-			RetainOrgContactsTimer:       retainOrgContactsTimer,
-			ExpireChatRequestsTimer:      expireChatRequestsTimer,
-			RefreshHubApplicationsTimer:  refreshHubApplicationsTimer,
-			ReapHubPendingRepliesTimer:   reapHubPendingRepliesTimer,
-			ReapHubPendingFollowsTimer:   reapHubPendingFollowsTimer,
-			CleanRemovedHubPostsTimer:    cleanRemovedHubPostsTimer,
-			PurgeHubPostsTimer:           purgeHubPostsTimer,
-			FanOutHubPostsTimer:          fanOutHubPostsTimer,
-			TrimHubTimelinesTimer:        trimHubTimelinesTimer,
-			ReapHubRelationshipsTimer:    reapHubRelationshipsTimer,
-			ReconcileHubSignupTimer:      reconcileHubSignupTimer,
-			ReconcileHubEmailChangeTimer: reconcileHubEmailChangeTimer,
-			DriveFederationCommandsTimer: driveFederationCommandsTimer,
-			DeliverFederationEventsTimer: deliverFederationEventsTimer,
-			DeliverOrgEmailTimer:         orgWorkers.DeliverOrgEmailTimer,
-			OrgEmailLeaseTTL:             orgWorkers.OrgEmailLeaseTTL,
-			OrgEmailMaxAttempts:          orgWorkers.OrgEmailMaxAttempts,
-			ReconcileOrgSignupTimer:      orgWorkers.ReconcileOrgSignupTimer,
-			VerifyOrgDomainsTimer:        orgWorkers.VerifyOrgDomainsTimer,
+			RetryBackoffLimit:                  retryBackoffLimit,
+			PruneAdminSessionsTimer:            pruneTimer,
+			PruneEphemeralDataTimer:            pruneEphemeralTimer,
+			DeliverHubEmailTimer:               deliverHubEmailTimer,
+			HubEmailLeaseTTL:                   hubEmailLeaseTTL,
+			HubEmailMaxAttempts:                raw.Workers.HubEmailMaxAttempts,
+			AdvanceHubSubscriptionsTimer:       advanceHubSubscriptionsTimer,
+			ExpireOrgOpeningsTimer:             expireOrgOpeningsTimer,
+			ExpireOrgEngagementsTimer:          expireOrgEngagementsTimer,
+			ExpireApplicationOffersTimer:       expireApplicationOffersTimer,
+			RetainApplicationsTimer:            retainApplicationsTimer,
+			RetainOrgContactsTimer:             retainOrgContactsTimer,
+			ExpireChatRequestsTimer:            expireChatRequestsTimer,
+			RefreshHubApplicationsTimer:        refreshHubApplicationsTimer,
+			ReapHubPendingRepliesTimer:         reapHubPendingRepliesTimer,
+			ReapHubPendingFollowsTimer:         reapHubPendingFollowsTimer,
+			CleanRemovedHubPostsTimer:          cleanRemovedHubPostsTimer,
+			PurgeHubPostsTimer:                 purgeHubPostsTimer,
+			FanOutHubPostsTimer:                fanOutHubPostsTimer,
+			ApplyHubCountsTimer:                applyHubCountsTimer,
+			TrimHubTimelinesTimer:              trimHubTimelinesTimer,
+			ReapHubRelationshipsTimer:          reapHubRelationshipsTimer,
+			ReconcileHubSignupTimer:            reconcileHubSignupTimer,
+			ReconcileHubEmailChangeTimer:       reconcileHubEmailChangeTimer,
+			DriveFederationCommandsTimer:       driveFederationCommandsTimer,
+			DeliverFederationEventsTimer:       deliverFederationEventsTimer,
+			DeliverFederationEventsConcurrency: raw.Workers.DeliverFederationEventsConcurrency,
+			EnsurePartitionsTimer:              ensurePartitionsTimer,
+			DropExpiredPartitionsTimer:         dropExpiredPartitionsTimer,
+			PruneFederationHistoryTimer:        pruneFederationHistoryTimer,
+			FederationEventMaxAge:              federationEventMaxAge,
+			DeliverOrgEmailTimer:               orgWorkers.DeliverOrgEmailTimer,
+			OrgEmailLeaseTTL:                   orgWorkers.OrgEmailLeaseTTL,
+			OrgEmailMaxAttempts:                orgWorkers.OrgEmailMaxAttempts,
+			ReconcileOrgSignupTimer:            orgWorkers.ReconcileOrgSignupTimer,
+			VerifyOrgDomainsTimer:              orgWorkers.VerifyOrgDomainsTimer,
 		},
 		HubAPIServer: HubAPIServer{
 			Signup:               admission,
@@ -907,6 +1095,10 @@ func LoadFile(path string) (Config, error) {
 		Marketplace: Marketplace{
 			DeletedPartyConversationRetention: deletedPartyConversationRetention,
 			ConversationWindow:                conversationWindow,
+		},
+		Retention: Retention{
+			AuditEvents:       auditRetention,
+			FederationHistory: federationRetention,
 		},
 		AI:        aiConfig,
 		MCPServer: Server{},

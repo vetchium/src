@@ -3,8 +3,9 @@
 The developer settled these decisions on 2026-12-19. They come from profiling
 run `20261219T101427Z` (`seed-content`, then `timeline`, on three local VMs)
 and from a read of every query in `backend/internal/db/queries/`. The reply
-design in [`hub-replies-throughput.md`](hub-replies-throughput.md) stays; this
-doc changes its cap decision (section 3.3) and its cap lock (step 6).
+design of C3 and C4 is built; its rules are in
+[`posts.md`](../agent-guides/posts.md) (PST-RPL-007, PST-RPL-014, PST-TL-003).
+Its caps do not stay exact (D1).
 
 ## 1. Measurements
 
@@ -19,7 +20,7 @@ VictoriaMetrics kept the run's metrics. The numbers are for `sgp`.
 | Outbox backlog after the fan-out burst | about 33,000 events |
 | `audit_events` inserts | 120,364, about 4 times the next table |
 | `hub_users` updates | 10,064, one for each follow (`follower_count`) |
-| Deadlocks | 18 (P1 in `hub-replies-throughput.md`) |
+| Deadlocks | 18, all a reply against the fan-out job (fixed by C3) |
 
 Not verified:
 
@@ -64,9 +65,9 @@ Run `make profiling` after each group and compare with section 1.
 
 | # | Change | Where | Done when |
 | --- | --- | --- | --- |
-| C1 | Set `pool_max_conns` for each service in its config: 20 for hub-api, sized so the sum of every service stays below `max_connections` (200) | `backend/internal/db/db.go`, `config/`, `deploy/*/<region>/config.json` | hub-api acquire wait is near 0 during `seed-content` |
+| C1 | Set `pool_max_conns` for each service in its config: 20 for hub-api, sized so the sum of every service stays below `max_connections` (100 by default) | `backend/internal/db/db.go`, `config/`, `deploy/*/<region>/config.json` | hub-api acquire wait is near 0 during `seed-content` |
 | C2 | Set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on `vetchium_app` | `db/migrations/`, `database.md` | The values are in the migration and the guide |
-| C3 | Remove `LockHubUserForPosting`. Build the reply design of `hub-replies-throughput.md` with no cap lock | `backend/handlers/hub/posts/posts.go`, `backend/internal/hubreplies/` | 0 deadlocks; replies to one post run in parallel |
+| C3 | Remove `LockHubUserForPosting`. Build the insert-only reply path with no cap lock (`posts.md`) | `backend/handlers/hub/posts/posts.go`, `backend/internal/hubreplies/` | 0 deadlocks; replies to one post run in parallel |
 | C4 | Move counters off hot rows. Post counts go through `hub_post_count_deltas` and a count worker. Follows insert a follower delta; the same worker applies it to a narrow `hub_user_counters` table | `db/migrations/`, `hubfollows`, `hubreplies`, `hubquotes`, `hubrepeats`, `workers` | `hub_users` updates stay near 0 while users follow |
 | C5 | Drop `following_count` from the Timeline response. Trim each Timeline to 1,000 entries in the `trim-hub-timelines` job, beside the 90-day trim, and run that job hourly instead of daily | `typespec/`, `backend/handlers/hub/posts/timeline.go`, `hubfollows`, `hub_timeline.sql` | No trim and no count in the Timeline write and read paths |
 | C6 | Deliver in batches. Claim up to 100 due rows with `SKIP LOCKED`, group them by destination tenant, send one relay call for each group, and repeat without a pause while batches are full. Run more than one loop at a time | `backend/internal/federation/events/deliverer.go`, a batch relay route in the mesh contract | Delivery keeps up with the `seed-content` insert rate |
@@ -76,6 +77,27 @@ Run `make profiling` after each group and compare with section 1.
 | C10 | Use `uuidv7()` for append-heavy keys: `audit_events`, sessions, and the outbox event IDs, which `dbvalue.NewUUID` makes as v4 today | `db/migrations/`, `backend/internal/dbvalue/` | New rows of those tables get v7 IDs |
 | C11 | Add the foreign-key indexes that reads use: `hub_work_experiences`, `hub_certifications`, and `hub_educational_qualifications` on `hub_user_did`; `hub_sessions (hub_user_did)`; `org_sessions (org_user_id)` | `db/migrations/` | The indexes exist; actor columns such as `created_by` stay unindexed |
 | C12 | Measure the deferred `audit_required` trigger cost on a 1,000-row fan-out commit | profiling | The cost is known. If it is high, decide whether production keeps the trigger |
+
+C12 result (`TestAuditTriggerCost`, `backend/internal/db/audit_trigger_cost_test.go`):
+a scratch PostgreSQL 19.0 container under Docker Desktop on an Apple M3 Pro
+(12 CPUs), not a profiling VM. One transaction as `vetchium_app` inserts one
+post's 1,000 `hub_timeline_entries` rows and one audit event; the control
+writes the same rows to a copy of the table with the same primary key,
+indexes, and foreign key but no `audit_required` trigger. 300 runs for each
+variant, alternating which goes first, after 5 warm-up runs:
+
+| Phase | With trigger (median / p95) | Without (median / p95) | Median delta |
+| --- | --- | --- | --- |
+| Insert statements | 13.02 / 16.12 ms | 13.07 / 15.79 ms | -0.05 ms (-0.4 %) |
+| Commit | 1.26 / 3.86 ms | 0.86 / 7.16 ms | +0.40 ms (+46 %) |
+| Total | 14.42 / 19.92 ms | 14.09 / 20.05 ms | +0.33 ms (+2.4 %) |
+
+A run of 100 gave the same shape (total +0.31 ms, +2.1 %). The deferred check
+queues 1,000 trigger events and runs them at commit, about 0.4 µs a row. The
+commit share is large only because the commit is small; the whole
+transaction grows by about 2 %, under the 10 % threshold, so the cost does not
+look high. The developer decides whether production keeps the trigger. A
+profiling VM with a larger table and concurrent writers may differ.
 
 Leave the Org-side full scans (`org_opening_stages`, `org_openings`,
 `org_users`) alone until a run with a larger seed. Those tables hold about 200

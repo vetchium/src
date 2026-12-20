@@ -29,7 +29,7 @@ import {
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { hubIdempotencyKey } from "../lib/hub-api.ts";
 import type { Applicant } from "../lib/hub-applicant.ts";
-import { meshPeerRequest } from "../lib/mesh.ts";
+import { meshPeerDeliverEvent } from "../lib/mesh.ts";
 import {
   addOrgMember,
   inviteeAddress,
@@ -267,9 +267,9 @@ async function closeForHub(agency: Agency, person: Applicant): Promise<void> {
 function deliverAccountDeleted(
   agency: Agency,
   person: Applicant,
-  apiCoverage: Parameters<typeof meshPeerRequest>[3],
+  apiCoverage: Parameters<typeof meshPeerDeliverEvent>[3],
 ): void {
-  const delivered = meshPeerRequest(
+  const delivered = meshPeerDeliverEvent(
     person.tenant,
     agency.pair.provider.tenant,
     {
@@ -283,7 +283,6 @@ function deliverAccountDeleted(
       payload: { hub_user_did: person.did },
     } satisfies DeliverEventRequest,
     apiCoverage,
-    { path: "/api/mesh/events/deliver" },
   );
   expect(delivered.status, JSON.stringify(delivered.body)).toBe(200);
 }

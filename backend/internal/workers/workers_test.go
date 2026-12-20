@@ -34,12 +34,16 @@ func TestNewUsesConfiguredJobInterval(t *testing.T) {
 		CleanRemovedHubPostsTimer:    interval,
 		PurgeHubPostsTimer:           interval,
 		FanOutHubPostsTimer:          interval,
+		ApplyHubCountsTimer:          interval,
 		TrimHubTimelinesTimer:        interval,
 		ReapHubRelationshipsTimer:    interval,
-	}, appconfig.Marketplace{}, nil, nil, nil)
+		EnsurePartitionsTimer:        interval,
+		DropExpiredPartitionsTimer:   interval,
+		PruneFederationHistoryTimer:  interval,
+	}, appconfig.Marketplace{}, appconfig.Retention{}, nil, nil, nil)
 
-	if len(worker.jobs) != 18 {
-		t.Fatalf("jobs = %d, want 18", len(worker.jobs))
+	if len(worker.jobs) != 22 {
+		t.Fatalf("jobs = %d, want 22", len(worker.jobs))
 	}
 	for _, job := range worker.jobs {
 		if got := job.interval; got != interval {

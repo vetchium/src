@@ -6,6 +6,7 @@ import type { Post } from "typespec/hub/posts/posts";
 import { DotList } from "../../components/common/DotList";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
 import { useMyInfoQuery } from "../profile/queries";
+import { formatCount } from "./count";
 import { LatestReplies } from "./LatestReplies";
 import { useDisplayName } from "./names";
 import { OpenPostInNewTab } from "./OpenPostInNewTab";
@@ -47,13 +48,18 @@ function ActionSlot({
   label: string;
   children: ReactNode;
 }) {
+  const { i18n } = useTranslation();
   return (
     <Flex align="center" style={{ width: 72 }}>
       <Flex style={{ width: 24 }}>{children}</Flex>
       {count > 0 ? (
         <Small>
-          <Typography.Text type="secondary" aria-label={label}>
-            {count}
+          <Typography.Text
+            type="secondary"
+            aria-label={label}
+            style={{ whiteSpace: "nowrap" }}
+          >
+            {formatCount(count, i18n.language)}
           </Typography.Text>
         </Small>
       ) : null}

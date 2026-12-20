@@ -10,6 +10,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -88,9 +90,14 @@ func seedHubUser(t *testing.T, owner *pgxpool.Pool) Principal {
                 SELECT event_id::text FROM vetchium.federation_outbox
                 WHERE destination_principal_did = $2
                 UNION
+                SELECT event_id::text FROM vetchium.federation_outbox_history
+                WHERE destination_principal_did = $2
+                UNION
                 SELECT event_id::text FROM vetchium.federation_inbox
                 WHERE aggregate_id = $1)`, text, did)
 		_, _ = owner.Exec(ctx, `DELETE FROM vetchium.federation_outbox
+            WHERE destination_principal_did = $1`, did)
+		_, _ = owner.Exec(ctx, `DELETE FROM vetchium.federation_outbox_history
             WHERE destination_principal_did = $1`, did)
 		_, _ = owner.Exec(ctx, `DELETE FROM vetchium.federation_inbox
             WHERE aggregate_id = $1`, text)
@@ -169,28 +176,44 @@ func (d *directoryStub) home(principal Principal, tenant string) {
 	d.homes[dbvalue.FormatUUID(principal.DID)] = tenant
 }
 
-// scriptedRelay answers with responses in order, then with fallback.
+// scriptedRelay answers each request in order with responses, then with
+// fallback. An answer's error leaves the whole batch unconfirmed.
 type scriptedRelay struct {
 	mu        sync.Mutex
 	responses []func(federationspec.DeliverEventRequest) (Delivery, error)
 	fallback  func(federationspec.DeliverEventRequest) (Delivery, error)
 	requests  []federationspec.DeliverEventRequest
+	batches   [][]federationspec.EventID
 }
 
-func (r *scriptedRelay) Deliver(
-	_ context.Context, request federationspec.DeliverEventRequest,
-) (Delivery, error) {
+func (r *scriptedRelay) DeliverBatch(
+	_ context.Context, requests []federationspec.DeliverEventRequest,
+) ([]Delivery, error) {
 	r.mu.Lock()
-	call := len(r.requests)
-	r.requests = append(r.requests, request)
+	first := len(r.requests)
+	r.requests = append(r.requests, requests...)
+	ids := make([]federationspec.EventID, len(requests))
+	for i, request := range requests {
+		ids[i] = request.EventID
+	}
+	r.batches = append(r.batches, ids)
 	r.mu.Unlock()
-	if call < len(r.responses) {
-		return r.responses[call](request)
+	deliveries := make([]Delivery, len(requests))
+	for i, request := range requests {
+		respond := r.fallback
+		if first+i < len(r.responses) {
+			respond = r.responses[first+i]
+		}
+		if respond == nil {
+			return nil, errors.New("unscripted relay call")
+		}
+		delivery, err := respond(request)
+		if err != nil {
+			return nil, err
+		}
+		deliveries[i] = delivery
 	}
-	if r.fallback != nil {
-		return r.fallback(request)
-	}
-	return Delivery{}, errors.New("unscripted relay call")
+	return deliveries, nil
 }
 
 func (r *scriptedRelay) sent(eventID pgtype.UUID) int {
@@ -203,6 +226,18 @@ func (r *scriptedRelay) sent(eventID pgtype.UUID) int {
 		}
 	}
 	return count
+}
+
+// batchOf returns the index of the relay call that carried eventID, or -1.
+func (r *scriptedRelay) batchOf(eventID pgtype.UUID) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, batch := range r.batches {
+		if slices.Contains(batch, federationspec.EventID(dbvalue.FormatUUID(eventID))) {
+			return i
+		}
+	}
+	return -1
 }
 
 // peerRelay delivers through the wire representation to a receiver that
@@ -230,7 +265,16 @@ func peerRelay(t *testing.T, receiver *Receiver, source string) func(
 		if err != nil {
 			return Delivery{}, err
 		}
-		return Delivery{Receipt: &federationspec.EventReceipt{Outcome: outcome}}, nil
+		return Delivery{Outcome: outcome}, nil
+	}
+}
+
+// answering is a relay response that is a definite problem.
+func answering(details problem.Details) func(
+	federationspec.DeliverEventRequest,
+) (Delivery, error) {
+	return func(federationspec.DeliverEventRequest) (Delivery, error) {
+		return Delivery{Problem: &details}, nil
 	}
 }
 
@@ -278,6 +322,14 @@ func (h *harness) deliverer(receiver *Receiver, relay Relay, log *slog.Logger) *
 // transaction would.
 func (h *harness) enqueue(version int64, payload namePayload) pgtype.UUID {
 	h.t.Helper()
+	return h.enqueueFor(h.user, h.aggregateID(), version, payload)
+}
+
+// enqueueFor commits one event for destination and aggregateID.
+func (h *harness) enqueueFor(
+	destination Principal, aggregateID string, version int64, payload namePayload,
+) pgtype.UUID {
+	h.t.Helper()
 	ctx := context.Background()
 	tx, err := h.app.Begin(ctx)
 	if err != nil {
@@ -287,12 +339,12 @@ func (h *harness) enqueue(version int64, payload namePayload) pgtype.UUID {
 	if _, err := tx.Exec(ctx, `INSERT INTO vetchium.audit_events (
             tenant_id, action, entity_type, entity_id, actor_type, source
         ) VALUES ('sgp', 'test.aggregate.changed', 'hub_user', $1, 'worker',
-            'workers')`, h.aggregateID()); err != nil {
+            'workers')`, aggregateID); err != nil {
 		h.t.Fatal(err)
 	}
 	eventID, err := Enqueue(ctx, sqlc.New(tx), Outgoing{
-		Kind: testKind, Destination: h.user, AggregateType: "test_aggregate",
-		AggregateID: h.aggregateID(), AggregateVersion: version,
+		Kind: testKind, Destination: destination, AggregateType: "test_aggregate",
+		AggregateID: aggregateID, AggregateVersion: version,
 		Payload: payload,
 	})
 	if err != nil {
@@ -314,17 +366,24 @@ type outboxState struct {
 	due       bool
 }
 
+// outbox reports an event's row, or, once it left the outbox, its history.
 func (h *harness) outbox(eventID pgtype.UUID) outboxState {
 	h.t.Helper()
 	var state outboxState
 	var lastError pgtype.Text
-	if err := h.owner.QueryRow(context.Background(), `SELECT
-            delivered_at IS NOT NULL, failed_at IS NOT NULL, attempt_count,
-            last_error, next_attempt_at <= now()
+	err := h.owner.QueryRow(context.Background(), `SELECT
+            failed_at IS NOT NULL, attempt_count, last_error,
+            next_attempt_at <= now()
         FROM vetchium.federation_outbox WHERE event_id = $1`, eventID).Scan(
-		&state.delivered, &state.failed, &state.attempts, &lastError,
-		&state.due,
-	); err != nil {
+		&state.failed, &state.attempts, &lastError, &state.due,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		state.delivered = true
+		err = h.owner.QueryRow(context.Background(), `SELECT attempt_count
+            FROM vetchium.federation_outbox_history WHERE event_id = $1`,
+			eventID).Scan(&state.attempts)
+	}
+	if err != nil {
 		h.t.Fatal(err)
 	}
 	state.lastError = lastError.String
@@ -354,7 +413,7 @@ func (h *harness) makeDue(eventID pgtype.UUID) {
 	if _, err := h.owner.Exec(context.Background(), `UPDATE vetchium.federation_outbox
         SET next_attempt_at = now() - interval '1 second',
             lease_token = NULL, leased_until = NULL
-        WHERE event_id = $1 AND delivered_at IS NULL AND failed_at IS NULL`,
+        WHERE event_id = $1 AND failed_at IS NULL`,
 		eventID); err != nil {
 		h.t.Fatal(err)
 	}
@@ -387,6 +446,15 @@ func (h *harness) auditCount(action string, eventID pgtype.UUID) int {
 		dbvalue.FormatUUID(eventID))
 }
 
+// deliveryMechanicsAudits counts the audit events delivery no longer writes:
+// claim, delivery, and retry (D7).
+func (h *harness) deliveryMechanicsAudits(eventID pgtype.UUID) int {
+	return h.count(`SELECT count(*) FROM vetchium.audit_events
+        WHERE entity_id = $1 AND action IN (
+            'federation.event.delivery-claimed', 'federation.event.delivered',
+            'federation.event.retry-scheduled')`, dbvalue.FormatUUID(eventID))
+}
+
 func failingRelay(t *testing.T) *scriptedRelay {
 	return &scriptedRelay{fallback: func(
 		request federationspec.DeliverEventRequest,
@@ -394,6 +462,14 @@ func failingRelay(t *testing.T) *scriptedRelay {
 		t.Errorf("a local event went to the relay: %+v", request)
 		return Delivery{}, errors.New("unexpected relay call")
 	}}
+}
+
+func TestOutboxEventIDsAreVersion7(t *testing.T) {
+	h := newHarness(t)
+	eventID := h.enqueue(1, namePayload{DisplayName: "V7"})
+	if version := eventID.Bytes[6] >> 4; version != 7 {
+		t.Fatalf("event id version = %d, want 7", version)
+	}
 }
 
 func TestLocalEventAppliesInProcess(t *testing.T) {
@@ -412,9 +488,47 @@ func TestLocalEventAppliesInProcess(t *testing.T) {
           AND aggregate_version = 1`, eventID); count != 1 {
 		t.Fatalf("inbox receipts = %d", count)
 	}
-	if h.auditCount("federation.event.received", eventID) != 1 ||
-		h.auditCount("federation.event.delivered", eventID) != 1 {
-		t.Fatal("delivery is missing its audit events")
+	if h.auditCount("federation.event.received", eventID) != 1 {
+		t.Fatal("the receipt is missing its audit event")
+	}
+	if h.deliveryMechanicsAudits(eventID) != 0 {
+		t.Fatal("delivery mechanics wrote audit events")
+	}
+	if count := h.count(`SELECT count(*) FROM vetchium.federation_outbox_history
+        WHERE event_id = $1 AND kind = $2 AND outcome = 'applied'
+          AND attempt_count = 1 AND destination_principal_did = $3
+          AND aggregate_version = 1 AND delivered_at >= enqueued_at`,
+		eventID, string(testKind), h.user.DID); count != 1 {
+		t.Fatalf("history rows = %d", count)
+	}
+}
+
+// A batch whose local applies spent a third of the lease stops applying and
+// leaves the rest untouched for a later claim, so the relay call and the
+// settling commits still fit in the lease.
+func TestLocalAppliesStopOnceTheBatchSpentItsShareOfTheLease(t *testing.T) {
+	h := newHarness(t)
+	d := NewDeliverer(DelivererConfig{
+		Pool: h.app, TenantID: "sgp", Receiver: h.receiver("sgp", nil),
+		Relay: failingRelay(t), LeaseTTL: time.Minute,
+		// Each applied event moves the clock 25 s, beyond a third of the lease.
+		Now: func() time.Time {
+			return time.Now().Add(time.Duration(h.calls.Load()) * 25 * time.Second)
+		},
+	})
+	first := h.enqueueFor(h.user, h.aggregateID(), 1, namePayload{DisplayName: "One"})
+	second := h.enqueueFor(h.user, h.aggregateID()+"-two", 1, namePayload{DisplayName: "Two"})
+	for _, id := range []pgtype.UUID{first, second} {
+		h.makeDue(id)
+	}
+
+	if _, err := d.Deliver(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	applied, left := h.outbox(first), h.outbox(second)
+	if !applied.delivered || left.delivered || left.failed || left.attempts != 1 ||
+		h.calls.Load() != 1 {
+		t.Fatalf("first = %+v, second = %+v, applied = %d", applied, left, h.calls.Load())
 	}
 }
 
@@ -568,7 +682,7 @@ func TestDeliveryRetriesAfterTheDestinationFails(t *testing.T) {
 	state := h.outbox(eventID)
 	if relay.sent(eventID) == 1 && (state.delivered || state.due ||
 		state.attempts < 1 || state.lastError == "" ||
-		h.auditCount("federation.event.retry-scheduled", eventID) < 1) {
+		h.deliveryMechanicsAudits(eventID) != 0) {
 		t.Fatalf("after failed attempt = %+v", state)
 	}
 	state = h.deliver(d, eventID)
@@ -622,6 +736,19 @@ func TestExpiredLeaseIsClaimedAgain(t *testing.T) {
 	if state := h.outbox(eventID); state.delivered {
 		t.Fatal("a leased event was delivered")
 	}
+	// Another worker's lease token completes nothing.
+	otherLease, err := dbvalue.NewUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := sqlc.New(h.app).CompleteFederationOutboxEvents(ctx,
+		sqlc.CompleteFederationOutboxEventsParams{
+			EventIds: []pgtype.UUID{eventID}, Outcomes: []string{"applied"},
+			LeaseToken: otherLease,
+		})
+	if err != nil || moved != 0 || h.outbox(eventID).delivered {
+		t.Fatalf("completion with another lease = %d, %v", moved, err)
+	}
 	if _, err := h.owner.Exec(ctx, `UPDATE vetchium.federation_outbox
         SET leased_until = now() - interval '1 second'
         WHERE event_id = $1`, eventID); err != nil {
@@ -636,14 +763,6 @@ func TestExpiredLeaseIsClaimedAgain(t *testing.T) {
 	}
 	if !state.delivered || h.displayName() != "Leased" {
 		t.Fatalf("after lease expiry = %+v", state)
-	}
-	rows, err := sqlc.New(h.app).CompleteFederationOutboxEvent(ctx,
-		sqlc.CompleteFederationOutboxEventParams{
-			EventID: eventID, LeaseToken: staleLease, TenantID: "sgp",
-			Outcome: "applied",
-		})
-	if err != nil || rows != 0 {
-		t.Fatalf("stale lease completion = %d, %v", rows, err)
 	}
 }
 
@@ -662,6 +781,51 @@ func TestUnknownDestinationFailsTheEvent(t *testing.T) {
 	if !state.failed || state.lastError != "destination principal not found" ||
 		h.displayName() != "Before" {
 		t.Fatalf("state = %+v", state)
+	}
+}
+
+// An event older than the delivery age limit fails with an audit event and
+// is never sent; a younger one is retried (D8).
+func TestEventOlderThanTheAgeLimitFailsAndYoungerOnesRetry(t *testing.T) {
+	h := newHarness(t)
+	relay := &scriptedRelay{fallback: func(
+		federationspec.DeliverEventRequest,
+	) (Delivery, error) {
+		return Delivery{}, errors.New("destination unreachable")
+	}}
+	d := NewDeliverer(DelivererConfig{
+		Pool: h.app, TenantID: "sgp", MaxAge: 24 * time.Hour,
+		Receiver: h.receiver("sgp", fixedLocator(false)), Relay: relay,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	age := func(eventID pgtype.UUID, interval string) {
+		if _, err := h.owner.Exec(context.Background(),
+			`UPDATE vetchium.federation_outbox
+            SET created_at = now() - $2::interval WHERE event_id = $1`,
+			eventID, interval); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+
+	young := h.enqueue(1, namePayload{DisplayName: "Young"})
+	age(young, "23 hours")
+	old := h.enqueue(2, namePayload{DisplayName: "Old"})
+	age(old, "90 days")
+	for _, eventID := range []pgtype.UUID{young, old} {
+		h.makeDue(eventID)
+	}
+	state := h.deliver(d, old)
+	if !state.failed || !strings.Contains(state.lastError, "delivery age limit") ||
+		relay.sent(old) != 0 ||
+		h.auditCount("federation.event.delivery-failed", old) != 1 {
+		t.Fatalf("old event: %+v, sent %d, failed audits %d", state,
+			relay.sent(old), h.auditCount("federation.event.delivery-failed", old))
+	}
+	// A stack worker may have claimed the young event first; either way it
+	// is still pending with an attempt recorded.
+	if state := h.outbox(young); state.failed || state.delivered ||
+		h.auditCount("federation.event.delivery-failed", young) != 0 {
+		t.Fatalf("young event: %+v", state)
 	}
 }
 
@@ -735,5 +899,689 @@ func TestLocalEventWhoseOriginIsNotLocalFails(t *testing.T) {
 		h.displayName() != "Before" || h.calls.Load() != 0 ||
 		h.directory.calls != 0 {
 		t.Fatalf("state = %+v, directory calls = %d", state, h.directory.calls)
+	}
+}
+
+// principalLocator homes only the listed principals.
+type principalLocator map[Principal]bool
+
+func (l principalLocator) IsLocal(
+	_ context.Context, _ *sqlc.Queries, principal Principal,
+) (bool, error) {
+	return l[principal], nil
+}
+
+// historyOutcome returns the outcome recorded for a delivered event.
+func (h *harness) historyOutcome(eventID pgtype.UUID) string {
+	h.t.Helper()
+	var outcome string
+	if err := h.owner.QueryRow(context.Background(), `SELECT outcome
+        FROM vetchium.federation_outbox_history WHERE event_id = $1`, eventID).
+		Scan(&outcome); err != nil {
+		h.t.Fatal(err)
+	}
+	return outcome
+}
+
+// deliverUntilSettled runs d until every event left the outbox or failed. The
+// stack's own workers may claim a row first, so it makes them due again.
+func (h *harness) deliverUntilSettled(d *Deliverer, eventIDs ...pgtype.UUID) {
+	h.t.Helper()
+	for range 20 {
+		pending := false
+		for _, eventID := range eventIDs {
+			if state := h.outbox(eventID); !state.delivered && !state.failed {
+				pending = true
+				h.makeDue(eventID)
+			}
+		}
+		if !pending {
+			return
+		}
+		if _, err := d.Deliver(context.Background()); err != nil {
+			h.t.Log(err)
+		}
+	}
+}
+
+func TestMixedLocalAndRemoteBatchCompletes(t *testing.T) {
+	h := newHarness(t)
+	remoteUser := seedHubUser(t, h.owner)
+	h.directory.home(remoteUser, "usa1")
+	remote := h.receiver("usa1", fixedLocator(true))
+	relay := &scriptedRelay{fallback: peerRelay(t, remote, "sgp")}
+	// h.user is the origin of every event and homed here; remoteUser is not.
+	locator := principalLocator{h.user: true}
+	d := h.deliverer(h.receiver("sgp", locator), relay, nil)
+
+	var local, remoteEvents []pgtype.UUID
+	for i := range 3 {
+		aggregate := fmt.Sprintf("local-%d-%s", i, h.aggregateID())
+		local = append(local, h.enqueueFor(h.user, aggregate, 1,
+			namePayload{DisplayName: "Local"}))
+		aggregate = fmt.Sprintf("remote-%d-%s", i, dbvalue.FormatUUID(remoteUser.DID))
+		remoteEvents = append(remoteEvents, h.enqueueFor(remoteUser, aggregate, 1,
+			namePayload{DisplayName: "Remote"}))
+	}
+	all := append(slices.Clone(local), remoteEvents...)
+	h.deliverUntilSettled(d, all...)
+
+	for _, eventID := range all {
+		state := h.outbox(eventID)
+		if !state.delivered || h.historyOutcome(eventID) != "applied" ||
+			h.deliveryMechanicsAudits(eventID) != 0 ||
+			h.auditCount("federation.event.received", eventID) != 1 {
+			t.Fatalf("event %s: state = %+v", dbvalue.FormatUUID(eventID), state)
+		}
+		if count := h.count(`SELECT count(*) FROM vetchium.federation_outbox
+            WHERE event_id = $1`, eventID); count != 0 {
+			t.Fatalf("a delivered event stayed in the outbox")
+		}
+	}
+	// Local events never reach the relay; the remote ones share one call.
+	batch := relay.batchOf(remoteEvents[0])
+	for _, eventID := range local {
+		if relay.sent(eventID) != 0 {
+			t.Fatal("a local event went to the relay")
+		}
+	}
+	for _, eventID := range remoteEvents {
+		if relay.sent(eventID) != 1 || relay.batchOf(eventID) != batch {
+			t.Fatalf("remote events were not sent once in one call: %v", relay.batches)
+		}
+	}
+	if count := h.count(`SELECT count(*) FROM vetchium.audit_events
+        WHERE action = 'federation.event.received' AND tenant_id = 'usa1'
+          AND entity_id = ANY($1)`, eventIDTexts(remoteEvents)); count != 3 {
+		t.Fatalf("remote receipt audit events = %d", count)
+	}
+}
+
+func eventIDTexts(ids []pgtype.UUID) []string {
+	texts := make([]string, len(ids))
+	for i, id := range ids {
+		texts[i] = dbvalue.FormatUUID(id)
+	}
+	return texts
+}
+
+func TestOneRemoteFailureRetriesOnlyThatEvent(t *testing.T) {
+	h := newHarness(t)
+	remote := h.receiver("usa1", fixedLocator(true))
+	peer := peerRelay(t, remote, "sgp")
+	var slow pgtype.UUID
+	relay := &scriptedRelay{fallback: func(
+		request federationspec.DeliverEventRequest,
+	) (Delivery, error) {
+		if request.EventID == federationspec.EventID(dbvalue.FormatUUID(slow)) {
+			return answering(federationproblem.EventUndeliveredError)(request)
+		}
+		return peer(request)
+	}}
+	d := h.deliverer(h.receiver("sgp", fixedLocator(false)), relay, nil)
+	first := h.enqueueFor(h.user, "retry-a-"+h.aggregateID(), 1, namePayload{DisplayName: "A"})
+	slow = h.enqueueFor(h.user, "retry-b-"+h.aggregateID(), 1, namePayload{DisplayName: "B"})
+	third := h.enqueueFor(h.user, "retry-c-"+h.aggregateID(), 1, namePayload{DisplayName: "C"})
+	for _, eventID := range []pgtype.UUID{first, slow, third} {
+		h.makeDue(eventID)
+	}
+	if _, err := d.Deliver(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, eventID := range []pgtype.UUID{first, third} {
+		if state := h.outbox(eventID); !state.delivered {
+			t.Fatalf("a healthy event waited for the failing one: %+v", state)
+		}
+	}
+	state := h.outbox(slow)
+	if state.delivered || state.failed || state.due || state.attempts != 1 ||
+		!strings.Contains(state.lastError, "federation-event-undelivered") ||
+		h.deliveryMechanicsAudits(slow) != 0 {
+		t.Fatalf("failing event = %+v", state)
+	}
+	// Its retry is a lease-free row due later, with the backoff of its attempt.
+	if count := h.count(`SELECT count(*) FROM vetchium.federation_outbox
+        WHERE event_id = $1 AND lease_token IS NULL
+          AND next_attempt_at > now() AND next_attempt_at <= now() + interval '5 seconds'`,
+		slow); count != 1 {
+		t.Fatal("the failing event was not scheduled for retry")
+	}
+}
+
+func TestConflictFailsOnlyThatEvent(t *testing.T) {
+	h := newHarness(t)
+	remote := h.receiver("usa1", fixedLocator(true))
+	peer := peerRelay(t, remote, "sgp")
+	var conflicted pgtype.UUID
+	relay := &scriptedRelay{fallback: func(
+		request federationspec.DeliverEventRequest,
+	) (Delivery, error) {
+		if request.EventID == federationspec.EventID(dbvalue.FormatUUID(conflicted)) {
+			return answering(federationproblem.EventConflictError)(request)
+		}
+		return peer(request)
+	}}
+	var logs bytes.Buffer
+	d := h.deliverer(h.receiver("sgp", fixedLocator(false)), relay,
+		slog.New(slog.NewTextHandler(&logs, nil)))
+	first := h.enqueueFor(h.user, "conflict-a-"+h.aggregateID(), 1, namePayload{DisplayName: "A"})
+	conflicted = h.enqueueFor(h.user, "conflict-b-"+h.aggregateID(), 1, namePayload{DisplayName: "B"})
+	third := h.enqueueFor(h.user, "conflict-c-"+h.aggregateID(), 1, namePayload{DisplayName: "C"})
+	for _, eventID := range []pgtype.UUID{first, conflicted, third} {
+		h.makeDue(eventID)
+	}
+	if _, err := d.Deliver(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, eventID := range []pgtype.UUID{first, third} {
+		if state := h.outbox(eventID); !state.delivered {
+			t.Fatalf("a healthy event was not delivered: %+v", state)
+		}
+	}
+	state := h.outbox(conflicted)
+	if !state.failed || state.lastError != "event id conflict at destination" ||
+		h.auditCount("federation.event.delivery-failed", conflicted) != 1 ||
+		h.deliveryMechanicsAudits(conflicted) != 0 ||
+		!bytes.Contains(logs.Bytes(), []byte("federation_event_delivery_failed")) {
+		t.Fatalf("conflicted event = %+v", state)
+	}
+	// A failed row stays for an operator and is never claimed again.
+	h.makeDue(conflicted)
+	if _, err := d.Deliver(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if relay.sent(conflicted) != 1 {
+		t.Fatal("a failed event was delivered again")
+	}
+}
+
+func TestFailingLocalEventDoesNotBlockTheBatch(t *testing.T) {
+	h := newHarness(t)
+	h.failures.Store(1)
+	d := h.deliverer(h.receiver("sgp", nil), failingRelay(t), nil)
+	failing := h.enqueueFor(h.user, "local-fail-"+h.aggregateID(), 1,
+		namePayload{DisplayName: "Fails", Fail: true})
+	healthy := h.enqueueFor(h.user, "local-ok-"+h.aggregateID(), 1,
+		namePayload{DisplayName: "Healthy"})
+	h.makeDue(failing)
+	h.makeDue(healthy)
+	if _, err := d.Deliver(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if state := h.outbox(healthy); !state.delivered {
+		t.Fatalf("healthy event = %+v", state)
+	}
+	state := h.outbox(failing)
+	if state.delivered || state.failed || state.attempts != 1 ||
+		h.count(`SELECT count(*) FROM vetchium.federation_inbox
+            WHERE event_id = $1`, failing) != 0 {
+		t.Fatalf("failing event = %+v", state)
+	}
+}
+
+func TestEventsOfOneAggregateInOneBatchApplyInOrderOrSupersede(t *testing.T) {
+	h := newHarness(t)
+	remote := h.receiver("usa1", fixedLocator(true))
+	relay := &scriptedRelay{fallback: peerRelay(t, remote, "sgp")}
+	d := h.deliverer(h.receiver("sgp", fixedLocator(false)), relay, nil)
+	// The newer version was enqueued first, so it is sent first.
+	newer := h.enqueue(2, namePayload{DisplayName: "Newer"})
+	older := h.enqueue(1, namePayload{DisplayName: "Older"})
+	h.deliverUntilSettled(d, newer, older)
+	if h.historyOutcome(newer) != "applied" ||
+		h.historyOutcome(older) != "superseded" ||
+		h.displayName() != "Newer" || h.calls.Load() != 1 {
+		t.Fatalf("outcomes = %s, %s; name = %q",
+			h.historyOutcome(newer), h.historyOutcome(older), h.displayName())
+	}
+}
+
+func TestTwoDeliverersNeverDeliverOneEventTwice(t *testing.T) {
+	h := newHarness(t)
+	remote := h.receiver("usa1", fixedLocator(true))
+	peer := peerRelay(t, remote, "sgp")
+	relay := &scriptedRelay{fallback: func(
+		request federationspec.DeliverEventRequest,
+	) (Delivery, error) {
+		time.Sleep(time.Millisecond)
+		return peer(request)
+	}}
+	locator := fixedLocator(false)
+	first := h.deliverer(h.receiver("sgp", locator), relay, nil)
+	second := h.deliverer(h.receiver("sgp", locator), relay, nil)
+
+	ctx := context.Background()
+	tx, err := h.app.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `INSERT INTO vetchium.audit_events (
+            tenant_id, action, entity_type, entity_id, actor_type, source
+        ) VALUES ('sgp', 'test.aggregate.changed', 'hub_user', $1, 'worker',
+            'workers')`, h.aggregateID()); err != nil {
+		t.Fatal(err)
+	}
+	var outgoing []Outgoing
+	for i := range 250 {
+		outgoing = append(outgoing, Outgoing{
+			Kind: testKind, Destination: h.user, AggregateType: "test_aggregate",
+			AggregateID:      fmt.Sprintf("concurrent-%d-%s", i, h.aggregateID()),
+			AggregateVersion: 1, Payload: namePayload{DisplayName: "Concurrent"},
+		})
+	}
+	if err := EnqueueAll(ctx, sqlc.New(tx), outgoing); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var wait sync.WaitGroup
+	for _, d := range []*Deliverer{first, second} {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			if _, err := d.Deliver(ctx); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wait.Wait()
+
+	relay.mu.Lock()
+	sent := map[federationspec.EventID]int{}
+	for _, request := range relay.requests {
+		sent[request.EventID]++
+	}
+	relay.mu.Unlock()
+	var mine int
+	rows, err := h.owner.Query(ctx, `SELECT event_id FROM vetchium.federation_outbox_history
+        WHERE destination_principal_did = $1 AND aggregate_id LIKE 'concurrent-%'`,
+		h.user.DID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var eventID pgtype.UUID
+		if err := rows.Scan(&eventID); err != nil {
+			t.Fatal(err)
+		}
+		mine++
+		if count := sent[federationspec.EventID(dbvalue.FormatUUID(eventID))]; count != 1 {
+			t.Fatalf("event %s was sent %d times", dbvalue.FormatUUID(eventID), count)
+		}
+	}
+	if mine != 250 {
+		t.Fatalf("delivered %d of 250 events", mine)
+	}
+}
+
+func TestReceiveBatchResolvesEachOriginOnce(t *testing.T) {
+	h := newHarness(t)
+	remote := h.receiver("usa1", fixedLocator(true))
+	var received []Event
+	for i := range 5 {
+		eventID, err := dbvalue.NewUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		received = append(received, Event{
+			EventID: eventID, SourceTenantID: "sgp", Kind: testKind,
+			Destination: h.user, AggregateType: "test_aggregate",
+			AggregateID:      fmt.Sprintf("origins-%d-%s", i, h.aggregateID()),
+			AggregateVersion: 1,
+			Payload:          json.RawMessage(`{"display_name":"Batch"}`),
+		})
+	}
+	// The same id with another payload conflicts alone.
+	conflicting := received[1]
+	conflicting.Payload = json.RawMessage(`{"display_name":"Other"}`)
+	received = append(received, conflicting)
+	answers := remote.ReceiveBatch(context.Background(), received)
+	for i, answer := range answers {
+		switch {
+		case i == 5 && !errors.Is(answer.Err, ErrEventConflict):
+			t.Fatalf("conflicting event = %+v", answer)
+		case i < 5 && (answer.Err != nil || answer.Outcome != federationspec.EventApplied):
+			t.Fatalf("event %d = %+v", i, answer)
+		}
+	}
+	if h.directory.calls != 1 {
+		t.Fatalf("directory lookups = %d, want one for the shared origin",
+			h.directory.calls)
+	}
+}
+
+func TestStalledAttemptsLogAtError(t *testing.T) {
+	h := newHarness(t)
+	var logs bytes.Buffer
+	relay := &scriptedRelay{fallback: func(
+		federationspec.DeliverEventRequest,
+	) (Delivery, error) {
+		return Delivery{}, errors.New("relay unreachable")
+	}}
+	d := h.deliverer(h.receiver("sgp", fixedLocator(false)), relay,
+		slog.New(slog.NewTextHandler(&logs, nil)))
+	eventID := h.enqueue(1, namePayload{DisplayName: "Stalled"})
+	if _, err := h.owner.Exec(context.Background(), `UPDATE vetchium.federation_outbox
+        SET attempt_count = $2 WHERE event_id = $1`, eventID,
+		stalledAttempts-1); err != nil {
+		t.Fatal(err)
+	}
+	h.makeDue(eventID)
+	if _, err := d.Deliver(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(logs.Bytes(), []byte("level=ERROR")) ||
+		!bytes.Contains(logs.Bytes(), []byte("stalled=true")) ||
+		!bytes.Contains(logs.Bytes(), []byte(dbvalue.FormatUUID(eventID))) {
+		t.Fatalf("logs = %s", logs.String())
+	}
+}
+
+func TestMonthlyPartitionFunctionIsIdempotentAndAllowlisted(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	q := sqlc.New(h.app)
+	partitions := func() int {
+		return h.count(`SELECT count(*) FROM pg_inherits
+            WHERE inhparent = 'vetchium.federation_outbox_history'::regclass`)
+	}
+	before := partitions()
+	if before < 2 {
+		t.Fatalf("migration created %d partitions, want the current and next month", before)
+	}
+	for range 2 {
+		if _, err := q.EnsureMonthlyPartitions(ctx, sqlc.EnsureMonthlyPartitionsParams{
+			Parent: "vetchium.federation_outbox_history", MonthsAhead: 3,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := partitions()
+	if after < before || after < 4 {
+		t.Fatalf("partitions = %d, was %d", after, before)
+	}
+	created, err := q.EnsureMonthlyPartitions(ctx, sqlc.EnsureMonthlyPartitionsParams{
+		Parent: "vetchium.federation_outbox_history", MonthsAhead: 3,
+	})
+	if err != nil || created != 0 || partitions() != after {
+		t.Fatalf("a repeated call created %d partitions: %v", created, err)
+	}
+	for name, params := range map[string]sqlc.EnsureMonthlyPartitionsParams{
+		"another table":  {Parent: "vetchium.hub_users", MonthsAhead: 1},
+		"a partition":    {Parent: "vetchium.federation_outbox", MonthsAhead: 1},
+		"too many":       {Parent: "vetchium.federation_outbox_history", MonthsAhead: 13},
+		"negative range": {Parent: "vetchium.federation_outbox_history", MonthsAhead: -1},
+	} {
+		if _, err := q.EnsureMonthlyPartitions(ctx, params); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+func TestARowDeletedMidBatchDoesNotStrandTheRest(t *testing.T) {
+	h := newHarness(t)
+	remote := h.receiver("usa1", fixedLocator(true))
+	peer := peerRelay(t, remote, "sgp")
+	var doomed pgtype.UUID
+	relay := &scriptedRelay{fallback: func(
+		request federationspec.DeliverEventRequest,
+	) (Delivery, error) {
+		if request.EventID == federationspec.EventID(dbvalue.FormatUUID(doomed)) {
+			// Its row vanishes, as a cleanup would, and its answer is a
+			// failure that must be recorded.
+			if _, err := h.owner.Exec(context.Background(), `DELETE FROM
+                vetchium.federation_outbox WHERE event_id = $1`, doomed); err != nil {
+				t.Error(err)
+			}
+			return answering(federationproblem.EventConflictError)(request)
+		}
+		return peer(request)
+	}}
+	d := h.deliverer(h.receiver("sgp", fixedLocator(false)), relay,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	doomed = h.enqueueFor(h.user, "doomed-"+h.aggregateID(), 1, namePayload{DisplayName: "A"})
+	others := []pgtype.UUID{
+		h.enqueueFor(h.user, "kept-a-"+h.aggregateID(), 1, namePayload{DisplayName: "B"}),
+		h.enqueueFor(h.user, "kept-b-"+h.aggregateID(), 1, namePayload{DisplayName: "C"}),
+	}
+	h.makeDue(doomed)
+	for _, eventID := range others {
+		h.makeDue(eventID)
+	}
+	if _, err := d.Deliver(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, eventID := range others {
+		if state := h.outbox(eventID); !state.delivered {
+			t.Fatalf("a batchmate was stranded: %+v", state)
+		}
+	}
+}
+
+const testTenantKind federationspec.EventKind = "test-tenant-announced"
+
+// tenantHarness adds a kind addressed to a tenant to h. Its handler counts
+// calls; the aggregate is a fresh ID, which the cleanup removes with every
+// row that names it.
+func tenantHarness(t *testing.T) (*harness, *atomic.Int32, string) {
+	t.Helper()
+	h := newHarness(t)
+	var calls atomic.Int32
+	h.registry.RegisterTenantDestination(testTenantKind,
+		func(context.Context, pgx.Tx, Event) error {
+			calls.Add(1)
+			return nil
+		},
+		func(Event) (Principal, bool) { return h.origin, true })
+	aggregateID := dbvalue.FormatUUID(mustNewUUID(t))
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = h.owner.Exec(ctx, `DELETE FROM vetchium.audit_events
+            WHERE entity_id = $1 OR entity_id IN (
+                SELECT event_id::text FROM vetchium.federation_outbox
+                WHERE aggregate_id = $1
+                UNION
+                SELECT event_id::text FROM vetchium.federation_outbox_history
+                WHERE aggregate_id = $1
+                UNION
+                SELECT event_id::text FROM vetchium.federation_inbox
+                WHERE aggregate_id = $1)`, aggregateID)
+		for _, table := range []string{
+			"federation_outbox", "federation_outbox_history",
+			"federation_inbox", "federation_tenant_event_watermarks",
+		} {
+			_, _ = h.owner.Exec(ctx, `DELETE FROM vetchium.`+table+`
+                WHERE aggregate_id = $1`, aggregateID)
+		}
+	})
+	return h, &calls, aggregateID
+}
+
+func mustNewUUID(t *testing.T) pgtype.UUID {
+	t.Helper()
+	id, err := dbvalue.NewUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func (h *harness) enqueueTenant(
+	tenant, aggregateID string, version int64,
+) pgtype.UUID {
+	h.t.Helper()
+	ctx := context.Background()
+	tx, err := h.app.Begin(ctx)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `INSERT INTO vetchium.audit_events (
+            tenant_id, action, entity_type, entity_id, actor_type, source
+        ) VALUES ('sgp', 'test.aggregate.changed', 'hub_user', $1, 'worker',
+            'workers')`, aggregateID); err != nil {
+		h.t.Fatal(err)
+	}
+	eventID, err := Enqueue(ctx, sqlc.New(tx), Outgoing{
+		Kind: testTenantKind, DestinationTenantID: tenant,
+		AggregateType: "test_aggregate", AggregateID: aggregateID,
+		AggregateVersion: version, Payload: namePayload{DisplayName: "x"},
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		h.t.Fatal(err)
+	}
+	return eventID
+}
+
+func TestTenantEventForThisTenantAppliesInProcessWithOneWatermark(t *testing.T) {
+	h, calls, aggregateID := tenantHarness(t)
+	d := h.deliverer(h.receiver("sgp", nil), failingRelay(t), nil)
+	first := h.enqueueTenant("sgp", aggregateID, 1)
+
+	state := h.deliver(d, first)
+	if !state.delivered || calls.Load() != 1 {
+		t.Fatalf("state = %+v, calls = %d", state, calls.Load())
+	}
+	if count := h.count(`SELECT count(*) FROM vetchium.federation_outbox_history
+        WHERE event_id = $1 AND destination_principal_type = 'tenant'
+          AND destination_tenant_id = 'sgp' AND destination_principal_did IS NULL
+          AND outcome = 'applied'`, first); count != 1 {
+		t.Fatalf("history rows = %d", count)
+	}
+	if count := h.count(`SELECT count(*) FROM vetchium.federation_tenant_event_watermarks
+        WHERE kind = $1 AND destination_tenant_id = 'sgp' AND aggregate_id = $2
+          AND aggregate_version = 1`, string(testTenantKind), aggregateID); count != 1 {
+		t.Fatalf("tenant watermarks = %d", count)
+	}
+	// A newer event of the aggregate applies; an older one is superseded.
+	if state := h.deliver(d, h.enqueueTenant("sgp", aggregateID, 3)); !state.delivered {
+		t.Fatalf("newer event state = %+v", state)
+	}
+	older := h.enqueueTenant("sgp", aggregateID, 2)
+	if state := h.deliver(d, older); !state.delivered || calls.Load() != 2 {
+		t.Fatalf("older event state = %+v, calls = %d", state, calls.Load())
+	}
+	if count := h.count(`SELECT count(*) FROM vetchium.federation_outbox_history
+        WHERE event_id = $1 AND outcome = 'superseded'`, older); count != 1 {
+		t.Fatal("the older event was not superseded")
+	}
+	if count := h.count(`SELECT count(*) FROM vetchium.federation_tenant_event_watermarks
+        WHERE aggregate_id = $1`, aggregateID); count != 1 {
+		t.Fatalf("tenant watermarks = %d, want one", count)
+	}
+}
+
+func TestTenantEventForAnotherTenantGoesToTheRelayNamingTheTenant(t *testing.T) {
+	h, calls, aggregateID := tenantHarness(t)
+	remote := h.receiver("usa1", fixedLocator(true))
+	relay := &scriptedRelay{fallback: func(
+		request federationspec.DeliverEventRequest,
+	) (Delivery, error) {
+		if request.DestinationTenantID == nil || *request.DestinationTenantID != "usa1" ||
+			request.DestinationPrincipalType != "" || request.DestinationPrincipalDID != "" {
+			t.Errorf("relayed destination = %+v", request)
+		}
+		return peerRelay(t, remote, "sgp")(request)
+	}}
+	d := h.deliverer(h.receiver("sgp", fixedLocator(false)), relay, nil)
+	eventID := h.enqueueTenant("usa1", aggregateID, 1)
+
+	state := h.deliver(d, eventID)
+	if !state.delivered || relay.sent(eventID) < 1 || calls.Load() != 1 {
+		t.Fatalf("state = %+v, sent = %d, calls = %d", state, relay.sent(eventID), calls.Load())
+	}
+	if count := h.count(`SELECT count(*) FROM vetchium.federation_tenant_event_watermarks
+        WHERE destination_tenant_id = 'usa1' AND aggregate_id = $1`, aggregateID); count != 1 {
+		t.Fatalf("watermarks for the receiving tenant = %d", count)
+	}
+}
+
+func TestTenantEventNamingAnotherTenantIsMisdirected(t *testing.T) {
+	h, calls, aggregateID := tenantHarness(t)
+	receiver := h.receiver("sgp", nil)
+	event := Event{
+		EventID: mustNewUUID(t), SourceTenantID: "sgp", Kind: testTenantKind,
+		DestinationTenantID: "deu", AggregateType: "test_aggregate",
+		AggregateID: aggregateID, AggregateVersion: 1,
+		Payload: json.RawMessage(`{"display_name":"x"}`),
+	}
+	if _, err := receiver.Receive(context.Background(), event); !errors.Is(err, ErrMisdirected) {
+		t.Fatalf("error = %v, want ErrMisdirected", err)
+	}
+	if calls.Load() != 0 || h.count(`SELECT count(*) FROM vetchium.federation_inbox
+        WHERE event_id = $1`, event.EventID) != 0 {
+		t.Fatal("a misdirected event was recorded or applied")
+	}
+}
+
+func TestKindsRefuseTheOtherDestinationForm(t *testing.T) {
+	h, calls, aggregateID := tenantHarness(t)
+	receiver := h.receiver("sgp", nil)
+	toTenant := Event{
+		EventID: mustNewUUID(t), SourceTenantID: "sgp", Kind: testKind,
+		DestinationTenantID: "sgp", AggregateType: "test_aggregate",
+		AggregateID: aggregateID, AggregateVersion: 1,
+		Payload: json.RawMessage(`{"display_name":"x"}`),
+	}
+	if _, err := receiver.Receive(context.Background(), toTenant); !errors.Is(err, ErrWrongDestinationForm) {
+		t.Fatalf("principal kind to a tenant: %v", err)
+	}
+	toPrincipal := toTenant
+	toPrincipal.EventID = mustNewUUID(t)
+	toPrincipal.Kind = testTenantKind
+	toPrincipal.DestinationTenantID = ""
+	toPrincipal.Destination = h.user
+	if _, err := receiver.Receive(context.Background(), toPrincipal); !errors.Is(err, ErrWrongDestinationForm) {
+		t.Fatalf("tenant kind to a principal: %v", err)
+	}
+	if calls.Load() != 0 || h.calls.Load() != 0 {
+		t.Fatal("a refused event was applied")
+	}
+}
+
+func TestEnqueueRefusesAnAmbiguousOrInvalidDestination(t *testing.T) {
+	h, _, aggregateID := tenantHarness(t)
+	q := sqlc.New(h.app)
+	for name, destination := range map[string]Outgoing{
+		"both":       {Destination: h.user, DestinationTenantID: "sgp"},
+		"neither":    {},
+		"bad tenant": {DestinationTenantID: "Not A Tenant"},
+	} {
+		outgoing := destination
+		outgoing.Kind, outgoing.AggregateType = testTenantKind, "test_aggregate"
+		outgoing.AggregateID, outgoing.AggregateVersion = aggregateID, 1
+		outgoing.Payload = namePayload{}
+		if _, err := Enqueue(context.Background(), q, outgoing); err == nil {
+			t.Errorf("%s: Enqueue accepted the destination", name)
+		}
+		if err := EnqueueAll(context.Background(), q, []Outgoing{outgoing}); err == nil {
+			t.Errorf("%s: EnqueueAll accepted the destination", name)
+		}
+	}
+}
+
+func TestOutboxConstraintTiesTheDestinationTypeToItsColumns(t *testing.T) {
+	h, _, aggregateID := tenantHarness(t)
+	for name, columns := range map[string]string{
+		"tenant with a principal": `'tenant', gen_random_uuid(), 'sgp'`,
+		"tenant without a tenant": `'tenant', NULL, NULL`,
+		"principal with a tenant": `'org', gen_random_uuid(), 'sgp'`,
+		"principal without a DID": `'org', NULL, NULL`,
+	} {
+		_, err := h.owner.Exec(context.Background(), `INSERT INTO vetchium.federation_outbox (
+                event_id, kind, destination_principal_type, destination_principal_did,
+                destination_tenant_id, aggregate_type, aggregate_id,
+                aggregate_version, payload_bytes)
+            SELECT gen_random_uuid(), 'check', `+columns+`, 'check', $1, 1, '\x7b7d'`,
+			aggregateID)
+		if err == nil || !strings.Contains(err.Error(), "federation_outbox_destination_check") {
+			t.Errorf("%s: error = %v, want the destination check", name, err)
+		}
 	}
 }

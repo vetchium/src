@@ -45,6 +45,8 @@ type Database struct {
 	Name         string `json:"name"`
 	PasswordFile string `json:"passwordFile"`
 	SSLMode      string `json:"sslMode"`
+	// MaxConnections is the pgx pool size (database.md).
+	MaxConnections int32 `json:"maxConnections"`
 }
 
 type fileConfig struct {
@@ -107,6 +109,12 @@ func LoadConfigFile(path string) (Config, error) {
 	if raw.Database.Port == 0 {
 		return Config{}, fmt.Errorf(
 			"global coordinator config %q: database.port must be between 1 and 65535",
+			path,
+		)
+	}
+	if raw.Database.MaxConnections < 1 {
+		return Config{}, fmt.Errorf(
+			"global coordinator config %q: database.maxConnections must be a positive integer",
 			path,
 		)
 	}

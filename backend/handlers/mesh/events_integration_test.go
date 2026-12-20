@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +20,7 @@ import (
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
 	"github.com/vetchium/src/typespec/problem"
+	federationproblem "github.com/vetchium/src/typespec/problem/federation"
 
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
@@ -31,12 +31,16 @@ import (
 	"backend/internal/meshidentity"
 )
 
-// originDirectory homes every principal at one tenant.
-type originDirectory struct{ home string }
+// originDirectory homes every principal at one tenant and counts lookups.
+type originDirectory struct {
+	home  string
+	calls atomic.Int32
+}
 
 func (d *originDirectory) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
 ) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
+	d.calls.Add(1)
 	return directoryspec.ResolvePrincipalResponse{
 		PrincipalType: request.PrincipalType,
 		PrincipalDID:  request.PrincipalDID,
@@ -59,36 +63,35 @@ type eventPeerHandlerStub struct {
 	caller      directoryspec.TenantID
 }
 
-func (p eventPeerHandlerStub) Deliver(
+func (p eventPeerHandlerStub) DeliverBatch(
 	ctx context.Context, _ directoryspec.TenantID,
-	request federationspec.DeliverEventRequest,
-) (events.Delivery, error) {
-	body, err := json.Marshal(request)
+	requests []federationspec.DeliverEventRequest,
+) ([]events.Delivery, error) {
+	body, err := json.Marshal(federationspec.DeliverEventsRequest{Events: requests})
 	if err != nil {
-		return events.Delivery{}, err
+		return nil, err
 	}
 	httpRequest := httptest.NewRequestWithContext(
 		meshidentity.WithTenant(ctx, p.caller), http.MethodPost,
-		"/api/mesh/events/deliver", bytes.NewReader(body),
+		"/api/mesh/events/deliver-batch", bytes.NewReader(body),
 	)
 	httpRequest.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
-	PeerDeliverEvent(p.destination)(recorder, httpRequest)
-	if recorder.Code == http.StatusOK {
-		var receipt federationspec.EventReceipt
-		if err := json.Unmarshal(recorder.Body.Bytes(), &receipt); err != nil {
-			return events.Delivery{}, err
+	PeerDeliverEvents(p.destination)(recorder, httpRequest)
+	if recorder.Code != http.StatusOK {
+		return nil, errors.New(recorder.Body.String())
+	}
+	var response federationspec.DeliverEventsResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		return nil, err
+	}
+	deliveries := make([]events.Delivery, len(response.Results))
+	for i, result := range response.Results {
+		deliveries[i] = events.Delivery{
+			Outcome: result.Outcome, Problem: result.Problem,
 		}
-		return events.Delivery{Receipt: &receipt}, nil
 	}
-	var details problem.Details
-	if err := json.Unmarshal(recorder.Body.Bytes(), &details); err != nil {
-		return events.Delivery{}, err
-	}
-	if recorder.Code >= http.StatusInternalServerError {
-		return events.Delivery{}, errors.New(details.Type)
-	}
-	return events.Delivery{Problem: &details}, nil
+	return deliveries, nil
 }
 
 func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
@@ -156,15 +159,18 @@ func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
 			Directory: origins,
 		}),
 	}
+	var lookups atomic.Int32
+	home := "usa1"
 	coordinator := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
+			lookups.Add(1)
 			var request directoryspec.ResolvePrincipalRequest
 			_ = json.NewDecoder(r.Body).Decode(&request)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(directoryspec.ResolvePrincipalResponse{
 				PrincipalType: request.PrincipalType,
 				PrincipalDID:  request.PrincipalDID,
-				HomeTenantID:  "usa1", RoutingVersion: 1,
+				HomeTenantID:  directoryspec.TenantID(home), RoutingVersion: 1,
 			})
 		},
 	))
@@ -176,9 +182,14 @@ func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
 			coordinator.URL, "/directory", "", time.Second,
 		),
 		EventPeers: eventPeerHandlerStub{destination: destination, caller: "sgp"},
+		Events: events.NewReceiver(events.ReceiverConfig{
+			Pool: app, TenantID: "sgp", Source: "mesh-api",
+			Registry: registry, Locator: eventLocator(true),
+			Directory: origins,
+		}),
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /mesh/events/deliver", RelayDeliverEvent(relay))
+	mux.HandleFunc("POST /mesh/events/deliver-batch", RelayDeliverEvents(relay))
 	relayHTTP := httptest.NewServer(mux)
 	defer relayHTTP.Close()
 	client := events.NewRelay(relayHTTP.URL, testCredential, time.Second)
@@ -191,14 +202,20 @@ func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
 		AggregateType:            "test_aggregate", AggregateID: text,
 		AggregateVersion: 1, Payload: json.RawMessage(`{"note":"<hello>"}`),
 	}
+	deliver := func(requests ...federationspec.DeliverEventRequest) []events.Delivery {
+		t.Helper()
+		deliveries, err := client.DeliverBatch(ctx, requests)
+		if err != nil || len(deliveries) != len(requests) {
+			t.Fatalf("deliveries = %+v, err = %v", deliveries, err)
+		}
+		return deliveries
+	}
 	for _, want := range []federationspec.EventDeliveryOutcome{
 		federationspec.EventApplied, federationspec.EventDuplicate,
 	} {
-		delivery, err := client.Deliver(ctx, wire)
-		if err != nil || delivery.Receipt == nil ||
-			delivery.Receipt.Outcome != want || calls.Load() != 1 {
-			t.Fatalf("delivery = %+v, err = %v, calls = %d", delivery, err,
-				calls.Load())
+		delivery := deliver(wire)[0]
+		if delivery.Outcome != want || delivery.Problem != nil || calls.Load() != 1 {
+			t.Fatalf("delivery = %+v, calls = %d", delivery, calls.Load())
 		}
 	}
 	var source string
@@ -208,32 +225,60 @@ func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
 		t.Fatalf("receipt source = %q, %v", source, err)
 	}
 
+	// One call carries a new event, a changed one, and an unknown kind. Each
+	// is answered alone; the shared destination and origin are each looked up
+	// once.
 	changed := wire
 	changed.Payload = json.RawMessage(`{"note":"changed"}`)
-	body, _ := json.Marshal(changed)
-	if recorder := eventRelayCall(relay, string(body), testCredential); recorder.Code != 409 {
-		t.Fatalf("changed event = %d %s", recorder.Code, recorder.Body)
-	}
-
 	unknown := wire
 	unknown.EventID = "c0a3a3c4-5b6d-4e7f-8a9b-0c1d2e3f4a5b"
 	unknown.Kind = "test-unregistered"
-	body, _ = json.Marshal(unknown)
-	if recorder := eventRelayCall(relay, string(body), testCredential); recorder.Code != 400 {
-		t.Fatalf("unknown kind = %d %s", recorder.Code, recorder.Body)
+	fresh := wire
+	fresh.EventID = "c0a3a3c4-5b6d-4e7f-8a9b-0c1d2e3f4a5e"
+	fresh.AggregateVersion = 2
+	defer func() {
+		_, _ = owner.Exec(ctx, `DELETE FROM vetchium.audit_events
+            WHERE entity_id = $1`, string(fresh.EventID))
+	}()
+	lookups.Store(0)
+	origins.calls.Store(0)
+	mixed := deliver(fresh, changed, unknown)
+	if mixed[0].Outcome != federationspec.EventApplied ||
+		mixed[1].Problem == nil || mixed[1].Problem.Type != federationproblem.EventConflictError.Type ||
+		mixed[2].Problem == nil || mixed[2].Problem.Type != problem.ValidationFailedError.Type ||
+		len(mixed[2].Problem.Fields) != 1 || mixed[2].Problem.Fields[0] != "kind" {
+		t.Fatalf("mixed batch = %+v", mixed)
+	}
+	if lookups.Load() != 1 || origins.calls.Load() != 1 || calls.Load() != 2 {
+		t.Fatalf("destination lookups = %d, origin lookups = %d, applied = %d",
+			lookups.Load(), origins.calls.Load(), calls.Load())
 	}
 
 	forged := wire
 	forged.EventID = "c0a3a3c4-5b6d-4e7f-8a9b-0c1d2e3f4a5d"
 	origins.home = "deu"
-	body, _ = json.Marshal(forged)
-	if recorder := eventRelayCall(relay, string(body), testCredential); recorder.Code != 403 ||
-		!strings.Contains(recorder.Body.String(), "federation-event-origin-mismatch") {
-		t.Fatalf("forged origin = %d %s", recorder.Code, recorder.Body)
+	if delivery := deliver(forged)[0]; delivery.Problem == nil ||
+		delivery.Problem.Type != federationproblem.EventOriginMismatchError.Type {
+		t.Fatalf("forged origin = %+v", delivery)
 	}
-	if calls.Load() != 1 {
+	origins.home = "sgp"
+	if calls.Load() != 2 {
 		t.Fatalf("a forged event applied: calls = %d", calls.Load())
 	}
+
+	// A destination this tenant homes is received in process, as sgp.
+	home = "sgp"
+	local := wire
+	local.EventID = "c0a3a3c4-5b6d-4e7f-8a9b-0c1d2e3f4a60"
+	local.AggregateVersion = 3
+	defer func() {
+		_, _ = owner.Exec(ctx, `DELETE FROM vetchium.audit_events
+            WHERE entity_id = $1`, string(local.EventID))
+	}()
+	if delivery := deliver(local)[0]; delivery.Outcome != federationspec.EventApplied {
+		t.Fatalf("local event = %+v", delivery)
+	}
+	home = "usa1"
 
 	misdirected := wire
 	misdirected.EventID = "c0a3a3c4-5b6d-4e7f-8a9b-0c1d2e3f4a5c"
@@ -241,16 +286,16 @@ func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
 		Pool: app, TenantID: "usa1", Source: "mesh-api",
 		Registry: registry, Locator: eventLocator(false),
 	})
-	body, _ = json.Marshal(misdirected)
-	if recorder := eventRelayCall(relay, string(body), testCredential); recorder.Code != 421 {
-		t.Fatalf("misdirected = %d %s", recorder.Code, recorder.Body)
+	if delivery := deliver(misdirected)[0]; delivery.Problem == nil ||
+		delivery.Problem.Type != federationproblem.DestinationMisdirectedError.Type {
+		t.Fatalf("misdirected = %+v", delivery)
 	}
 	if count := func() int {
 		var count int
 		_ = owner.QueryRow(ctx, `SELECT count(*) FROM vetchium.federation_inbox
             WHERE aggregate_id = $1`, text).Scan(&count)
 		return count
-	}(); count != 1 {
-		t.Fatalf("inbox receipts = %d, want 1", count)
+	}(); count != 3 {
+		t.Fatalf("inbox receipts = %d, want 3", count)
 	}
 }

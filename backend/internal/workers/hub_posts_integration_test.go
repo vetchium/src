@@ -120,11 +120,14 @@ func (f *postsFixture) newPost(owner pgtype.UUID, removed bool) string {
 	if removed {
 		f.exec(`INSERT INTO vetchium.hub_posts (post_id, author_hub_user_did, kind,
                 body, state, removed_at, version)
-            VALUES ($1, $2, 'post', NULL, 'removed', now(), 2)`, id, owner)
+            VALUES ($1, $2, 'post', NULL, 'removed', now() - interval '2 minutes', 2)`, id, owner)
 	} else {
 		f.exec(`INSERT INTO vetchium.hub_posts (post_id, author_hub_user_did, kind, body)
             VALUES ($1, $2, 'post', 'a post')`, id, owner)
 	}
+	// A post made through the API has its fan-out row (PST-TL-003).
+	f.exec(`INSERT INTO vetchium.hub_post_fanouts (post_id, created_at)
+        VALUES ($1, now())`, id)
 	return id
 }
 

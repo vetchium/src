@@ -114,6 +114,7 @@ func (f *fixture) cleanUp() {
              WHERE aggregate_id = $1::text`,
 			`DELETE FROM vetchium.federation_event_watermarks
              WHERE aggregate_id = $1::text`,
+			`DELETE FROM vetchium.hub_user_count_deltas WHERE hub_user_did = $1`,
 			`DELETE FROM vetchium.hub_users WHERE hub_user_did = $1`,
 		} {
 			var arg any = did
@@ -139,6 +140,34 @@ func (f *fixture) scalar(sql string, args ...any) string {
 		f.t.Fatal(err)
 	}
 	return value
+}
+
+// applyCounts runs the count job's statements until the deltas of this
+// fixture's posts and users are gone, as the worker does (PST-RPL-014). Tests
+// share one database, so another test's apply can hold some of the rows for a
+// moment; the loop waits for them.
+func (f *fixture) applyCounts() {
+	f.t.Helper()
+	q := sqlc.New(f.owner)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := q.ApplyHubPostCountDeltas(f.ctx, 1000); err != nil {
+			f.t.Fatal(err)
+		}
+		if _, err := q.ApplyHubUserCountDeltas(f.ctx, 1000); err != nil {
+			f.t.Fatal(err)
+		}
+		if f.scalar(`SELECT ((SELECT count(*) FROM vetchium.hub_post_count_deltas
+            WHERE post_id = ANY($1)) + (SELECT count(*)
+            FROM vetchium.hub_user_count_deltas
+            WHERE hub_user_did = ANY($2)))::text`, []string{}, f.users) == "0" {
+			return
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatal("count deltas were not applied")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func (f *fixture) newUser() User {
@@ -241,12 +270,13 @@ func (f *fixture) copyState(follower, followee User) string {
 // authorityState reads the followed user's row as "follower:seq:blocked:count".
 func (f *fixture) authorityState(followee, follower User) string {
 	f.t.Helper()
+	f.applyCounts()
 	return f.scalar(`SELECT COALESCE((SELECT r.is_follower::text || ':' || r.follower_seq
             || ':' || r.is_blocked::text
             FROM vetchium.hub_relationships AS r
             WHERE r.local_hub_user_did = $1 AND r.remote_hub_user_did = $2),
-            'none') || ':' || (SELECT follower_count FROM vetchium.hub_users
-            WHERE hub_user_did = $1)`, followee.DID, follower.DID)
+            'none') || ':' || (SELECT COALESCE(max(follower_count), 0)
+            FROM vetchium.hub_user_counters WHERE hub_user_did = $1)`, followee.DID, follower.DID)
 }
 
 func (f *fixture) auditCount(action string, entityID string) string {
@@ -323,6 +353,28 @@ func (f *fixture) deliverID(
 			Type: directoryspec.PrincipalHubUser, DID: destination,
 		},
 		AggregateType: aggregate, AggregateID: aggregateID,
+		AggregateVersion: version, Payload: body,
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return outcome
+}
+
+// deliverToTenant delivers an event addressed to this tenant.
+func (f *fixture) deliverToTenant(
+	kind federationspec.EventKind, aggregate federationspec.AggregateType,
+	aggregateID string, version int64, payload any,
+) federationspec.EventDeliveryOutcome {
+	f.t.Helper()
+	body, err := json.Marshal(payload)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	outcome, err := f.receiver.Receive(f.ctx, events.Event{
+		EventID: mustUUID(f.t), SourceTenantID: "sgp", Kind: kind,
+		DestinationTenantID: "sgp",
+		AggregateType:       aggregate, AggregateID: aggregateID,
 		AggregateVersion: version, Payload: body,
 	})
 	if err != nil {
@@ -968,9 +1020,9 @@ func (f *fixture) timelineCount(reader, author User) int {
 }
 
 func (f *fixture) postAdded(
-	reader, author User, postID string, at time.Time, version int64,
+	author User, postID string, at time.Time, version int64,
 ) federationspec.EventDeliveryOutcome {
-	return f.deliver(federationspec.HubTimelinePostAddedKind, reader.DID,
+	return f.deliverToTenant(federationspec.HubTimelinePostAddedKind,
 		federationspec.AggregateHubPost, postID, version,
 		federationspec.HubTimelinePostAddedPayload{
 			AuthorHubUserDID: didOf(author), AuthorHandle: hub.HubHandle(author.Handle),
@@ -1023,7 +1075,7 @@ func TestTimelinePostAddedInsertsOnlyForAFollowingCopyIntegration(t *testing.T) 
 	at := time.Now().UTC().Truncate(time.Second)
 
 	// No copy at all.
-	if got := f.postAdded(reader, author, postID, at, 1); got != federationspec.EventApplied {
+	if got := f.postAdded(author, postID, at, 1); got != federationspec.EventApplied {
 		t.Fatalf("outcome = %s", got)
 	}
 	if got := f.timelineCount(reader, author); got != 0 {
@@ -1034,12 +1086,12 @@ func TestTimelinePostAddedInsertsOnlyForAFollowingCopyIntegration(t *testing.T) 
 	f.exec(`DELETE FROM vetchium.hub_timeline_entries WHERE reader_hub_user_did = $1`,
 		reader.DID)
 	second := f.newPost(author, time.Now().UTC(), "live")
-	f.postAdded(reader, author, second, at, 1)
+	f.postAdded(author, second, at, 1)
 	if got := f.timelineCount(reader, author); got != 1 {
 		t.Fatalf("entries for a following copy = %d", got)
 	}
 	// A repeat of the same post is a no-op.
-	f.postAdded(reader, author, second, at, 2)
+	f.postAdded(author, second, at, 2)
 	if got := f.timelineCount(reader, author); got != 1 {
 		t.Fatalf("entries after a repeat = %d", got)
 	}
@@ -1050,7 +1102,7 @@ func TestTimelinePostAddedInsertsOnlyForAFollowingCopyIntegration(t *testing.T) 
         WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
 		reader.DID, author.DID)
 	third := f.newPost(author, time.Now().UTC(), "live")
-	f.postAdded(reader, author, third, at, 1)
+	f.postAdded(author, third, at, 1)
 	if got := f.timelineCount(reader, author); got != 1 {
 		t.Fatalf("entries after the follow ended = %d", got)
 	}
@@ -1060,9 +1112,107 @@ func TestTimelinePostAddedInsertsOnlyForAFollowingCopyIntegration(t *testing.T) 
         WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
 		reader.DID, author.DID)
 	fourth := f.newPost(author, time.Now().UTC(), "live")
-	f.postAdded(reader, author, fourth, at, 1)
+	f.postAdded(author, fourth, at, 1)
 	if got := f.timelineCount(reader, author); got != 1 {
 		t.Fatalf("entries for a rejected copy = %d", got)
+	}
+}
+
+// One event addressed to the tenant reaches every local reader whose copy of
+// the author is following or pending, and nobody else (PST-TL-005).
+func TestTimelinePostAddedReachesEveryFollowingAndPendingReaderIntegration(t *testing.T) {
+	f := newFixture(t)
+	author := f.newUser()
+	postID := f.newPost(author, time.Now().UTC(), "live")
+	at := time.Now().UTC().Truncate(time.Second)
+	following, pending := f.newUser(), f.newUser()
+	none, rejected, blocked, stranger := f.newUser(), f.newUser(), f.newUser(), f.newUser()
+	for _, reader := range []User{following, pending, none, rejected} {
+		f.follow(reader, author)
+	}
+	for state, reader := range map[string]User{"pending": pending, "none": none, "rejected": rejected} {
+		f.exec(`UPDATE vetchium.hub_relationship_copies
+            SET follow_state = $3::vetchium.hub_follow_state,
+                followed_at = CASE WHEN $3 = 'pending' THEN now() END
+            WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+			reader.DID, author.DID, state)
+	}
+	// A reader the author blocked has no active copy.
+	f.follow(blocked, author)
+	f.changed(author, blocked, 2, true, 1)
+	f.exec(`DELETE FROM vetchium.hub_timeline_entries WHERE author_hub_user_did = $1`,
+		author.DID)
+
+	body, err := json.Marshal(federationspec.HubTimelinePostAddedPayload{
+		AuthorHubUserDID: didOf(author), AuthorHandle: hub.HubHandle(author.Handle),
+		AuthorTenantID: "sgp", PostID: hubposts.PostID(postID), PostCreatedAt: at,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := events.Event{
+		EventID: mustUUID(t), SourceTenantID: "sgp",
+		Kind:                federationspec.HubTimelinePostAddedKind,
+		DestinationTenantID: "sgp", AggregateType: federationspec.AggregateHubPost,
+		AggregateID: postID, AggregateVersion: 1, Payload: body,
+	}
+	outcome, err := f.receiver.Receive(f.ctx, event)
+	if err != nil || outcome != federationspec.EventApplied {
+		t.Fatalf("outcome = %s, %v", outcome, err)
+	}
+	for name, test := range map[string]struct {
+		reader User
+		want   int
+	}{
+		"following": {following, 1}, "pending": {pending, 1}, "none": {none, 0},
+		"rejected": {rejected, 0}, "blocked": {blocked, 0}, "stranger": {stranger, 0},
+	} {
+		if got := f.timelineCount(test.reader, author); got != test.want {
+			t.Errorf("%s reader has %d entries, want %d", name, got, test.want)
+		}
+	}
+	// A second delivery of the event, and a new event of the same version
+	// for the same post, change nothing.
+	if outcome, err := f.receiver.Receive(f.ctx, event); err != nil ||
+		outcome != federationspec.EventDuplicate {
+		t.Fatalf("second delivery = %s, %v", outcome, err)
+	}
+	event.EventID = mustUUID(t)
+	if outcome, err := f.receiver.Receive(f.ctx, event); err != nil ||
+		outcome != federationspec.EventSuperseded {
+		t.Fatalf("same version again = %s, %v", outcome, err)
+	}
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_timeline_entries
+        WHERE author_hub_user_did = $1`, author.DID); got != "2" {
+		t.Fatalf("entries = %s, want 2", got)
+	}
+	// One watermark for the post and the tenant, not one for each reader.
+	if got := f.scalar(`SELECT count(*)::text
+        FROM vetchium.federation_tenant_event_watermarks
+        WHERE kind = 'hub-timeline-post-added' AND destination_tenant_id = 'sgp'
+          AND aggregate_id = $1`, postID); got != "1" {
+		t.Fatalf("watermarks = %s, want 1", got)
+	}
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.federation_event_watermarks
+        WHERE kind = 'hub-timeline-post-added' AND aggregate_id = $1`, postID); got != "0" {
+		t.Fatalf("principal watermarks = %s, want 0", got)
+	}
+}
+
+// An unfollow commits its copy change and entry delete in one transaction,
+// so an event received after it adds nothing (PST-TL-007).
+func TestTimelinePostAddedAfterAnUnfollowAddsNothingIntegration(t *testing.T) {
+	f := newFixture(t)
+	reader, author := f.newUser(), f.newUser()
+	f.follow(reader, author)
+	f.inTx(func(q *sqlc.Queries) error {
+		_, err := Unfollow(f.ctx, q, "sgp", reader.DID, author.DID)
+		return err
+	})
+	postID := f.newPost(author, time.Now().UTC(), "live")
+	f.postAdded(author, postID, time.Now().UTC().Truncate(time.Second), 1)
+	if got := f.timelineCount(reader, author); got != 0 {
+		t.Fatalf("entries after an unfollow = %d", got)
 	}
 }
 
@@ -1115,7 +1265,7 @@ func TestTimelinePostAddedWhilePendingIsKeptOnSettleAndDeletedWhenTheFollowEndsI
 	reader, author := f.newUser(), f.newUser()
 	pending(reader, author)
 	postID := f.newPost(author, at, "live")
-	if got := f.postAdded(reader, author, postID, at, 1); got != federationspec.EventApplied {
+	if got := f.postAdded(author, postID, at, 1); got != federationspec.EventApplied {
 		t.Fatalf("outcome = %s", got)
 	}
 	if got := f.timelineCount(reader, author); got != 1 {
@@ -1142,7 +1292,7 @@ func TestTimelinePostAddedWhilePendingIsKeptOnSettleAndDeletedWhenTheFollowEndsI
 		reader, author := f.newUser(), f.newUser()
 		pending(reader, author)
 		other := f.newPost(author, at, "live")
-		f.postAdded(reader, author, other, at, 1)
+		f.postAdded(author, other, at, 1)
 		if got := f.timelineCount(reader, author); got != 1 {
 			t.Fatalf("%s: entries while pending = %d", name, got)
 		}
@@ -1167,7 +1317,7 @@ func TestPrepareRefreshesTheRoutingHintOfAnExistingCopyIntegration(t *testing.T)
 	}
 }
 
-func TestTimelinePostAddedTrimsToTheNewest1000Integration(t *testing.T) {
+func TestTimelinePostAddedDoesNotTrimIntegration(t *testing.T) {
 	f := newFixture(t)
 	reader, author := f.newUser(), f.newUser()
 	f.follow(reader, author)
@@ -1187,14 +1337,15 @@ func TestTimelinePostAddedTrimsToTheNewest1000Integration(t *testing.T) {
         WHERE reader_hub_user_did = $1 ORDER BY entry_at, post_id LIMIT 1`,
 		reader.DID)
 	newest := f.newPost(author, time.Now().UTC(), "live")
-	f.postAdded(reader, author, newest, time.Now().UTC().Truncate(time.Second), 1)
-	if got := f.timelineCount(reader, author); got != MaxTimelineEntries {
+	f.postAdded(author, newest, time.Now().UTC().Truncate(time.Second), 1)
+	// The trim-hub-timelines job enforces the bound (PST-TL-008).
+	if got := f.timelineCount(reader, author); got != MaxTimelineEntries+1 {
 		t.Fatalf("entries after the newest = %d", got)
 	}
 	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_timeline_entries
         WHERE reader_hub_user_did = $1 AND post_id IN ($2, $3)`,
-		reader.DID, oldest, newest); got != "1" {
-		t.Fatalf("oldest and newest kept = %s, want only the newest", got)
+		reader.DID, oldest, newest); got != "2" {
+		t.Fatalf("oldest and newest kept = %s, want both", got)
 	}
 }
 
@@ -1430,8 +1581,9 @@ func (f *fixture) endedAt(follower, followee User, seq int64) {
 		f.t.Fatalf("unfollow event = %s", got)
 	}
 	// The delivery above stands for the outbox's: the reaper keeps a copy
-	// while an event of the pair is undelivered.
-	f.exec(`UPDATE vetchium.federation_outbox SET delivered_at = now()
+	// while an event of the pair is undelivered, and a delivered event
+	// leaves the outbox.
+	f.exec(`DELETE FROM vetchium.federation_outbox
         WHERE kind = 'hub-follow-ended' AND destination_principal_did = $1`,
 		followee.DID)
 }
@@ -1717,9 +1869,10 @@ func TestSameTenantFollowsThatCrossOrCycleDoNotDeadlockIntegration(t *testing.T)
 			t.Errorf("copy = %s", got)
 		}
 	}
+	f.applyCounts()
 	for _, user := range f.users {
-		if got := f.scalar(`SELECT follower_count::text FROM vetchium.hub_users
-            WHERE hub_user_did = $1`, user); got != "1" {
+		if got := f.scalar(`SELECT COALESCE(max(follower_count), 0)::text
+            FROM vetchium.hub_user_counters WHERE hub_user_did = $1`, user); got != "1" {
 			t.Errorf("follower count = %s", got)
 		}
 	}
@@ -1840,14 +1993,16 @@ func TestReaperKeepsACopyWhoseEndedEventIsUndeliveredIntegration(t *testing.T) {
 }
 
 func TestReaperDeletesACopyOnceTheEndedEventIsDeliveredOrFailedIntegration(t *testing.T) {
-	for _, column := range []string{"delivered_at", "failed_at"} {
-		t.Run(column, func(t *testing.T) {
+	for name, settle := range map[string]string{
+		"delivered": `DELETE FROM vetchium.federation_outbox`,
+		"failed":    `UPDATE vetchium.federation_outbox SET failed_at = now()`,
+	} {
+		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			follower, followee := f.newUser(), f.newUser()
 			f.agedCopy(follower, followee)
-			f.exec("UPDATE vetchium.federation_outbox SET "+column+` = now()
-                WHERE kind = 'hub-follow-ended' AND destination_principal_did = $1`,
-				followee.DID)
+			f.exec(settle+` WHERE kind = 'hub-follow-ended'
+                AND destination_principal_did = $1`, followee.DID)
 			f.reap(follower, followee)
 			if got := f.copyState(follower, followee); got != "gone" {
 				t.Fatalf("copy = %s", got)
@@ -1899,14 +2054,14 @@ func TestReaperKeepsACopyWhileAFollowOperationIsPendingIntegration(t *testing.T)
 	}
 }
 
-// repeatAdded delivers hub-timeline-post-added for a Repeat by repeater of
-// the original post of owner.
+// repeatAdded delivers hub-timeline-post-added to this tenant for a Repeat by
+// repeater of the original post of owner.
 func (f *fixture) repeatAdded(
-	reader, repeater, owner User, original string, at time.Time,
+	repeater, owner User, original string, at time.Time,
 ) federationspec.EventDeliveryOutcome {
 	f.t.Helper()
 	repeatID := f.newPost(repeater, at, "live")
-	return f.deliver(federationspec.HubTimelinePostAddedKind, reader.DID,
+	return f.deliverToTenant(federationspec.HubTimelinePostAddedKind,
 		federationspec.AggregateHubPost, repeatID, 1,
 		federationspec.HubTimelinePostAddedPayload{
 			AuthorHubUserDID: didOf(repeater),
@@ -1952,7 +2107,7 @@ func TestTimelineRepeatEntriesFollowTheSeenAndSkipRulesIntegration(t *testing.T)
 	// A follower of the repeater gets a repeat entry at the Repeat's time.
 	original := f.newPost(owner, base.Add(-24*time.Hour), "live")
 	repeatAt := base.Add(10 * time.Minute)
-	f.repeatAdded(reader, repeater, owner, original, repeatAt)
+	f.repeatAdded(repeater, owner, original, repeatAt)
 	want := fmt.Sprintf("%s|%s|%d", dbvalue.FormatUUID(owner.DID),
 		dbvalue.FormatUUID(repeater.DID), repeatAt.Unix())
 	if got := f.entry(reader, original); got != want {
@@ -1960,16 +2115,16 @@ func TestTimelineRepeatEntriesFollowTheSeenAndSkipRulesIntegration(t *testing.T)
 	}
 
 	// A second Repeat by another followee changes nothing.
-	f.repeatAdded(reader, other, owner, original, base.Add(20*time.Minute))
+	f.repeatAdded(other, owner, original, base.Add(20*time.Minute))
 	if got := f.entry(reader, original); got != want {
 		t.Fatalf("entry after a second Repeat = %q, want %q", got, want)
 	}
 
 	// A reader who already holds the post directly gets nothing new.
 	held := f.newPost(other, base, "live")
-	f.postAdded(reader, other, held, base, 1)
+	f.postAdded(other, held, base, 1)
 	directWant := f.entry(reader, held)
-	f.repeatAdded(reader, repeater, other, held, base.Add(30*time.Minute))
+	f.repeatAdded(repeater, other, held, base.Add(30*time.Minute))
 	if got := f.entry(reader, held); got != directWant || strings.Contains(got, "||") == false {
 		t.Fatalf("entry of a held post = %q, want %q", got, directWant)
 	}
@@ -1977,7 +2132,7 @@ func TestTimelineRepeatEntriesFollowTheSeenAndSkipRulesIntegration(t *testing.T)
 	// The original owner gets nothing, even when the owner follows the
 	// repeater.
 	f.follow(owner, repeater)
-	f.repeatAdded(owner, repeater, owner, original, repeatAt)
+	f.repeatAdded(repeater, owner, original, repeatAt)
 	if got := f.entry(owner, original); got != "" {
 		t.Fatalf("owner entry = %q, want none", got)
 	}
@@ -1990,8 +2145,8 @@ func TestTimelineRepeatEntriesFollowTheSeenAndSkipRulesIntegration(t *testing.T)
         (muter_hub_user_did, muted_hub_user_did, muted_handle, muted_tenant_id)
         VALUES ($1, $2, $3, 'sgp')`, muter.DID, owner.DID, owner.Handle)
 	f.block(blocker, owner)
-	f.repeatAdded(muter, repeater, owner, original, repeatAt)
-	f.repeatAdded(blocker, repeater, owner, original, repeatAt)
+	f.repeatAdded(repeater, owner, original, repeatAt)
+	f.repeatAdded(repeater, owner, original, repeatAt)
 	if got := f.entry(muter, original) + f.entry(blocker, original); got != "" {
 		t.Fatalf("entries of muted or blocked owner = %q, want none", got)
 	}
@@ -2004,11 +2159,11 @@ func TestDirectEventReplacesARepeatEntryIntegration(t *testing.T) {
 	f.follow(reader, owner)
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	original := f.newPost(owner, base, "live")
-	f.repeatAdded(reader, repeater, owner, original, base.Add(10*time.Minute))
+	f.repeatAdded(repeater, owner, original, base.Add(10*time.Minute))
 	if got := f.entry(reader, original); !strings.Contains(got, dbvalue.FormatUUID(repeater.DID)) {
 		t.Fatalf("repeat entry = %q", got)
 	}
-	f.postAdded(reader, owner, original, base, 1)
+	f.postAdded(owner, original, base, 1)
 	want := fmt.Sprintf("%s||%d", dbvalue.FormatUUID(owner.DID), base.Unix())
 	if got := f.entry(reader, original); got != want {
 		t.Fatalf("entry after the direct event = %q, want %q", got, want)
@@ -2022,7 +2177,7 @@ func TestUnfollowDeletesRepeatEntriesOfTheRepeaterOnlyIntegration(t *testing.T) 
 	f.follow(reader, owner)
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	original := f.newPost(owner, base.Add(-time.Hour), "live")
-	f.repeatAdded(reader, repeater, owner, original, base)
+	f.repeatAdded(repeater, owner, original, base)
 
 	// Unfollowing the original owner keeps the repeat entry of the third
 	// user (PST-TL-007).

@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -40,6 +41,34 @@ func (p Principal) valid() bool {
 	)
 }
 
+// tenantDestinationType is the outbox's destination type of an event
+// addressed to a tenant.
+const tenantDestinationType = "tenant"
+
+// validDestination reports whether exactly one of a principal and a tenant
+// names the destination.
+func validDestination(principal Principal, tenantID string) bool {
+	if tenantID != "" {
+		return principal == (Principal{}) &&
+			directoryspec.IsTenantID(directoryspec.TenantID(tenantID))
+	}
+	return principal.valid()
+}
+
+func destinationType(principal Principal, tenantID string) string {
+	if tenantID != "" {
+		return tenantDestinationType
+	}
+	return string(principal.Type)
+}
+
+func nullTenant(tenantID string) pgtype.Text {
+	if tenantID == "" {
+		return pgtype.Text{}
+	}
+	return dbvalue.Text(tenantID)
+}
+
 // Event is what a receiver's Handler applies. Every delivery of one event
 // carries identical values.
 type Event struct {
@@ -48,13 +77,18 @@ type Event struct {
 	// in process, this tenant.
 	SourceTenantID string
 	// TenantID is the receiving tenant.
-	TenantID         string
-	Kind             federationspec.EventKind
-	Destination      Principal
-	AggregateType    federationspec.AggregateType
-	AggregateID      string
-	AggregateVersion int64
-	Payload          json.RawMessage
+	TenantID string
+	Kind     federationspec.EventKind
+	// Destination is the principal the event is for. It is the zero value
+	// for an event addressed to a tenant, which names it in
+	// DestinationTenantID instead; the receiver accepts one only when it
+	// names itself.
+	Destination         Principal
+	DestinationTenantID string
+	AggregateType       federationspec.AggregateType
+	AggregateID         string
+	AggregateVersion    int64
+	Payload             json.RawMessage
 }
 
 // Handler applies one event kind at the destination tenant, writing through
@@ -72,6 +106,10 @@ type Origin func(Event) (Principal, bool)
 type registration struct {
 	handler Handler
 	origin  Origin
+	// tenantDestination is true for a kind addressed to a tenant and false
+	// for one addressed to a principal; an event of the other form is
+	// refused.
+	tenantDestination bool
 	// watermarkKind names the watermark this kind advances; it is the kind
 	// itself unless ShareWatermark joined it to another.
 	watermarkKind federationspec.EventKind
@@ -101,6 +139,19 @@ func (r *Registry) Register(
 	r.kinds[kind] = registration{handler: handler, origin: origin, watermarkKind: kind}
 }
 
+// RegisterTenantDestination is Register for a kind whose events are addressed
+// to a tenant: the handler applies the event for every local principal it
+// concerns, and the watermark is kept for the tenant and aggregate, not for a
+// principal.
+func (r *Registry) RegisterTenantDestination(
+	kind federationspec.EventKind, handler Handler, origin Origin,
+) {
+	r.Register(kind, handler, origin)
+	entry := r.kinds[kind]
+	entry.tenantDestination = true
+	r.kinds[kind] = entry
+}
+
 // ShareWatermark makes kind advance and honor the per-aggregate watermark of
 // with, so one older event of either kind is superseded by a newer event of
 // the other. Use it when one kind ends what the other projects: a late change
@@ -127,8 +178,12 @@ func (r *Registry) registration(
 
 // Outgoing is one event a write transaction enqueues.
 type Outgoing struct {
-	Kind        federationspec.EventKind
-	Destination Principal
+	Kind federationspec.EventKind
+	// Destination is the principal whose home tenant receives the event. Set
+	// DestinationTenantID instead to address a tenant, which the relay
+	// reaches without a directory lookup; exactly one of them is set.
+	Destination         Principal
+	DestinationTenantID string
 	// AggregateType, AggregateID, and AggregateVersion name the authoritative
 	// change. The version must increase with every change of the aggregate
 	// the receiver projects; when the changed entity has no version of its
@@ -144,7 +199,8 @@ type Outgoing struct {
 // transaction that commits the change it reports and that change's audit
 // event. Delivery starts once that transaction commits.
 func Enqueue(ctx context.Context, q sqlc.Querier, event Outgoing) (pgtype.UUID, error) {
-	if !federationspec.IsEventKind(event.Kind) || !event.Destination.valid() ||
+	if !federationspec.IsEventKind(event.Kind) ||
+		!validDestination(event.Destination, event.DestinationTenantID) ||
 		!federationspec.IsAggregateType(event.AggregateType) ||
 		!federationspec.IsAggregateID(event.AggregateID) ||
 		event.AggregateVersion < 1 {
@@ -157,15 +213,16 @@ func Enqueue(ctx context.Context, q sqlc.Querier, event Outgoing) (pgtype.UUID, 
 	if !federationspec.IsJSONObject(payload) {
 		return pgtype.UUID{}, fmt.Errorf("federation event payload is not an object")
 	}
-	eventID, err := dbvalue.NewUUID()
+	eventID, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
 		return pgtype.UUID{}, err
 	}
 	if err := q.CreateFederationOutboxEvent(ctx,
 		sqlc.CreateFederationOutboxEventParams{
 			EventID: eventID, Kind: string(event.Kind),
-			DestinationPrincipalType: string(event.Destination.Type),
+			DestinationPrincipalType: destinationType(event.Destination, event.DestinationTenantID),
 			DestinationPrincipalDid:  event.Destination.DID,
+			DestinationTenantID:      nullTenant(event.DestinationTenantID),
 			AggregateType:            string(event.AggregateType),
 			AggregateID:              event.AggregateID,
 			AggregateVersion:         event.AggregateVersion,
@@ -183,7 +240,8 @@ func EnqueueAll(ctx context.Context, q sqlc.Querier, outgoing []Outgoing) error 
 	}
 	var params sqlc.CreateFederationOutboxEventsParams
 	for _, event := range outgoing {
-		if !federationspec.IsEventKind(event.Kind) || !event.Destination.valid() ||
+		if !federationspec.IsEventKind(event.Kind) ||
+			!validDestination(event.Destination, event.DestinationTenantID) ||
 			!federationspec.IsAggregateType(event.AggregateType) ||
 			!federationspec.IsAggregateID(event.AggregateID) ||
 			event.AggregateVersion < 1 {
@@ -196,16 +254,18 @@ func EnqueueAll(ctx context.Context, q sqlc.Querier, outgoing []Outgoing) error 
 		if !federationspec.IsJSONObject(payload) {
 			return fmt.Errorf("federation event payload is not an object")
 		}
-		eventID, err := dbvalue.NewUUID()
+		eventID, err := dbvalue.NewUUIDv7(time.Now())
 		if err != nil {
 			return err
 		}
 		params.EventIds = append(params.EventIds, eventID)
 		params.Kinds = append(params.Kinds, string(event.Kind))
 		params.DestinationPrincipalTypes = append(params.DestinationPrincipalTypes,
-			string(event.Destination.Type))
+			destinationType(event.Destination, event.DestinationTenantID))
 		params.DestinationPrincipalDids = append(params.DestinationPrincipalDids,
 			event.Destination.DID)
+		params.DestinationTenantIds = append(params.DestinationTenantIds,
+			event.DestinationTenantID)
 		params.AggregateTypes = append(params.AggregateTypes, string(event.AggregateType))
 		params.AggregateIds = append(params.AggregateIds, event.AggregateID)
 		params.AggregateVersions = append(params.AggregateVersions, event.AggregateVersion)
@@ -226,11 +286,16 @@ var (
 	// event: a protocol error that redelivery cannot fix.
 	ErrEventConflict = errors.New("federation event id reused for another event")
 	// ErrMisdirected reports a destination principal this tenant does not
-	// home; nothing was recorded.
+	// home, or a destination tenant other than this one; nothing was
+	// recorded.
 	ErrMisdirected = errors.New("federation event destination not homed here")
 	// ErrUnsupportedKind reports a kind this tenant has no handler for;
 	// nothing was recorded.
 	ErrUnsupportedKind = errors.New("federation event kind not supported")
+	// ErrWrongDestinationForm reports an event of a kind that takes principal
+	// destinations addressed to a tenant, or the reverse; nothing was
+	// recorded.
+	ErrWrongDestinationForm = errors.New("federation event destination form not supported for its kind")
 	// ErrOriginMismatch reports an event whose origin principal the sending
 	// tenant does not home: a refusal that redelivery cannot change; nothing
 	// was recorded.
@@ -245,9 +310,13 @@ func digest(event Event) ([]byte, error) {
 		return nil, err
 	}
 	sum := sha256.New()
+	destinationType, destination := string(event.Destination.Type),
+		dbvalue.FormatUUID(event.Destination.DID)
+	if event.DestinationTenantID != "" {
+		destinationType, destination = tenantDestinationType, event.DestinationTenantID
+	}
 	for _, part := range []string{
-		string(event.Kind), string(event.Destination.Type),
-		dbvalue.FormatUUID(event.Destination.DID),
+		string(event.Kind), destinationType, destination,
 		string(event.AggregateType), event.AggregateID,
 	} {
 		sum.Write([]byte(part + "\x00"))
@@ -259,18 +328,29 @@ func digest(event Event) ([]byte, error) {
 
 // wireRequest is the mesh representation of event.
 func wireRequest(event Event) federationspec.DeliverEventRequest {
+	var tenant *directoryspec.TenantID
+	if event.DestinationTenantID != "" {
+		id := directoryspec.TenantID(event.DestinationTenantID)
+		tenant = &id
+	}
 	return federationspec.DeliverEventRequest{
 		EventID:                  federationspec.EventID(dbvalue.FormatUUID(event.EventID)),
 		Kind:                     event.Kind,
 		DestinationPrincipalType: event.Destination.Type,
-		DestinationPrincipalDID: directoryspec.PrincipalDID(
-			dbvalue.FormatUUID(event.Destination.DID),
-		),
-		AggregateType:    event.AggregateType,
-		AggregateID:      event.AggregateID,
-		AggregateVersion: event.AggregateVersion,
-		Payload:          event.Payload,
+		DestinationPrincipalDID:  principalDID(event.Destination),
+		DestinationTenantID:      tenant,
+		AggregateType:            event.AggregateType,
+		AggregateID:              event.AggregateID,
+		AggregateVersion:         event.AggregateVersion,
+		Payload:                  event.Payload,
 	}
+}
+
+func principalDID(principal Principal) directoryspec.PrincipalDID {
+	if !principal.DID.Valid {
+		return ""
+	}
+	return directoryspec.PrincipalDID(dbvalue.FormatUUID(principal.DID))
 }
 
 // FromWire converts a validated mesh request into the event a Receiver
@@ -282,16 +362,22 @@ func FromWire(
 	if err != nil {
 		return Event{}, err
 	}
-	did, err := dbvalue.ParseUUID(string(request.DestinationPrincipalDID))
-	if err != nil {
-		return Event{}, err
+	var destination Principal
+	var destinationTenant string
+	if request.DestinationTenantID != nil {
+		destinationTenant = string(*request.DestinationTenantID)
+	} else {
+		did, err := dbvalue.ParseUUID(string(request.DestinationPrincipalDID))
+		if err != nil {
+			return Event{}, err
+		}
+		destination = Principal{Type: request.DestinationPrincipalType, DID: did}
 	}
 	return Event{
 		EventID: eventID, SourceTenantID: sourceTenantID, Kind: request.Kind,
-		Destination: Principal{
-			Type: request.DestinationPrincipalType, DID: did,
-		},
-		AggregateType: request.AggregateType, AggregateID: request.AggregateID,
+		Destination:         destination,
+		DestinationTenantID: destinationTenant,
+		AggregateType:       request.AggregateType, AggregateID: request.AggregateID,
 		AggregateVersion: request.AggregateVersion, Payload: request.Payload,
 	}, nil
 }

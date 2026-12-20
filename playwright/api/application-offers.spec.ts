@@ -39,7 +39,7 @@ import {
   cleanupApplicant,
   seedApplicant,
 } from "../lib/hub-applicant.ts";
-import { meshPeerRequest, meshRelayRequest } from "../lib/mesh.ts";
+import { meshPeerDeliverEvent, meshRelayDeliverEvent } from "../lib/mesh.ts";
 import {
   addOrgMember,
   cleanupOrg,
@@ -1412,20 +1412,13 @@ test("a tenant that does not home an Org cannot report its applications", async 
       payload: payload as unknown as Record<string, unknown>,
     });
     // deu presents its own certificate for an Org the directory homes at sgp.
-    const forged = meshPeerRequest("deu", "usa1", event(), apiCoverage, {
-      path: "/api/mesh/events/deliver",
-    });
+    const forged = meshPeerDeliverEvent("deu", "usa1", event(), apiCoverage);
     expect(forged.status, JSON.stringify(forged.body)).toBe(403);
     expect((forged.body as { type: string }).type).toBe(
       `${PREFIX}federation-event-origin-mismatch`,
     );
     // deu's relay forwards the same forgery under deu's certificate.
-    const relayed = meshRelayRequest(
-      "deu",
-      "/mesh/events/deliver",
-      event(),
-      apiCoverage,
-    );
+    const relayed = meshRelayDeliverEvent("deu", event(), apiCoverage);
     expect(relayed.status, JSON.stringify(relayed.body)).toBe(403);
     expect((relayed.body as { type: string }).type).toBe(
       `${PREFIX}federation-event-origin-mismatch`,
@@ -1437,9 +1430,7 @@ test("a tenant that does not home an Org cannot report its applications", async 
       awaiting_answer: 0,
     });
     // The Org's own tenant may.
-    const genuine = meshPeerRequest("sgp", "usa1", event(), apiCoverage, {
-      path: "/api/mesh/events/deliver",
-    });
+    const genuine = meshPeerDeliverEvent("sgp", "usa1", event(), apiCoverage);
     expect(genuine.status, JSON.stringify(genuine.body)).toBe(200);
     expect(genuine.body).toEqual({ outcome: "applied" });
   });

@@ -25,13 +25,18 @@ scalar EventID extends string;
 scalar AggregateType extends string;
 
 /** An effect of a committed change at the source tenant, for the home tenant
- * of its destination principal. Every delivery of one event carries
- * identical values. */
+ * of its destination principal, or for the tenant it names. Every delivery of
+ * one event carries identical values. Exactly one destination is set:
+ * `destination_tenant_id`, or both `destination_principal_type` and
+ * `destination_principal_did`. The relay sends a tenant destination to that
+ * tenant without a directory lookup, and a tenant accepts one only when it
+ * names itself. */
 model DeliverEventRequest {
   event_id: EventID;
   kind: EventKind;
-  destination_principal_type: Vetchium.Directory.PrincipalType;
-  destination_principal_did: Vetchium.Directory.PrincipalDID;
+  destination_principal_type?: Vetchium.Directory.PrincipalType;
+  destination_principal_did?: Vetchium.Directory.PrincipalDID;
+  destination_tenant_id?: Vetchium.Directory.TenantID;
   aggregate_type: AggregateType;
 
   @minLength(1)
@@ -58,48 +63,66 @@ enum EventDeliveryOutcome {
   Duplicate: "duplicate",
 }
 
-model EventReceipt {
-  outcome: EventDeliveryOutcome;
+/** Events of one source tenant. Each is received in a transaction of its own,
+ * so one refused event never fails the others. */
+model DeliverEventsRequest {
+  @minItems(1)
+  @maxItems(100)
+  events: DeliverEventRequest[];
+}
+
+/** What became of one event. Exactly one of `outcome` and `problem` is
+ * present. A problem is one the single-event answer would have been:
+ * `federation-event-conflict`, `federation-destination-misdirected`,
+ * `federation-event-origin-mismatch`, `federation-destination-not-found`
+ * (relay), `validation-failed` for an unregistered kind, or
+ * `federation-event-undelivered` when routing or the peer failed. None of them
+ * recorded or applied the event except a receipt's outcome. */
+model EventDeliveryResult {
+  event_id: EventID;
+  outcome?: EventDeliveryOutcome;
+  problem?: Vetchium.Problem.Details;
+}
+
+model DeliverEventsResponse {
+  /** One result for each request event, in request order. */
+  results: EventDeliveryResult[];
 }
 
 alias DeliveredResponse = {
   @statusCode status_code: 200;
   @header("Cache-Control") cache_control: "no-store";
-  @body body: EventReceipt;
+  @body body: DeliverEventsResponse;
 };
 
-/** None of these recorded or applied the event. */
+/** Refusals of the whole request, before any event is routed. */
 alias DeliveryErrors =
   | Vetchium.Problem.InvalidJSONErrorResponse
   | Vetchium.Problem.ValidationFailedErrorResponse
-  | Vetchium.Problem.FederationEventConflictErrorResponse
-  | Vetchium.Problem.FederationDestinationMisdirectedErrorResponse
-  | Vetchium.Problem.FederationEventOriginMismatchErrorResponse
   | Vetchium.Problem.InternalServerErrorResponse;
 
-/** Resolves the destination principal's home tenant, then delivers the event
- * there: in mesh-api for this tenant, otherwise at that tenant's peer. */
+/** Resolves each distinct destination principal's home tenant once, then
+ * delivers the events there: in mesh-api for this tenant, otherwise in one
+ * call to each other tenant's peer. */
 @route("/mesh/events")
 @tag("Tenant-local outbox event relay")
 @useAuth(BearerAuth)
 interface EventRelayOperations {
-  @route("/deliver")
+  @route("/deliver-batch")
   @post
-  deliver(@body request: DeliverEventRequest):
+  deliverBatch(@body request: DeliverEventsRequest):
     | DeliveredResponse
     | DeliveryErrors
-    | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse
-    | Vetchium.Problem.FederationDestinationNotFoundErrorResponse
-    | Vetchium.Problem.FederationEventUndeliveredErrorResponse;
+    | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse;
 }
 
 @route("/api/mesh/events")
 @tag("Authenticated peer outbox event delivery")
 @useAuth(Vetchium.Authentication.MutualTLSAuth)
 interface EventPeerOperations {
-  @route("/deliver")
+  @route("/deliver-batch")
   @post
-  deliver(@body request: DeliverEventRequest):
+  deliverBatch(@body request: DeliverEventsRequest):
     | DeliveredResponse
     | DeliveryErrors
     | Vetchium.Problem.MeshPeerAuthenticationRequiredErrorResponse;

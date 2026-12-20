@@ -42,12 +42,14 @@ func (h *repliesHarness) pending(author, owner pgtype.UUID, postID, parent strin
 		p = pgtype.Text{String: parent, Valid: true}
 		parentAuthor = owner
 	}
-	if err := h.q.InsertPendingHubReplyText(h.ctx, sqlc.InsertPendingHubReplyTextParams{
+	if n, err := h.q.InsertPendingHubReplyText(h.ctx, sqlc.InsertPendingHubReplyTextParams{
 		ReplyID: id, AuthorHubUserDid: author, PostOwnerHubUserDid: owner,
 		PostOwnerHandle: "owner", PostOwnerTenantID: "tenant-a", PostID: postID,
 		ParentReplyID: p, ParentAuthorHubUserDid: parentAuthor, OperationID: op, Body: pgtype.Text{String: "hello", Valid: true},
-	}); err != nil {
-		h.t.Fatal(err)
+		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
+		CapLimit: 500,
+	}); err != nil || n != 1 {
+		h.t.Fatalf("insert pending reply = %d, %v", n, err)
 	}
 	return id, op
 }
@@ -58,13 +60,13 @@ func (h *repliesHarness) copyRow(postID, replyID, parent string, author pgtype.U
 	if parent != "" {
 		p = pgtype.Text{String: parent, Valid: true}
 	}
-	n, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
+	row, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
 		PostID: postID, ReplyID: replyID, ParentReplyID: p,
 		AuthorHubUserDid: author, AuthorHandle: "replier", AuthorTenantID: "tenant-a",
 		Body: pgtype.Text{String: "copy", Valid: true},
 	})
-	if err != nil || n != 1 {
-		h.t.Fatalf("insert copy = %d, %v", n, err)
+	if err != nil || row.Inserted != 1 {
+		h.t.Fatalf("insert copy = %+v, %v", row, err)
 	}
 	if _, err := h.tx.Exec(h.ctx,
 		`UPDATE vetchium.hub_post_replies SET created_at = $3 WHERE post_id = $1 AND reply_id = $2`,
@@ -126,12 +128,16 @@ func TestHubReplyTextEditRemoveAndCap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	count, err := h.q.CountHubRepliesSince(h.ctx, sqlc.CountHubRepliesSinceParams{
-		AuthorHubUserDid: author,
-		Since:            pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
+	// The cap is counted inside the insert, with no lock (PST-RPL-001).
+	capped, err := h.q.InsertPendingHubReplyText(h.ctx, sqlc.InsertPendingHubReplyTextParams{
+		ReplyID: h.newID(), AuthorHubUserDid: author, PostOwnerHubUserDid: owner,
+		PostOwnerHandle: "owner", PostOwnerTenantID: "tenant-a", PostID: postID,
+		OperationID: op, Body: pgtype.Text{String: "again", Valid: true},
+		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
+		CapLimit: 1,
 	})
-	if err != nil || count != 1 {
-		t.Fatalf("count = %d, %v", count, err)
+	if err != nil || capped != 0 {
+		t.Fatalf("insert at the cap = %d, %v", capped, err)
 	}
 
 	edit := func(revision int32) sqlc.EditHubReplyTextRow {
@@ -179,13 +185,13 @@ func TestHubRepliesParentMustShareThePost(t *testing.T) {
 	parent := h.newID()
 	h.copyRow(postA, parent, "", replier, time.Now())
 
-	_, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
+	row, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
 		PostID: postB, ReplyID: h.newID(), ParentReplyID: pgtype.Text{String: parent, Valid: true},
 		AuthorHubUserDid: replier, AuthorHandle: "replier", AuthorTenantID: "tenant-a",
 		Body: pgtype.Text{String: "x", Valid: true},
 	})
-	if err == nil {
-		t.Fatal("a parent in another post was accepted")
+	if err != nil || row.Inserted != 0 || row.ParentLive || !row.PostLive {
+		t.Fatalf("a parent in another post was accepted: %+v, %v", row, err)
 	}
 }
 
@@ -256,7 +262,7 @@ func TestHubPostReplyCountRuleAndCopy(t *testing.T) {
 
 	adjust := func(reply, child, rows int32) {
 		t.Helper()
-		if _, err := h.q.AdjustHubPostReplyCounts(h.ctx, sqlc.AdjustHubPostReplyCountsParams{
+		if err := h.q.InsertHubPostReplyDelta(h.ctx, sqlc.InsertHubPostReplyDeltaParams{
 			PostID: postID, ParentReplyID: pgtype.Text{String: top, Valid: true},
 			ReplyDelta: reply, ChildDelta: child, ChildRowDelta: rows,
 		}); err != nil {
@@ -279,9 +285,12 @@ func TestHubPostReplyCountRuleAndCopy(t *testing.T) {
 		t.Fatalf("repeat hide = %+v, %v", again, err)
 	}
 	adjust(-1, -1, -1)
+	if _, err := h.q.ApplyHubPostCountDeltas(h.ctx, 1000); err != nil {
+		t.Fatal(err)
+	}
 	var postCount, child, rows int32
 	if err := h.tx.QueryRow(h.ctx, `SELECT
-        (SELECT reply_count FROM vetchium.hub_posts WHERE post_id = $1),
+        (SELECT COALESCE(max(reply_count), 0) FROM vetchium.hub_post_counters WHERE post_id = $1),
         (SELECT child_count FROM vetchium.hub_post_replies WHERE post_id = $1 AND reply_id = $2),
         (SELECT child_row_count FROM vetchium.hub_post_replies WHERE post_id = $1 AND reply_id = $2)`,
 		postID, top).Scan(&postCount, &child, &rows); err != nil {
@@ -431,6 +440,15 @@ func TestHubPostCleanupAuthorKeyset(t *testing.T) {
 	}
 	if _, err := h.tx.Exec(h.ctx,
 		`UPDATE vetchium.hub_posts SET state = 'removed', body = NULL, removed_at = now() WHERE post_id = $1`,
+		postID); err != nil {
+		t.Fatal(err)
+	}
+	// Cleanup waits longer than the statement timeout (PST-RPL-013).
+	if got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx, 10); err != nil || len(got) != 0 {
+		t.Fatalf("cleanup list right after removal = %d, %v", len(got), err)
+	}
+	if _, err := h.tx.Exec(h.ctx,
+		`UPDATE vetchium.hub_posts SET removed_at = now() - interval '2 minutes' WHERE post_id = $1`,
 		postID); err != nil {
 		t.Fatal(err)
 	}
@@ -697,7 +715,7 @@ func TestHubPostReplyTargetIsStoredWithTheHandle(t *testing.T) {
 	top, sub, answer := h.newID(), h.newID(), h.newID()
 	h.copyRow(postID, top, "", replier, time.Now().Add(-time.Hour))
 	h.copyRow(postID, sub, top, replier, time.Now().Add(-50*time.Minute))
-	n, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
+	row, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
 		PostID: postID, ReplyID: answer,
 		ParentReplyID:    pgtype.Text{String: top, Valid: true},
 		ReplyToReplyID:   pgtype.Text{String: sub, Valid: true},
@@ -705,8 +723,8 @@ func TestHubPostReplyTargetIsStoredWithTheHandle(t *testing.T) {
 		AuthorHubUserDid: owner, AuthorHandle: "owner", AuthorTenantID: "tenant-a",
 		Body: pgtype.Text{String: "answer", Valid: true},
 	})
-	if err != nil || n != 1 {
-		t.Fatalf("insert answer = %d, %v", n, err)
+	if err != nil || row.Inserted != 1 {
+		t.Fatalf("insert answer = %+v, %v", row, err)
 	}
 	rows, err := h.q.ListHubPostReplies(h.ctx, sqlc.ListHubPostRepliesParams{
 		PostID: postID, ParentReplyID: pgtype.Text{String: top, Valid: true},

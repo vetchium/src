@@ -166,9 +166,18 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     authority_principal_type, authority_principal_did
 FROM resolved;
 
+-- Deletes at most batch resolved operations whose replay window has ended.
 -- name: PruneExpiredFederationOperations :execrows
+WITH doomed AS MATERIALIZED (
+    SELECT o.operation_id
+    FROM vetchium.federation_operations AS o
+    WHERE o.state IN ('succeeded', 'failed') AND o.expires_at <= now()
+    ORDER BY o.expires_at
+    LIMIT sqlc.arg(batch)::int
+    FOR UPDATE SKIP LOCKED
+)
 DELETE FROM vetchium.federation_operations
-WHERE state IN ('succeeded', 'failed') AND expires_at <= now();
+WHERE operation_id IN (SELECT operation_id FROM doomed);
 
 -- A command for the home tenant of an authority principal. next_attempt_at
 -- starts in the future so recovery does not race the sender's first attempt.
@@ -340,11 +349,13 @@ RETURNING command_id, source_tenant_id, kind, aggregate_id, request_digest,
 -- name: CreateFederationOutboxEvent :exec
 INSERT INTO vetchium.federation_outbox (
     event_id, kind, destination_principal_type, destination_principal_did,
-    aggregate_type, aggregate_id, aggregate_version, payload_bytes
+    destination_tenant_id, aggregate_type, aggregate_id, aggregate_version,
+    payload_bytes
 )
 VALUES (
     sqlc.arg(event_id), sqlc.arg(kind), sqlc.arg(destination_principal_type),
-    sqlc.arg(destination_principal_did), sqlc.arg(aggregate_type),
+    sqlc.narg(destination_principal_did), sqlc.narg(destination_tenant_id),
+    sqlc.arg(aggregate_type),
     sqlc.arg(aggregate_id), sqlc.arg(aggregate_version),
     sqlc.arg(payload_bytes)
 );
@@ -354,107 +365,94 @@ VALUES (
 -- name: CreateFederationOutboxEvents :execrows
 INSERT INTO vetchium.federation_outbox (
     event_id, kind, destination_principal_type, destination_principal_did,
-    aggregate_type, aggregate_id, aggregate_version, payload_bytes
+    destination_tenant_id, aggregate_type, aggregate_id, aggregate_version,
+    payload_bytes
 )
 SELECT unnest(sqlc.arg(event_ids)::uuid[]),
     unnest(sqlc.arg(kinds)::text[]),
     unnest(sqlc.arg(destination_principal_types)::text[]),
     unnest(sqlc.arg(destination_principal_dids)::uuid[]),
+    NULLIF(unnest(sqlc.arg(destination_tenant_ids)::text[]), ''),
     unnest(sqlc.arg(aggregate_types)::text[]),
     unnest(sqlc.arg(aggregate_ids)::text[]),
     unnest(sqlc.arg(aggregate_versions)::bigint[]),
     unnest(sqlc.arg(payloads)::bytea[]);
 
--- name: ClaimFederationOutboxEvent :one
-WITH candidate AS (
+-- Claims up to batch_size due rows under one lease. SKIP LOCKED lets several
+-- deliverers claim disjoint rows; an expired lease makes a row due again. A
+-- claim writes no audit event: the attempt count, logs, and metrics keep it.
+-- name: ClaimFederationOutboxEvents :many
+WITH candidate AS MATERIALIZED (
     SELECT event_id
     FROM vetchium.federation_outbox
-    WHERE delivered_at IS NULL AND failed_at IS NULL
+    WHERE failed_at IS NULL
       AND next_attempt_at <= now()
       AND (leased_until IS NULL OR leased_until <= now())
     ORDER BY next_attempt_at, created_at, event_id
-    LIMIT 1
+    LIMIT sqlc.arg(batch_size)::int
     FOR UPDATE SKIP LOCKED
-), claimed AS (
-    UPDATE vetchium.federation_outbox AS event
-    SET lease_token = sqlc.arg(lease_token),
-        leased_until = sqlc.arg(leased_until),
-        attempt_count = attempt_count + 1
-    WHERE event.event_id = (SELECT event_id FROM candidate)
+)
+UPDATE vetchium.federation_outbox AS event
+SET lease_token = sqlc.arg(lease_token),
+    leased_until = sqlc.arg(leased_until),
+    attempt_count = attempt_count + 1
+FROM candidate
+WHERE event.event_id = candidate.event_id
+RETURNING event.event_id, event.kind, event.destination_principal_type,
+    event.destination_principal_did, event.destination_tenant_id,
+    event.aggregate_type, event.aggregate_id, event.aggregate_version,
+    event.payload_bytes, event.attempt_count, event.created_at;
+
+-- Moves delivered rows to the history in one statement. The final INSERT's
+-- row count is the number of rows moved; a row whose lease was lost, or that
+-- is not pending, stays. outcomes is the receiver's answer for each id.
+-- name: CompleteFederationOutboxEvents :execrows
+WITH delivered AS (
+    SELECT unnest(sqlc.arg(event_ids)::uuid[]) AS event_id,
+        unnest(sqlc.arg(outcomes)::text[]) AS outcome
+), moved AS (
+    DELETE FROM vetchium.federation_outbox AS event
+    USING delivered
+    WHERE event.event_id = delivered.event_id
+      AND event.lease_token = sqlc.arg(lease_token)
+      AND event.failed_at IS NULL
     RETURNING event.event_id, event.kind, event.destination_principal_type,
-        event.destination_principal_did, event.aggregate_type,
-        event.aggregate_id, event.aggregate_version, event.payload_bytes,
+        event.destination_principal_did, event.destination_tenant_id,
+        event.aggregate_type, event.aggregate_id, event.aggregate_version,
         event.attempt_count, event.created_at
-), audit AS (
-    INSERT INTO vetchium.audit_events (
-        tenant_id, action, entity_type, entity_id, actor_type, actor_id,
-        source, idempotency_key, payload
-    )
-    SELECT sqlc.arg(tenant_id), 'federation.event.delivery-claimed',
-        'federation_event', event_id::text, 'worker', 'federation-events',
-        'workers', event_id::text,
-        jsonb_build_object('kind', kind, 'attempt', attempt_count)
-    FROM claimed
+)
+INSERT INTO vetchium.federation_outbox_history (
+    event_id, kind, destination_principal_type, destination_principal_did,
+    destination_tenant_id, aggregate_type, aggregate_id, aggregate_version,
+    attempt_count, enqueued_at, delivered_at, outcome
 )
 SELECT event_id, kind, destination_principal_type, destination_principal_did,
-    aggregate_type, aggregate_id, aggregate_version, payload_bytes,
-    attempt_count, created_at
-FROM claimed;
+    destination_tenant_id, aggregate_type, aggregate_id, aggregate_version,
+    attempt_count,
+    created_at, now(), delivered.outcome
+FROM moved
+JOIN delivered USING (event_id);
 
--- The final SELECT's row count is the affected-row count.
--- name: CompleteFederationOutboxEvent :execrows
-WITH completed AS (
-    UPDATE vetchium.federation_outbox
-    SET delivered_at = now(), lease_token = NULL, leased_until = NULL,
-        last_error = NULL
-    WHERE event_id = sqlc.arg(event_id)
-      AND lease_token = sqlc.arg(lease_token)
-      AND delivered_at IS NULL AND failed_at IS NULL
-    RETURNING event_id, kind, attempt_count
-), audit AS (
-    INSERT INTO vetchium.audit_events (
-        tenant_id, action, entity_type, entity_id, actor_type, actor_id,
-        source, idempotency_key, payload
-    )
-    SELECT sqlc.arg(tenant_id), 'federation.event.delivered',
-        'federation_event', event_id::text, 'worker', 'federation-events',
-        'workers', event_id::text,
-        jsonb_build_object(
-            'kind', kind, 'attempt', attempt_count,
-            'outcome', sqlc.arg(outcome)::text
-        )
-    FROM completed
-)
-SELECT event_id FROM completed;
+-- Schedules each row's next attempt from its attempt count. reasons[i] is the
+-- last error of event_ids[i].
+-- name: RetryFederationOutboxEvents :execrows
+UPDATE vetchium.federation_outbox AS event
+SET lease_token = NULL, leased_until = NULL,
+    next_attempt_at = now() + LEAST(
+        interval '5 minutes',
+        interval '1 second' * power(2, LEAST(event.attempt_count, 8))
+    ),
+    last_error = left(retried.reason, 200)
+FROM (
+    SELECT unnest(sqlc.arg(event_ids)::uuid[]) AS event_id,
+        unnest(sqlc.arg(reasons)::text[]) AS reason
+) AS retried
+WHERE event.event_id = retried.event_id
+  AND event.lease_token = sqlc.arg(lease_token)
+  AND event.failed_at IS NULL;
 
--- The final SELECT's row count is the affected-row count.
--- name: RetryFederationOutboxEvent :execrows
-WITH retried AS (
-    UPDATE vetchium.federation_outbox
-    SET lease_token = NULL, leased_until = NULL,
-        next_attempt_at = now() + LEAST(
-            interval '5 minutes',
-            interval '1 second' * power(2, LEAST(attempt_count, 8))
-        ),
-        last_error = left(sqlc.arg(last_error), 200)
-    WHERE event_id = sqlc.arg(event_id)
-      AND lease_token = sqlc.arg(lease_token)
-      AND delivered_at IS NULL AND failed_at IS NULL
-    RETURNING event_id, kind, attempt_count
-), audit AS (
-    INSERT INTO vetchium.audit_events (
-        tenant_id, action, entity_type, entity_id, actor_type, actor_id,
-        source, idempotency_key, payload
-    )
-    SELECT sqlc.arg(tenant_id), 'federation.event.retry-scheduled',
-        'federation_event', event_id::text, 'worker', 'federation-events',
-        'workers', event_id::text,
-        jsonb_build_object('kind', kind, 'attempt', attempt_count)
-    FROM retried
-)
-SELECT event_id FROM retried;
-
--- The final SELECT's row count is the affected-row count.
+-- The final SELECT's row count is the affected-row count. A failure stays in
+-- the outbox for an operator and is audited.
 -- name: FailFederationOutboxEvent :execrows
 WITH failed AS (
     UPDATE vetchium.federation_outbox
@@ -462,7 +460,7 @@ WITH failed AS (
         last_error = left(sqlc.arg(last_error), 200)
     WHERE event_id = sqlc.arg(event_id)
       AND lease_token = sqlc.arg(lease_token)
-      AND delivered_at IS NULL AND failed_at IS NULL
+      AND failed_at IS NULL
     RETURNING event_id, kind, attempt_count
 ), audit AS (
     INSERT INTO vetchium.audit_events (
@@ -499,6 +497,23 @@ VALUES (
     sqlc.arg(aggregate_version)
 )
 ON CONFLICT (kind, destination_principal_did, aggregate_type, aggregate_id)
+DO UPDATE SET aggregate_version = EXCLUDED.aggregate_version,
+    updated_at = now()
+WHERE watermark.aggregate_version < EXCLUDED.aggregate_version
+RETURNING aggregate_version;
+
+-- The same for an event addressed to this tenant.
+-- name: AdvanceFederationTenantEventWatermark :one
+INSERT INTO vetchium.federation_tenant_event_watermarks AS watermark (
+    kind, destination_tenant_id, aggregate_type, aggregate_id,
+    aggregate_version
+)
+VALUES (
+    sqlc.arg(kind), sqlc.arg(destination_tenant_id),
+    sqlc.arg(aggregate_type), sqlc.arg(aggregate_id),
+    sqlc.arg(aggregate_version)
+)
+ON CONFLICT (kind, destination_tenant_id, aggregate_type, aggregate_id)
 DO UPDATE SET aggregate_version = EXCLUDED.aggregate_version,
     updated_at = now()
 WHERE watermark.aggregate_version < EXCLUDED.aggregate_version

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,7 +21,10 @@ import (
 	federationspec "github.com/vetchium/src/typespec/federation"
 	"github.com/vetchium/src/typespec/hub"
 	hubposts "github.com/vetchium/src/typespec/hub/posts"
+	"github.com/vetchium/src/typespec/problem"
+	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
+	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/federation/commands"
 	"backend/internal/federation/events"
@@ -109,6 +113,7 @@ func (f *fixture) cleanUp() {
              WHERE destination_principal_did = $1`,
 			`DELETE FROM vetchium.federation_inbox
              WHERE destination_principal_did = $1`,
+			`DELETE FROM vetchium.hub_user_count_deltas WHERE hub_user_did = $1`,
 			`DELETE FROM vetchium.hub_users WHERE hub_user_did = $1`,
 		} {
 			var arg any = did
@@ -119,6 +124,8 @@ func (f *fixture) cleanUp() {
 		}
 	}
 	for _, id := range f.postIDs {
+		_, _ = f.owner.Exec(ctx, `DELETE FROM vetchium.hub_post_count_deltas
+            WHERE post_id = $1`, id)
 		_, _ = f.owner.Exec(ctx, `DELETE FROM vetchium.federation_command_ledger
             WHERE aggregate_id = $1`, id)
 		_, _ = f.owner.Exec(ctx, `DELETE FROM vetchium.federation_event_watermarks
@@ -140,6 +147,34 @@ func (f *fixture) scalar(sql string, args ...any) string {
 		f.t.Fatal(err)
 	}
 	return value
+}
+
+// applyCounts runs the count job's statements until the deltas of this
+// fixture's posts and users are gone, as the worker does (PST-RPL-014). Tests
+// share one database, so another test's apply can hold some of the rows for a
+// moment; the loop waits for them.
+func (f *fixture) applyCounts() {
+	f.t.Helper()
+	q := sqlc.New(f.owner)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := q.ApplyHubPostCountDeltas(f.ctx, 1000); err != nil {
+			f.t.Fatal(err)
+		}
+		if _, err := q.ApplyHubUserCountDeltas(f.ctx, 1000); err != nil {
+			f.t.Fatal(err)
+		}
+		if f.scalar(`SELECT ((SELECT count(*) FROM vetchium.hub_post_count_deltas
+            WHERE post_id = ANY($1)) + (SELECT count(*)
+            FROM vetchium.hub_user_count_deltas
+            WHERE hub_user_did = ANY($2)))::text`, f.postIDs, f.users) == "0" {
+			return
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatal("count deltas were not applied")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func (f *fixture) newUser() pgtype.UUID {
@@ -226,15 +261,33 @@ func (f *fixture) registerAs(
 	payload federationspec.HubPostReplyRegisterPayload,
 ) commands.Response {
 	f.t.Helper()
-	body, err := json.Marshal(payload)
-	if err != nil {
-		f.t.Fatal(err)
-	}
 	id, err := dbvalue.ParseUUID(commandID)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	response, err := f.executor.Execute(f.ctx, commands.Command{
+	response, err := f.executeRegister(owner, id, payload)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return response
+}
+
+// sendRegister executes the command under a new command id and returns the
+// error, for tests that run it from goroutines.
+func (f *fixture) sendRegister(
+	owner pgtype.UUID, payload federationspec.HubPostReplyRegisterPayload,
+) (commands.Response, error) {
+	return f.executeRegister(owner, mustUUID(f.t), payload)
+}
+
+func (f *fixture) executeRegister(
+	owner, id pgtype.UUID, payload federationspec.HubPostReplyRegisterPayload,
+) (commands.Response, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return commands.Response{}, err
+	}
+	return f.executor.Execute(f.ctx, commands.Command{
 		CommandID: id, CorrelationID: id, SourceTenantID: "sgp",
 		Kind: federationspec.HubPostReplyRegisterKind,
 		Authority: commands.Principal{
@@ -242,10 +295,6 @@ func (f *fixture) registerAs(
 		},
 		AggregateID: string(payload.PostID), Payload: body,
 	})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return response
 }
 
 func problemOf(t *testing.T, response commands.Response) string {
@@ -261,11 +310,13 @@ func problemOf(t *testing.T, response commands.Response) string {
 }
 
 func (f *fixture) counts(post string) string {
-	return f.scalar(`SELECT reply_count::text FROM vetchium.hub_posts
-        WHERE post_id = $1`, post)
+	f.applyCounts()
+	return f.scalar(`SELECT COALESCE(max(reply_count), 0)::text
+        FROM vetchium.hub_post_counters WHERE post_id = $1`, post)
 }
 
 func (f *fixture) childCounts(post, reply string) string {
+	f.applyCounts()
 	return f.scalar(`SELECT child_count || '/' || child_row_count
         FROM vetchium.hub_post_replies WHERE post_id = $1 AND reply_id = $2`,
 		post, reply)
@@ -714,7 +765,8 @@ func TestReplyRemovedClearsTheCopyAndAppliesTheCountRuleIntegration(t *testing.T
 	// A hidden reply already left the live count: removal changes nothing.
 	f.exec(`UPDATE vetchium.hub_post_replies SET state = 'hidden_by_owner'
         WHERE post_id = $1 AND reply_id = $2`, post, top)
-	f.exec(`UPDATE vetchium.hub_posts SET reply_count = reply_count - 1 WHERE post_id = $1`, post)
+	f.applyCounts()
+	f.exec(`UPDATE vetchium.hub_post_counters SET reply_count = reply_count - 1 WHERE post_id = $1`, post)
 	f.removed(owner, replier, post, top, 2)
 	if got := f.copyState(post, top); got != "author_removed:-:1" || f.counts(post) != "0" {
 		t.Fatalf("hidden removal: copy %s, count %s", got, f.counts(post))
@@ -937,5 +989,224 @@ func TestPrepareStoresTheTargetAuthorIntegration(t *testing.T) {
 	if got := f.scalar(`SELECT reply_to_author_hub_user_did::text
         FROM vetchium.hub_reply_texts WHERE reply_id = $1`, reply); got != dbvalue.FormatUUID(other) {
 		t.Fatalf("reply_to_author_hub_user_did = %s", got)
+	}
+}
+
+// Replies to one post take no row lock another reply waits for, so a reply
+// commits while another reply's transaction to the same post is still open
+// (PST-RPL-007).
+func TestRepliesToOnePostDoNotWaitForEachOtherIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner, first, second := f.newUser(), f.newUser(), f.newUser()
+	post := f.newPost(owner, "")
+	top := f.newID()
+	if got := f.register(owner, f.payload(post, top, "", first)).Status; got != 200 {
+		t.Fatalf("top reply = %d", got)
+	}
+
+	// An open transaction that registered a reply and a sub-reply of the
+	// post and has not committed.
+	held, err := f.app.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback(f.ctx) }()
+	q := sqlc.New(held)
+	if _, err := q.InsertHubPostReply(f.ctx, sqlc.InsertHubPostReplyParams{
+		PostID: post, ReplyID: f.newID(), ParentReplyID: pgtype.Text{String: top, Valid: true},
+		AuthorHubUserDid: first, AuthorHandle: string(handleOf(first)),
+		AuthorTenantID: "sgp", Body: pgtype.Text{String: "held", Valid: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertHubPostReplyDelta(f.ctx, sqlc.InsertHubPostReplyDeltaParams{
+		PostID: post, ParentReplyID: pgtype.Text{String: top, Valid: true},
+		ReplyDelta: 1, ChildDelta: 1, ChildRowDelta: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A fan-out commit that claimed the post's progress row and has not
+	// committed.
+	f.exec(`INSERT INTO vetchium.hub_post_fanouts (post_id, created_at)
+        VALUES ($1, now())`, post)
+	claim, err := f.app.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = claim.Rollback(f.ctx) }()
+	if _, err := sqlc.New(claim).DeleteHubPostFanouts(f.ctx, []string{post}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both a top-level reply and a sub-reply of the same parent commit
+	// without waiting.
+	done := make(chan int, 2)
+	go func() { done <- f.register(owner, f.payload(post, f.newID(), "", second)).Status }()
+	go func() { done <- f.register(owner, f.payload(post, f.newID(), top, second)).Status }()
+	for range 2 {
+		select {
+		case status := <-done:
+			if status != 200 {
+				t.Fatalf("reply status = %d", status)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a reply waited for another reply's or a fan-out commit's open transaction")
+		}
+	}
+}
+
+// Many replies to one post, with a fan-out commit running beside them, finish
+// without a deadlock and count once each (PST-RPL-007, PST-TL-003).
+func TestParallelRepliesWithAFanOutCommitDoNotDeadlockIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner := f.newUser()
+	post := f.newPost(owner, "")
+	f.exec(`INSERT INTO vetchium.hub_post_fanouts (post_id, created_at)
+        VALUES ($1, now())`, post)
+	top := f.newID()
+	if got := f.register(owner, f.payload(post, top, "", owner)).Status; got != 200 {
+		t.Fatalf("top reply = %d", got)
+	}
+	repliers := make([]pgtype.UUID, 12)
+	for i := range repliers {
+		repliers[i] = f.newUser()
+	}
+
+	var group sync.WaitGroup
+	statuses := make(chan int, len(repliers)*2)
+	for _, replier := range repliers {
+		for _, parent := range []string{"", top} {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				response, err := f.sendRegister(owner,
+					f.payload(post, f.newID(), parent, replier))
+				if err != nil {
+					statuses <- 0
+					return
+				}
+				statuses <- response.Status
+			}()
+		}
+	}
+	group.Add(1)
+	go func() {
+		defer group.Done()
+		for range 10 {
+			tx, err := f.app.Begin(f.ctx)
+			if err != nil {
+				return
+			}
+			q := sqlc.New(tx)
+			rows, err := q.ListHubPostsToFanOut(f.ctx, sqlc.ListHubPostsToFanOutParams{
+				OldestLimit: 100, NewestLimit: 100,
+			})
+			if err == nil {
+				for _, row := range rows {
+					if row.PostID == post {
+						_, err = q.DeleteHubPostFanouts(f.ctx, []string{post})
+					}
+				}
+			}
+			if err != nil {
+				_ = tx.Rollback(f.ctx)
+				t.Errorf("fan-out commit: %v", err)
+				return
+			}
+			_ = tx.Rollback(f.ctx)
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	group.Wait()
+	close(statuses)
+	for status := range statuses {
+		if status != 200 {
+			t.Errorf("reply status = %d", status)
+		}
+	}
+	// One top reply and 24 more; 12 are sub-replies of the top reply.
+	if got := f.counts(post); got != "25" {
+		t.Fatalf("reply count = %s, want 25", got)
+	}
+	if got := f.childCounts(post, top); got != "12/12" {
+		t.Fatalf("child counts = %s, want 12/12", got)
+	}
+}
+
+// A reply that read the post live and finds it gone answers not found
+// instead of failing the transaction (PST-RPL-013).
+func TestInsertReplyAnswersNotFoundWhenThePostRowIsGoneIntegration(t *testing.T) {
+	f := newFixture(t)
+	replier := f.newUser()
+	tx, err := f.app.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(f.ctx) }()
+	inserted, refused, err := insertReply(f.ctx, tx, f.insertParams(f.newID(), "", replier))
+	if err != nil || refusal(refused) != hubproblem.HubPostNotFoundError.Type || inserted != 0 {
+		t.Fatalf("insert = %d, refused %v, %v", inserted, refused, err)
+	}
+	// The transaction stays usable.
+	var one int
+	if err := tx.QueryRow(f.ctx, `SELECT 1`).Scan(&one); err != nil {
+		t.Fatalf("transaction after the refusal: %v", err)
+	}
+}
+
+func refusal(refused problem.Body) string {
+	if refused == nil {
+		return ""
+	}
+	return refused.ProblemDetails().Type
+}
+
+func (f *fixture) insertParams(post, parent string, author pgtype.UUID) sqlc.InsertHubPostReplyParams {
+	params := sqlc.InsertHubPostReplyParams{
+		PostID: post, ReplyID: f.newID(), AuthorHubUserDid: author,
+		AuthorHandle: string(handleOf(author)), AuthorTenantID: "sgp",
+		Body: pgtype.Text{String: "late", Valid: true},
+	}
+	if parent != "" {
+		params.ParentReplyID = pgtype.Text{String: parent, Valid: true}
+	}
+	return params
+}
+
+// A removal that commits after the receiver read the post live, but before
+// the insert, refuses the reply, and so does the removal of the parent
+// (PST-RPL-013).
+func TestReplyInsertRefusesAPostOrParentRemovedAfterTheReadIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner, replier := f.newUser(), f.newUser()
+	post, top, _ := f.thread(owner, replier)
+
+	tx, err := f.app.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(f.ctx) }()
+	read, err := sqlc.New(tx).GetHubPostForReply(f.ctx, post)
+	if err != nil || read.State != sqlc.VetchiumHubPostStateLive {
+		t.Fatalf("read = %+v, %v", read, err)
+	}
+
+	f.exec(`UPDATE vetchium.hub_post_replies SET state = 'author_removed', body = NULL
+        WHERE post_id = $1 AND reply_id = $2`, post, top)
+	inserted, refused, err := insertReply(f.ctx, tx, f.insertParams(post, top, replier))
+	if err != nil || refusal(refused) != hubproblem.HubReplyNotFoundError.Type || inserted != 0 {
+		t.Fatalf("sub-reply of a removed parent = %d, %v, %v", inserted, refused, err)
+	}
+
+	f.exec(`UPDATE vetchium.hub_posts SET state = 'removed', body = NULL,
+        removed_at = now() WHERE post_id = $1`, post)
+	inserted, refused, err = insertReply(f.ctx, tx, f.insertParams(post, "", replier))
+	if err != nil || refusal(refused) != hubproblem.HubPostNotFoundError.Type || inserted != 0 {
+		t.Fatalf("reply to a removed post = %d, %v, %v", inserted, refused, err)
+	}
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_post_replies
+        WHERE post_id = $1`, post); got != "2" {
+		t.Fatalf("replies of the post = %s, want the 2 from before", got)
 	}
 }

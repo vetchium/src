@@ -45,6 +45,8 @@ func (h *quotesHarness) quote(author pgtype.UUID, targetID string) (string, sqlc
 		QuoteOwnerPrincipalType: "hub_user", QuoteOwnerDid: owner,
 		QuoteOwnerAddress: "owner", QuoteOwnerTenantID: "tenant-b",
 		QuoteTargetID: targetID, AuthorHubUserDid: author, TenantID: "tenant-a",
+		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
+		CapLimit: 100,
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -73,9 +75,12 @@ func (h *quotesHarness) record(target string, quoter pgtype.UUID, quoteID string
 
 func (h *quotesHarness) quoteCount(id string) int32 {
 	h.t.Helper()
+	if _, err := h.q.ApplyHubPostCountDeltas(h.ctx, 1000); err != nil {
+		h.t.Fatal(err)
+	}
 	var n int32
 	if err := h.tx.QueryRow(h.ctx,
-		`SELECT quote_count FROM vetchium.hub_posts WHERE post_id = $1`, id).Scan(&n); err != nil {
+		`SELECT COALESCE(max(quote_count), 0) FROM vetchium.hub_post_counters WHERE post_id = $1`, id).Scan(&n); err != nil {
 		h.t.Fatal(err)
 	}
 	return n
@@ -135,8 +140,8 @@ func TestHubPostQuoteInsertAndRedelivery(t *testing.T) {
 	if n := h.record(target, quoter, qid, time.Now()); n != 1 {
 		t.Fatalf("insert = %d, want 1", n)
 	}
-	if n, err := h.q.IncrementHubPostQuoteCount(h.ctx, target); err != nil || n != 1 {
-		t.Fatalf("increment = %d, %v", n, err)
+	if err := h.q.InsertHubPostQuoteDelta(h.ctx, sqlc.InsertHubPostQuoteDeltaParams{PostID: target, Delta: 1}); err != nil {
+		t.Fatal(err)
 	}
 	if n := h.record(target, quoter, qid, time.Now()); n != 0 {
 		t.Fatalf("redelivery inserted %d rows, want 0", n)
@@ -162,7 +167,7 @@ func TestHubPostQuoteDeleteAndDecrement(t *testing.T) {
 	target, _ := h.create(owner, "target")
 	qid := h.newID()
 	h.record(target, quoter, qid, time.Now())
-	if _, err := h.q.IncrementHubPostQuoteCount(h.ctx, target); err != nil {
+	if err := h.q.InsertHubPostQuoteDelta(h.ctx, sqlc.InsertHubPostQuoteDeltaParams{PostID: target, Delta: 1}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -173,14 +178,14 @@ func TestHubPostQuoteDeleteAndDecrement(t *testing.T) {
 	if n, err := h.q.DeleteHubPostQuote(h.ctx, args); err != nil || n != 0 {
 		t.Fatalf("second delete = %d, %v", n, err)
 	}
-	if n, err := h.q.DecrementHubPostQuoteCount(h.ctx, target); err != nil || n != 1 {
-		t.Fatalf("decrement = %d, %v", n, err)
+	if err := h.q.InsertHubPostQuoteDelta(h.ctx, sqlc.InsertHubPostQuoteDeltaParams{PostID: target, Delta: -1}); err != nil {
+		t.Fatal(err)
 	}
 	if c := h.quoteCount(target); c != 0 {
 		t.Fatalf("quote_count = %d, want 0", c)
 	}
 	// The count never goes below zero.
-	if _, err := h.q.DecrementHubPostQuoteCount(h.ctx, target); err != nil {
+	if err := h.q.InsertHubPostQuoteDelta(h.ctx, sqlc.InsertHubPostQuoteDeltaParams{PostID: target, Delta: -1}); err != nil {
 		t.Fatal(err)
 	}
 	if c := h.quoteCount(target); c != 0 {

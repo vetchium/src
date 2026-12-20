@@ -39,6 +39,7 @@ import {
   hubPostReplyRowCount,
   hubReplyText,
   insertHubReplyTexts,
+  moveHubPostRemovedAtBack,
   moveHubReplyCreatedAtBack,
   seedGlobalHubPrincipal,
   type TestTenant,
@@ -191,6 +192,16 @@ async function replyCount(w: World): Promise<number> {
   return post.reply_count;
 }
 
+const countPoll = { timeout: 30_000, intervals: [250] };
+
+/** The count worker applies reply counts, so a count follows a write after
+ * the worker's interval (PST-RPL-014). */
+async function awaitReplyCount(w: World, count: number): Promise<void> {
+  await expect
+    .poll(() => replyCount(w), { timeout: 30_000, intervals: [250] })
+    .toBe(count);
+}
+
 for (const scenario of scenarios) {
   test(`reply (${scenario.name}) answers 200, replays one reply for one key, refuses a changed body, nests one level, and audits without words`, async ({
     request,
@@ -219,7 +230,7 @@ for (const scenario of scenarios) {
       });
       expect(first.reply_id).toMatch(idPattern);
       expect(first.parent_reply_id).toBeUndefined();
-      expect(await replyCount(w)).toBe(1);
+      await awaitReplyCount(w, 1);
 
       // The same key and body replay the same reply and add nothing.
       const replay = await expectReply(
@@ -231,7 +242,7 @@ for (const scenario of scenarios) {
         200,
       );
       expect(replay.reply_id).toBe(first.reply_id);
-      expect(await replyCount(w)).toBe(1);
+      await awaitReplyCount(w, 1);
       // The same key with another body is a conflict and adds nothing.
       await expectProblem(
         await w.from.replies.reply(
@@ -242,7 +253,7 @@ for (const scenario of scenarios) {
         409,
         IdempotencyKeyConflictError.type,
       );
-      expect(await replyCount(w)).toBe(1);
+      await awaitReplyCount(w, 1);
 
       const sub = await say(
         cast,
@@ -253,7 +264,7 @@ for (const scenario of scenarios) {
         first.reply_id,
       );
       expect(sub.parent_reply_id).toBe(first.reply_id);
-      expect(await replyCount(w)).toBe(2);
+      await awaitReplyCount(w, 2);
       const top = await thread(w, w.from.replies, w.replier);
       expect(top.replies).toHaveLength(1);
       expect(top.replies[0]).toMatchObject({
@@ -281,7 +292,7 @@ for (const scenario of scenarios) {
       expect(((await refused.json()) as { fields?: string[] }).fields).toEqual([
         "parent_reply_id",
       ]);
-      expect(await replyCount(w)).toBe(2);
+      await awaitReplyCount(w, 2);
 
       const events = hubAuditEventsForActor(
         w.replier.did,
@@ -347,7 +358,7 @@ for (const scenario of scenarios) {
         existing.reply_id,
         top.reply_id,
       ]);
-      expect(await replyCount(w)).toBe(3);
+      await awaitReplyCount(w, 3);
     } finally {
       cast.cleanup();
     }
@@ -379,7 +390,7 @@ for (const scenario of scenarios) {
       await expectPost(await allow(false), 200);
       await expectProblem(await attempt(), 409, HubPostRepliesClosedError.type);
       await expectPost(await allow(true), 200);
-      expect(await replyCount(w)).toBe(0);
+      await awaitReplyCount(w, 0);
 
       // A reply that is not in this post is not a parent.
       const other = await expectPost(
@@ -432,7 +443,7 @@ for (const scenario of scenarios) {
       expect(seen.replies.map((reply) => reply.reply_id)).toEqual([
         ok.reply_id,
       ]);
-      expect(await replyCount(w)).toBe(1);
+      await awaitReplyCount(w, 1);
       await expectNoContent(
         await w.at.blocks.unblock({ user: w.replier.handle }, w.owner.token),
       );
@@ -556,7 +567,7 @@ test("reply validates the body, the IDs, the owner, the key, and the session, an
         );
       }
     }
-    expect(await replyCount(w)).toBe(1);
+    await awaitReplyCount(w, 1);
   } finally {
     cast.cleanup();
   }
@@ -633,7 +644,7 @@ for (const scenario of [
       );
       // A top-level reply is not a sub-reply: only the owner's block applies.
       await say(cast, w, replierApi.replies, replier, "Top level");
-      expect(await replyCount(w)).toBe(4);
+      await awaitReplyCount(w, 4);
 
       await expectNoContent(
         await authorApi.blocks.unblock({ user: replier.handle }, author.token),
@@ -669,7 +680,7 @@ for (const scenario of [
   });
 }
 
-test("concurrent replies at 499 let exactly one through the 500-reply cap", async ({
+test("concurrent replies at 499 may overshoot the 500-reply cap by the requests in flight, and the next reply is refused (PST-RPL-001)", async ({
   request,
 }) => {
   const cast = new Cast(request);
@@ -689,13 +700,33 @@ test("concurrent replies at 499 let exactly one through the 500-reply cap", asyn
         ),
       ),
     );
-    const statuses = responses.map((response) => response.status()).sort();
-    expect(statuses).toEqual([200, 429, 429, 429]);
+    const statuses = responses.map((response) => response.status());
+    const created = statuses.filter((status) => status === 200).length;
+    expect(created).toBeGreaterThanOrEqual(1);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(
+      4 - created,
+    );
     for (const response of responses.filter((r) => r.status() === 429)) {
       await expectProblem(response, 429, HubPostLimitReachedError.type);
     }
-    expect((await thread(w, w.at.replies, w.owner)).replies).toHaveLength(1);
-    expect(await replyCount(w)).toBe(1);
+    expect((await thread(w, w.at.replies, w.owner)).replies).toHaveLength(
+      created,
+    );
+    await awaitReplyCount(w, created);
+    // The count is exact once the requests have finished.
+    await expectProblem(
+      await w.from.replies.reply(
+        {
+          owner: w.owner.handle,
+          post_id: w.post.post_id,
+          body: "After the race",
+        },
+        w.replier.token,
+        cast.key(w.replier),
+      ),
+      429,
+      HubPostLimitReachedError.type,
+    );
   } finally {
     cast.cleanup();
   }
@@ -726,7 +757,7 @@ test("reply answers 429 hub-post-limit-reached at 500 replies in 24 hours and ad
     expect(seen.replies.map((reply) => reply.reply_id)).toEqual([
       last.reply_id,
     ]);
-    expect(await replyCount(w)).toBe(1);
+    await awaitReplyCount(w, 1);
   } finally {
     cast.cleanup();
   }
@@ -759,6 +790,14 @@ for (const scenario of scenarios) {
         r1.reply_id,
       );
 
+      await expect
+        .poll(
+          async () =>
+            (await thread(w, w.from.replies, w.replier)).replies[0]
+              ?.child_count,
+          countPoll,
+        )
+        .toBe(2);
       const all = await thread(w, w.from.replies, w.replier);
       expect(all.replies.map((reply) => reply.reply_id)).toEqual([
         r1.reply_id,
@@ -904,7 +943,7 @@ for (const scenario of scenarios) {
         "child",
         r1.reply_id,
       );
-      expect(await replyCount(w)).toBe(3);
+      await awaitReplyCount(w, 3);
       const target = { post_id: w.post.post_id };
       const ids = async (user: PostUser, api: HubRepliesAPI = w.from.replies) =>
         (await thread(w, api, user)).replies.map(
@@ -973,7 +1012,7 @@ for (const scenario of scenarios) {
       const own = (await thread(w, w.from.replies, w.replier)).replies[0]!;
       expect(own.body).toBe("has a child");
       // Both hidden rows left the count; the sub-reply still counts.
-      expect(await replyCount(w)).toBe(1);
+      await awaitReplyCount(w, 1);
       const subs = await thread(w, w.from.replies, viewer, r1.reply_id);
       expect(subs.replies.map((reply) => reply.reply_id)).toEqual([
         s1.reply_id,
@@ -986,7 +1025,7 @@ for (const scenario of scenarios) {
           w.owner.token,
         ),
       );
-      expect(await replyCount(w)).toBe(1);
+      await awaitReplyCount(w, 1);
       expect(
         hubAuditEventsForActor(
           w.owner.did,
@@ -1013,7 +1052,7 @@ for (const scenario of scenarios) {
         `${r1.reply_id}:live`,
         `${r2.reply_id}:live`,
       ]);
-      expect(await replyCount(w)).toBe(3);
+      await awaitReplyCount(w, 3);
       expect(
         hubAuditEventsForActor(
           w.owner.did,
@@ -1029,6 +1068,13 @@ for (const scenario of scenarios) {
           w.owner.token,
         ),
       );
+      await expect
+        .poll(
+          async () =>
+            (await thread(w, w.from.replies, viewer)).replies[0]?.child_count,
+          countPoll,
+        )
+        .toBe(0);
       const afterHide = await thread(w, w.from.replies, viewer);
       expect(afterHide.replies[0]).toMatchObject({
         reply_id: r1.reply_id,
@@ -1043,14 +1089,14 @@ for (const scenario of scenarios) {
           (reply) => reply.state,
         ),
       ).toEqual(["hidden"]);
-      expect(await replyCount(w)).toBe(2);
+      await awaitReplyCount(w, 2);
       await expectNoContent(
         await w.at.replies.unhide(
           { ...target, reply_id: s1.reply_id },
           w.owner.token,
         ),
       );
-      expect(await replyCount(w)).toBe(3);
+      await awaitReplyCount(w, 3);
 
       // Hide and unhide of a removed post's reply finds nothing.
       await expectNoContent(
@@ -1188,6 +1234,7 @@ for (const scenario of scenarios) {
         reply_to_handle: author.handle,
       });
 
+      await awaitReplyCount(w, 5);
       const children = await thread(w, w.from.replies, w.replier, top.reply_id);
       expect(children.replies.map((reply) => reply.reply_id)).toEqual([
         sub.reply_id,
@@ -1202,7 +1249,6 @@ for (const scenario of scenarios) {
           (reply) => reply.child_count,
         ),
       ).toEqual([2, 1]);
-      expect(await replyCount(w)).toBe(5);
       // The browser never gets the target author's DID.
       expect(JSON.stringify(children)).not.toContain(author.did);
 
@@ -1246,7 +1292,7 @@ for (const scenario of scenarios) {
         ValidationFailedError.type,
         400,
       );
-      expect(await replyCount(w)).toBe(5);
+      await awaitReplyCount(w, 5);
 
       // A hidden or removed target takes no new answer, and the stored
       // answer keeps its handle.
@@ -1434,6 +1480,14 @@ for (const scenario of scenarios) {
         ]);
       }
 
+      await expect
+        .poll(
+          async () =>
+            (await page(viewer, w.from.replies, undefined)).replies[0]
+              ?.child_count,
+          countPoll,
+        )
+        .toBe(3);
       const one = await page(viewer, w.from.replies, 1);
       expect(ids(one.replies)).toEqual([
         top1.reply_id,
@@ -1567,6 +1621,13 @@ for (const scenario of scenarios) {
           ),
         );
 
+      await expect
+        .poll(
+          async () =>
+            (await list(viewer, w.from.replies, {})).replies[1]?.child_count,
+          countPoll,
+        )
+        .toBe(3);
       const newest = await list(viewer, w.from.replies, {
         newest_first: true,
       });
@@ -1762,7 +1823,7 @@ for (const scenario of scenarios) {
         "child",
         r1.reply_id,
       );
-      expect(await replyCount(w)).toBe(3);
+      await awaitReplyCount(w, 3);
 
       // Another user cannot remove it, and an unknown reply is not found.
       await expectProblem(
@@ -1827,7 +1888,7 @@ for (const scenario of scenarios) {
           (reply) => reply.reply_id,
         ),
       ).toEqual([s1.reply_id]);
-      expect(await replyCount(w)).toBe(1);
+      await awaitReplyCount(w, 1);
 
       // A repeat is not found and the Replies tab keeps nothing of them.
       await expectProblem(
@@ -2029,6 +2090,7 @@ for (const scenario of scenarios) {
       await expectNoContent(
         await w.at.posts.remove({ post_id: w.post.post_id }, w.owner.token),
       );
+      moveHubPostRemovedAtBack(w.post.post_id, w.owner.tenant);
       await expect
         .poll(() => hubReplyText(r1.reply_id, w.replier.tenant)?.state, {
           timeout: 30_000,
@@ -2268,7 +2330,7 @@ test("reply answers 202 while the post owner's region does not answer, and the s
       .toBe(200);
     const seen = await thread(w, w.at.replies, w.owner);
     expect(seen.replies.map((reply) => reply.body)).toEqual(["Pending words"]);
-    expect(await replyCount(w)).toBe(1);
+    await awaitReplyCount(w, 1);
   } finally {
     if (owner !== undefined) setHubHome(owner.did, owner.tenant);
     cast.cleanup();
@@ -2333,9 +2395,14 @@ test("mesh reply reads serve a verified viewer and refuse an unverified one, bad
       expect(relayed.status, JSON.stringify(relayed.body)).toBe(200);
       expect(relayed.body).toEqual(peer.body);
     }
-    const listed = meshPeerRequest("usa1", "sgp", list, apiCoverage, {
-      path: "/api/mesh/posts/list-replies",
-    }).body as MeshListRepliesResponse;
+    const listReplies = () =>
+      meshPeerRequest("usa1", "sgp", list, apiCoverage, {
+        path: "/api/mesh/posts/list-replies",
+      }).body as MeshListRepliesResponse;
+    await expect
+      .poll(() => listReplies().replies?.[0]?.child_count, countPoll)
+      .toBe(1);
+    const listed = listReplies();
     expect(listed.replies).toHaveLength(1);
     expect(listed.replies[0]).toMatchObject({
       reply_id: reply.reply_id,

@@ -95,16 +95,11 @@ Each item: what is not done, and what must be decided first.
   `BrowserRouter`. The Preferences ideal-job editor shows "Unsaved changes"
   but does not block leaving. Decide whether hub-ui moves to a data router or
   the guard moves to `portal-ui`.
-- Hub replies deadlock with the fan-out worker, and replies to one post run
-  one at a time. The problems, the product decisions, and a proposed design
-  are in `docs/hub-replies-throughput.md`.
 - Database throughput: the connection pool, the serial deliverer, counters on
   hot rows, audit volume, and retention. The decisions and the build order are
   in `docs/database-throughput.md`.
-- Timeline fan-out sends one event per follower (`fan-out-hub-posts`, 1,000
-  events a commit). `docs/database-throughput.md` C8 sends one event per
-  tenant instead. For very large accounts, a gRPC stream or a shared firehose
-  stays an option (PST-TL-009).
+- Timeline fan-out sends one event for each post and tenant. For very large
+  accounts, a gRPC stream or a shared firehose stays an option (PST-TL-009).
 - Timeline posts, not built: communities, votes, moderators, and rank;
   reactions, media in posts, mentions, and notifications; Admin takedown,
   reports, and appeals (the schema keeps `taken_down`); direct messages, Org
@@ -139,10 +134,6 @@ Each item: what is not done, and what must be decided first.
     and `version`.
   Delete the watermarks, receipts, and scrubbed rows only after the DID is
   retired, because a late event or command for a live DID needs them.
-- `hub-timeline-post-added` watermarks, one for each follower and post, are
-  never pruned and grow with followers times posts. Per-tenant fan-out
-  (`docs/database-throughput.md` C8) stops making them; retention (C9) prunes
-  the old ones.
 - Tags on posts have no tag pages and no Timeline or post filters by tag;
   tags come only from the catalog.
 
@@ -345,6 +336,11 @@ Not built:
 
 ## Profiling
 
+- Bounded batches: about 20 older claim, purge, and expiry queries take
+  their batch as `IN (SELECT ... LIMIT ... FOR UPDATE SKIP LOCKED)`, which
+  can take more rows than the limit (`database.md`). Move each to a
+  `MATERIALIZED` CTE: find them with a search for `SKIP LOCKED` in
+  `backend/internal/db/queries/` and skip the ones that already use one.
 - Dataset snapshots: every `make profiling` run seeds from scratch. Decide how
   to save and restore a seeded dataset (a PostgreSQL dump or a volume copy)
   before large datasets make seeding the slowest step.

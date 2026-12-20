@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/vetchium/src/typespec/directory"
+	"github.com/vetchium/src/typespec/problem"
 )
 
 func validEvent() DeliverEventRequest {
@@ -45,6 +46,29 @@ func TestDeliverEventRequestValidation(t *testing.T) {
 		{"principal did", func(r *DeliverEventRequest) {
 			r.DestinationPrincipalDID = "f4847331-5a4f-4eae-a5f4-cc131b0cd270"
 		}, []string{"destination_principal_did"}},
+		{"missing destination", func(r *DeliverEventRequest) {
+			r.DestinationPrincipalType = ""
+			r.DestinationPrincipalDID = ""
+		}, []string{"destination_principal_type"}},
+		{"tenant destination syntax", func(r *DeliverEventRequest) {
+			r.DestinationPrincipalType = ""
+			r.DestinationPrincipalDID = ""
+			r.DestinationTenantID = tenantID("Sgp-1")
+		}, []string{"destination_tenant_id"}},
+		{"empty tenant destination beside a principal", func(r *DeliverEventRequest) {
+			r.DestinationTenantID = tenantID("")
+		}, []string{
+			"destination_tenant_id", "destination_principal_type",
+			"destination_principal_did",
+		}},
+		{"empty tenant destination alone", func(r *DeliverEventRequest) {
+			r.DestinationPrincipalType = ""
+			r.DestinationPrincipalDID = ""
+			r.DestinationTenantID = tenantID("")
+		}, []string{"destination_tenant_id"}},
+		{"tenant destination with a principal", func(r *DeliverEventRequest) {
+			r.DestinationTenantID = tenantID("sgp")
+		}, []string{"destination_principal_type", "destination_principal_did"}},
 		{"aggregate type syntax", func(r *DeliverEventRequest) {
 			r.AggregateType = "Org-Application"
 		}, []string{"aggregate_type"}},
@@ -83,6 +107,21 @@ func TestDeliverEventRequestValidation(t *testing.T) {
 	}
 }
 
+func TestDeliverEventRequestAcceptsATenantDestination(t *testing.T) {
+	t.Parallel()
+	request := validEvent()
+	request.DestinationPrincipalType = ""
+	request.DestinationPrincipalDID = ""
+	request.DestinationTenantID = tenantID("sgp")
+	if fields := request.Validate(); len(fields) != 0 {
+		t.Fatalf("tenant destination rejected: %v", fields)
+	}
+	encoded, err := json.Marshal(request)
+	if err != nil || strings.Contains(string(encoded), "destination_principal") {
+		t.Fatalf("encoded = %s, %v", encoded, err)
+	}
+}
+
 func TestDeliverEventRequestNormalizeKeepsValues(t *testing.T) {
 	t.Parallel()
 	request := validEvent()
@@ -104,5 +143,81 @@ func TestEventDeliveryOutcomes(t *testing.T) {
 	}
 	if IsEventDeliveryOutcome("delivered") {
 		t.Fatal("unknown outcome accepted")
+	}
+}
+
+func TestDeliverEventsRequestValidation(t *testing.T) {
+	t.Parallel()
+	batch := func(count int) DeliverEventsRequest {
+		request := DeliverEventsRequest{}
+		for range count {
+			request.Events = append(request.Events, validEvent())
+		}
+		return request
+	}
+	if fields := batch(MaxDeliverEvents).Validate(); len(fields) != 0 {
+		t.Fatalf("full batch rejected: %v", fields)
+	}
+	for _, count := range []int{0, MaxDeliverEvents + 1} {
+		if fields := batch(count).Validate(); !slices.Equal(fields, []string{"events"}) {
+			t.Fatalf("%d events: fields = %v", count, fields)
+		}
+	}
+	request := batch(3)
+	request.Events[2].AggregateVersion = 0
+	request.Events[2].Kind = "Bad"
+	if fields := request.Validate(); !slices.Equal(fields,
+		[]string{"events[2].kind", "events[2].aggregate_version"}) {
+		t.Fatalf("fields = %v", fields)
+	}
+	request.Normalize()
+}
+
+func TestEventDeliveryResultEncodesOneAnswer(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		result EventDeliveryResult
+		want   string
+	}{
+		{
+			EventDeliveryResult{EventID: "e", Outcome: EventApplied},
+			`{"event_id":"e","outcome":"applied"}`,
+		},
+		{
+			EventDeliveryResult{EventID: "e", Problem: &problem.Details{
+				Type: "t", Title: "T", Status: 409,
+			}},
+			`{"event_id":"e","problem":{"type":"t","title":"T","status":409}}`,
+		},
+	} {
+		encoded, err := json.Marshal(test.result)
+		if err != nil || string(encoded) != test.want {
+			t.Fatalf("encoded = %s, %v, want %s", encoded, err, test.want)
+		}
+	}
+}
+
+func tenantID(value string) *directory.TenantID {
+	id := directory.TenantID(value)
+	return &id
+}
+
+// An empty destination_tenant_id on the wire is present and invalid, not an
+// absent field, so a request that also names a principal is not accepted as
+// the principal form.
+func TestDeliverEventRequestDecodesAnEmptyTenantAsInvalid(t *testing.T) {
+	t.Parallel()
+	request := validEvent()
+	encoded, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded DeliverEventRequest
+	body := strings.Replace(string(encoded), `{`, `{"destination_tenant_id":"",`, 1)
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if fields := decoded.Validate(); len(fields) == 0 || fields[0] != "destination_tenant_id" {
+		t.Fatalf("fields = %v, want destination_tenant_id flagged", fields)
 	}
 }
