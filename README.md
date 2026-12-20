@@ -193,7 +193,7 @@ It always publishes VictoriaMetrics on 127.0.0.1:18428, where the Playwright
 metrics tests read it. Narrower targets per area: `make test-go`,
 `make typespec-check`, `make hub-ui-check`, `make orgs-ui-check`,
 `make admin-ui-check`, `make portal-ui-check`, `make playwright-check`,
-`make sql-check`.
+`make sql-check`, `make profiling-k6-check`.
 
 To limit CPU use, set `JOBS`, `GOTESTFLAGS`, and `PLAYWRIGHT_WORKERS`:
 
@@ -236,19 +236,28 @@ Deployment: [`deploy/production/README.md`](deploy/production/README.md) and
 
 ## Profiling
 
-Profiling finds how much load three hosts carry: a global host and one host each
-for `sgp` and `deu`. The hosts need only Docker; this machine runs VictoriaMetrics,
-Grafana, and k6.
+Profiling finds which sizings of accounts, content, and traffic three hosts
+carry: a global host and one host each for `sgp` and `deu`. The hosts need only
+Docker; this machine runs VictoriaMetrics, Grafana, the seeder, and k6, or k6
+runs on `LOAD_HOSTS`.
 
 ```bash
-make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>         # deploy from scratch
-make profiling-seed GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>    # create accounts and sessions
-make profiling-load SCENARIO=seed-content                     # create content
-make profiling-load SCENARIO=mixed RATE=50 DURATION=10m       # generate load
-make profiling-info                                           # URLs and credentials
-make profiling-clean GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>   # remove everything
-make profiling-k6-check                                       # type-check the k6 scenarios
+make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>                      # the smallest sizing
+make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> VMSIZING=m           # the m sizing
+make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> VMSIZING=xs,s,m      # xs, then s, then m
+make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> LOAD_HOSTS='<ip1> <ip2>'  # k6 on other machines
+make profiling-clean GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>                # remove everything
 ```
+
+- A sizing is a set of accounts, content, and traffic for each region. The
+  sizings are in `deploy/profiling/vmsizing.json`. Each is about four times the
+  one before. The file also holds the pass criteria. Edit it, or copy it and
+  pass `VMSIZING_FILE=<path>`.
+- One deploy runs the selected sizings, smallest first, and stops at the first
+  that does not pass. `make profiling` checks the file and `VMSIZING` before it
+  changes a host.
+- Each sizing gets the verdict `pass`, `fail`, or `inconclusive`. The report is
+  `deploy/profiling/reports/<run>/report.md`.
 
 The runbook is [`deploy/profiling/README.md`](deploy/profiling/README.md).
 

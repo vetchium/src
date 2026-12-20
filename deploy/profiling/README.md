@@ -1,18 +1,19 @@
 # Profiling
 
-Profiling measures how much load one set of hosts carries. Three hosts run the
-platform: a global host and one host each for the `sgp` and `deu` regions. This
-machine, the control host, deploys to them, seeds accounts, generates load,
-and shows the results. The specification is
+Profiling measures which sizings of accounts, content, and traffic one set of
+hosts carries. Three hosts run the platform: a global host and one host each for
+the `sgp` and `deu` regions. This machine, the control host, deploys to them,
+seeds accounts, generates load, and decides for each sizing whether the hosts
+carried it. `make profiling` does all of it. The specification is
 [`agent-guides/profiling.md`](../../agent-guides/profiling.md).
 
 The hosts can be anywhere the control host reaches over SSH: virtual machines
-on this machine, or servers at a cloud provider. Optional load hosts run k6
+you made, or servers at a cloud provider. Optional load hosts run k6
 near the hosts, so the control host's own network does not limit the load.
 
 Each `make profiling` run deploys from scratch. The metrics (for 30 days) and
 the reports of earlier runs stay on the control host, so you can compare
-providers.
+providers. The only commands are `make profiling` and `make profiling-clean`.
 
 ## What runs where
 
@@ -50,50 +51,6 @@ Each of the three hosts:
 
 Each load host needs Docker and the same SSH access. Nothing else.
 
-### Hosts as Lima VMs on macOS
-
-On a macOS control host with [Lima](https://lima-vm.io) (`brew install
-lima`), one target makes the three hosts. The VMs use Lima's shared network,
-which needs `socket_vmnet` in a root-owned path and Lima's sudoers file. Set
-both up once:
-
-```bash
-brew install socket_vmnet
-```
-
-```bash
-sudo install -d -o root -g wheel -m 755 /opt/socket_vmnet/bin
-```
-
-```bash
-sudo install -o root -g wheel -m 755 "$(brew --prefix)/opt/socket_vmnet/bin/socket_vmnet" /opt/socket_vmnet/bin/socket_vmnet
-```
-
-```bash
-limactl sudoers > /tmp/etc_sudoers.d_lima && sudo install -o root -g wheel -m 444 /tmp/etc_sudoers.d_lima /private/etc/sudoers.d/lima
-```
-
-Then:
-
-```bash
-make profiling-lima
-```
-
-It creates or starts `vetchium-profiling-global`, `vetchium-profiling-sgp`,
-and `vetchium-profiling-deu` from `deploy/profiling/lima/host.yaml`, with
-Docker Engine, chrony set to `makestep 1 -1`, and your `~/.ssh/*.pub` keys.
-Each VM gets an address on Lima's shared network, which the other VMs reach,
-and forwards no ports to this
-machine. The target records each VM's SSH host key and prints the
-`make profiling` command with the three addresses.
-
-`PROFILING_VM_CPUS` (default 4), `PROFILING_VM_MEMORY_GIB` (8), and
-`PROFILING_VM_DISK_GIB` (50) size a VM when it is created. To change the size
-of existing VMs, delete them first. `make profiling-lima-delete` deletes the
-three VMs and everything on them.
-
-No other target uses Lima, so a Linux control host needs none.
-
 ### Ports
 
 | From | To | Port | Use |
@@ -118,10 +75,10 @@ other port closed:
 - Docker publishes ports through its own iptables rules, so `ufw` and
   `firewalld` rules on the host do not block them. Use the provider's network
   firewall or security group, or rules in the `DOCKER-USER` chain.
-- PostgreSQL binds `127.0.0.1:5432` on each host. `make profiling-seed`
+- PostgreSQL binds `127.0.0.1:5432` on each host. The seeder
   reaches it over SSH.
 - The Admin portal (8081) needs no open port: reach it through an SSH tunnel
-  (see Deploy).
+  (see Run).
 
 ## Images
 
@@ -138,10 +95,13 @@ make publish                # tags the commit and moves latest
 make publish TAG=v1.2.3     # tags v1.2.3 and moves latest
 ```
 
-## Deploy
+## Run
 
 ```bash
 make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>
+make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> VMSIZING=m
+make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> VMSIZING=xs,s,m
+make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> LOAD_HOSTS='<ip1> <ip2>'
 make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> \
   PROFILING_SSH_USER=ubuntu PROFILING_SSH_OPTS='-i ~/.ssh/cloud' \
   PROFILING_RUN=provider-a-4cpu
@@ -149,6 +109,9 @@ make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> \
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `VMSIZING` | the first sizing of the file | sizings to run, one name or a comma list; they run in the file's order, whatever the order you give |
+| `VMSIZING_FILE` | `deploy/profiling/vmsizing.json` | sizings file; a relative path starts at the repository root |
+| `LOAD_HOSTS` | empty | space-separated machines that run k6; empty runs k6 here |
 | `TAG` | `latest` | image tag to pull |
 | `REGISTRY` | `ghcr.io/vetchium` | image registry |
 | `PROFILING_SSH_USER` | `$USER` | SSH user on the hosts and load hosts |
@@ -157,31 +120,29 @@ make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> \
 | `PROFILING_RUN` | UTC time of the deploy | run name; labels every metric and names the reports folder; must be new |
 | `PROFILING_HOST_MEMORY_KB`, `PROFILING_HOST_CPUS` | read over SSH | set both to skip the SSH read |
 
-The target:
+`make profiling` first checks the sizings file and `VMSIZING`, and stops with a
+message before it touches a host when either is wrong. It then deploys from
+scratch once and runs the selected sizings on that deploy:
 
 1. Checks SSH and Docker on each host.
 2. Generates secrets and keys.
 3. Removes the previous profiling project from each host.
 4. Copies each host's files, runs migrations, and creates
    `admin@<region>.test` in each region.
-5. Starts the services.
-6. Starts or updates the monitoring project here. Its earlier metrics stay.
-
-It records the addresses, `PROFILING_SSH_USER`, `PROFILING_SSH_OPTS`,
-`PROFILING_REMOTE_DIR`, and `PROFILING_RUN` in
-`deploy/profiling/.state/hosts.env`. `make profiling-seed`, `make
-profiling-load`, `make profiling-info`, and `make profiling-clean` use them
-when you do not give them. `make profiling` never reads them, so give the SSH
-settings again for each deploy.
+5. Starts the services, then starts or updates the monitoring project here. Its
+   earlier metrics stay.
+6. Runs each selected sizing, smallest first (see below).
+7. Prints the report header, the report path, and the URLs and credential
+   locations that `info` prints.
 
 PostgreSQL settings come from each host's memory and CPU count. No service has
 a CPU or memory limit. The connection pools are fixed by the config
 (`database.maxConnections`), 60 for one tenant, so the `max_connections` floor
 of 200 holds on the smallest host.
 
-`make profiling-info` prints every URL and where the credentials are. The
-Admin portal needs a secure context in the browser, so open it through the
-SSH tunnel that `make profiling-info` prints, for example:
+The environment stays up when the run ends, so you can open Grafana and the
+Admin portal. The Admin portal needs a secure context in the browser, so open it
+through the SSH tunnel that the run prints, for example:
 
 ```bash
 ssh -N -L 18081:127.0.0.1:8081 <user>@<sgp-ip>
@@ -189,124 +150,138 @@ ssh -N -L 18081:127.0.0.1:8081 <user>@<sgp-ip>
 
 Then open `http://127.0.0.1:18081`. Port 18082 is for `deu`.
 
-## Seed
+## The sizings file
 
-```bash
-make profiling-seed [HUB_USERS=1000] [ORGS=20] [ORG_USERS=5]
-```
+`deploy/profiling/vmsizing.json` holds the pass `criteria` and the `sizings`,
+smallest first. Counts are for each region, except `rate`, which is the total
+for both.
 
-The sizes apply to each region. The seeder writes accounts and 365-day sessions
-straight into the databases and sends no mail. It writes
-`deploy/profiling/.state/accounts.json` (mode 0600), which k6 reads. It refuses
-a database it has seeded, so seed once for each deploy.
+| Sizing | Hub users | Orgs | `rate` (iterations per second) | `seedVUs` |
+| --- | --- | --- | --- | --- |
+| `xs` | 500 | 10 | 25 | 10 |
+| `s` | 2,000 | 40 | 100 | 20 |
+| `m` | 8,000 | 160 | 400 | 40 |
+| `l` | 32,000 | 640 | 1,600 | 80 |
+| `xl` | 128,000 | 2,560 | 6,400 | 160 |
 
-All seeded users share the password in
-`deploy/profiling/.secrets/profiling_user_password`.
+Every sizing has 5 users for each Org, 10 Openings for each Org, 3 posts, 10
+follows, and 2 applications for each Hub user, a 2 minute `warmup`, and a 10
+minute `hold`.
 
-## Load
+| Criterion | Default | Meaning |
+| --- | --- | --- |
+| `maxServerErrorRatio` | 0.001 | share of requests that Traefik answers with 5xx |
+| `maxConnectionErrorRatio` | 0.001 | share of k6 requests that get no answer |
+| `maxP99Milliseconds` | 1000 | k6 p99 latency |
+| `maxDroppedIterationRatio` | 0.01 | share of iterations k6 could not start |
+| `maxLoadHostCpuRatio` | 0.85 | average CPU of a load host during the hold |
 
-Seed content first, then run a scenario:
+To change the sizings, edit the file, or copy it and pass `VMSIZING_FILE=<path>`.
+The runner rejects a file where:
 
-```bash
-make profiling-load SCENARIO=seed-content
-make profiling-load SCENARIO=timeline RATE=50 DURATION=10m
-make profiling-load SCENARIO=timeline RATE=400 LOAD_HOSTS='<ip1> <ip2>'
-```
+- a name repeats or has characters other than `a-z`, `0-9`, and `-`;
+- a count is not a positive integer or a duration is not positive;
+- `hubUsers`, `orgs`, or `rate` does not grow from one sizing to the next,
+  because each sizing's data holds the previous one's;
+- the posts for one Hub user in a run exceed 100 in 24 hours (PST-POS-003), or
+  the follows exceed 200 (PST-FOL-004). The count adds the seeded posts and
+  the posts of the run: `rate` x (`warmup` + `hold`) in seconds x 0.06,
+  divided by the Hub users of both regions. Follows use 0.03.
 
-| Scenario | Does |
+## What each sizing does
+
+For each selected sizing, smallest first:
+
+1. Seeds accounts up to the sizing's totals. The seeder adds only the accounts
+   the databases lack, so a sizing starts from the previous one's data. It
+   rewrites `.state/accounts.json`, which holds a session token for every
+   account.
+2. Runs `seed-content` for the new accounts only: Orgs create and publish
+   Openings; Hub users follow, post, reply, and apply; Org users move
+   candidacies, schedule interviews, and make offers. A failed check makes the
+   sizing fail with "failed while creating content".
+3. Records each container's status and restart count on the three hosts.
+4. Runs `mixed`: the traffic ramps from 0 to `rate` over `warmup`, then holds
+   for `hold`. Of `rate`, 60% runs the Timeline workload, 30% the Openings
+   workload, and 10% the hiring pipeline. 30% of follows, applications, and
+   Opening reads go to the other region. It samples each load host's CPU.
+5. Waits for the last scrape and records the containers again.
+6. Evaluates the hold, writes the sizing's section of the report, and prints
+   one line with the verdict.
+
+The run stops after the first sizing that is not a `pass`. The `make` command
+still succeeds then, because a verdict is a result. It fails only when the tools
+fail: a bad file, an SSH or deploy failure, or missing k6 metrics.
+
+### Verdicts
+
+| Verdict | Means |
 | --- | --- |
-| `seed-content` | Orgs create and publish Openings; Hub users follow, post, reply, and apply; Org users move candidacies, schedule interviews, and make offers. Run it once for each dataset. |
-| `timeline` | 80% Timeline reads, 10% posts, 5% replies, 5% follows |
-| `openings` | 60% Opening lists and searches, 30% Opening views, 10% applications |
-| `pipeline` | Org users list applications, view a candidacy, and move it through stage, interview, and offer |
-| `mixed` | `timeline`, `openings`, and `pipeline` at 60%, 30%, and 10% of `RATE` |
+| `pass` | every criterion held during the hold |
+| `fail` | the hosts did not carry the sizing: Traefik 5xx above the limit, a container restarted, was killed for memory, or is not running, the kernel killed a process, a worker job failed or ran longer than its interval, the connection error ratio or the k6 p99 is above its limit, or the content failed |
+| `inconclusive` | the load generators distorted the result: k6 dropped iterations above the limit, or a load host's CPU averaged above the limit. Add machines to `LOAD_HOSTS` and run again. |
 
-| Variable | Default | Applies to | Meaning |
-| --- | --- | --- | --- |
-| `RATE` | 50 | load scenarios | iterations per second at the hold, across all load hosts |
-| `DURATION` | `10m` | load scenarios | run length; the rate ramps over the first 20% |
-| `LOAD_HOSTS` | empty | all | space-separated machines that run k6; empty runs k6 here |
-| `VUS` | 20 | `seed-content` | parallel virtual users |
-| `OPENINGS_PER_ORG` | 10 | `seed-content` | published Openings for each Org |
-| `POSTS_PER_USER` | 3 | `seed-content` | posts for each Hub user |
-| `FOLLOWS_PER_USER` | 10 | `seed-content` | follows for each Hub user |
-| `APPLICATIONS_PER_USER` | 2 | `seed-content` | applications for each Hub user |
-
-30% of the follows, applications, and Opening reads go to the other
-region. A load scenario reports a failure when more than 1% of requests fail
-or the `http_req_duration` p99 exceeds 1000 ms. The run continues either way,
-and `make` exits non-zero at the end.
-
-`seed-content` exits non-zero when any check fails. Each failed request drops
-the rest of that user's content, so the dataset is then slightly short. Deploy
-and seed again when you need a complete dataset.
-
-Each Hub user may create 100 posts (PST-POS-003) and 200 follows (PST-FOL-004)
-in a rolling 24 hours, and the API answers 429 beyond that, which would cap a
-rate search. Before it starts, `profiling-load` estimates the posts and follows
-per Hub user as `RATE` x duration in seconds x the scenario's share / the number
-of Hub users in `.state/accounts.json` (both regions), and prints a warning when
-posts exceed 100 or follows exceed 200. The shares are posts 10% and follows 5%
-for `timeline`, posts 6% and follows 3% for `mixed`, and none for `openings` and
-`pipeline`. Seed more Hub users or lower `RATE` or `DURATION` when it warns.
-
-k6 runs in a pinned image. Its web dashboard report lands in
-`deploy/profiling/reports/<run>/<scenario>-<UTC time>.html`.
-
-### Load hosts
+## Load hosts
 
 Without `LOAD_HOSTS`, every latency includes the network path from the control
-host to the hosts, and the control host's bandwidth caps the rate. To compare
-providers, put one or more load hosts in the same region as the hosts.
+host to the hosts, and the control host's CPU and bandwidth cap the rate. To
+compare providers, put one or more load hosts in the same region as the hosts.
 
 With `LOAD_HOSTS`:
 
 - Each load host runs one k6 execution segment, so it gets an equal share of
-  `RATE` and of the virtual users.
-- The target first checks SSH, the reverse SSH forward, and Docker on every
-  load host. The SSH server must allow TCP forwarding. Name each host once.
-- The target copies the scenarios and `accounts.json` to each load host. When
-  the run ends, fails, or stops on Ctrl-C, it stops k6 there and deletes the
-  copy, because `accounts.json` holds session tokens.
+  `rate` and of the virtual users.
+- The run first checks SSH, the reverse SSH forward, and Docker on every load
+  host. The SSH server must allow TCP forwarding. Name each host once.
+- The run copies the scenarios and `accounts.json` to each load host. When k6
+  ends, fails, or stops on Ctrl-C, the run stops it there and deletes the copy,
+  because `accounts.json` holds session tokens.
 - Each load host sends its metrics through a reverse SSH tunnel to
   VictoriaMetrics here. The control host opens no port, also behind NAT.
 - Each load host writes its own report and log, named
-  `<scenario>-<UTC time>-<host>.html` and `.log`.
+  `<scenario>-<sizing>-<UTC time>-<host>.html` and `.log`.
 - `seed-content` runs on the first load host only, because its setup and
   teardown phases must run once.
 
-Add load hosts until the hosts, not the load hosts, reach their limit. Read the
-load hosts' CPU before you trust a result.
+The hold's start and end come from the clock of a load host, and the metrics
+from the clocks of the hosts. Keep every clock within a few seconds.
 
 ## Read the results
 
-Open Grafana at `http://127.0.0.1:28090`. The dashboards:
+`deploy/profiling/reports/<run>/report.md` has the header and one section for
+each sizing run. The header holds the image tag, each host's CPUs and memory,
+the load hosts, and the highest sizing carried. A section holds the verdict and
+its reasons, every criterion with its measured value and limit, the seeding
+times, and the headroom during the hold: CPU, memory, disk, PostgreSQL
+connections against `max_connections`, network, Traefik open connections, the
+busiest containers, response bytes for each request with the 30-day egress, and
+the resource closest to its limit. `report.json` holds the same figures.
+
+For more detail, open Grafana at `http://127.0.0.1:28090`. Each sizing section
+links the dashboards to the hold's time range. The dashboards:
 
 | Dashboard | Shows |
 | --- | --- |
 | Profiling: k6 | virtual users, iterations, request rate, failures, latency p50, p95, and p99 by operation, by region, and by `cross_region`, checks, `pipeline_empty` |
 | Profiling: hosts and containers | CPU, load, memory, disk, and network of each host; CPU and memory of each container |
 | Profiling: PostgreSQL | connections, transactions, cache hit ratio, row counts, deadlocks, database size, and the 20 slowest statements |
+| Profiling: gateway and workers | Traefik open connections, 502, 503, and 504 answers, request and response bytes, latency by entrypoint, worker job run time against its interval |
 | Vetchium | the development dashboard: request rate, errors, and latency of each service |
 
-Pick the `tenant` variable to compare `sgp`, `deu`, and `global`. Pick the time
-range of one run to see it alone. Every series also carries a `run` label, and
-k6 series carry `load_host`.
-
-With several load hosts, the k6 panels add the counts and rates, and show the
-highest percentile of any load host.
-
-The `pipeline_empty` counter counts pipeline iterations that found nothing to
-move. A run where it dominates measures reads only.
+Pick the `tenant` variable to compare `sgp`, `deu`, and `global`. Every series
+carries a `run` label, k6 series also carry `sizing` and `load_host`. With
+several load hosts, the k6 panels add the counts and rates, and show the highest
+percentile of any load host.
 
 `deploy/profiling/reports/<run>/` keeps, for each run:
 
 | File | Holds |
 | --- | --- |
+| `report.md`, `report.json` | the verdicts and measurements of every sizing |
 | `run.env` | run name, start time, registry, tag, and host addresses |
 | `images-<host>.txt` | the tag and digest of every image each host pulled |
-| `<scenario>-<time>[-<host>].html` | the k6 web dashboard report |
-| `<scenario>-<time>-<host>.log` | the k6 output of one load host |
+| `<scenario>-<sizing>-<time>[-<host>].html` | the k6 web dashboard report |
+| `<scenario>-<sizing>-<time>[-<host>].log` | the k6 output |
 
 ## From rate to users
 
@@ -316,22 +291,21 @@ A sustained rate gives a user count once you choose how often a user acts:
 active users = iterations per second x seconds between one user's actions
 ```
 
-Example: 50 iterations per second with one action a minute from each user
-(60 seconds) is 3000 users online at once. Raise `RATE` in steps, and hold each
-step for `DURATION`. The last step at which failures stay below 1% and p99 stays
-below 1000 ms is the sustained rate. Read the host dashboard at that step to see
-which resource limits it.
+Example: 100 iterations per second with one action a minute from each user
+(60 seconds) is 6,000 users online at once. The highest sizing that passes
+gives the rate the hosts carry.
 
 ## Clean up
 
 ```bash
-make profiling-clean
+make profiling-clean GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>
 ```
 
 This removes the profiling project, its volumes, and the copied files on the
 three hosts, and the monitoring project and its metrics here. With
 `LOAD_HOSTS`, it also removes a k6 container and copied files left on the load
-hosts. The reports, `.secrets/`, and `.state/` stay.
+hosts. The reports, `.secrets/`, and `.state/` stay. The addresses default to
+those of the last deploy.
 
 ## What differs from production
 

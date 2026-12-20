@@ -64,8 +64,12 @@ code, targets, or text: it can be any Linux or macOS machine.
 
 ## Deployment
 
-- **PRF-DEP-001** `make profiling GLOBAL_IP=… SGP_IP=… DEU_IP=…` deploys.
-  Optional: `TAG` (default `latest`), `REGISTRY`, `PROFILING_SSH_USER` (default
+- **PRF-DEP-001** `make profiling GLOBAL_IP=… SGP_IP=… DEU_IP=…` deploys the
+  hosts once and runs the selected sizings on them (PRF-SIZ-008). The only
+  profiling commands are `make profiling` and `make profiling-clean`; the
+  seeder, the load, and `info` are internal goals of `deploy/profiling/Makefile`.
+  Optional: `VMSIZING`, `VMSIZING_FILE`, `LOAD_HOSTS`, `TAG` (default `latest`),
+  `REGISTRY`, `PROFILING_SSH_USER` (default
   `$USER`), `PROFILING_SSH_OPTS` (extra `ssh` options for every host and load
   host), `PROFILING_REMOTE_DIR` (default `vetchium-profiling`, one directory
   name under the SSH user's home), and `PROFILING_RUN` (default the UTC time of
@@ -104,10 +108,11 @@ code, targets, or text: it can be any Linux or macOS machine.
 - **PRF-DEP-007** The target then starts or recreates the local Compose project
   `vetchium-profiling-monitoring`: VictoriaMetrics on `127.0.0.1:28428` and
   Grafana on `127.0.0.1:28090`. It never removes the VictoriaMetrics volume.
-- **PRF-DEP-008** `make profiling-info` prints the run, every URL, the Admin
-  portal SSH tunnels (local ports 18081 for `sgp` and 18082 for `deu`, because
-  the portal needs a secure context), and where each credential is. `make
-  profiling-clean` removes the profiling projects, volumes, and files on the
+- **PRF-DEP-008** The run ends by printing the report header and path, then
+  what the `info` goal prints: the run, every URL, the Admin portal SSH tunnels
+  (local ports 18081 for `sgp` and 18082 for `deu`, because the portal needs a
+  secure context), and where each credential is. The environment stays up.
+  `make profiling-clean` removes the profiling projects, volumes, and files on the
   three hosts, the k6 container and directory on `LOAD_HOSTS`, and the local
   monitoring project with its volume. It keeps `reports/`.
 - **PRF-DEP-009** `deploy/profiling/.secrets/`, `deploy/profiling/.state/`,
@@ -125,15 +130,6 @@ code, targets, or text: it can be any Linux or macOS machine.
   A deploy stops before any goal runs when `reports/<run>/` exists, so two
   deploys never share a run name and a refused deploy keeps the running
   environment's secrets.
-- **PRF-DEP-012** `make profiling-lima` runs only on macOS with Lima. It
-  creates or starts `vetchium-profiling-global`, `-sgp`, and `-deu` from
-  `deploy/profiling/lima/host.yaml`: Ubuntu 26.04, `vz`, Lima's `shared`
-  network (vzNAT keeps VMs apart), no mounts, no
-  port forwards, Docker Engine from Docker's script, chrony with
-  `makestep 1 -1`, and the control host's `~/.ssh/*.pub` keys. It records
-  each VM's host key and prints the `make profiling` command.
-  `make profiling-lima-delete` deletes the three VMs. No other target calls
-  Lima, so a Linux control host needs none.
 
 ## Seeding
 
@@ -178,7 +174,7 @@ code, targets, or text: it can be any Linux or macOS machine.
   `deploy/profiling/.state/accounts.json` with each region's base URLs, Hub
   users (handle, token), and Orgs (domain, users with email and token) for
   every account, old and new.
-- **PRF-SEED-008** `make profiling-seed` runs the seeder on the control host
+- **PRF-SEED-008** The `seed` goal runs the seeder on the control host
   through SSH local forwards to each host's PostgreSQL, which binds
   `127.0.0.1:5432` only.
 
@@ -191,45 +187,56 @@ code, targets, or text: it can be any Linux or macOS machine.
 - **PRF-LOAD-002** `deploy/profiling/load.sh` runs k6 from the `grafana/k6`
   image it pins, read-only, with `no-new-privileges`. k6 writes to
   VictoriaMetrics with `experimental-prometheus-rw` and trend stats `p(50)`,
-  `p(95)`, `p(99)`, `min`, and `max`, tags every metric with `run` and
-  `load_host`, and exports the k6 web dashboard report to
-  `deploy/profiling/reports/<run>/<scenario>-<UTC time>.html`. Without
+  `p(95)`, `p(99)`, `min`, and `max`, tags every metric with `run`, `load_host`,
+  and `sizing`, and exports the k6 web dashboard report to
+  `deploy/profiling/reports/<run>/<scenario>-<sizing>-<UTC time>.html`. Without
   `LOAD_HOSTS`, k6 runs on the control host on the monitoring network with
   `load_host=control`, and mounts only `accounts.json` from `.state/`.
-- **PRF-LOAD-003** `make profiling-load SCENARIO=<name>` runs a scenario.
-  `RATE` (iterations per second, default 50) and `DURATION` (default `10m`)
-  override its defaults. The load scenarios use `ramping-arrival-rate`: they
-  ramp over the first 20% of `DURATION`, then hold.
+- **PRF-LOAD-003** The `load` goal runs `seed-content` or `mixed` for one
+  sizing. Its variables, all from `profiling-sizing env`: `SIZING`, `RATE`,
+  `WARMUP`, `HOLD`, `SEED_VUS`, `PREV_HUB_USERS`, `PREV_ORGS`,
+  `OPENINGS_PER_ORG`, `POSTS_PER_USER`, `FOLLOWS_PER_USER`, and
+  `APPLICATIONS_PER_USER`. `mixed` uses `ramping-arrival-rate`: it ramps from 0
+  to `RATE` over `WARMUP`, then holds for `HOLD`.
 - **PRF-LOAD-004** Every request carries the tags `name` (the operation path),
   `region`, and `cross_region` (`true` when the caller's home region differs
   from the target's).
-- **PRF-LOAD-005** `seed-content` creates content through the APIs: Orgs
-  create and publish Openings; Hub users follow, post, reply, and apply; Org
-  users move candidacies through stages, schedule interviews, and make
-  offers. 30% of follows and applications cross regions. `OPENINGS_PER_ORG`
-  (10), `POSTS_PER_USER` (3), `FOLLOWS_PER_USER` (10), and
-  `APPLICATIONS_PER_USER` (2) set the volume; `VUS` (20) sets the parallelism.
+- **PRF-LOAD-005** `seed-content` creates content through the APIs for the
+  accounts the sizing adds: Hub users `PREV_HUB_USERS`+1 to the end of
+  `accounts.json`, and Orgs `PREV_ORGS`+1 to the end. Orgs create and publish
+  Openings; Hub users follow, post, reply, and apply; Org users of the new Orgs
+  move candidacies through stages, schedule interviews, and make offers.
+  Follows and applications may target any account or Opening, and 30% cross
+  regions. `OPENINGS_PER_ORG`, `POSTS_PER_USER`, `FOLLOWS_PER_USER`, and
+  `APPLICATIONS_PER_USER` set the volume; `SEED_VUS` (20) sets the parallelism.
   The phases run in order: Orgs in `setup()`, Hub users in the scenario, Org
-  users in `teardown()`. Run it once for each seeded dataset. Its threshold is
-  `checks` `rate==1`, so any failed check makes `make` exit non-zero.
-- **PRF-LOAD-006** `timeline`: read the Timeline feed 80%, post 10%, reply 5%,
-  follow 5%.
-- **PRF-LOAD-007** `openings`: list or search Openings 60%, view one 30%,
-  apply 10%. 30% of the traffic targets the other region.
-- **PRF-LOAD-008** `pipeline`: Org users list applications, view a candidacy,
-  move it to the next stage, schedule an interview, and make an offer. An
-  iteration that finds no application to move counts `pipeline_empty` and
-  ends. A stale application version (409) is not a failure.
-- **PRF-LOAD-009** `mixed` runs `timeline`, `openings`, and `pipeline`
-  together at 60%, 30%, and 10% of `RATE`.
+  users in `teardown()`. Its threshold is `checks` `rate==1`; a failed check
+  makes the sizing `fail` (PRF-SIZ-005).
+- **PRF-LOAD-006** The Timeline workload of `mixed`: read the Timeline feed 80%,
+  post 10%, reply 5%, follow 5%.
+- **PRF-LOAD-007** The Openings workload of `mixed`: list or search Openings
+  60%, view one 30%, apply 10%. 30% of the traffic targets the other region.
+- **PRF-LOAD-008** The pipeline workload of `mixed`: Org users list
+  applications, view a candidacy, move it to the next stage, schedule an
+  interview, and make an offer. An iteration that finds no application to move
+  counts `pipeline_empty` and ends. A stale application version (409) is not a
+  failure.
+- **PRF-LOAD-009** `mixed` runs the Timeline, Openings, and pipeline workloads
+  together at 60%, 30%, and 10% of `RATE`. Its `setup()` logs
+  `PROFILING_HOLD_START=<unix>` and `PROFILING_HOLD_END=<unix>`, `WARMUP` and
+  `HOLD` after the start of the scenarios. There are no standalone workload
+  scenarios.
 - **PRF-LOAD-010** Thresholds report `http_req_failed` below 1% and
-  `http_req_duration` `p(99)` below 1000 ms without aborting the run.
-- **PRF-LOAD-011** Before it starts, `make profiling-load` warns when the
-  estimated posts per Hub user exceed 100 (PST-POS-003) or the follows exceed
-  200 (PST-FOL-004), the rolling 24-hour limits that answer 429. The estimate is
-  `RATE` x duration seconds x the scenario's share / the Hub users in
-  `.state/accounts.json`. Shares: `timeline` posts 10% and follows 5%, `mixed`
-  posts 6% and follows 3%, the others none.
+  `http_req_duration` `p(99)` below 1000 ms without aborting the run. A crossed
+  threshold makes k6 exit 99; the run for `mixed` goes on and the evaluator
+  decides (PRF-SIZ-005). The pass criteria are those of `vmsizing.json`.
+- **PRF-LOAD-011** For `mixed`, `load.sh` samples each load host's CPU every 20
+  s with `docker run --rm --entrypoint cat <k6 image> /proc/stat` (`control` on
+  the control host). It reads the hold from the logs: the latest start and the
+  earliest end of any instance. It writes `<RESULT_DIR>/hold.env`
+  (`HOLD_START`, `HOLD_END`) and `<RESULT_DIR>/load-cpu.txt` (PRF-SIZ-006: the
+  busy ratio between the first and last sample in the hold), and fails when it
+  finds no hold or fewer than two samples.
 - **PRF-LOAD-012** `LOAD_HOSTS='<host> …'` runs k6 on those machines. Each
   needs Docker, the SSH access of PRF-DEP-001, and SSH TCP forwarding. A host
   may appear once. Before any host receives a token, the runner checks each
@@ -239,7 +246,7 @@ code, targets, or text: it can be any Linux or macOS machine.
   segment `i-1/N:i/N` in the container `vetchium-profiling-k6`, so `RATE` is
   the total. Each sends its metrics through `ssh -R 28428:127.0.0.1:28428` to
   VictoriaMetrics, so the control host opens no port. Each writes
-  `<scenario>-<time>-<host>.html` and `.log`. `seed-content` runs on the first
+  `<scenario>-<sizing>-<time>-<host>.html` and `.log`. `seed-content` runs on the first
   load host only, because `setup()` and `teardown()` must run once. The
   target exits non-zero when any load host fails.
 - **PRF-LOAD-013** When the run ends, fails, or stops on `INT`, `TERM`, or
@@ -321,6 +328,21 @@ A sizing is one size of accounts, content, and traffic. Never call it a
   connections, the top containers, response bytes for each request and the
   egress for 30 days, and the resource closest to its limit. Grafana links open
   the four profiling dashboards on the hold's time range.
+
+- **PRF-SIZ-008** `make profiling` runs these steps in order, and no host
+  changes before the first two: `profiling-sizing check`, `make sqlc` (the
+  seeder needs its generated code), then check-hosts, secrets, render, deploy,
+  and monitoring. The `sizings` goal builds `profiling-sizing` first (`go run`
+  turns every exit code into 1), then runs each selected sizing in the file's
+  order: `env`, the `seed` goal with the sizing's totals (timed), `seed-content`
+  for the new accounts (timed; a failure is kept, not fatal), the container
+  snapshot over SSH on the three hosts (`docker inspect` of every container
+  labelled `com.docker.compose.project=vetchium-profiling`), `mixed` with
+  `WARMUP` and `HOLD`, a 15 s wait for the last scrape, the second snapshot, and
+  `evaluate` with `--tag` and `--load-hosts`. The loop stops unless `evaluate`
+  exits 0. Exit codes 10 and 11 are verdicts and the run still succeeds; any
+  other code fails it. The run ends with the report header, the report path,
+  and the `info` goal.
 
 ## Monitoring
 
