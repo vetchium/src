@@ -237,9 +237,9 @@ Deployment: [`deploy/production/README.md`](deploy/production/README.md) and
 ## Profiling
 
 Profiling finds which sizings of accounts, content, and traffic three hosts
-carry: a global host and one host each for `sgp` and `deu`. The hosts need only
-Docker; this machine runs VictoriaMetrics, Grafana, the seeder, and k6, or k6
-runs on `LOAD_HOSTS`.
+carry. The hosts are a global host and one host each for `sgp` and `deu`, and
+they need only Docker. This machine runs VictoriaMetrics, Grafana, the seeder,
+and k6. Set `LOAD_HOSTS` to run k6 on other machines.
 
 ```bash
 make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>                      # the smallest sizing
@@ -254,10 +254,13 @@ make profiling-clean GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>                # rem
   one before. The file also holds the pass criteria. Edit it, or copy it and
   pass `VMSIZING_FILE=<path>`.
 - One deploy runs the selected sizings, smallest first, and stops at the first
-  that does not pass. `make profiling` checks the file and `VMSIZING` before it
-  changes a host.
+  that does not pass. `make profiling` checks the file, `VMSIZING`, and the
+  Org seats before it changes a host.
 - Each sizing gets the verdict `pass`, `fail`, or `inconclusive`. The report is
   `deploy/profiling/reports/<run>/report.md`.
+- A missing metric never passes a sizing: the run stops with a message that
+  names it. Deploy a `TAG` built from this checkout or later, because older
+  `workers` images lack the job metrics.
 
 The runbook is [`deploy/profiling/README.md`](deploy/profiling/README.md).
 
