@@ -18,10 +18,11 @@ var jobDuration = prometheus.NewHistogramVec(
 	prometheus.HistogramOpts{
 		Name: "workers_job_duration_seconds",
 		Help: "Time one run of a periodic worker job took, by job and result.",
-		// Jobs range from a single-row claim to a long batch sweep.
+		// Jobs range from a single-row claim to a batch sweep that runs up
+		// to an hour, so a p95 near a long interval stays measurable.
 		Buckets: []float64{
 			0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
-			120, 300,
+			120, 300, 600, 1800, 3600,
 		},
 	},
 	[]string{"job", "result"},
