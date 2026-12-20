@@ -1,0 +1,81 @@
+{
+  "criteria": {
+    "maxServerErrorRatio": 0.001,
+    "maxConnectionErrorRatio": 0.001,
+    "maxP99Milliseconds": 1000,
+    "maxDroppedIterationRatio": 0.01,
+    "maxLoadHostCpuRatio": 0.85
+  },
+  "sizings": [
+    {
+      "name": "xs",
+      "hubUsers": 500,
+      "orgs": 10,
+      "orgUsers": 5,
+      "openingsPerOrg": 10,
+      "postsPerUser": 3,
+      "followsPerUser": 10,
+      "applicationsPerUser": 2,
+      "seedVUs": 10,
+      "rate": 25,
+      "warmup": "2m",
+      "hold": "10m"
+    },
+    {
+      "name": "s",
+      "hubUsers": 2000,
+      "orgs": 40,
+      "orgUsers": 5,
+      "openingsPerOrg": 10,
+      "postsPerUser": 3,
+      "followsPerUser": 10,
+      "applicationsPerUser": 2,
+      "seedVUs": 20,
+      "rate": 100,
+      "warmup": "2m",
+      "hold": "10m"
+    },
+    {
+      "name": "m",
+      "hubUsers": 8000,
+      "orgs": 160,
+      "orgUsers": 5,
+      "openingsPerOrg": 10,
+      "postsPerUser": 3,
+      "followsPerUser": 10,
+      "applicationsPerUser": 2,
+      "seedVUs": 40,
+      "rate": 400,
+      "warmup": "2m",
+      "hold": "10m"
+    },
+    {
+      "name": "l",
+      "hubUsers": 32000,
+      "orgs": 640,
+      "orgUsers": 5,
+      "openingsPerOrg": 10,
+      "postsPerUser": 3,
+      "followsPerUser": 10,
+      "applicationsPerUser": 2,
+      "seedVUs": 80,
+      "rate": 1600,
+      "warmup": "2m",
+      "hold": "10m"
+    },
+    {
+      "name": "xl",
+      "hubUsers": 128000,
+      "orgs": 2560,
+      "orgUsers": 5,
+      "openingsPerOrg": 10,
+      "postsPerUser": 3,
+      "followsPerUser": 10,
+      "applicationsPerUser": 2,
+      "seedVUs": 160,
+      "rate": 6400,
+      "warmup": "2m",
+      "hold": "10m"
+    }
+  ]
+}

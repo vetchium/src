@@ -1,7 +1,8 @@
 # Profiling
 
 Applies to the profiling environment: `deploy/profiling/`,
-`backend/cmd/profiling-seed`, `backend/cmd/smtp-sink`, the k6 scenarios, and
+`backend/cmd/profiling-seed`, `backend/cmd/profiling-sizing`,
+`backend/cmd/smtp-sink`, the k6 scenarios, and
 the profiling monitoring stack. The runbook is
 [`deploy/profiling/README.md`](../deploy/profiling/README.md).
 
@@ -245,6 +246,81 @@ code, targets, or text: it can be any Linux or macOS machine.
   `HUP`, the runner removes the container and the directory on every load
   host, because the directory holds session tokens and a k6 that lost its
   SSH session keeps loading the hosts without sending metrics.
+
+## VM sizings
+
+A sizing is one size of accounts, content, and traffic. Never call it a
+"tier": Hub and Org plans own that word.
+
+- **PRF-SIZ-001** `deploy/profiling/vmsizing.json` holds `criteria` and the
+  `sizings` array, smallest first. Counts are per region, except `rate`, which
+  is total iterations per second. The default sizings are `xs`, `s`, `m`, `l`,
+  and `xl`: 500, 2,000, 8,000, 32,000, and 128,000 Hub users; 10, 40, 160, 640,
+  and 2,560 Orgs; `rate` 25, 100, 400, 1,600, and 6,400; `seedVUs` 10, 20, 40,
+  80, and 160. Every sizing has 5 users for each Org, 10 Openings for each Org,
+  3 posts, 10 follows, and 2 applications for each Hub user, `warmup` `2m`, and
+  `hold` `10m`. `VMSIZING_FILE` selects another file.
+- **PRF-SIZ-002** `go run ./cmd/profiling-sizing check --file F [--select
+  a,b]` validates the file and the selection before any host changes, and
+  prints the selected names in file order (the first sizing when `--select` is
+  empty). It names the sizing and the field in each message and exits 2 on an
+  invalid file or an unknown name. Rules:
+  - names are unique and match `[a-z0-9-]+`;
+  - every count is a positive integer and every duration is positive;
+  - `hubUsers`, `orgs`, and `rate` strictly increase from one sizing to the
+    next, because each sizing's data contains the previous one's;
+  - seeded posts plus measured posts for each Hub user stay within 100
+    (PST-POS-003), and follows within 200 (PST-FOL-004). The measured count
+    is `rate` x (`warmup` + `hold`) seconds x 0.06 (posts) or 0.03 (follows),
+    divided by the Hub users of both regions;
+  - every criteria ratio is above 0 and at most 1, and `maxP99Milliseconds` is
+    positive.
+- **PRF-SIZ-003** `env --file F --select a,b --name m` prints `HUB_USERS`,
+  `ORGS`, `ORG_USERS`, `OPENINGS_PER_ORG`, `POSTS_PER_USER`,
+  `FOLLOWS_PER_USER`, `APPLICATIONS_PER_USER`, `SEED_VUS`, `RATE`, `WARMUP`,
+  `HOLD`, `PREV_HUB_USERS`, and `PREV_ORGS` as `NAME=value` lines. `PREV_*` come
+  from the previous sizing in the selection, and are 0 for the first, so
+  `seed-content` creates content only for the accounts the sizing adds.
+- **PRF-SIZ-004** `evaluate` queries VictoriaMetrics' Prometheus API at the
+  hold end over `[<hold seconds>s]`, with subqueries sampled every 30 s for
+  peaks. Scraped series filter by `run`; k6 series by `run` and `sizing`. It
+  exits 0 for pass, 10 for fail, 11 for inconclusive, and any other code for a
+  tool error, such as missing k6 metrics.
+- **PRF-SIZ-005** The verdict follows these rules in order:
+  1. `fail` with the reason "failed while creating content" when
+     `--seed-content-ok` is `false`. No metric criteria run.
+  2. `fail` on any server-side criterion: the Traefik 5xx ratio of all
+     tenants, or of any one tenant, above `maxServerErrorRatio`; a container
+     with a higher `restartCount`, `oomKilled` true, or a status other than
+     `running`; a kernel OOM kill (`node_vmstat_oom_kill`); a worker job with
+     any `result="error"` run, or a p95 run time above its interval. The
+     `migrate` and `global-migrate` containers are one-shot (`restart: "no"`)
+     and are excluded by name.
+  3. `inconclusive` when k6 dropped more than `maxDroppedIterationRatio` of
+     the scheduled iterations (`k6_dropped_iterations_total` over iterations
+     plus drops) or a load host's CPU averaged above `maxLoadHostCpuRatio`.
+     The load generators distort the client-side figures, so the report tells
+     the reader to add `LOAD_HOSTS`.
+  4. `fail` when the connection error ratio (`k6_http_reqs_total` with
+     `status="0"`) is above `maxConnectionErrorRatio` or the k6 client p99
+     (`k6_http_req_duration_p99`, the peak during the hold) is above
+     `maxP99Milliseconds`.
+  5. `pass` otherwise.
+- **PRF-SIZ-006** The container snapshot has one line for each container,
+  `<host> <name> <status> <restartCount> <oomKilled>`. The load CPU file has
+  one line for each load host, `<load_host> <busy ratio 0..1>` (`control` when
+  k6 runs on the control host).
+- **PRF-SIZ-007** `evaluate` keeps `deploy/profiling/reports/<run>/report.json`
+  with every sizing evaluated in the run, and regenerates `report.md` from it.
+  The header holds the run, the image tag (`TAG` of `run.env`), each host's CPUs
+  and memory from node-exporter, the load hosts, and "Highest sizing carried:
+  <name>" or "none". Each sizing section holds the verdict and reasons, every
+  criterion with its measured value and limit, the seeding times, the server-side
+  p99, the worker jobs, and the headroom during the hold: CPU, memory, disk busy
+  ratio, PostgreSQL connections against `max_connections`, network, Traefik open
+  connections, the top containers, response bytes for each request and the
+  egress for 30 days, and the resource closest to its limit. Grafana links open
+  the four profiling dashboards on the hold's time range.
 
 ## Monitoring
 
