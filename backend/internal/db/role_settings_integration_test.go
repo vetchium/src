@@ -15,7 +15,7 @@ import (
 const scratchAppPassword = "check-app-password"
 
 func TestApplicationRoleTimeouts(t *testing.T) {
-	// rolconfig keeps the text given to ALTER ROLE; SHOW normalizes it.
+	// setconfig keeps the text given to ALTER ROLE; SHOW normalizes it.
 	type setting struct{ name, configured, shown string }
 	want := []setting{
 		{"statement_timeout", "30s", "30s"},
@@ -39,8 +39,12 @@ func TestApplicationRoleTimeouts(t *testing.T) {
 			t.Cleanup(func() { _ = owner.Close(ctx) })
 			var configured []string
 			if err := owner.QueryRow(ctx,
-				`SELECT coalesce(rolconfig, '{}') FROM pg_roles
-				 WHERE rolname = 'vetchium_app'`,
+				`SELECT coalesce(s.setconfig, '{}')
+				 FROM pg_roles AS r
+				 JOIN pg_db_role_setting AS s ON s.setrole = r.oid
+				 JOIN pg_database AS d ON d.oid = s.setdatabase
+				 WHERE r.rolname = 'vetchium_app'
+				   AND d.datname = current_database()`,
 			).Scan(&configured); err != nil {
 				t.Fatal(err)
 			}

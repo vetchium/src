@@ -1,11 +1,21 @@
 -- +goose Up
 
 -- Application connections give up on a runaway statement, a lock wait, or a
--- transaction left open. The owner role that runs migrations, db-seed, and the
+-- transaction left open. The settings are per database: role settings are
+-- cluster-wide, and parallel migrations of different databases would collide. The owner role that runs migrations, db-seed, and the
 -- Playwright fixtures is unaffected.
-ALTER ROLE vetchium_app SET statement_timeout = '30s';
-ALTER ROLE vetchium_app SET lock_timeout = '10s';
-ALTER ROLE vetchium_app SET idle_in_transaction_session_timeout = '60s';
+-- +goose StatementBegin
+DO $$
+BEGIN
+    EXECUTE format('ALTER ROLE vetchium_app IN DATABASE %I SET statement_timeout = ''30s''',
+        current_database());
+    EXECUTE format('ALTER ROLE vetchium_app IN DATABASE %I SET lock_timeout = ''10s''',
+        current_database());
+    EXECUTE format('ALTER ROLE vetchium_app IN DATABASE %I SET idle_in_transaction_session_timeout = ''60s''',
+        current_database());
+END
+$$;
+-- +goose StatementEnd
 
 CREATE SCHEMA IF NOT EXISTS vetchium;
 
@@ -540,6 +550,15 @@ DROP TYPE IF EXISTS vetchium.global_profile_slug_kind;
 DROP TYPE IF EXISTS vetchium.global_principal_state;
 DROP FUNCTION IF EXISTS vetchium.require_audit();
 DROP FUNCTION IF EXISTS vetchium.mark_transaction_audited();
-ALTER ROLE vetchium_app RESET idle_in_transaction_session_timeout;
-ALTER ROLE vetchium_app RESET lock_timeout;
-ALTER ROLE vetchium_app RESET statement_timeout;
+-- +goose StatementBegin
+DO $$
+BEGIN
+    EXECUTE format('ALTER ROLE vetchium_app IN DATABASE %I RESET idle_in_transaction_session_timeout',
+        current_database());
+    EXECUTE format('ALTER ROLE vetchium_app IN DATABASE %I RESET lock_timeout',
+        current_database());
+    EXECUTE format('ALTER ROLE vetchium_app IN DATABASE %I RESET statement_timeout',
+        current_database());
+END
+$$;
+-- +goose StatementEnd

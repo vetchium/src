@@ -898,10 +898,14 @@ test("the worker skips a committed due row a user change holds", async ({
     await upgradeToSilverMonthly(hub, userA);
     await upgradeToSilverMonthly(hub, userB);
 
-    const targetTime = new Date(databaseNow("sgp").getTime() + 15_000);
+    // The request waits on the lock until the worker has renewed user B, and
+    // the application role gives up a lock wait after 10 s, so the due times
+    // sit a few seconds ahead. The periods are set before the lock because
+    // they update the hub_users row the lock holds.
+    const targetTime = new Date(databaseNow("sgp").getTime() + 5000);
     const pairA = boundaryPairEndingAt(targetTime, "month");
     const pairB = boundaryPairEndingAt(
-      new Date(targetTime.getTime() + 2000),
+      new Date(targetTime.getTime() + 1000),
       "month",
     );
     setHubSubscriptionPeriods("sgp", [
@@ -916,7 +920,7 @@ test("the worker skips a committed due row a user change holds", async ({
     userA.keys.push(upgradeKey);
     pending = hub.setSubscriptionPlan(
       { plan_oid: "hub-silver-tier", billing_interval: "year" },
-      { token: userA.token, idempotencyKey: upgradeKey, timeout: 60_000 },
+      { token: userA.token, idempotencyKey: upgradeKey, timeout: 30_000 },
     );
     await waitForBlockedBy("sgp", lock.holderPID, 1);
 

@@ -79,8 +79,9 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   for migrations, exporters, and administrators.
 - The migrations set `statement_timeout` 30s, `lock_timeout` 10s, and
   `idle_in_transaction_session_timeout` 60s on `vetchium_app` with
-  `ALTER ROLE` (the runner is the PostgreSQL administrator); the table owner
-  has none. A job whose statement can exceed 30 s works in batches.
+  `ALTER ROLE ... IN DATABASE` for the current database (a `DO` block; the
+  runner is the PostgreSQL administrator; a cluster-wide `ALTER ROLE` collides
+  when migrations of several databases run at once); the table owner has none. A job whose statement can exceed 30 s works in batches.
 
 ## Audit trail
 
