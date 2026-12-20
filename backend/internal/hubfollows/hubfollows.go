@@ -67,27 +67,6 @@ func AddTimelinePost(
 	return nil
 }
 
-// AddTimelineRepeat inserts a repeat entry for reader: the original post of
-// owner, shown at the Repeat's time with repeater named. An existing entry of
-// either kind keeps the post as seen (PST-RPT-010).
-func AddTimelineRepeat(
-	ctx context.Context, q *sqlc.Queries, reader pgtype.UUID, repeater, owner User,
-	originalPostID string, repeatedAt time.Time,
-) error {
-	_, err := q.InsertHubTimelineRepeatEntry(ctx,
-		sqlc.InsertHubTimelineRepeatEntryParams{
-			ReaderHubUserDid: reader, AuthorHubUserDid: owner.DID,
-			AuthorHandle: owner.Handle, AuthorTenantID: owner.TenantID,
-			PostID: originalPostID, EntryAt: dbvalue.Timestamp(repeatedAt),
-			RepeaterHubUserDid: repeater.DID, RepeaterHandle: dbvalue.Text(repeater.Handle),
-			RepeaterTenantID: dbvalue.Text(repeater.TenantID),
-		})
-	if err != nil {
-		return fmt.Errorf("insert timeline repeat entry: %w", err)
-	}
-	return nil
-}
-
 // insertBackfill stores the posts a follow answered as Timeline entries of
 // reader for author, taking the author's handle and tenant from the reader's
 // copy (PST-FOL-006).

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
@@ -26,7 +25,7 @@ func RegisterEvents(registry *events.Registry) {
 		hubreplies.PayloadOrigin("follower_hub_user_did"))
 	registry.Register(federationspec.HubRelationshipChangedKind,
 		applyRelationshipChanged, hubreplies.PayloadOrigin("owner_hub_user_did"))
-	registry.Register(federationspec.HubTimelinePostAddedKind,
+	registry.RegisterTenantDestination(federationspec.HubTimelinePostAddedKind,
 		applyTimelinePostAdded, hubreplies.PayloadOrigin("author_hub_user_did"))
 }
 
@@ -47,11 +46,10 @@ type RepeatOf struct {
 	PostID string
 }
 
-// EnqueueTimelinePost enqueues hub-timeline-post-added to each follower's
-// tenant in the caller's transaction (PST-TL-004).
-func EnqueueTimelinePost(
-	ctx context.Context, q *sqlc.Queries, post TimelinePost, followers []pgtype.UUID,
-) error {
+// TimelinePostEvents returns hub-timeline-post-added for post, one for each
+// tenant in tenants (PST-TL-004). The caller enqueues them in its
+// transaction; each tenant's receiver finds the readers.
+func TimelinePostEvents(post TimelinePost, tenants []string) []events.Outgoing {
 	payload := federationspec.HubTimelinePostAddedPayload{
 		AuthorHubUserDID: hub.HubUserDID(dbvalue.FormatUUID(post.Author.DID)),
 		AuthorHandle:     hub.HubHandle(post.Author.Handle),
@@ -67,91 +65,74 @@ func EnqueueTimelinePost(
 			PostID:          hubposts.PostID(post.RepeatOf.PostID),
 		}
 	}
-	outgoing := make([]events.Outgoing, len(followers))
-	for index, follower := range followers {
+	outgoing := make([]events.Outgoing, len(tenants))
+	for index, tenant := range tenants {
 		outgoing[index] = events.Outgoing{
-			Kind: federationspec.HubTimelinePostAddedKind,
-			Destination: events.Principal{
-				Type: directoryspec.PrincipalHubUser, DID: follower,
-			},
-			AggregateType: federationspec.AggregateHubPost,
-			AggregateID:   post.PostID, AggregateVersion: post.Version,
+			Kind:                federationspec.HubTimelinePostAddedKind,
+			DestinationTenantID: tenant,
+			AggregateType:       federationspec.AggregateHubPost,
+			AggregateID:         post.PostID, AggregateVersion: post.Version,
 			Payload: payload,
 		}
 	}
-	return events.EnqueueAll(ctx, q, outgoing)
+	return outgoing
 }
 
-// applyTimelinePostAdded adds the post to the destination's Timeline only
-// while the destination follows the author or the follow is pending
-// (PST-TL-005).
+// applyTimelinePostAdded adds the post to the Timeline of every local reader
+// whose copy of the author is following or pending, in one statement
+// (PST-TL-005). The event is addressed to this tenant, not to a reader.
 func applyTimelinePostAdded(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	var payload federationspec.HubTimelinePostAddedPayload
 	if err := hubreplies.DecodeEvent(event, &payload); err != nil {
 		return err
 	}
-	if err := hubreplies.CheckEvent(event, federationspec.AggregateHubPost,
-		string(payload.PostID), payload.Validate()); err != nil {
-		return err
+	if event.DestinationTenantID == "" ||
+		event.AggregateType != federationspec.AggregateHubPost {
+		return fmt.Errorf("%s for %s %s", event.Kind,
+			event.DestinationTenantID, event.AggregateType)
+	}
+	if fields := payload.Validate(); len(fields) > 0 {
+		return fmt.Errorf("invalid %s payload: %v", event.Kind, fields)
+	}
+	if event.AggregateID != string(payload.PostID) {
+		return fmt.Errorf("%s aggregate %q does not match its payload",
+			event.Kind, event.AggregateID)
 	}
 	author, err := dbvalue.ParseUUID(string(payload.AuthorHubUserDID))
 	if err != nil {
 		return err
 	}
-	reader := event.Destination.DID
-	if author == reader {
-		return fmt.Errorf("%s names the reader as author", event.Kind)
-	}
 	q := sqlc.New(tx)
-	// The lock orders this insert against an unfollow or block that deletes
-	// the author's entries.
-	row, err := q.LockHubRelationshipCopy(ctx, sqlc.LockHubRelationshipCopyParams{
-		LocalHubUserDid: reader, RemoteHubUserDid: author,
-	})
-	if isNoRows(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("lock relationship copy: %w", err)
-	}
-	// The authority fans out only to accepted followers, so a post that
-	// arrives while the copy is pending was made after the accept and before
-	// the settle. Settle deletes it again when the follow ends in none or
-	// rejected.
-	if row.FollowState != sqlc.VetchiumHubFollowStateFollowing &&
-		row.FollowState != sqlc.VetchiumHubFollowStatePending {
-		return nil
-	}
-	authorUser := User{
-		DID: author, Handle: string(payload.AuthorHandle),
-		TenantID: string(payload.AuthorTenantID),
-	}
 	if payload.RepeatOf == nil {
-		return AddTimelinePost(ctx, q, reader, authorUser,
-			string(payload.PostID), payload.PostCreatedAt)
+		if _, err := q.InsertHubTimelineEntriesForReaders(ctx,
+			sqlc.InsertHubTimelineEntriesForReadersParams{
+				AuthorHubUserDid: author, AuthorHandle: string(payload.AuthorHandle),
+				AuthorTenantID: string(payload.AuthorTenantID),
+				PostID:         string(payload.PostID),
+				EntryAt:        dbvalue.Timestamp(payload.PostCreatedAt),
+			}); err != nil {
+			return fmt.Errorf("insert timeline entries: %w", err)
+		}
+		return nil
 	}
 	owner, err := dbvalue.ParseUUID(string(payload.RepeatOf.OwnerHubUserDID))
 	if err != nil {
 		return err
 	}
-	// The reader sees their own post through their own Timeline, and a muted
-	// or blocked owner stays out of it (PST-RPT-010).
-	if owner == reader {
-		return nil
+	if _, err := q.InsertHubTimelineRepeatEntriesForReaders(ctx,
+		sqlc.InsertHubTimelineRepeatEntriesForReadersParams{
+			RepeaterHubUserDid: author,
+			AuthorHubUserDid:   owner,
+			AuthorHandle:       string(payload.RepeatOf.OwnerHandle),
+			AuthorTenantID:     string(payload.RepeatOf.OwnerTenantID),
+			PostID:             string(payload.RepeatOf.PostID),
+			EntryAt:            dbvalue.Timestamp(payload.PostCreatedAt),
+			RepeaterHandle:     dbvalue.Text(string(payload.AuthorHandle)),
+			RepeaterTenantID:   dbvalue.Text(string(payload.AuthorTenantID)),
+		}); err != nil {
+		return fmt.Errorf("insert timeline repeat entries: %w", err)
 	}
-	hidden, err := q.ListHubMutedOrBlockedAmong(ctx, sqlc.ListHubMutedOrBlockedAmongParams{
-		ReaderHubUserDid: reader, Dids: []pgtype.UUID{owner},
-	})
-	if err != nil {
-		return fmt.Errorf("read muted or blocked owner: %w", err)
-	}
-	if len(hidden) > 0 {
-		return nil
-	}
-	return AddTimelineRepeat(ctx, q, reader, authorUser, User{
-		DID: owner, Handle: string(payload.RepeatOf.OwnerHandle),
-		TenantID: string(payload.RepeatOf.OwnerTenantID),
-	}, string(payload.RepeatOf.PostID), payload.PostCreatedAt)
+	return nil
 }
 
 // applyFollowEnded clears the follower when the event is newer than the last

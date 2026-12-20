@@ -214,6 +214,42 @@ func TestRelayDeliverEventsGroupsByHomeTenantAndResolvesEachPrincipalOnce(t *tes
 	}
 }
 
+func TestRelayDeliverEventsSendsATenantDestinationWithoutADirectoryLookup(t *testing.T) {
+	t.Parallel()
+	coordinator, lookups := eventCoordinator(t, map[string]string{didUSA: "usa1"})
+	peers := &eventPeersStub{answer: func(
+		_ directoryspec.TenantID, _ federationspec.DeliverEventRequest,
+	) (events.Delivery, error) {
+		return events.Delivery{Outcome: federationspec.EventApplied}, nil
+	}}
+	toTenant := func(n int, tenant string) federationspec.DeliverEventRequest {
+		request := testEvent(n, didUSA)
+		request.DestinationPrincipalType, request.DestinationPrincipalDID = "", ""
+		request.DestinationTenantID = directoryspec.TenantID(tenant)
+		return request
+	}
+	requests := []federationspec.DeliverEventRequest{
+		toTenant(1, "deu"), testEvent(2, didUSA), toTenant(3, "deu"), toTenant(4, "usa1"),
+	}
+	results := eventResults(t, eventRelayCall(
+		eventRelayServer(coordinator.URL, peers), eventsBody(requests...),
+		testCredential,
+	))
+	for i, result := range results {
+		if result.EventID != requests[i].EventID ||
+			result.Outcome != federationspec.EventApplied {
+			t.Fatalf("result %d = %+v", i, result)
+		}
+	}
+	if lookups.Load() != 1 {
+		t.Fatalf("directory lookups = %d, want 1 for the one principal", lookups.Load())
+	}
+	if len(peers.batches["deu"]) != 2 || len(peers.batches["usa1"]) != 2 ||
+		peers.calls["deu"] != 1 || peers.calls["usa1"] != 1 {
+		t.Fatalf("peer calls = %v, batches = %v", peers.calls, peers.batches)
+	}
+}
+
 func TestRelayDeliverEventsClassifiesEachPeerAnswer(t *testing.T) {
 	t.Parallel()
 	coordinator, _ := eventCoordinator(t, map[string]string{didUSA: "usa1"})

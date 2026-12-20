@@ -98,10 +98,8 @@ Each item: what is not done, and what must be decided first.
 - Database throughput: the connection pool, the serial deliverer, counters on
   hot rows, audit volume, and retention. The decisions and the build order are
   in `docs/database-throughput.md`.
-- Timeline fan-out sends one event per follower (`fan-out-hub-posts`, 1,000
-  events a commit). `docs/database-throughput.md` C8 sends one event per
-  tenant instead. For very large accounts, a gRPC stream or a shared firehose
-  stays an option (PST-TL-009).
+- Timeline fan-out sends one event for each post and tenant. For very large
+  accounts, a gRPC stream or a shared firehose stays an option (PST-TL-009).
 - Timeline posts, not built: communities, votes, moderators, and rank;
   reactions, media in posts, mentions, and notifications; Admin takedown,
   reports, and appeals (the schema keeps `taken_down`); direct messages, Org
@@ -136,10 +134,9 @@ Each item: what is not done, and what must be decided first.
     and `version`.
   Delete the watermarks, receipts, and scrubbed rows only after the DID is
   retired, because a late event or command for a live DID needs them.
-- `hub-timeline-post-added` watermarks, one for each follower and post, are
-  never pruned and grow with followers times posts. Per-tenant fan-out
-  (`docs/database-throughput.md` C8) stops making them; retention (C9) prunes
-  the old ones.
+- `hub-timeline-post-added` watermarks, one for each post and tenant
+  (`federation_tenant_event_watermarks`), are never pruned. Retention
+  (`docs/database-throughput.md` C9) prunes the old ones.
 - Tags on posts have no tag pages and no Timeline or post filters by tag;
   tags come only from the catalog.
 

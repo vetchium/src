@@ -2,8 +2,10 @@ import {
   isCommandID,
   isPrincipalDID,
   isPrincipalType,
+  isTenantID,
   type PrincipalDID,
   type PrincipalType,
+  type TenantID,
 } from "../directory/directory.ts";
 import type { Details } from "../problem/details.ts";
 import { isCommandKind } from "./commands.ts";
@@ -31,8 +33,11 @@ export function isAggregateType(value: unknown): value is AggregateType {
 export interface DeliverEventRequest {
   event_id: EventID;
   kind: EventKind;
-  destination_principal_type: PrincipalType;
-  destination_principal_did: PrincipalDID;
+  destination_principal_type?: PrincipalType;
+  destination_principal_did?: PrincipalDID;
+  /** Addresses a tenant instead of a principal; excludes the two principal
+   * fields. */
+  destination_tenant_id?: TenantID;
   aggregate_type: AggregateType;
   aggregate_id: string;
   aggregate_version: number;
@@ -45,7 +50,17 @@ export function validateDeliverEventRequest(
   const fields: string[] = [];
   if (!isEventID(request.event_id)) fields.push("event_id");
   if (!isEventKind(request.kind)) fields.push("kind");
-  if (!isPrincipalType(request.destination_principal_type)) {
+  if (request.destination_tenant_id !== undefined) {
+    if (!isTenantID(request.destination_tenant_id)) {
+      fields.push("destination_tenant_id");
+    }
+    if (request.destination_principal_type !== undefined) {
+      fields.push("destination_principal_type");
+    }
+    if (request.destination_principal_did !== undefined) {
+      fields.push("destination_principal_did");
+    }
+  } else if (!isPrincipalType(request.destination_principal_type)) {
     fields.push("destination_principal_type");
   } else if (!isPrincipalDID(request.destination_principal_did)) {
     fields.push("destination_principal_did");

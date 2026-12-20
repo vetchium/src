@@ -1900,6 +1900,23 @@ test("mesh event peer drops duplicates from the sending tenant and refuses what 
     expectEventProblem(results[3], unknownKind.event_id, "validation-failed", [
       "kind",
     ]);
+    // A tenant destination is accepted only by the tenant it names.
+    const {
+      destination_principal_type: _type,
+      destination_principal_did: _did,
+      ...principalFree
+    } = eventRequest(homed.hubUserDID);
+    const forAnotherTenant: DeliverEventRequest = {
+      ...principalFree,
+      destination_tenant_id: "deu",
+    };
+    aggregates.push(forAnotherTenant.aggregate_id);
+    const [tenantElsewhere] = eventResults(peer(eventBatch(forAnotherTenant)));
+    expectEventProblem(
+      tenantElsewhere,
+      forAnotherTenant.event_id,
+      "federation-destination-misdirected",
+    );
     // The receipt belongs to the tenant that sent the event.
     const [otherCaller] = eventResults(
       meshPeerRequest("deu", "usa1", eventBatch(seeded), apiCoverage, {

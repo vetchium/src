@@ -46,6 +46,18 @@ func TestDeliverEventRequestValidation(t *testing.T) {
 		{"principal did", func(r *DeliverEventRequest) {
 			r.DestinationPrincipalDID = "f4847331-5a4f-4eae-a5f4-cc131b0cd270"
 		}, []string{"destination_principal_did"}},
+		{"missing destination", func(r *DeliverEventRequest) {
+			r.DestinationPrincipalType = ""
+			r.DestinationPrincipalDID = ""
+		}, []string{"destination_principal_type"}},
+		{"tenant destination syntax", func(r *DeliverEventRequest) {
+			r.DestinationPrincipalType = ""
+			r.DestinationPrincipalDID = ""
+			r.DestinationTenantID = "Sgp-1"
+		}, []string{"destination_tenant_id"}},
+		{"tenant destination with a principal", func(r *DeliverEventRequest) {
+			r.DestinationTenantID = "sgp"
+		}, []string{"destination_principal_type", "destination_principal_did"}},
 		{"aggregate type syntax", func(r *DeliverEventRequest) {
 			r.AggregateType = "Org-Application"
 		}, []string{"aggregate_type"}},
@@ -81,6 +93,21 @@ func TestDeliverEventRequestValidation(t *testing.T) {
 				t.Fatalf("fields = %v, want %v", fields, test.fields)
 			}
 		})
+	}
+}
+
+func TestDeliverEventRequestAcceptsATenantDestination(t *testing.T) {
+	t.Parallel()
+	request := validEvent()
+	request.DestinationPrincipalType = ""
+	request.DestinationPrincipalDID = ""
+	request.DestinationTenantID = "sgp"
+	if fields := request.Validate(); len(fields) != 0 {
+		t.Fatalf("tenant destination rejected: %v", fields)
+	}
+	encoded, err := json.Marshal(request)
+	if err != nil || strings.Contains(string(encoded), "destination_principal") {
+		t.Fatalf("encoded = %s, %v", encoded, err)
 	}
 }
 

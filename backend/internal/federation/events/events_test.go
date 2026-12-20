@@ -120,6 +120,37 @@ func TestDigestCoversEveryFieldButNotEncoding(t *testing.T) {
 	}
 }
 
+func TestTenantDestinationsDifferInTheDigestAndRoundTripTheWire(t *testing.T) {
+	t.Parallel()
+	eventID, err := dbvalue.NewUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := Event{
+		EventID: eventID, Kind: "test-event", DestinationTenantID: "sgp",
+		AggregateType: "test_aggregate", AggregateID: "aggregate",
+		AggregateVersion: 2, Payload: json.RawMessage(`{"a":1}`),
+	}
+	base, err := digest(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := event
+	other.DestinationTenantID = "deu"
+	if changed, err := digest(other); err != nil || string(changed) == string(base) {
+		t.Fatalf("another tenant kept the digest: %v", err)
+	}
+	request := wireRequest(event)
+	if request.DestinationPrincipalType != "" || request.DestinationPrincipalDID != "" ||
+		request.DestinationTenantID != "sgp" || len(request.Validate()) != 0 {
+		t.Fatalf("wire request = %+v, %v", request, request.Validate())
+	}
+	back, err := FromWire(request, "usa1")
+	if err != nil || back.DestinationTenantID != "sgp" || back.Destination != (Principal{}) {
+		t.Fatalf("round trip = %+v, %v", back, err)
+	}
+}
+
 func TestWireRequestRoundTrips(t *testing.T) {
 	t.Parallel()
 	eventID, err := dbvalue.NewUUID()

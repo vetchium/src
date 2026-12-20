@@ -140,15 +140,13 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 	for i, row := range rows {
 		claims[i] = claimedEvent{row: row, event: Event{
 			EventID: row.EventID, SourceTenantID: d.config.TenantID,
-			Kind: federationspec.EventKind(row.Kind),
-			Destination: Principal{
-				Type: directoryspec.PrincipalType(row.DestinationPrincipalType),
-				DID:  row.DestinationPrincipalDid,
-			},
-			AggregateType:    federationspec.AggregateType(row.AggregateType),
-			AggregateID:      row.AggregateID,
-			AggregateVersion: row.AggregateVersion,
-			Payload:          row.PayloadBytes,
+			Kind:                federationspec.EventKind(row.Kind),
+			Destination:         claimedDestination(row),
+			DestinationTenantID: row.DestinationTenantID.String,
+			AggregateType:       federationspec.AggregateType(row.AggregateType),
+			AggregateID:         row.AggregateID,
+			AggregateVersion:    row.AggregateVersion,
+			Payload:             row.PayloadBytes,
 		}}
 	}
 
@@ -203,18 +201,27 @@ func (d *Deliverer) deliverLocally(
 	ctx context.Context, claims []claimedEvent, leaseToken pgtype.UUID,
 	settled []disposition,
 ) ([]int, error) {
-	local := map[Principal]bool{}
+	type destination struct {
+		principal Principal
+		tenantID  string
+	}
+	local := map[destination]bool{}
 	var remote []int
 	for i, claim := range claims {
-		isLocal, known := local[claim.event.Destination]
+		key := destination{claim.event.Destination, claim.event.DestinationTenantID}
+		isLocal, known := local[key]
 		if !known {
-			var err error
-			isLocal, err = d.config.Receiver.IsLocal(ctx, claim.event.Destination)
-			if err != nil {
-				settled[i] = disposition{reason: "locate destination: " + err.Error()}
-				continue
+			if key.tenantID != "" {
+				isLocal = d.config.Receiver.IsLocalTenant(key.tenantID)
+			} else {
+				var err error
+				isLocal, err = d.config.Receiver.IsLocal(ctx, key.principal)
+				if err != nil {
+					settled[i] = disposition{reason: "locate destination: " + err.Error()}
+					continue
+				}
 			}
-			local[claim.event.Destination] = isLocal
+			local[key] = isLocal
 		}
 		if !isLocal {
 			remote = append(remote, i)
@@ -249,6 +256,8 @@ func (d *Deliverer) applyLocally(
 		return disposition{fail: true, reason: "event id conflict at destination"}, nil
 	case errors.Is(err, ErrOriginMismatch):
 		return disposition{fail: true, reason: "event origin not homed here"}, nil
+	case errors.Is(err, ErrWrongDestinationForm):
+		return disposition{fail: true, reason: err.Error()}, nil
 	case err != nil:
 		return disposition{reason: err.Error()}, nil
 	}
@@ -268,6 +277,18 @@ func (d *Deliverer) applyLocally(
 		return disposition{}, fmt.Errorf("commit federation event: %w", err)
 	}
 	return disposition{outcome: outcome, moved: true}, nil
+}
+
+// claimedDestination is the principal of a claimed row, or the zero value for
+// a row addressed to a tenant.
+func claimedDestination(row sqlc.ClaimFederationOutboxEventsRow) Principal {
+	if row.DestinationTenantID.Valid {
+		return Principal{}
+	}
+	return Principal{
+		Type: directoryspec.PrincipalType(row.DestinationPrincipalType),
+		DID:  row.DestinationPrincipalDid,
+	}
 }
 
 // deliverRemotely sends the events at remote in one relay call and records

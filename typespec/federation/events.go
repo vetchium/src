@@ -40,12 +40,15 @@ func IsAggregateID(value string) bool {
 type DeliverEventRequest struct {
 	EventID                  EventID                 `json:"event_id"`
 	Kind                     EventKind               `json:"kind"`
-	DestinationPrincipalType directory.PrincipalType `json:"destination_principal_type"`
-	DestinationPrincipalDID  directory.PrincipalDID  `json:"destination_principal_did"`
-	AggregateType            AggregateType           `json:"aggregate_type"`
-	AggregateID              string                  `json:"aggregate_id"`
-	AggregateVersion         int64                   `json:"aggregate_version"`
-	Payload                  json.RawMessage         `json:"payload"`
+	DestinationPrincipalType directory.PrincipalType `json:"destination_principal_type,omitempty"`
+	DestinationPrincipalDID  directory.PrincipalDID  `json:"destination_principal_did,omitempty"`
+	// DestinationTenantID addresses a tenant instead of a principal; it
+	// excludes the two principal fields.
+	DestinationTenantID directory.TenantID `json:"destination_tenant_id,omitempty"`
+	AggregateType       AggregateType      `json:"aggregate_type"`
+	AggregateID         string             `json:"aggregate_id"`
+	AggregateVersion    int64              `json:"aggregate_version"`
+	Payload             json.RawMessage    `json:"payload"`
 }
 
 func (r *DeliverEventRequest) Normalize() {}
@@ -58,11 +61,22 @@ func (r DeliverEventRequest) Validate() []string {
 	if !IsEventKind(r.Kind) {
 		fields = append(fields, "kind")
 	}
-	if !directory.IsPrincipalType(r.DestinationPrincipalType) {
+	switch {
+	case r.DestinationTenantID != "":
+		if !directory.IsTenantID(r.DestinationTenantID) {
+			fields = append(fields, "destination_tenant_id")
+		}
+		if r.DestinationPrincipalType != "" {
+			fields = append(fields, "destination_principal_type")
+		}
+		if r.DestinationPrincipalDID != "" {
+			fields = append(fields, "destination_principal_did")
+		}
+	case !directory.IsPrincipalType(r.DestinationPrincipalType):
 		fields = append(fields, "destination_principal_type")
-	} else if !directory.IsPrincipal(
+	case !directory.IsPrincipal(
 		r.DestinationPrincipalType, r.DestinationPrincipalDID,
-	) {
+	):
 		fields = append(fields, "destination_principal_did")
 	}
 	if !IsAggregateType(r.AggregateType) {

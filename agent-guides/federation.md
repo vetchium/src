@@ -322,7 +322,11 @@ command-result ledger at the authority; no per-feature reliability protocol.
     transaction, beside that change's own audit event. An event names a
     destination principal (Hub user or Org), whose home tenant is re-resolved
     on every attempt, an aggregate type, id, and version, and a JSON-object
-    payload with no secret.
+    payload with no secret. Set `Outgoing.DestinationTenantID` instead for a
+    tenant destination: one event for every local principal of a tenant that
+    the payload concerns (`hub-timeline-post-added`, PST-TL-003). Exactly one
+    form is set; the outbox stores type `tenant` with `destination_tenant_id`
+    and no DID.
   - Register each kind's receiver `Handler` in
     `backend/internal/federation/eventkinds` (mesh-api and workers). It gets
     the receiving transaction and runs only for an event newer than the
@@ -338,7 +342,8 @@ command-result ledger at the authority; no per-feature reliability protocol.
     one failing event never blocks another. The rest go in one relay
     `POST /mesh/events/deliver-batch` (at most 100 events, answering one
     result for each, in order). The relay resolves each distinct destination
-    principal once, applies the events its tenant homes in process, and sends
+    principal once, and no tenant destination, which it routes to the tenant it
+    names. It applies the events its tenant homes in process and sends
     each other home tenant's events in one peer `POST
     /api/mesh/events/deliver-batch`, in parallel, at most 8 calls at a time.
     The peer resolves each distinct origin principal once, then applies each
@@ -360,6 +365,13 @@ command-result ledger at the authority; no per-feature reliability protocol.
     on `delivered_at`, keeps the event id, kind, destination principal,
     aggregate type, id, and version, attempt count, enqueue and delivery
     times, and the receiver's outcome; it keeps no payload.
+  - Register a kind for principal destinations with `Registry.Register`, and
+    one for tenant destinations with `Registry.RegisterTenantDestination`; an
+    event of the other form is refused (`validation-failed` on `kind`). A
+    tenant accepts a tenant destination only when it names itself
+    (`federation-destination-misdirected` otherwise). The handler of a tenant
+    kind reads the local principals it applies to; it gets no destination
+    principal.
   - Register each kind with an `Origin`: the principal the event reports on
     (an Org for `hub-application-changed` and `hub-application-removed`). The
     handler runs only when the source tenant homes it — this tenant's
@@ -367,7 +379,10 @@ command-result ledger at the authority; no per-feature reliability protocol.
     before the transaction for a peer's — else the receiver records nothing and answers
     `federation-event-origin-mismatch` for that event, which fails it.
   - The watermark key is (kind, destination principal, aggregate type, id):
-    one change may feed several projections. An event at or below it is
+    one change may feed several projections. A tenant destination keeps its
+    watermark in `federation_tenant_event_watermarks`, keyed (kind,
+    destination tenant, aggregate type, id): one row for each change and
+    tenant, never one for each principal. An event at or below it is
     recorded `superseded` and not applied; a redelivered id is `duplicate`,
     even after its kind is withdrawn; the same id with any other field or
     payload digest is `federation-event-conflict`.

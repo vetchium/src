@@ -1033,9 +1033,7 @@ func TestRepliesToOnePostDoNotWaitForEachOtherIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = claim.Rollback(f.ctx) }()
-	if err := sqlc.New(claim).SetHubPostFanoutCursor(f.ctx, sqlc.SetHubPostFanoutCursorParams{
-		PostID: post, FanoutCursor: first,
-	}); err != nil {
+	if _, err := sqlc.New(claim).DeleteHubPostFanouts(f.ctx, []string{post}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1105,9 +1103,7 @@ func TestParallelRepliesWithAFanOutCommitDoNotDeadlockIntegration(t *testing.T) 
 			if err == nil {
 				for _, row := range rows {
 					if row.PostID == post {
-						err = q.SetHubPostFanoutCursor(f.ctx, sqlc.SetHubPostFanoutCursorParams{
-							PostID: post, FanoutCursor: owner,
-						})
+						_, err = q.DeleteHubPostFanouts(f.ctx, []string{post})
 					}
 				}
 			}
@@ -1116,7 +1112,7 @@ func TestParallelRepliesWithAFanOutCommitDoNotDeadlockIntegration(t *testing.T) 
 				t.Errorf("fan-out commit: %v", err)
 				return
 			}
-			_ = tx.Commit(f.ctx)
+			_ = tx.Rollback(f.ctx)
 			time.Sleep(5 * time.Millisecond)
 		}
 	}()

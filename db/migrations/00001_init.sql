@@ -674,9 +674,14 @@ CREATE TABLE vetchium.federation_outbox (
     event_id uuid PRIMARY KEY,
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
     destination_principal_type text NOT NULL CHECK (
-        destination_principal_type IN ('hub_user', 'org')
+        destination_principal_type IN ('hub_user', 'org', 'tenant')
     ),
-    destination_principal_did uuid NOT NULL,
+    destination_principal_did uuid,
+    -- Set for a tenant destination: one event of a post for each tenant
+    -- (hub-timeline-post-added) names the tenant, not a principal.
+    destination_tenant_id text CHECK (
+        destination_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'
+    ),
     aggregate_type text NOT NULL CHECK (
         length(btrim(aggregate_type)) BETWEEN 1 AND 100
     ),
@@ -694,6 +699,12 @@ CREATE TABLE vetchium.federation_outbox (
     last_error text,
     CONSTRAINT federation_outbox_lease_check CHECK (
         (lease_token IS NULL) = (leased_until IS NULL)
+    ),
+    CONSTRAINT federation_outbox_destination_check CHECK (
+        (destination_principal_type = 'tenant')
+            = (destination_tenant_id IS NOT NULL)
+        AND (destination_principal_type = 'tenant')
+            = (destination_principal_did IS NULL)
     )
 );
 
@@ -715,7 +726,8 @@ CREATE TABLE vetchium.federation_outbox_history (
     event_id uuid NOT NULL,
     kind text NOT NULL,
     destination_principal_type text NOT NULL,
-    destination_principal_did uuid NOT NULL,
+    destination_principal_did uuid,
+    destination_tenant_id text,
     aggregate_type text NOT NULL,
     aggregate_id text NOT NULL,
     aggregate_version bigint NOT NULL,
@@ -817,6 +829,19 @@ CREATE TABLE vetchium.federation_event_watermarks (
     aggregate_version bigint NOT NULL CHECK (aggregate_version > 0),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (kind, destination_principal_did, aggregate_type, aggregate_id)
+);
+
+-- The same watermark for an event addressed to a tenant, which is this one:
+-- one row for each kind and aggregate, not for each reader.
+CREATE TABLE vetchium.federation_tenant_event_watermarks (
+    kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
+    destination_tenant_id text NOT NULL
+        CHECK (destination_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'),
+    aggregate_type text NOT NULL CHECK (length(btrim(aggregate_type)) > 0),
+    aggregate_id text NOT NULL CHECK (length(btrim(aggregate_id)) > 0),
+    aggregate_version bigint NOT NULL CHECK (aggregate_version > 0),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (kind, destination_tenant_id, aggregate_type, aggregate_id)
 );
 
 CREATE TABLE vetchium.hub_sessions (
@@ -4148,8 +4173,10 @@ CREATE TABLE vetchium.hub_relationships (
 CREATE INDEX hub_relationships_blocks_idx ON vetchium.hub_relationships
     (local_hub_user_did, blocked_at DESC, remote_hub_user_did)
     WHERE is_blocked;
+-- The fan-out reads the distinct tenants of an author's followers by skipping
+-- from one tenant to the next (PST-TL-003).
 CREATE INDEX hub_relationships_followers_idx ON vetchium.hub_relationships
-    (local_hub_user_did, remote_hub_user_did) WHERE is_follower;
+    (local_hub_user_did, remote_tenant_id) WHERE is_follower;
 -- The reap-hub-relationships scan (PST-REL-015).
 CREATE INDEX hub_relationships_idle_idx ON vetchium.hub_relationships
     (updated_at) WHERE NOT is_follower AND NOT is_blocked
@@ -4191,6 +4218,10 @@ CREATE TABLE vetchium.hub_relationship_copies (
 CREATE INDEX hub_relationship_copies_following_idx
     ON vetchium.hub_relationship_copies
     (local_hub_user_did, followed_at DESC, remote_hub_user_did)
+    WHERE follow_state IN ('pending', 'following');
+-- The readers of one author, for the Timeline receiver (PST-TL-005).
+CREATE INDEX hub_relationship_copies_author_idx
+    ON vetchium.hub_relationship_copies (remote_hub_user_did)
     WHERE follow_state IN ('pending', 'following');
 -- Unfollow and block lookups by the stored handle (PST-REL-008, PST-REL-010).
 CREATE INDEX hub_relationship_copies_handle_idx
@@ -4371,16 +4402,14 @@ CREATE UNIQUE INDEX hub_posts_live_repeat_idx ON vetchium.hub_posts
     WHERE kind = 'repeat' AND state = 'live';
 
 -- The pending fan-out of a post to its author's followers (PST-TL-003). A new
--- post, quote, or Repeat inserts its row; the fan-out job deletes it when the
--- fan-out ends. Only this table changes while a fan-out runs, never hub_posts.
+-- post, quote, or Repeat inserts its row; the fan-out job deletes it in the
+-- commit that enqueues the events. Only this table changes while a fan-out
+-- runs, never hub_posts.
 CREATE TABLE vetchium.hub_post_fanouts (
     post_id text COLLATE "C" PRIMARY KEY
         REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
     -- The post's created_at, so the scan needs no join.
-    created_at timestamptz NOT NULL,
-    -- The last follower DID whose hub-timeline-post-added event a fan-out
-    -- commit enqueued; the next commit resumes after it.
-    cursor uuid
+    created_at timestamptz NOT NULL
 );
 -- The fan-out scan (PST-TL-003).
 CREATE INDEX hub_post_fanouts_scan_idx ON vetchium.hub_post_fanouts
@@ -4881,6 +4910,7 @@ DROP TABLE IF EXISTS vetchium.orgs;
 DROP TYPE IF EXISTS vetchium.org_state;
 DROP TYPE IF EXISTS vetchium.org_billing_interval;
 DROP TABLE IF EXISTS vetchium.org_plans;
+DROP TABLE IF EXISTS vetchium.federation_tenant_event_watermarks;
 DROP TABLE IF EXISTS vetchium.federation_event_watermarks;
 DROP TABLE IF EXISTS vetchium.federation_inbox;
 DROP TABLE IF EXISTS vetchium.federation_outbox_history;

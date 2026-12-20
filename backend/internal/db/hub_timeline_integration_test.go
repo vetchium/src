@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"backend/internal/db/sqlc"
-	"backend/internal/dbvalue"
 	"backend/internal/postid"
 )
 
@@ -267,55 +266,39 @@ func TestHubPostFanOutQueues(t *testing.T) {
 	}
 	rows := mine()
 	if len(rows) != 2 || rows[0].PostID != first || rows[1].PostID != second ||
-		rows[0].FanoutCursor.Valid || rows[0].State != sqlc.VetchiumHubPostStateLive {
+		rows[0].State != sqlc.VetchiumHubPostStateLive {
 		t.Fatalf("pending = %+v", rows)
 	}
 
-	// Followers page by DID after the cursor.
-	var followers []pgtype.UUID
-	for i := 0; i < 5; i++ {
+	// The follower tenants are the distinct, sorted tenants of the
+	// relationships with is_follower.
+	if tenants := h.followerTenants(author); len(tenants) != 0 {
+		t.Fatalf("tenants without followers = %v", tenants)
+	}
+	for i, tenant := range []string{"tenantc", "tenanta", "tenantc", "tenantb", "tenanta"} {
 		follower := h.user(fmt.Sprintf("tl-f%d", i))
 		h.ensureRelationship(author, follower, fmt.Sprintf("fol-%d", i))
 		if _, err := h.tx.Exec(h.ctx, `UPDATE vetchium.hub_relationships
-            SET is_follower = true, followed_at = now()
-            WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`, author, follower); err != nil {
+            SET is_follower = true, followed_at = now(), remote_tenant_id = $3
+            WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+			author, follower, tenant); err != nil {
 			t.Fatal(err)
 		}
-		followers = append(followers, follower)
 	}
-	// A relationship that only blocks is not a follower.
-	h.ensureRelationship(author, h.user("tl-nf"), "not-a-follower")
-	slices.SortFunc(followers, func(a, b pgtype.UUID) int {
-		return compareStrings(dbvalue.FormatUUID(a), dbvalue.FormatUUID(b))
-	})
-	var got []pgtype.UUID
-	var after pgtype.UUID
-	for pages := 0; pages < 5; pages++ {
-		page, err := h.q.ListHubFollowersAfter(h.ctx, sqlc.ListHubFollowersAfterParams{
-			LocalHubUserDid: author, AfterHubUserDid: after, PageLimit: 2})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(page) == 0 {
-			break
-		}
-		for _, row := range page {
-			got = append(got, row.RemoteHubUserDid)
-		}
-		after = page[len(page)-1].RemoteHubUserDid
-	}
-	if !slices.Equal(got, followers) {
-		t.Fatalf("followers = %v, want %v", got, followers)
-	}
-
-	if err := h.q.SetHubPostFanoutCursor(h.ctx, sqlc.SetHubPostFanoutCursorParams{
-		PostID: first, FanoutCursor: followers[1]}); err != nil {
+	// A relationship that is not a follower names no tenant.
+	other := h.user("tl-nf")
+	h.ensureRelationship(author, other, "not-a-follower")
+	if _, err := h.tx.Exec(h.ctx, `UPDATE vetchium.hub_relationships
+        SET remote_tenant_id = 'tenantz'
+        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`, author, other); err != nil {
 		t.Fatal(err)
 	}
-	if rows := mine(); rows[0].FanoutCursor != followers[1] {
-		t.Fatalf("cursor = %+v", rows[0].FanoutCursor)
+	if tenants := h.followerTenants(author); !slices.Equal(tenants,
+		[]string{"tenanta", "tenantb", "tenantc"}) {
+		t.Fatalf("tenants = %v", tenants)
 	}
-	if err := h.q.MarkHubPostFanoutDone(h.ctx, first); err != nil {
+
+	if _, err := h.q.DeleteHubPostFanouts(h.ctx, []string{first}); err != nil {
 		t.Fatal(err)
 	}
 	if rows := mine(); len(rows) != 1 || rows[0].PostID != second {
@@ -323,16 +306,44 @@ func TestHubPostFanOutQueues(t *testing.T) {
 	}
 }
 
+func (h *postsHarness) followerTenants(author pgtype.UUID) []string {
+	h.t.Helper()
+	tenants, err := h.q.ListHubFollowerTenants(h.ctx, author)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return tenants
+}
+
+// followCopy gives reader a copy that follows author in the given state.
+func (h *postsHarness) followCopy(reader, author pgtype.UUID, state string) {
+	h.t.Helper()
+	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_relationship_copies (
+            local_hub_user_did, remote_hub_user_did, remote_handle,
+            remote_tenant_id, follow_state, followed_at)
+        VALUES ($1, $2, 'author-handle', 'tenantb', $3::vetchium.hub_follow_state,
+            CASE WHEN $3 IN ('pending', 'following') THEN now() END)
+        ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO UPDATE
+        SET follow_state = EXCLUDED.follow_state, followed_at = EXCLUDED.followed_at`,
+		reader, author, state); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// repeatEntry delivers the Repeat to reader, who follows repeater, and
+// returns how many entries it inserted.
 func (h *postsHarness) repeatEntry(reader, author, repeater pgtype.UUID, id string, at time.Time) int64 {
 	h.t.Helper()
-	rows, err := h.q.InsertHubTimelineRepeatEntry(h.ctx, sqlc.InsertHubTimelineRepeatEntryParams{
-		ReaderHubUserDid: reader, AuthorHubUserDid: author,
-		AuthorHandle: "author-handle", AuthorTenantID: "tenant-b",
-		PostID: id, EntryAt: pgtype.Timestamptz{Time: at, Valid: true},
-		RepeaterHubUserDid: repeater,
-		RepeaterHandle:     pgtype.Text{String: "repeater", Valid: true},
-		RepeaterTenantID:   pgtype.Text{String: "tenant-c", Valid: true},
-	})
+	h.followCopy(reader, repeater, "following")
+	rows, err := h.q.InsertHubTimelineRepeatEntriesForReaders(h.ctx,
+		sqlc.InsertHubTimelineRepeatEntriesForReadersParams{
+			AuthorHubUserDid: author, AuthorHandle: "author-handle",
+			AuthorTenantID: "tenant-b", PostID: id,
+			EntryAt:            pgtype.Timestamptz{Time: at, Valid: true},
+			RepeaterHubUserDid: repeater,
+			RepeaterHandle:     pgtype.Text{String: "repeater", Valid: true},
+			RepeaterTenantID:   pgtype.Text{String: "tenant-c", Valid: true},
+		})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -487,5 +498,132 @@ func TestHubTimelineOrdersAndTrimsByEntryAt(t *testing.T) {
 		ReaderHubUserDid: reader, PageLimit: 10})
 	if len(rows) != 2 || rows[1].PostID != middle {
 		t.Fatalf("after trim = %+v", rows)
+	}
+}
+
+func (h *postsHarness) entriesForReaders(author pgtype.UUID, id string, at time.Time) int64 {
+	h.t.Helper()
+	rows, err := h.q.InsertHubTimelineEntriesForReaders(h.ctx,
+		sqlc.InsertHubTimelineEntriesForReadersParams{
+			AuthorHubUserDid: author, AuthorHandle: "author-handle",
+			AuthorTenantID: "tenant-b", PostID: id,
+			EntryAt: pgtype.Timestamptz{Time: at, Valid: true},
+		})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return rows
+}
+
+func TestHubTimelineEntriesForReadersFollowOnlyFollowingAndPending(t *testing.T) {
+	h := newPostsHarness(t)
+	author := h.user("tl-a11")
+	readers := map[string]pgtype.UUID{}
+	for _, state := range []string{"following", "pending", "none", "rejected"} {
+		reader := h.user("tl-r11-" + state)
+		h.followCopy(reader, author, state)
+		readers[state] = reader
+	}
+	stranger := h.user("tl-r11-stranger")
+	id := postidMust(t)
+	postedAt := time.Now().UTC().Truncate(time.Microsecond)
+	if rows := h.entriesForReaders(author, id, postedAt); rows != 2 {
+		t.Fatalf("rows = %d, want 2", rows)
+	}
+	for state, reader := range readers {
+		want := state == "following" || state == "pending"
+		if got := h.timelineCount(reader) == 1; got != want {
+			t.Errorf("%s reader has entry = %v, want %v", state, got, want)
+		}
+	}
+	if h.timelineCount(stranger) != 0 {
+		t.Error("a reader with no copy got an entry")
+	}
+	// A second delivery changes nothing.
+	if rows := h.entriesForReaders(author, id, postedAt); rows != 0 {
+		t.Fatalf("second delivery rows = %d", rows)
+	}
+}
+
+func TestHubTimelineEntriesForReadersReplaceRepeatEntries(t *testing.T) {
+	h := newPostsHarness(t)
+	author, repeater, reader := h.user("tl-a12"), h.user("tl-p12"), h.user("tl-r12")
+	h.followCopy(reader, author, "following")
+	id := postidMust(t)
+	repeatedAt := time.Now().UTC().Truncate(time.Microsecond)
+	h.repeatEntry(reader, author, repeater, id, repeatedAt)
+	postedAt := repeatedAt.Add(-time.Hour)
+	if rows := h.entriesForReaders(author, id, postedAt); rows != 1 {
+		t.Fatalf("rows = %d, want 1", rows)
+	}
+	if got, at := h.entry(reader, id); got.Valid || !at.Equal(postedAt) {
+		t.Fatalf("direct entry = %v %v", got, at)
+	}
+}
+
+func TestHubTimelineRepeatEntriesForReadersApplyRepeatRules(t *testing.T) {
+	h := newPostsHarness(t)
+	owner, repeater := h.user("tl-o13"), h.user("tl-p13")
+	id := postidMust(t)
+	repeatedAt := time.Now().UTC().Truncate(time.Microsecond)
+
+	plain, pending := h.user("tl-r13-plain"), h.user("tl-r13-pending")
+	muted, blocked := h.user("tl-r13-muted"), h.user("tl-r13-blocked")
+	blockedByOwner, seen := h.user("tl-r13-by-owner"), h.user("tl-r13-seen")
+	notFollowing := h.user("tl-r13-none")
+	h.followCopy(plain, repeater, "following")
+	h.followCopy(pending, repeater, "pending")
+	h.followCopy(muted, repeater, "following")
+	h.followCopy(blocked, repeater, "following")
+	h.followCopy(blockedByOwner, repeater, "following")
+	h.followCopy(seen, repeater, "following")
+	h.followCopy(notFollowing, repeater, "none")
+	h.followCopy(owner, repeater, "following")
+	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_user_mutes (
+            muter_hub_user_did, muted_hub_user_did, muted_handle, muted_tenant_id)
+        VALUES ($1, $2, 'owner', 'tenantb')`, muted, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_relationships (
+            local_hub_user_did, remote_hub_user_did, remote_handle,
+            remote_tenant_id, is_blocked, blocked_at)
+        VALUES ($1, $2, 'owner', 'tenantb', true, now())`, blocked, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_relationship_copies (
+            local_hub_user_did, remote_hub_user_did, remote_handle,
+            remote_tenant_id, blocked_by_remote)
+        VALUES ($1, $2, 'owner', 'tenantb', true)`, blockedByOwner, owner); err != nil {
+		t.Fatal(err)
+	}
+	// This reader already holds the original directly.
+	h.timelineEntryWithID(seen, owner, id, repeatedAt.Add(-time.Hour))
+
+	rows, err := h.q.InsertHubTimelineRepeatEntriesForReaders(h.ctx,
+		sqlc.InsertHubTimelineRepeatEntriesForReadersParams{
+			RepeaterHubUserDid: repeater, AuthorHubUserDid: owner,
+			AuthorHandle: "owner", AuthorTenantID: "tenantb", PostID: id,
+			EntryAt:          pgtype.Timestamptz{Time: repeatedAt, Valid: true},
+			RepeaterHandle:   pgtype.Text{String: "repeater", Valid: true},
+			RepeaterTenantID: pgtype.Text{String: "tenantc", Valid: true},
+		})
+	if err != nil || rows != 2 {
+		t.Fatalf("rows = %d, %v; want 2", rows, err)
+	}
+	for name, reader := range map[string]pgtype.UUID{"plain": plain, "pending": pending} {
+		if got, at := h.entry(reader, id); got != repeater || !at.Equal(repeatedAt) {
+			t.Errorf("%s repeat entry = %v %v", name, got, at)
+		}
+	}
+	for name, reader := range map[string]pgtype.UUID{
+		"muted": muted, "blocked": blocked, "blocked by owner": blockedByOwner,
+		"not following": notFollowing, "owner": owner,
+	} {
+		if h.timelineCount(reader) != 0 {
+			t.Errorf("%s reader got an entry", name)
+		}
+	}
+	if got, _ := h.entry(seen, id); got.Valid {
+		t.Error("a repeat replaced a direct entry")
 	}
 }

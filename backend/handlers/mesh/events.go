@@ -22,10 +22,11 @@ import (
 const maxRoutingCalls = 8
 
 // RelayDeliverEvents routes a batch of outbox events from this tenant's
-// workers to their destination principals' home tenants. It resolves each
-// distinct destination principal once, receives the events this tenant homes
-// in process, and sends each other tenant's events in one peer call; the
-// answer holds one result for each event.
+// workers to their destination principals' home tenants, or to the tenant an
+// event names. It resolves each distinct destination principal once and no
+// tenant destination, receives the events this tenant homes in process, and
+// sends each other tenant's events in one peer call; the answer holds one
+// result for each event.
 //
 //vetchium:multiple-commits each event is received in a transaction of its own, so one refused event never fails the batch
 func RelayDeliverEvents(s *meshapi.Server) http.HandlerFunc {
@@ -88,6 +89,9 @@ func routeEvents(
 	homes := map[principalKey]*destinationHome{}
 	for i, request := range requests {
 		results[i].EventID = request.EventID
+		if request.DestinationTenantID != "" {
+			continue
+		}
 		key := principalKey{
 			request.DestinationPrincipalType, request.DestinationPrincipalDID,
 		}
@@ -118,9 +122,12 @@ func routeEvents(
 	var tenants []directoryspec.TenantID
 	groups := map[directoryspec.TenantID][]int{}
 	for i, request := range requests {
-		home := homes[principalKey{
-			request.DestinationPrincipalType, request.DestinationPrincipalDID,
-		}]
+		home := &destinationHome{tenant: request.DestinationTenantID, found: true}
+		if request.DestinationTenantID == "" {
+			home = homes[principalKey{
+				request.DestinationPrincipalType, request.DestinationPrincipalDID,
+			}]
+		}
 		switch {
 		case home.err != nil:
 			s.WarnContext(ctx, "federation event destination unresolved",
@@ -211,7 +218,8 @@ func receiveEvents(
 				"event", "federation_event_origin_mismatch",
 				"kind", request.Kind, "sourceTenant", sourceTenantID)
 			result.Problem = &federationproblem.EventOriginMismatchError
-		case errors.Is(err, events.ErrUnsupportedKind):
+		case errors.Is(err, events.ErrUnsupportedKind),
+			errors.Is(err, events.ErrWrongDestinationForm):
 			invalid := problem.ValidationFailedError
 			invalid.Fields = []string{"kind"}
 			result.Problem = &invalid

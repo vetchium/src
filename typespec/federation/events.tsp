@@ -25,13 +25,18 @@ scalar EventID extends string;
 scalar AggregateType extends string;
 
 /** An effect of a committed change at the source tenant, for the home tenant
- * of its destination principal. Every delivery of one event carries
- * identical values. */
+ * of its destination principal, or for the tenant it names. Every delivery of
+ * one event carries identical values. Exactly one destination is set:
+ * `destination_tenant_id`, or both `destination_principal_type` and
+ * `destination_principal_did`. The relay sends a tenant destination to that
+ * tenant without a directory lookup, and a tenant accepts one only when it
+ * names itself. */
 model DeliverEventRequest {
   event_id: EventID;
   kind: EventKind;
-  destination_principal_type: Vetchium.Directory.PrincipalType;
-  destination_principal_did: Vetchium.Directory.PrincipalDID;
+  destination_principal_type?: Vetchium.Directory.PrincipalType;
+  destination_principal_did?: Vetchium.Directory.PrincipalDID;
+  destination_tenant_id?: Vetchium.Directory.TenantID;
   aggregate_type: AggregateType;
 
   @minLength(1)

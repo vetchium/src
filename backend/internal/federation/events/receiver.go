@@ -87,6 +87,11 @@ func (r *Receiver) IsLocal(ctx context.Context, principal Principal) (bool, erro
 	return r.config.Locator.IsLocal(ctx, sqlc.New(r.config.Pool), principal)
 }
 
+// IsLocalTenant reports whether tenantID is this tenant.
+func (r *Receiver) IsLocalTenant(tenantID string) bool {
+	return tenantID == r.config.TenantID
+}
+
 // Receive applies event in its own transaction. The origin of an event from
 // another tenant is resolved first, so no transaction is held across the
 // directory call.
@@ -279,7 +284,7 @@ func (r *Receiver) receiveInTx(
 	ctx context.Context, tx pgx.Tx, event Event, home *originHome,
 ) (federationspec.EventDeliveryOutcome, error) {
 	event.TenantID = r.config.TenantID
-	if !event.Destination.valid() {
+	if !validDestination(event.Destination, event.DestinationTenantID) {
 		return "", fmt.Errorf("invalid federation event destination")
 	}
 	q := sqlc.New(tx)
@@ -308,29 +313,32 @@ func (r *Receiver) receiveInTx(
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("read federation inbox receipt: %w", err)
 	}
-	local, err := r.config.Locator.IsLocal(ctx, q, event.Destination)
-	if err != nil {
-		return "", fmt.Errorf("locate federation event destination: %w", err)
-	}
-	if !local {
-		return "", ErrMisdirected
+	toTenant := event.DestinationTenantID != ""
+	if toTenant {
+		if !r.IsLocalTenant(event.DestinationTenantID) {
+			return "", ErrMisdirected
+		}
+	} else {
+		local, err := r.config.Locator.IsLocal(ctx, q, event.Destination)
+		if err != nil {
+			return "", fmt.Errorf("locate federation event destination: %w", err)
+		}
+		if !local {
+			return "", ErrMisdirected
+		}
 	}
 	entry, ok := r.config.Registry.registration(event.Kind)
 	if !ok {
 		return "", ErrUnsupportedKind
 	}
+	if entry.tenantDestination != toTenant {
+		return "", ErrWrongDestinationForm
+	}
 	if err := r.originHomed(ctx, q, event, entry, home); err != nil {
 		return "", err
 	}
 	applied := true
-	if _, err := q.AdvanceFederationEventWatermark(ctx,
-		sqlc.AdvanceFederationEventWatermarkParams{
-			Kind:                    string(entry.watermarkKind),
-			DestinationPrincipalDid: event.Destination.DID,
-			AggregateType:           string(event.AggregateType),
-			AggregateID:             event.AggregateID,
-			AggregateVersion:        event.AggregateVersion,
-		}); errors.Is(err, pgx.ErrNoRows) {
+	if err := r.advanceWatermark(ctx, q, event, entry); errors.Is(err, pgx.ErrNoRows) {
 		applied = false
 	} else if err != nil {
 		return "", fmt.Errorf("advance federation event watermark: %w", err)
@@ -355,4 +363,32 @@ func (r *Receiver) receiveInTx(
 		return federationspec.EventSuperseded, nil
 	}
 	return federationspec.EventApplied, nil
+}
+
+// advanceWatermark returns pgx.ErrNoRows when a version of the aggregate at
+// least as new was already applied. The watermark is kept for the destination
+// principal, or for the tenant when the event is addressed to one.
+func (r *Receiver) advanceWatermark(
+	ctx context.Context, q *sqlc.Queries, event Event, entry registration,
+) error {
+	if event.DestinationTenantID != "" {
+		_, err := q.AdvanceFederationTenantEventWatermark(ctx,
+			sqlc.AdvanceFederationTenantEventWatermarkParams{
+				Kind:                string(entry.watermarkKind),
+				DestinationTenantID: event.DestinationTenantID,
+				AggregateType:       string(event.AggregateType),
+				AggregateID:         event.AggregateID,
+				AggregateVersion:    event.AggregateVersion,
+			})
+		return err
+	}
+	_, err := q.AdvanceFederationEventWatermark(ctx,
+		sqlc.AdvanceFederationEventWatermarkParams{
+			Kind:                    string(entry.watermarkKind),
+			DestinationPrincipalDid: event.Destination.DID,
+			AggregateType:           string(event.AggregateType),
+			AggregateID:             event.AggregateID,
+			AggregateVersion:        event.AggregateVersion,
+		})
+	return err
 }

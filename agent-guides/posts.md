@@ -588,7 +588,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
     follow with the same sequence would show `following`, and the late event
     would end it at the authority. The two keep rules above prevent this.
   - Once no such event or operation is open, a restart is safe. The
-    `hub-timeline-post-added` watermark is keyed by post, not by the copy.
+    `hub-timeline-post-added` watermark is keyed by post and tenant, not by the
+    copy.
   - The job changes at most 1,000 rows of one table in each commit and
     audits each commit.
   - A reaped copy sends `follow_seq` 1 and gets `following` false with the
@@ -683,30 +684,53 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-TL-002** `create` and `create-quote` insert the author's own Timeline
   entry in the post's transaction.
 - **PST-TL-003** A new live post, quote, or Repeat inserts its
-  `hub_post_fanouts` row (`post_id`, `created_at`, `cursor`) in the statement
-  that creates it. The `fan-out-hub-posts` job runs every minute and keeps
+  `hub_post_fanouts` row (`post_id`, `created_at`) in the statement that
+  creates it. The `fan-out-hub-posts` job runs every minute and keeps
   committing while rows are pending and its time budget (3/4 of the timer)
   lasts. Each commit claims with `SKIP LOCKED` the oldest 50 pending rows and
-  the newest 50 of the rest, so one account's backlog cannot hold back the newer posts of other
-  authors. It shares at most 1,000 events among them in equal parts (a post that needs fewer leaves its share to the
-  others), pages each author's relationship rows with `is_follower` by remote
-  DID after `cursor`, records each cursor, and audits each post. A page under
-  its share deletes the row. A post that is no longer live deletes the row
-  without enqueuing. The job locks only `hub_post_fanouts` rows and reads
+  the newest 50 of the rest, so one account's backlog cannot hold back the
+  newer posts of other authors. For each live post it reads the distinct
+  `remote_tenant_id` of the author's `hub_relationships` rows with
+  `is_follower` (a skip scan over `hub_relationships_followers_idx`, so the
+  cost follows the number of tenants, not of followers), enqueues one
+  `hub-timeline-post-added` event for each tenant, deletes the post's row,
+  and audits it, all in the commit. A post that is no longer live deletes the
+  row without enqueuing. The author's own tenant is one of the tenants when
+  local users follow. The job locks only `hub_post_fanouts` rows and reads
   `hub_posts` without a lock, so it never blocks a reply or a removal.
+  - `remote_tenant_id` is a routing hint (federation.md). The authority sets
+    it from the source tenant of each `hub-follow-set` command, so a
+    follower's next follow command refreshes it. No code moves a Hub user to
+    another tenant yet. When one does, it must send `hub-follow-set` again
+    for every follow of that user, or the user's Timeline misses new posts
+    until it does: the old tenant has no copy and the new tenant gets no
+    event. A hint that names a tenant that does not exist leaves its event
+    retrying at the 5-minute backoff.
 - **PST-TL-004** `hub-timeline-post-added` carries the author's DID, handle,
   and tenant, the post ID, `post_created_at`, and for a Repeat `repeat_of`
-  (PST-RPT-009). It uses aggregate type
-  `hub_post`, the post ID, and the post's `version`. Its origin is the
-  author, named in the payload field `author_hub_user_did`.
-- **PST-TL-005** The receiver inserts the entry only when the reader's copy
-  for the author is `following` or `pending`: the authority fans out only to
-  accepted followers, so a post that arrives while the copy is `pending` was
-  made after the accept and before the settle (PST-FOL-006). A second event
-  for the same post is a no-op. A direct entry replaces a repeat entry for the
-  same post (PST-RPT-011). It, the follow settle, own-post inserts, and Repeat
-  receivers never trim: a Timeline can hold more than 1,000 entries until the
-  `trim-hub-timelines` job runs (PST-TL-008).
+  (PST-RPT-009). It uses aggregate type `hub_post`, the post ID, and the
+  post's `version`. Its destination is a tenant, not a principal: the
+  receiver accepts it only when it names itself, and its watermark is one row
+  for the post and the tenant (federation.md). Its origin is the author,
+  named in the payload field `author_hub_user_did`.
+- **PST-TL-005** The receiver applies an event in the transaction of its
+  inbox receipt. In one `INSERT ... SELECT` it inserts the entry for every
+  local reader whose `hub_relationship_copies` row for the author is
+  `following` or `pending`, found by `hub_relationship_copies_author_idx`. The
+  authority fans out only to accepted followers, so a post that arrives while
+  the copy is `pending` was made after the accept and before the settle
+  (PST-FOL-006). The statement share-locks the copies it reads, so an
+  unfollow or block that commits first leaves its reader out and one that
+  waits deletes the entry after (PST-TL-007). A second delivery of the event
+  is a `duplicate` and a second event for the same post is `superseded`. A
+  direct entry replaces a repeat entry for the same post (PST-RPT-011). It,
+  the follow settle, own-post inserts, and Repeat receivers never trim: a
+  Timeline can hold more than 1,000 entries until the `trim-hub-timelines`
+  job runs (PST-TL-008). The statement is not batched: with 100,000 readers
+  of one author in one tenant it takes about 1.5 s (`EXPLAIN ANALYZE` on a
+  scratch database, index scan), so the 30 s statement timeout allows about
+  1.5 million. Batch it through a local queue before one tenant can hold
+  that many readers of one author.
 - **PST-TL-006** `/api/hub/timeline/list` reads the reader's entries, then
   reads the posts from each author's tenant in parallel through the fan-out
   helper (PST-RD-001) with `/mesh/posts/get-many`. A post that is removed or
@@ -724,8 +748,14 @@ mesh reads, commands, events, workers, and Hub portal screens.
   old, at most 1,000 rows of one table in each commit, and audits each
   commit. It finds over-limit readers with one grouped count in an
   index-only scan, 100 readers at a time (about 100 ms for 1 million entries).
-- **PST-TL-009** Fan-out sends one event per follower. A shared stream for
-  large accounts is deferred (`docs/todo.md`).
+- **PST-TL-009** Fan-out sends one event for each post and tenant, not for
+  each follower. A new post reaches every follower's Timeline within 2
+  minutes at p99 while the tenants are healthy: at most the 1-minute job timer
+  (`fanOutHubPostsTimer`), the 5-second deliverer timer in production
+  (`deliverFederationEventsTimer`), and one relay call and one statement per
+  tenant. A tenant that is down delays only its own readers; its event retries
+  (federation.md). A shared stream for very large accounts is deferred
+  (`docs/todo.md`).
 
 ## Reads
 

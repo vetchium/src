@@ -29,6 +29,28 @@ test("event kinds and aggregate types are closed name syntaxes", () => {
   assert.equal(isAggregateType(`a${"b".repeat(100)}`), false);
 });
 
+test("a tenant destination excludes the principal fields", () => {
+  const { destination_principal_type, destination_principal_did, ...rest } =
+    valid;
+  void destination_principal_type;
+  void destination_principal_did;
+  assert.deepEqual(
+    validateDeliverEventRequest({ ...rest, destination_tenant_id: "sgp" }),
+    [],
+  );
+  assert.deepEqual(
+    validateDeliverEventRequest({ ...rest, destination_tenant_id: "Sgp-1" }),
+    ["destination_tenant_id"],
+  );
+  assert.deepEqual(
+    validateDeliverEventRequest({ ...valid, destination_tenant_id: "sgp" }),
+    ["destination_principal_type", "destination_principal_did"],
+  );
+  assert.deepEqual(validateDeliverEventRequest(rest as DeliverEventRequest), [
+    "destination_principal_type",
+  ]);
+});
+
 test("deliver event requests validate every field", () => {
   assert.deepEqual(validateDeliverEventRequest(valid), []);
   assert.deepEqual(
