@@ -333,3 +333,31 @@ func TestALateQuotedAfterUnquotedIsSupersededIntegration(t *testing.T) {
 		t.Fatalf("late quoted changed %s", got)
 	}
 }
+
+// A removal that commits after the receiver read the target live, but before
+// the insert, leaves no quote row (PST-RPL-013).
+func TestQuoteInsertRefusesATargetRemovedAfterTheReadIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner, quoter := f.newUser(), f.newUser()
+	target := f.newPost(owner, "")
+	tx, err := f.owner.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(f.ctx) }()
+	q := sqlc.New(tx)
+	read, err := q.GetHubPostForQuote(f.ctx, target)
+	if err != nil || read.State != sqlc.VetchiumHubPostStateLive {
+		t.Fatalf("read = %+v, %v", read, err)
+	}
+	f.exec(`UPDATE vetchium.hub_posts SET state = 'removed', body = NULL,
+        removed_at = now() WHERE post_id = $1`, target)
+	inserted, err := q.InsertHubPostQuote(f.ctx, sqlc.InsertHubPostQuoteParams{
+		TargetPostID: target, QuoterHubUserDid: quoter,
+		QuoterHandle: string(handleOf(quoter)), QuoterTenantID: "sgp",
+		QuotePostID: f.newID(),
+	})
+	if err != nil || inserted != 0 {
+		t.Fatalf("insert = %d, %v, want 0 rows", inserted, err)
+	}
+}

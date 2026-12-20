@@ -81,11 +81,6 @@ type MaxConnections struct {
 	Workers   int32
 }
 
-func (m MaxConnections) total() int32 {
-	return m.AdminAPI + m.HubAPI + m.OrgsAPI + m.MeshAPI + m.MCPServer +
-		m.Workers
-}
-
 type AdminAPIServer struct {
 	SessionTTL time.Duration
 }
@@ -172,6 +167,10 @@ type OrgDomainVerification struct {
 	InconclusiveLimit    time.Duration
 }
 
+// MinimumRetention is the shortest retention of the audit and federation
+// history tables (90 days).
+const MinimumRetention = 2160 * time.Hour
+
 // Retention is how long the tenant keeps records that no product feature
 // reads again. Whole monthly partitions older than it are dropped, so a
 // record may outlive it by up to a month.
@@ -244,9 +243,18 @@ type MeshAPIServer struct {
 	BaseURL        string
 	CredentialFile string
 	RequestTimeout time.Duration
-	PeerAddress    string
-	PeerTLS        MeshServerTLS
+	// EventBatchTimeout bounds the workers' relay call of one event batch,
+	// which covers up to 100 directory lookups and the peer calls;
+	// EventPeerTimeout bounds one peer call inside it.
+	EventBatchTimeout time.Duration
+	EventPeerTimeout  time.Duration
+	PeerAddress       string
+	PeerTLS           MeshServerTLS
 }
+
+// FederationEventLease is how long the event deliverer leases a claimed batch.
+// The batch relay timeout nests inside it.
+const FederationEventLease = time.Minute
 
 type Server struct{}
 
@@ -295,11 +303,13 @@ type fileMeshClientTLS struct {
 }
 
 type fileMeshAPIServer struct {
-	BaseURL        string            `json:"baseURL"`
-	CredentialFile string            `json:"credentialFile"`
-	RequestTimeout string            `json:"requestTimeout"`
-	PeerAddress    string            `json:"peerAddress"`
-	PeerTLS        fileMeshServerTLS `json:"peerTLS"`
+	BaseURL           string            `json:"baseURL"`
+	CredentialFile    string            `json:"credentialFile"`
+	RequestTimeout    string            `json:"requestTimeout"`
+	EventBatchTimeout string            `json:"eventBatchTimeout"`
+	EventPeerTimeout  string            `json:"eventPeerTimeout"`
+	PeerAddress       string            `json:"peerAddress"`
+	PeerTLS           fileMeshServerTLS `json:"peerTLS"`
 }
 
 type fileMeshServerTLS struct {
@@ -600,6 +610,28 @@ func LoadFile(path string) (Config, error) {
 	)
 	if err != nil {
 		return Config{}, configError(path, err)
+	}
+	eventBatchTimeout, err := positiveDuration(
+		"meshAPIServer.eventBatchTimeout", raw.MeshAPIServer.EventBatchTimeout,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	eventPeerTimeout, err := positiveDuration(
+		"meshAPIServer.eventPeerTimeout", raw.MeshAPIServer.EventPeerTimeout,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	// The peer call nests inside the relay call, which nests inside the
+	// deliverer's lease; otherwise a slow batch outlives its lease and is
+	// delivered twice.
+	if eventPeerTimeout >= eventBatchTimeout ||
+		eventBatchTimeout >= FederationEventLease {
+		return Config{}, configError(path, fmt.Errorf(
+			"meshAPIServer.eventPeerTimeout must be shorter than "+
+				"eventBatchTimeout, which must be shorter than the %s "+
+				"federation event lease", FederationEventLease))
 	}
 	if _, err := net.ResolveTCPAddr("tcp", raw.MeshAPIServer.PeerAddress); err != nil {
 		return Config{}, configError(path, fmt.Errorf(
@@ -921,6 +953,17 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
+	// The floor keeps a typo such as 8760m from dropping a year of history;
+	// the database function vetchium.drop_expired_partitions repeats it.
+	for name, value := range map[string]time.Duration{
+		"retention.auditEvents":       auditRetention,
+		"retention.federationHistory": federationRetention,
+	} {
+		if value < MinimumRetention {
+			return Config{}, configError(path, fmt.Errorf(
+				"%s must be at least %s", name, MinimumRetention))
+		}
+	}
 	// A receiver prunes its receipt and watermark of an event after its own
 	// retention, and a late redelivery would then apply twice or out of order;
 	// the sender stops retrying well before that. Other tenants' retention
@@ -972,10 +1015,12 @@ func LoadFile(path string) (Config, error) {
 			SessionTTL: adminSessionTTL,
 		},
 		MeshAPIServer: MeshAPIServer{
-			BaseURL:        meshBaseURL,
-			CredentialFile: raw.MeshAPIServer.CredentialFile,
-			RequestTimeout: meshTimeout,
-			PeerAddress:    raw.MeshAPIServer.PeerAddress,
+			BaseURL:           meshBaseURL,
+			CredentialFile:    raw.MeshAPIServer.CredentialFile,
+			RequestTimeout:    meshTimeout,
+			EventBatchTimeout: eventBatchTimeout,
+			EventPeerTimeout:  eventPeerTimeout,
+			PeerAddress:       raw.MeshAPIServer.PeerAddress,
 			PeerTLS: MeshServerTLS{
 				CertificateFile: raw.MeshAPIServer.PeerTLS.CertificateFile,
 				KeyFile:         raw.MeshAPIServer.PeerTLS.KeyFile,

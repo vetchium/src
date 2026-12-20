@@ -348,6 +348,12 @@ command-result ledger at the authority; no per-feature reliability protocol.
     /api/mesh/events/deliver-batch`, in parallel, at most 8 calls at a time.
     The peer resolves each distinct origin principal once, then applies each
     event in its own transaction, so one bad event never fails the batch.
+    The batch calls have their own timeouts, nested inside the 60 s lease:
+    `meshAPIServer.eventBatchTimeout` (30s) for the workers' relay call and
+    `meshAPIServer.eventPeerTimeout` (20s) for each peer call; the loader
+    refuses a peer timeout that is not shorter than the batch timeout, or a
+    batch timeout of 60s or more. The deliverer applies local events only
+    during the first third of the lease and leaves the rest for a later claim.
     Never cache a directory answer. A result holds an outcome or a problem:
     `federation-event-conflict`, `federation-destination-not-found`, and
     `federation-event-origin-mismatch` fail that event, with an error log;

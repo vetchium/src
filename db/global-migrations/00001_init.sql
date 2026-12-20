@@ -2,8 +2,9 @@
 
 -- Application connections give up on a runaway statement, a lock wait, or a
 -- transaction left open. The settings are per database: role settings are
--- cluster-wide, and parallel migrations of different databases would collide. The owner role that runs migrations, db-seed, and the
--- Playwright fixtures is unaffected.
+-- cluster-wide, and parallel migrations of different databases would collide.
+-- The owner role that runs migrations, db-seed, and the Playwright fixtures is
+-- unaffected.
 -- +goose StatementBegin
 DO $$
 BEGIN

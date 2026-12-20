@@ -166,7 +166,7 @@ func run(log *slog.Logger, address string) error {
 			Registry: eventkinds.Registry(), Directory: directory,
 		}),
 		EventPeers: events.NewPeer(
-			coordinatorTLS, cfg.GlobalCoordinator.RequestTimeout,
+			coordinatorTLS, cfg.MeshAPIServer.EventPeerTimeout,
 		),
 	}
 	mux := http.NewServeMux()

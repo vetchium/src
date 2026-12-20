@@ -65,7 +65,7 @@ Run `make profiling` after each group and compare with section 1.
 
 | # | Change | Where | Done when |
 | --- | --- | --- | --- |
-| C1 | Set `pool_max_conns` for each service in its config: 20 for hub-api, sized so the sum of every service stays below `max_connections` (200) | `backend/internal/db/db.go`, `config/`, `deploy/*/<region>/config.json` | hub-api acquire wait is near 0 during `seed-content` |
+| C1 | Set `pool_max_conns` for each service in its config: 20 for hub-api, sized so the sum of every service stays below `max_connections` (100 by default) | `backend/internal/db/db.go`, `config/`, `deploy/*/<region>/config.json` | hub-api acquire wait is near 0 during `seed-content` |
 | C2 | Set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on `vetchium_app` | `db/migrations/`, `database.md` | The values are in the migration and the guide |
 | C3 | Remove `LockHubUserForPosting`. Build the insert-only reply path with no cap lock (`posts.md`) | `backend/handlers/hub/posts/posts.go`, `backend/internal/hubreplies/` | 0 deadlocks; replies to one post run in parallel |
 | C4 | Move counters off hot rows. Post counts go through `hub_post_count_deltas` and a count worker. Follows insert a follower delta; the same worker applies it to a narrow `hub_user_counters` table | `db/migrations/`, `hubfollows`, `hubreplies`, `hubquotes`, `hubrepeats`, `workers` | `hub_users` updates stay near 0 while users follow |

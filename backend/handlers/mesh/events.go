@@ -89,7 +89,7 @@ func routeEvents(
 	homes := map[principalKey]*destinationHome{}
 	for i, request := range requests {
 		results[i].EventID = request.EventID
-		if request.DestinationTenantID != "" {
+		if request.DestinationTenantID != nil {
 			continue
 		}
 		key := principalKey{
@@ -122,8 +122,10 @@ func routeEvents(
 	var tenants []directoryspec.TenantID
 	groups := map[directoryspec.TenantID][]int{}
 	for i, request := range requests {
-		home := &destinationHome{tenant: request.DestinationTenantID, found: true}
-		if request.DestinationTenantID == "" {
+		var home *destinationHome
+		if request.DestinationTenantID != nil {
+			home = &destinationHome{tenant: *request.DestinationTenantID, found: true}
+		} else {
 			home = homes[principalKey{
 				request.DestinationPrincipalType, request.DestinationPrincipalDID,
 			}]

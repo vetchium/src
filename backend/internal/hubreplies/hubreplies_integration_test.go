@@ -21,6 +21,8 @@ import (
 	federationspec "github.com/vetchium/src/typespec/federation"
 	"github.com/vetchium/src/typespec/hub"
 	hubposts "github.com/vetchium/src/typespec/hub/posts"
+	"github.com/vetchium/src/typespec/problem"
+	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
@@ -1136,24 +1138,75 @@ func TestParallelRepliesWithAFanOutCommitDoNotDeadlockIntegration(t *testing.T) 
 // instead of failing the transaction (PST-RPL-013).
 func TestInsertReplyAnswersNotFoundWhenThePostRowIsGoneIntegration(t *testing.T) {
 	f := newFixture(t)
-	owner, replier := f.newUser(), f.newUser()
+	replier := f.newUser()
 	tx, err := f.app.Begin(f.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(f.ctx) }()
-	inserted, gone, err := insertReply(f.ctx, tx, sqlc.InsertHubPostReplyParams{
-		PostID: f.newID(), ReplyID: f.newID(), AuthorHubUserDid: replier,
-		AuthorHandle: string(handleOf(replier)), AuthorTenantID: "sgp",
-		Body: pgtype.Text{String: "late", Valid: true},
-	})
-	if err != nil || !gone || inserted != 0 {
-		t.Fatalf("insert = %d, gone %v, %v", inserted, gone, err)
+	inserted, refused, err := insertReply(f.ctx, tx, f.insertParams(f.newID(), "", replier))
+	if err != nil || refusal(refused) != hubproblem.HubPostNotFoundError.Type || inserted != 0 {
+		t.Fatalf("insert = %d, refused %v, %v", inserted, refused, err)
 	}
 	// The transaction stays usable.
 	var one int
 	if err := tx.QueryRow(f.ctx, `SELECT 1`).Scan(&one); err != nil {
 		t.Fatalf("transaction after the refusal: %v", err)
 	}
-	_ = owner
+}
+
+func refusal(refused problem.Body) string {
+	if refused == nil {
+		return ""
+	}
+	return refused.ProblemDetails().Type
+}
+
+func (f *fixture) insertParams(post, parent string, author pgtype.UUID) sqlc.InsertHubPostReplyParams {
+	params := sqlc.InsertHubPostReplyParams{
+		PostID: post, ReplyID: f.newID(), AuthorHubUserDid: author,
+		AuthorHandle: string(handleOf(author)), AuthorTenantID: "sgp",
+		Body: pgtype.Text{String: "late", Valid: true},
+	}
+	if parent != "" {
+		params.ParentReplyID = pgtype.Text{String: parent, Valid: true}
+	}
+	return params
+}
+
+// A removal that commits after the receiver read the post live, but before
+// the insert, refuses the reply, and so does the removal of the parent
+// (PST-RPL-013).
+func TestReplyInsertRefusesAPostOrParentRemovedAfterTheReadIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner, replier := f.newUser(), f.newUser()
+	post, top, _ := f.thread(owner, replier)
+
+	tx, err := f.app.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(f.ctx) }()
+	read, err := sqlc.New(tx).GetHubPostForReply(f.ctx, post)
+	if err != nil || read.State != sqlc.VetchiumHubPostStateLive {
+		t.Fatalf("read = %+v, %v", read, err)
+	}
+
+	f.exec(`UPDATE vetchium.hub_post_replies SET state = 'author_removed', body = NULL
+        WHERE post_id = $1 AND reply_id = $2`, post, top)
+	inserted, refused, err := insertReply(f.ctx, tx, f.insertParams(post, top, replier))
+	if err != nil || refusal(refused) != hubproblem.HubReplyNotFoundError.Type || inserted != 0 {
+		t.Fatalf("sub-reply of a removed parent = %d, %v, %v", inserted, refused, err)
+	}
+
+	f.exec(`UPDATE vetchium.hub_posts SET state = 'removed', body = NULL,
+        removed_at = now() WHERE post_id = $1`, post)
+	inserted, refused, err = insertReply(f.ctx, tx, f.insertParams(post, "", replier))
+	if err != nil || refusal(refused) != hubproblem.HubPostNotFoundError.Type || inserted != 0 {
+		t.Fatalf("reply to a removed post = %d, %v, %v", inserted, refused, err)
+	}
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_post_replies
+        WHERE post_id = $1`, post); got != "2" {
+		t.Fatalf("replies of the post = %s, want the 2 from before", got)
+	}
 }

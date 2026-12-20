@@ -224,8 +224,13 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `live`). The words stay in the reply author's tenant.
 - **PST-RPL-013** Post cleanup: the `clean-removed-hub-posts` job runs one
   step in each commit and audits it. It starts a post one minute after
-  `removed_at`, longer than the 30 s `statement_timeout`, so a reply that read
-  the post live has committed or aborted by then. Steps, in order: enqueue
+  `removed_at`, longer than the 30 s `statement_timeout`. The reply, quote,
+  and Repeat receivers insert their row only `WHERE EXISTS` a live post (and,
+  for a sub-reply, a live parent), in the one statement that inserts it, so a
+  removal that commits after their reads leaves a race window of that
+  statement, which has committed or aborted by then. A refused reply answers
+  `hub-post-not-found` or `hub-reply-not-found`, as does a foreign-key
+  violation of a purged post or parent. Steps, in order: enqueue
   `hub-post-removed` to at most 100 distinct reply authors and record the
   last one; delete at most 1,000 structure rows that have no child row; delete
   at most 1,000 quote rows; delete at most 1,000 repeat index rows; mark the
@@ -716,10 +721,11 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-TL-005** The receiver applies an event in the transaction of its
   inbox receipt. In one `INSERT ... SELECT` it inserts the entry for every
   local reader whose `hub_relationship_copies` row for the author is
-  `following` or `pending`, found by `hub_relationship_copies_author_idx`. The
-  authority fans out only to accepted followers, so a post that arrives while
-  the copy is `pending` was made after the accept and before the settle
-  (PST-FOL-006). The statement share-locks the copies it reads, so an
+  `following` or `pending`, found by `hub_relationship_copies_author_idx`. A
+  `pending` copy gets the entry because the receiver fills every pending or
+  following copy at its tenant: a post that arrives while the copy is
+  `pending` was made after the accept and before the settle (PST-FOL-006), or
+  the follow is still in flight. The statement share-locks the copies it reads, so an
   unfollow or block that commits first leaves its reader out and one that
   waits deletes the entry after (PST-TL-007). A second delivery of the event
   is a `duplicate` and a second event for the same post is `superseded`. A

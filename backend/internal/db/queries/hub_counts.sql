@@ -2,6 +2,15 @@
 -- of delta rows, sums them for each target, and applies each sum once. The
 -- caller writes the one audit event of the batch.
 
+-- Takes the fixed lock that serializes count commits for the rest of the
+-- transaction; false means another worker holds it. Two overlapping workers
+-- (a deploy) would otherwise apply deltas out of order against the 0 floor and
+-- could deadlock on the counter rows.
+-- name: TryLockHubCountApplication :one
+SELECT pg_try_advisory_xact_lock(
+    hashtextextended('vetchium.hub-count-application', 0)
+)::boolean AS locked;
+
 -- Takes up to batch post count deltas and applies their sums in one statement.
 -- A post that is gone (retention) gets no counter row. Existing counter rows
 -- take the signed sum; a new row starts at the sum clamped at 0. The child

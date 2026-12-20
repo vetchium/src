@@ -225,7 +225,8 @@ func TestRelayDeliverEventsSendsATenantDestinationWithoutADirectoryLookup(t *tes
 	toTenant := func(n int, tenant string) federationspec.DeliverEventRequest {
 		request := testEvent(n, didUSA)
 		request.DestinationPrincipalType, request.DestinationPrincipalDID = "", ""
-		request.DestinationTenantID = directoryspec.TenantID(tenant)
+		id := directoryspec.TenantID(tenant)
+		request.DestinationTenantID = &id
 		return request
 	}
 	requests := []federationspec.DeliverEventRequest{

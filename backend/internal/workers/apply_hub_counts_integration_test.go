@@ -206,3 +206,38 @@ func TestApplyHubCountsAppliesFollowerDeltasAndDrainsBatchesIntegration(t *testi
 		t.Fatalf("follower count after unfollow = %s, want %d", got, rows-1)
 	}
 }
+
+// A worker that finds another one applying counts skips its run and leaves
+// the deltas for the next one, so two workers never apply them out of order.
+func TestApplyHubCountsSkipsWhileAnotherWorkerHoldsTheLockIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	f.clearCountState()
+	t.Cleanup(f.clearCountState)
+	post := f.newPost(f.newUser(), false)
+	f.postDelta(post, "", 1, 0, 0, 0, 0)
+
+	holder, err := f.owner.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(f.ctx) }()
+	if _, err := holder.Exec(f.ctx, `SELECT pg_advisory_xact_lock(
+        hashtextextended('vetchium.hub-count-application', 0))`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.worker().applyHubCounts(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.postCounts(post); got != "none" {
+		t.Fatalf("counts while another worker held the lock = %s, want none", got)
+	}
+	if err := holder.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.worker().applyHubCounts(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.postCounts(post); got != "1/0/0" {
+		t.Fatalf("counts after the lock was free = %s, want 1/0/0", got)
+	}
+}

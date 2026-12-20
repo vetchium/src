@@ -474,6 +474,8 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "baseURL": "http://mesh-api-sgp:8080",
     "credentialFile": "/run/secrets/mesh_credential",
     "requestTimeout": "5s",
+    "eventBatchTimeout": "30s",
+    "eventPeerTimeout": "20s",
     "peerAddress": ":8443",
     "peerTLS": {
       "certificateFile": "/run/secrets/mesh_server_certificate",
@@ -795,6 +797,31 @@ func TestLoadFileBoundsFederationDeliveryConcurrencyAndPartitionTimer(t *testing
 			"retention.auditEvents must be positive",
 		},
 		{
+			"batch timeout missing", `"eventBatchTimeout": ""`,
+			`"eventBatchTimeout": "30s"`,
+			"missing meshAPIServer.eventBatchTimeout",
+		},
+		{
+			"peer timeout not shorter than the batch timeout",
+			`"eventPeerTimeout": "30s"`, `"eventPeerTimeout": "20s"`,
+			"eventPeerTimeout must be shorter than eventBatchTimeout",
+		},
+		{
+			"batch timeout not shorter than the lease",
+			`"eventBatchTimeout": "60s"`, `"eventBatchTimeout": "30s"`,
+			"must be shorter than the 1m0s federation event lease",
+		},
+		{
+			"audit retention below the floor", `"auditEvents": "8760m"`,
+			`"auditEvents": "8760h"`,
+			"retention.auditEvents must be at least 2160h0m0s",
+		},
+		{
+			"federation retention below the floor",
+			`"federationHistory": "2159h"`, `"federationHistory": "8760h"`,
+			"retention.federationHistory must be at least 2160h0m0s",
+		},
+		{
 			"federation retention", `"federationHistory": ""`,
 			`"federationHistory": "8760h"`,
 			"missing retention.federationHistory",
@@ -977,10 +1004,12 @@ func TestCheckedInConfigs(t *testing.T) {
 						cfg.TenantID, cfg.Env, region, test.env,
 					)
 				}
-				// PostgreSQL's default max_connections is 200; migrations,
-				// exporters, and administrators need the other half.
-				if got := cfg.Database.MaxConnections.total(); got > 100 {
-					t.Fatalf("pool sizes add up to %d, want at most 100", got)
+				// PostgreSQL's default max_connections is 100; migrations,
+				// exporters, and administrators need the rest.
+				pools := cfg.Database.MaxConnections
+				if got := pools.AdminAPI + pools.HubAPI + pools.OrgsAPI +
+					pools.MeshAPI + pools.MCPServer + pools.Workers; got > 70 {
+					t.Fatalf("pool sizes add up to %d, want at most 70", got)
 				}
 			})
 		}
@@ -1090,6 +1119,8 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "baseURL": "http://mesh-api-sgp:8080",
     "credentialFile": "/run/secrets/mesh_credential",
     "requestTimeout": "5s",
+    "eventBatchTimeout": "30s",
+    "eventPeerTimeout": "20s",
     "peerAddress": ":8443",
     "peerTLS": {
       "certificateFile": "/run/secrets/mesh_server_certificate",

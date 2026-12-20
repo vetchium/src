@@ -2,8 +2,9 @@
 
 -- Application connections give up on a runaway statement, a lock wait, or a
 -- transaction left open. The settings are per database: role settings are
--- cluster-wide, and parallel migrations of different databases would collide. The owner role that runs migrations, db-seed, and the
--- Playwright fixtures is unaffected.
+-- cluster-wide, and parallel migrations of different databases would collide.
+-- The owner role that runs migrations, db-seed, and the Playwright fixtures is
+-- unaffected.
 -- +goose StatementBegin
 DO $$
 BEGIN
@@ -780,6 +781,14 @@ CREATE TABLE vetchium.federation_outbox_history (
 REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.federation_outbox_history
     FROM vetchium_app;
 
+-- Takes a row that no monthly partition holds, so a lapsed ensure-partitions
+-- job never stops delivery; retention never drops it.
+CREATE TABLE vetchium.federation_outbox_history_default
+    PARTITION OF vetchium.federation_outbox_history DEFAULT;
+
+REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.federation_outbox_history_default
+    FROM vetchium_app;
+
 -- The application role has no DDL rights, so a job asks this function, which
 -- runs as the table owner, to create the partitions of a monthly-partitioned
 -- table. Months are UTC calendar months. The allowlist is the only table list
@@ -787,6 +796,13 @@ REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.federation_outbox_history
 -- becomes partitioned by month. Default privileges would let the application
 -- role update and delete rows of a new partition directly, so the function
 -- revokes them.
+--
+-- A partition is built as a standalone table and then attached: ATTACH takes
+-- a lighter lock on the parent than CREATE ... PARTITION OF, and the 1 s lock
+-- timeout makes a busy parent fail the job fast instead of queueing every
+-- audited write behind it; the job retries on its next run. A month whose
+-- range already holds rows in the default partition cannot be attached; it is
+-- skipped with a warning, and the job reports the default partition's rows.
 -- +goose StatementBegin
 CREATE FUNCTION vetchium.ensure_monthly_partitions(
     parent regclass, months_ahead integer
@@ -795,10 +811,16 @@ RETURNS integer
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
+SET lock_timeout = '1s'
 AS $$
 DECLARE
     month_start timestamp;
+    range_start timestamptz;
+    range_end timestamptz;
+    parent_name text;
+    key_column text;
     partition_name text;
+    stranded boolean;
     created integer := 0;
 BEGIN
     IF parent NOT IN (
@@ -812,28 +834,47 @@ BEGIN
         RAISE EXCEPTION 'months_ahead must be between 0 and 12'
             USING ERRCODE = 'invalid_parameter_value';
     END IF;
+    SELECT relname INTO parent_name FROM pg_class WHERE oid = parent;
+    key_column := CASE parent_name
+        WHEN 'audit_events' THEN 'created_at'
+        ELSE 'delivered_at'
+    END;
     FOR offset_months IN 0..months_ahead LOOP
         month_start := date_trunc('month', now() AT TIME ZONE 'UTC')
             + make_interval(months => offset_months);
+        range_start := month_start AT TIME ZONE 'UTC';
+        range_end := (month_start + interval '1 month') AT TIME ZONE 'UTC';
         partition_name := pg_catalog.format(
-            '%s_%s', (SELECT relname FROM pg_class WHERE oid = parent),
-            to_char(month_start, 'YYYY_MM')
+            '%s_%s', parent_name, to_char(month_start, 'YYYY_MM')
         );
-        IF to_regclass(pg_catalog.format('vetchium.%I', partition_name)) IS NULL THEN
-            EXECUTE pg_catalog.format(
-                'CREATE TABLE vetchium.%I PARTITION OF %s '
-                'FOR VALUES FROM (%L) TO (%L)',
-                partition_name, parent,
-                month_start AT TIME ZONE 'UTC',
-                (month_start + interval '1 month') AT TIME ZONE 'UTC'
-            );
-            EXECUTE pg_catalog.format(
-                'REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.%I '
-                'FROM vetchium_app',
-                partition_name
-            );
-            created := created + 1;
+        CONTINUE WHEN to_regclass(
+            pg_catalog.format('vetchium.%I', partition_name)
+        ) IS NOT NULL;
+        EXECUTE pg_catalog.format(
+            'SELECT EXISTS (SELECT 1 FROM vetchium.%I '
+            'WHERE %I >= %L AND %I < %L)',
+            parent_name || '_default', key_column, range_start,
+            key_column, range_end
+        ) INTO stranded;
+        IF stranded THEN
+            RAISE WARNING '%_default holds rows of %; skipping the partition',
+                parent_name, to_char(month_start, 'YYYY-MM');
+            CONTINUE;
         END IF;
+        EXECUTE pg_catalog.format(
+            'CREATE TABLE vetchium.%I (LIKE %s INCLUDING ALL)',
+            partition_name, parent
+        );
+        EXECUTE pg_catalog.format(
+            'REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.%I FROM vetchium_app',
+            partition_name
+        );
+        EXECUTE pg_catalog.format(
+            'ALTER TABLE %s ATTACH PARTITION vetchium.%I '
+            'FOR VALUES FROM (%L) TO (%L)',
+            parent, partition_name, range_start, range_end
+        );
+        created := created + 1;
     END LOOP;
     RETURN created;
 END;
@@ -848,8 +889,11 @@ GRANT EXECUTE ON FUNCTION vetchium.ensure_monthly_partitions(regclass, integer)
 -- Drops the monthly partitions of an allowlisted table whose whole range ends
 -- at or before older_than, which is how retention removes rows the application
 -- role cannot delete. Each drop writes one audit event for audited_tenant in
--- the same transaction, naming the partition and its range. A partition that holds
--- the present never qualifies, and the default partition has no range.
+-- the same transaction, naming the partition and its range. A partition that
+-- holds the present never qualifies, and the default partition has no range.
+-- older_than must be at least 90 days in the past, so a misconfigured
+-- retention cannot drop recent history; the 1 s lock timeout makes a busy
+-- parent fail the job fast, and it retries on its next run.
 -- +goose StatementBegin
 CREATE FUNCTION vetchium.drop_expired_partitions(
     parent regclass, older_than timestamptz, audited_tenant text
@@ -858,7 +902,7 @@ RETURNS integer
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
-SET lock_timeout = '10s'
+SET lock_timeout = '1s'
 AS $$
 DECLARE
     expired record;
@@ -873,8 +917,14 @@ BEGIN
         RAISE EXCEPTION '% is not partitioned by month', parent
             USING ERRCODE = 'invalid_parameter_value';
     END IF;
-    IF older_than IS NULL OR older_than > now() THEN
-        RAISE EXCEPTION 'older_than must not be in the future'
+    IF older_than IS NULL OR older_than > now() - interval '90 days' THEN
+        RAISE EXCEPTION 'older_than must be at least 90 days in the past'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    -- The database stores no tenant identity to compare with, so the check is
+    -- the tenant id syntax; the caller passes its configured tenant.
+    IF audited_tenant IS NULL OR audited_tenant !~ '^[a-z][a-z0-9]{2,15}$' THEN
+        RAISE EXCEPTION 'audited_tenant must be a tenant id'
             USING ERRCODE = 'invalid_parameter_value';
     END IF;
     FOR expired IN
@@ -922,9 +972,9 @@ GRANT EXECUTE ON FUNCTION vetchium.drop_expired_partitions(
 ) TO vetchium_app;
 
 SELECT vetchium.ensure_monthly_partitions(
-    'vetchium.federation_outbox_history', 2
+    'vetchium.federation_outbox_history', 3
 );
-SELECT vetchium.ensure_monthly_partitions('vetchium.audit_events', 2);
+SELECT vetchium.ensure_monthly_partitions('vetchium.audit_events', 3);
 
 -- One receipt per event ever received, so a redelivery is a no-op.
 CREATE TABLE vetchium.federation_inbox (

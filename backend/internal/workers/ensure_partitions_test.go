@@ -16,6 +16,13 @@ type partitionQuerier struct {
 	asked   []sqlc.EnsureMonthlyPartitionsParams
 	created int32
 	err     error
+	strays  sqlc.CountDefaultPartitionRowsRow
+}
+
+func (q *partitionQuerier) CountDefaultPartitionRows(
+	context.Context,
+) (sqlc.CountDefaultPartitionRowsRow, error) {
+	return q.strays, nil
 }
 
 func (q *partitionQuerier) EnsureMonthlyPartitions(
@@ -25,7 +32,7 @@ func (q *partitionQuerier) EnsureMonthlyPartitions(
 	return q.created, q.err
 }
 
-func TestEnsurePartitionsAsksForTheCurrentAndNextMonth(t *testing.T) {
+func TestEnsurePartitionsAsksForTheCurrentAndNextThreeMonths(t *testing.T) {
 	t.Parallel()
 	var logs bytes.Buffer
 	worker := newTestWorker(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -37,7 +44,7 @@ func TestEnsurePartitionsAsksForTheCurrentAndNextMonth(t *testing.T) {
 	if len(querier.asked) != 2 ||
 		querier.asked[0].Parent != "vetchium.federation_outbox_history" ||
 		querier.asked[1].Parent != "vetchium.audit_events" ||
-		querier.asked[0].MonthsAhead != 1 || querier.asked[1].MonthsAhead != 1 ||
+		querier.asked[0].MonthsAhead != 3 || querier.asked[1].MonthsAhead != 3 ||
 		!bytes.Contains(logs.Bytes(), []byte("count=2")) {
 		t.Fatalf("asked = %+v, logs = %s", querier.asked, logs.String())
 	}
@@ -49,5 +56,22 @@ func TestEnsurePartitionsReportsDatabaseFailure(t *testing.T) {
 	worker.queries = &partitionQuerier{err: errors.New("database down")}
 	if err := worker.ensurePartitions(context.Background()); err == nil {
 		t.Fatal("failure was not reported")
+	}
+}
+
+func TestEnsurePartitionsLogsRowsInADefaultPartitionAtError(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	worker := newTestWorker(slog.New(slog.NewTextHandler(&logs, nil)))
+	worker.queries = &partitionQuerier{
+		strays: sqlc.CountDefaultPartitionRowsRow{AuditEvents: 4},
+	}
+	if err := worker.ensurePartitions(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(logs.Bytes(), []byte("level=ERROR")) ||
+		!bytes.Contains(logs.Bytes(), []byte("table=vetchium.audit_events")) ||
+		bytes.Contains(logs.Bytes(), []byte("table=vetchium.federation_outbox_history")) {
+		t.Fatalf("logs = %s", logs.String())
 	}
 }

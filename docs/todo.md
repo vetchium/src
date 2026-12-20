@@ -134,9 +134,6 @@ Each item: what is not done, and what must be decided first.
     and `version`.
   Delete the watermarks, receipts, and scrubbed rows only after the DID is
   retired, because a late event or command for a live DID needs them.
-- `hub-timeline-post-added` watermarks, one for each post and tenant
-  (`federation_tenant_event_watermarks`), are never pruned. Retention
-  (`docs/database-throughput.md` C9) prunes the old ones.
 - Tags on posts have no tag pages and no Timeline or post filters by tag;
   tags come only from the catalog.
 

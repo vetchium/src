@@ -43,7 +43,8 @@ func (w *Worker) applyHubCounts(ctx context.Context) error {
 
 // applyHubCountsBatch takes one bounded batch of each delta table, applies
 // the sums, and audits the whole batch with one event, in one transaction. It
-// reports whether either batch was full. A rolled-back commit leaves the
+// reports whether either batch was full. A fixed transaction advisory lock
+// admits one worker at a time. A rolled-back commit leaves the
 // deltas in place, so each delta applies exactly once.
 func (w *Worker) applyHubCountsBatch(ctx context.Context) (bool, error) {
 	tx, err := w.hubPostDB.Begin(ctx)
@@ -52,6 +53,12 @@ func (w *Worker) applyHubCountsBatch(ctx context.Context) (bool, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
+	// Another worker (a deploy overlap) holds the lock: skip this run, whose
+	// deltas that worker applies.
+	locked, err := q.TryLockHubCountApplication(ctx)
+	if err != nil || !locked {
+		return false, err
+	}
 	posts, err := q.ApplyHubPostCountDeltas(ctx, hubCountDeltasPerCommit)
 	if err != nil {
 		return false, err

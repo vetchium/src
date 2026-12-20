@@ -72,6 +72,8 @@
     "baseURL": "http://mesh-api-sgp:8080",
     "credentialFile": "/run/secrets/mesh_credential",
     "requestTimeout": "5s",
+    "eventBatchTimeout": "30s",
+    "eventPeerTimeout": "20s",
     "peerAddress": ":8443",
     "peerTLS": {
       "certificateFile": "/run/secrets/mesh_server_certificate",

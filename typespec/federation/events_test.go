@@ -53,10 +53,21 @@ func TestDeliverEventRequestValidation(t *testing.T) {
 		{"tenant destination syntax", func(r *DeliverEventRequest) {
 			r.DestinationPrincipalType = ""
 			r.DestinationPrincipalDID = ""
-			r.DestinationTenantID = "Sgp-1"
+			r.DestinationTenantID = tenantID("Sgp-1")
+		}, []string{"destination_tenant_id"}},
+		{"empty tenant destination beside a principal", func(r *DeliverEventRequest) {
+			r.DestinationTenantID = tenantID("")
+		}, []string{
+			"destination_tenant_id", "destination_principal_type",
+			"destination_principal_did",
+		}},
+		{"empty tenant destination alone", func(r *DeliverEventRequest) {
+			r.DestinationPrincipalType = ""
+			r.DestinationPrincipalDID = ""
+			r.DestinationTenantID = tenantID("")
 		}, []string{"destination_tenant_id"}},
 		{"tenant destination with a principal", func(r *DeliverEventRequest) {
-			r.DestinationTenantID = "sgp"
+			r.DestinationTenantID = tenantID("sgp")
 		}, []string{"destination_principal_type", "destination_principal_did"}},
 		{"aggregate type syntax", func(r *DeliverEventRequest) {
 			r.AggregateType = "Org-Application"
@@ -101,7 +112,7 @@ func TestDeliverEventRequestAcceptsATenantDestination(t *testing.T) {
 	request := validEvent()
 	request.DestinationPrincipalType = ""
 	request.DestinationPrincipalDID = ""
-	request.DestinationTenantID = "sgp"
+	request.DestinationTenantID = tenantID("sgp")
 	if fields := request.Validate(); len(fields) != 0 {
 		t.Fatalf("tenant destination rejected: %v", fields)
 	}
@@ -183,5 +194,30 @@ func TestEventDeliveryResultEncodesOneAnswer(t *testing.T) {
 		if err != nil || string(encoded) != test.want {
 			t.Fatalf("encoded = %s, %v, want %s", encoded, err, test.want)
 		}
+	}
+}
+
+func tenantID(value string) *directory.TenantID {
+	id := directory.TenantID(value)
+	return &id
+}
+
+// An empty destination_tenant_id on the wire is present and invalid, not an
+// absent field, so a request that also names a principal is not accepted as
+// the principal form.
+func TestDeliverEventRequestDecodesAnEmptyTenantAsInvalid(t *testing.T) {
+	t.Parallel()
+	request := validEvent()
+	encoded, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded DeliverEventRequest
+	body := strings.Replace(string(encoded), `{`, `{"destination_tenant_id":"",`, 1)
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if fields := decoded.Validate(); len(fields) == 0 || fields[0] != "destination_tenant_id" {
+		t.Fatalf("fields = %v, want destination_tenant_id flagged", fields)
 	}
 }

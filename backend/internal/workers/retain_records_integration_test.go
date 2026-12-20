@@ -224,6 +224,10 @@ func TestDropExpiredPartitionsKeepsRecentPartitionsAndEnforcesAllowlistIntegrati
             'vetchium.hub_users', now(), 'sgp')`,
 		"a cutoff in the future": `SELECT vetchium.drop_expired_partitions(
             'vetchium.audit_events', now() + interval '1 day', 'sgp')`,
+		"a malformed tenant": `SELECT vetchium.drop_expired_partitions(
+            'vetchium.audit_events', now() - interval '365 days', 'SGP 1')`,
+		"a cutoff inside the 90-day floor": `SELECT vetchium.drop_expired_partitions(
+            'vetchium.audit_events', now() - interval '89 days', 'sgp')`,
 	} {
 		_, err := f.app.Exec(f.ctx, sql)
 		if err == nil {
@@ -231,6 +235,11 @@ func TestDropExpiredPartitionsKeepsRecentPartitionsAndEnforcesAllowlistIntegrati
 		}
 	}
 	_, err := f.app.Exec(f.ctx, `SELECT vetchium.drop_expired_partitions(
+        'vetchium.audit_events', now() - interval '89 days', 'sgp')`)
+	if err == nil || !strings.Contains(err.Error(), "at least 90 days") {
+		t.Fatalf("floor error = %v", err)
+	}
+	_, err = f.app.Exec(f.ctx, `SELECT vetchium.drop_expired_partitions(
         'vetchium.hub_users', now(), 'sgp')`)
 	if err == nil || !strings.Contains(err.Error(), "is not partitioned by month") {
 		t.Fatalf("allowlist error = %v", err)

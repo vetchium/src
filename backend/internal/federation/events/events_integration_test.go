@@ -503,6 +503,35 @@ func TestLocalEventAppliesInProcess(t *testing.T) {
 	}
 }
 
+// A batch whose local applies spent a third of the lease stops applying and
+// leaves the rest untouched for a later claim, so the relay call and the
+// settling commits still fit in the lease.
+func TestLocalAppliesStopOnceTheBatchSpentItsShareOfTheLease(t *testing.T) {
+	h := newHarness(t)
+	d := NewDeliverer(DelivererConfig{
+		Pool: h.app, TenantID: "sgp", Receiver: h.receiver("sgp", nil),
+		Relay: failingRelay(t), LeaseTTL: time.Minute,
+		// Each applied event moves the clock 25 s, beyond a third of the lease.
+		Now: func() time.Time {
+			return time.Now().Add(time.Duration(h.calls.Load()) * 25 * time.Second)
+		},
+	})
+	first := h.enqueueFor(h.user, h.aggregateID(), 1, namePayload{DisplayName: "One"})
+	second := h.enqueueFor(h.user, h.aggregateID()+"-two", 1, namePayload{DisplayName: "Two"})
+	for _, id := range []pgtype.UUID{first, second} {
+		h.makeDue(id)
+	}
+
+	if _, err := d.Deliver(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	applied, left := h.outbox(first), h.outbox(second)
+	if !applied.delivered || left.delivered || left.failed || left.attempts != 1 ||
+		h.calls.Load() != 1 {
+		t.Fatalf("first = %+v, second = %+v, applied = %d", applied, left, h.calls.Load())
+	}
+}
+
 func TestRemoteEventDeliversThroughTheRelay(t *testing.T) {
 	h := newHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
@@ -1454,7 +1483,7 @@ func TestTenantEventForAnotherTenantGoesToTheRelayNamingTheTenant(t *testing.T) 
 	relay := &scriptedRelay{fallback: func(
 		request federationspec.DeliverEventRequest,
 	) (Delivery, error) {
-		if request.DestinationTenantID != "usa1" ||
+		if request.DestinationTenantID == nil || *request.DestinationTenantID != "usa1" ||
 			request.DestinationPrincipalType != "" || request.DestinationPrincipalDID != "" {
 			t.Errorf("relayed destination = %+v", request)
 		}

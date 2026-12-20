@@ -51,6 +51,25 @@ test("a tenant destination excludes the principal fields", () => {
   ]);
 });
 
+test("an empty tenant destination is present and invalid", () => {
+  assert.deepEqual(
+    validateDeliverEventRequest({ ...valid, destination_tenant_id: "" }),
+    [
+      "destination_tenant_id",
+      "destination_principal_type",
+      "destination_principal_did",
+    ],
+  );
+  const { destination_principal_type, destination_principal_did, ...rest } =
+    valid;
+  void destination_principal_type;
+  void destination_principal_did;
+  assert.deepEqual(
+    validateDeliverEventRequest({ ...rest, destination_tenant_id: "" }),
+    ["destination_tenant_id"],
+  );
+});
+
 test("deliver event requests validate every field", () => {
   assert.deepEqual(validateDeliverEventRequest(valid), []);
   assert.deepEqual(

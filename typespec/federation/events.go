@@ -43,12 +43,13 @@ type DeliverEventRequest struct {
 	DestinationPrincipalType directory.PrincipalType `json:"destination_principal_type,omitempty"`
 	DestinationPrincipalDID  directory.PrincipalDID  `json:"destination_principal_did,omitempty"`
 	// DestinationTenantID addresses a tenant instead of a principal; it
-	// excludes the two principal fields.
-	DestinationTenantID directory.TenantID `json:"destination_tenant_id,omitempty"`
-	AggregateType       AggregateType      `json:"aggregate_type"`
-	AggregateID         string             `json:"aggregate_id"`
-	AggregateVersion    int64              `json:"aggregate_version"`
-	Payload             json.RawMessage    `json:"payload"`
+	// excludes the two principal fields. A pointer, so an empty string is
+	// present and invalid, as in the TypeScript validator.
+	DestinationTenantID *directory.TenantID `json:"destination_tenant_id,omitempty"`
+	AggregateType       AggregateType       `json:"aggregate_type"`
+	AggregateID         string              `json:"aggregate_id"`
+	AggregateVersion    int64               `json:"aggregate_version"`
+	Payload             json.RawMessage     `json:"payload"`
 }
 
 func (r *DeliverEventRequest) Normalize() {}
@@ -62,8 +63,8 @@ func (r DeliverEventRequest) Validate() []string {
 		fields = append(fields, "kind")
 	}
 	switch {
-	case r.DestinationTenantID != "":
-		if !directory.IsTenantID(r.DestinationTenantID) {
+	case r.DestinationTenantID != nil:
+		if !directory.IsTenantID(*r.DestinationTenantID) {
 			fields = append(fields, "destination_tenant_id")
 		}
 		if r.DestinationPrincipalType != "" {

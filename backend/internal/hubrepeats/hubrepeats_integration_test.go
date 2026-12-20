@@ -346,3 +346,31 @@ func TestALateRepeatedAfterUnrepeatedIsSupersededIntegration(t *testing.T) {
 		t.Fatalf("late repeated changed %s", got)
 	}
 }
+
+// A removal that commits after the receiver read the original live, but
+// before the insert, leaves no Repeat row (PST-RPL-013).
+func TestRepeatInsertRefusesAnOriginalRemovedAfterTheReadIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner, repeater := f.newUser(), f.newUser()
+	original := f.newPost(owner, "")
+	tx, err := f.owner.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(f.ctx) }()
+	q := sqlc.New(tx)
+	read, err := q.GetHubPostForQuote(f.ctx, original)
+	if err != nil || read.State != sqlc.VetchiumHubPostStateLive {
+		t.Fatalf("read = %+v, %v", read, err)
+	}
+	f.exec(`UPDATE vetchium.hub_posts SET state = 'removed', body = NULL,
+        removed_at = now() WHERE post_id = $1`, original)
+	inserted, err := q.InsertHubPostRepeat(f.ctx, sqlc.InsertHubPostRepeatParams{
+		TargetPostID: original, RepeaterHubUserDid: repeater,
+		RepeaterHandle: string(handleOf(repeater)), RepeaterTenantID: "sgp",
+		RepeatPostID: f.newID(),
+	})
+	if err != nil || inserted != 0 {
+		t.Fatalf("insert = %d, %v, want 0 rows", inserted, err)
+	}
+}

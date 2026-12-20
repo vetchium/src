@@ -214,28 +214,40 @@ func settle(
 	})
 }
 
-// insertReply inserts the structure row inside a savepoint: with no lock on
-// the post, a removal and its cleanup can finish between the read and the
-// insert, and the foreign key then rejects the row (gone), which must answer
-// not found and leave the transaction usable (PST-RPL-013).
+// insertReply inserts the structure row, which the statement itself refuses
+// while the post, or for a sub-reply the parent, is not live: a removal that
+// commits after the receiver's reads then leaves a race window of one
+// statement, shorter than the cleanup delay (PST-RPL-013). The refusal is the
+// not-found answer to give, nil when the row was inserted or was already there.
+// The savepoint covers a purge that deletes the post or the parent inside that
+// window: the foreign key then rejects the row, which answers not found and
+// leaves the transaction usable.
 func insertReply(
 	ctx context.Context, tx pgx.Tx, params sqlc.InsertHubPostReplyParams,
-) (inserted int64, gone bool, err error) {
+) (inserted int64, refused problem.Body, err error) {
 	savepoint, err := tx.Begin(ctx)
 	if err != nil {
-		return 0, false, err
+		return 0, nil, err
 	}
 	defer func() { _ = savepoint.Rollback(ctx) }()
-	inserted, err = sqlc.New(savepoint).InsertHubPostReply(ctx, params)
+	row, err := sqlc.New(savepoint).InsertHubPostReply(ctx, params)
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23503" &&
-		pgErr.ConstraintName == "hub_post_replies_post_id_fkey" {
-		return 0, true, nil
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+		if pgErr.ConstraintName == "hub_post_replies_post_id_fkey" {
+			return 0, hubproblem.HubPostNotFoundError, nil
+		}
+		return 0, hubproblem.HubReplyNotFoundError, nil
 	}
 	if err != nil {
-		return 0, false, err
+		return 0, nil, err
 	}
-	return inserted, false, savepoint.Commit(ctx)
+	switch {
+	case !row.PostLive:
+		return 0, hubproblem.HubPostNotFoundError, nil
+	case !row.ParentLive:
+		return 0, hubproblem.HubReplyNotFoundError, nil
+	}
+	return row.Inserted, nil, savepoint.Commit(ctx)
 }
 
 // handleRegister runs at the post owner's tenant (PST-RPL-003, PST-RPL-007).
@@ -331,7 +343,7 @@ func handleRegister(
 		replyToHandle = dbvalue.Text(targetRow.AuthorHandle)
 	}
 
-	inserted, gone, err := insertReply(ctx, tx, sqlc.InsertHubPostReplyParams{
+	inserted, refused, err := insertReply(ctx, tx, sqlc.InsertHubPostReplyParams{
 		PostID: string(payload.PostID), ReplyID: string(payload.ReplyID),
 		ParentReplyID: parent, ReplyToReplyID: replyTo,
 		ReplyToHandle: replyToHandle, AuthorHubUserDid: replier,
@@ -342,8 +354,8 @@ func handleRegister(
 	if err != nil {
 		return commands.Result{}, fmt.Errorf("insert reply: %w", err)
 	}
-	if gone {
-		return commands.Rejected(hubproblem.HubPostNotFoundError), nil
+	if refused != nil {
+		return commands.Rejected(refused), nil
 	}
 	// A redelivered command inserts nothing and changes no count. The
 	// count job applies the delta (PST-RPL-014).

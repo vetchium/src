@@ -73,15 +73,17 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   and every key is required and positive. pgx otherwise uses the CPU count.
   Tenant values: `hubAPI` 20, `orgsAPI` 10, `meshAPI` 10, `workers` 10,
   `adminAPI` 5, `mcpServer` 5, coordinator 10.
-- One tenant's pools, times each service's replica count, stay at or below
-  half of `max_connections` (200 by default, at least 200 when profiling);
-  `TestCheckedInConfigs` caps one replica of each service at 100. The rest is
-  for migrations, exporters, and administrators.
+- `max_connections` is PostgreSQL's default of 100, and profiling sets at
+  least 200. One tenant's pools, times each service's replica count, stay at
+  or below 70% of it; `TestCheckedInConfigs` caps one replica of each service
+  at 70 (60 today), which leaves 40 for migrations, exporters, and
+  administrators.
 - The migrations set `statement_timeout` 30s, `lock_timeout` 10s, and
   `idle_in_transaction_session_timeout` 60s on `vetchium_app` with
   `ALTER ROLE ... IN DATABASE` for the current database (a `DO` block; the
   runner is the PostgreSQL administrator; a cluster-wide `ALTER ROLE` collides
-  when migrations of several databases run at once); the table owner has none. A job whose statement can exceed 30 s works in batches.
+  when migrations of several databases run at once); the table owner has
+  none. A job whose statement can exceed 30 s works in batches.
 
 ## Audit trail
 
@@ -134,40 +136,53 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   column. The application role has no DDL rights, so
   `vetchium.ensure_monthly_partitions(parent regclass, months_ahead int)`, a
   `SECURITY DEFINER` function with a fixed `search_path`, creates the current
-  and following months' partitions if missing and returns how many it
-  created. Its allowlist names the tables it serves; add a table there when
+  month's partition and `months_ahead` more if missing, and returns how many
+  it created. Its allowlist names the tables it serves; add a table there when
   it becomes partitioned. The migration creates the first partitions; the
   workers' `ensure-partitions` job (`workers.ensurePartitionsTimer`, daily)
-  keeps the next month ready. A new partitioned table has no
-  `audit_required` trigger on the parent or a partition unless it needs one.
+  keeps the next three months ready, so a missed day or week never matters.
+- The function builds each partition as a standalone table (`LIKE` the
+  parent, with its constraints and indexes, and the revokes below) and then
+  attaches it, which locks the parent more lightly than `CREATE ... PARTITION
+  OF`. It runs under `lock_timeout` 1s: a busy parent makes the job fail fast
+  and retry on its next run instead of queueing every audited write behind it.
+  A month whose range already holds rows in the default partition cannot be
+  attached; the function skips it with a warning, and the job logs
+  `default_partition_rows` at error while a default partition holds rows.
+  A new partitioned table has no `audit_required` trigger on the parent or a
+  partition unless it needs one.
 - Rows leave a partitioned history table by dropping a partition, not by
   `DELETE`; the application role cannot update or delete its rows.
   `vetchium.drop_expired_partitions(parent regclass, older_than timestamptz,
   audited_tenant text)` is a second `SECURITY DEFINER` function with the same
-  allowlist: it drops each monthly partition whose whole range ended at or
-  before `older_than`, writes one `database.partition.dropped` audit event
-  for each (partition and range) in the same transaction, refuses a cutoff in
-  the future, and never drops a default partition. The workers'
+  allowlist and `lock_timeout`: it drops each monthly partition whose whole
+  range ended at or before `older_than`, writes one
+  `database.partition.dropped` audit event for each (partition and range) in
+  the same transaction, refuses a cutoff in the future or fewer than 90 days
+  in the past, and never drops a default partition. The workers'
   `drop-expired-partitions` job (`workers.dropExpiredPartitionsTimer`, daily)
   calls it with `now()` minus the retention. A table added to one allowlist
   goes into both.
 - `audit_events` is partitioned by month on `created_at`; its primary key is
   `(created_at, audit_event_id)` and nothing references an event. A page
   keyset is `(created_at, audit_event_id)`, never the id alone.
-  `audit_events_default` takes a row that no monthly partition holds, so an
-  audit write never fails; retention never drops it. Every partition the
-  function creates has `UPDATE`, `DELETE`, and `TRUNCATE` revoked from
-  `vetchium_app`. `global_audit_events` stays unpartitioned and unpruned: the
-  coordinator is a separate database with its own config, and it audits only
-  directory commands, which grow with sign-ups and aliases, not with content.
+  `audit_events_default` and `federation_outbox_history_default` take a row
+  that no monthly partition holds, so an audit write or a delivery never
+  fails; retention never drops them. Every partition the function creates
+  has `UPDATE`, `DELETE`, and `TRUNCATE` revoked from `vetchium_app`.
+  `global_audit_events` stays unpartitioned and unpruned: the coordinator is a
+  separate database with its own config, and it audits only directory
+  commands, which grow with sign-ups and aliases, not with content.
 - Retention (D8) is configured in `retention.auditEvents` and
   `retention.federationHistory`, both `8760h` (365 days) in every shipped
-  config. A partition is dropped when its whole month is older than the
-  value, so a row may outlive it by up to a month. The prune jobs for tables
-  that are not partitioned (`prune-federation-history`,
-  `workers.pruneFederationHistoryTimer`, daily) delete at most 1,000 rows
-  per commit of one table, with one audit event per commit, and each scan has
-  an index.
+  config, and each is at least `2160h` (90 days): the config loader refuses a
+  smaller value and `drop_expired_partitions` refuses a cutoff inside 90 days,
+  so a typo never drops recent history. A partition is dropped when its whole
+  month is older than the value, so a row may outlive it by up to a month.
+  The prune jobs for tables that are not partitioned
+  (`prune-federation-history`, `workers.pruneFederationHistoryTimer`, daily)
+  delete at most 1,000 rows per commit of one table, with one audit event per
+  commit, and each scan has an index.
 
 ## Generation
 
@@ -215,10 +230,10 @@ privileges. A separate container then runs the Goose migrations.
   applications in every state the portal APIs reach; run after the two
   before it), `posts` (timeline posts, threads, quotes, a block, and a mute;
   run after `applications`), or `marketplace` (MKT-TST-003; run last). The
-  last five need a fresh stack. `accounts` (`make dev-accounts`, the last step of
-  `make dev-seed`) prints every account read back from the tenant databases;
-  never keep a second list of seeded accounts. An expired offer and a removed application need the clock, so
-  no fixture holds one.
+  last five need a fresh stack. `accounts` (`make dev-accounts`, the last step
+  of `make dev-seed`) prints every account read back from the tenant
+  databases; never keep a second list of seeded accounts. An expired offer and
+  a removed application need the clock, so no fixture holds one.
 - Run `dev-seed` from a Makefile seed target through `$(dev_seed_run)` and
   `$(dev_seed_cmd)`, so `make docker-seed` runs the step in the
   `dev-runner` image.

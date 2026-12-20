@@ -328,12 +328,17 @@ func digest(event Event) ([]byte, error) {
 
 // wireRequest is the mesh representation of event.
 func wireRequest(event Event) federationspec.DeliverEventRequest {
+	var tenant *directoryspec.TenantID
+	if event.DestinationTenantID != "" {
+		id := directoryspec.TenantID(event.DestinationTenantID)
+		tenant = &id
+	}
 	return federationspec.DeliverEventRequest{
 		EventID:                  federationspec.EventID(dbvalue.FormatUUID(event.EventID)),
 		Kind:                     event.Kind,
 		DestinationPrincipalType: event.Destination.Type,
 		DestinationPrincipalDID:  principalDID(event.Destination),
-		DestinationTenantID:      directoryspec.TenantID(event.DestinationTenantID),
+		DestinationTenantID:      tenant,
 		AggregateType:            event.AggregateType,
 		AggregateID:              event.AggregateID,
 		AggregateVersion:         event.AggregateVersion,
@@ -358,7 +363,10 @@ func FromWire(
 		return Event{}, err
 	}
 	var destination Principal
-	if request.DestinationTenantID == "" {
+	var destinationTenant string
+	if request.DestinationTenantID != nil {
+		destinationTenant = string(*request.DestinationTenantID)
+	} else {
 		did, err := dbvalue.ParseUUID(string(request.DestinationPrincipalDID))
 		if err != nil {
 			return Event{}, err
@@ -368,7 +376,7 @@ func FromWire(
 	return Event{
 		EventID: eventID, SourceTenantID: sourceTenantID, Kind: request.Kind,
 		Destination:         destination,
-		DestinationTenantID: string(request.DestinationTenantID),
+		DestinationTenantID: destinationTenant,
 		AggregateType:       request.AggregateType, AggregateID: request.AggregateID,
 		AggregateVersion: request.AggregateVersion, Payload: request.Payload,
 	}, nil

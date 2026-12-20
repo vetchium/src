@@ -17,6 +17,7 @@ import (
 	federationspec "github.com/vetchium/src/typespec/federation"
 	federationproblem "github.com/vetchium/src/typespec/problem/federation"
 
+	"backend/internal/appconfig"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/metrics"
@@ -24,9 +25,11 @@ import (
 
 const (
 	deliveryBatchSize = 100
-	// A lease outlives any one attempt, bounded by the relay timeout, so it
+	// A lease outlives one whole batch: the local applies, which stop after a
+	// third of it, then the relay call, bounded by
+	// meshAPIServer.eventBatchTimeout (30s), then the settling commits. It
 	// only expires after a worker stopped mid-delivery.
-	defaultLeaseTTL = time.Minute
+	defaultLeaseTTL = appconfig.FederationEventLease
 	// Retries back off to five minutes; from this attempt on, about twenty
 	// minutes after the first, every failure is logged for alerting.
 	stalledAttempts = 10
@@ -43,7 +46,7 @@ type DelivererConfig struct {
 	Receiver *Receiver
 	Relay    Relay
 	Log      *slog.Logger
-	// LeaseTTL defaults to one minute.
+	// LeaseTTL defaults to appconfig.FederationEventLease.
 	LeaseTTL time.Duration
 	// MaxAge is the age after which an undelivered event is marked failed
 	// instead of retried, so a receiver that pruned its receipt and watermark
@@ -105,6 +108,9 @@ type disposition struct {
 	// schedules a retry for the reason.
 	fail   bool
 	reason string
+	// deferred leaves a local event untouched because the batch spent its
+	// share of the lease; its lease expires and a later claim takes it.
+	deferred bool
 }
 
 func (d disposition) delivered() bool { return d.outcome != "" }
@@ -167,7 +173,9 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 			settled[i] = disposition{fail: true, reason: "event older than the delivery age limit"}
 		}
 	}
-	remote, err := d.deliverLocally(ctx, claims, leaseToken, settled)
+	remote, err := d.deliverLocally(
+		ctx, claims, leaseToken, settled, now.Add(d.config.LeaseTTL/3),
+	)
 	if err != nil {
 		return result, err
 	}
@@ -183,6 +191,7 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 				completed = append(completed, i)
 			}
 			result.delivered++
+		case outcome.deferred:
 		case outcome.fail:
 			if err := d.fail(ctx, claims[i], leaseToken, outcome.reason); err != nil {
 				return result, err
@@ -212,10 +221,11 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 // deliverLocally applies each event this tenant homes in a transaction of its
 // own that also completes it, so one failing event never rolls back another.
 // It returns the indexes of the events homed elsewhere, which settled leaves
-// for deliverRemotely; every local event is settled.
+// for deliverRemotely; every local event is settled, or deferred once applyUntil
+// has passed so the relay call and the settling commits fit in the lease.
 func (d *Deliverer) deliverLocally(
 	ctx context.Context, claims []claimedEvent, leaseToken pgtype.UUID,
-	settled []disposition,
+	settled []disposition, applyUntil time.Time,
 ) ([]int, error) {
 	type destination struct {
 		principal Principal
@@ -244,6 +254,10 @@ func (d *Deliverer) deliverLocally(
 		}
 		if !isLocal {
 			remote = append(remote, i)
+			continue
+		}
+		if d.config.Now().After(applyUntil) {
+			settled[i] = disposition{deferred: true}
 			continue
 		}
 		outcome, err := d.applyLocally(ctx, claim, leaseToken)

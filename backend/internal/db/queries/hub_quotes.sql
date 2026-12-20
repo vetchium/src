@@ -90,17 +90,21 @@ SELECT q.target_post_id, q.quoter_hub_user_did, q.quote_post_id
 FROM vetchium.hub_post_quotes AS q
 WHERE q.quote_post_id = ANY(sqlc.arg(quote_post_ids)::text[]);
 
--- A redelivered event inserts nothing; zero rows tells the caller to skip the
--- count change.
+-- A redelivered event inserts nothing, and neither does one whose target is
+-- not live at the insert (a removal can commit after the receiver's read, and
+-- cleanup waits longer than the statement timeout, PST-RPL-013); zero rows
+-- tells the caller to skip the count change.
 -- name: InsertHubPostQuote :execrows
 INSERT INTO vetchium.hub_post_quotes (
     target_post_id, quoter_hub_user_did, quoter_handle, quoter_tenant_id,
     quote_post_id
 )
-VALUES (
-    sqlc.arg(target_post_id), sqlc.arg(quoter_hub_user_did),
-    sqlc.arg(quoter_handle), sqlc.arg(quoter_tenant_id),
-    sqlc.arg(quote_post_id)
+SELECT sqlc.arg(target_post_id)::text, sqlc.arg(quoter_hub_user_did)::uuid,
+    sqlc.arg(quoter_handle)::text, sqlc.arg(quoter_tenant_id)::text,
+    sqlc.arg(quote_post_id)::text
+WHERE EXISTS (
+    SELECT 1 FROM vetchium.hub_posts AS p
+    WHERE p.post_id = sqlc.arg(target_post_id) AND p.state = 'live'
 )
 ON CONFLICT (target_post_id, quote_post_id) DO NOTHING;
 

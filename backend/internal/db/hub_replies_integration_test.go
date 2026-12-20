@@ -60,13 +60,13 @@ func (h *repliesHarness) copyRow(postID, replyID, parent string, author pgtype.U
 	if parent != "" {
 		p = pgtype.Text{String: parent, Valid: true}
 	}
-	n, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
+	row, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
 		PostID: postID, ReplyID: replyID, ParentReplyID: p,
 		AuthorHubUserDid: author, AuthorHandle: "replier", AuthorTenantID: "tenant-a",
 		Body: pgtype.Text{String: "copy", Valid: true},
 	})
-	if err != nil || n != 1 {
-		h.t.Fatalf("insert copy = %d, %v", n, err)
+	if err != nil || row.Inserted != 1 {
+		h.t.Fatalf("insert copy = %+v, %v", row, err)
 	}
 	if _, err := h.tx.Exec(h.ctx,
 		`UPDATE vetchium.hub_post_replies SET created_at = $3 WHERE post_id = $1 AND reply_id = $2`,
@@ -185,13 +185,13 @@ func TestHubRepliesParentMustShareThePost(t *testing.T) {
 	parent := h.newID()
 	h.copyRow(postA, parent, "", replier, time.Now())
 
-	_, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
+	row, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
 		PostID: postB, ReplyID: h.newID(), ParentReplyID: pgtype.Text{String: parent, Valid: true},
 		AuthorHubUserDid: replier, AuthorHandle: "replier", AuthorTenantID: "tenant-a",
 		Body: pgtype.Text{String: "x", Valid: true},
 	})
-	if err == nil {
-		t.Fatal("a parent in another post was accepted")
+	if err != nil || row.Inserted != 0 || row.ParentLive || !row.PostLive {
+		t.Fatalf("a parent in another post was accepted: %+v, %v", row, err)
 	}
 }
 
@@ -715,7 +715,7 @@ func TestHubPostReplyTargetIsStoredWithTheHandle(t *testing.T) {
 	top, sub, answer := h.newID(), h.newID(), h.newID()
 	h.copyRow(postID, top, "", replier, time.Now().Add(-time.Hour))
 	h.copyRow(postID, sub, top, replier, time.Now().Add(-50*time.Minute))
-	n, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
+	row, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
 		PostID: postID, ReplyID: answer,
 		ParentReplyID:    pgtype.Text{String: top, Valid: true},
 		ReplyToReplyID:   pgtype.Text{String: sub, Valid: true},
@@ -723,8 +723,8 @@ func TestHubPostReplyTargetIsStoredWithTheHandle(t *testing.T) {
 		AuthorHubUserDid: owner, AuthorHandle: "owner", AuthorTenantID: "tenant-a",
 		Body: pgtype.Text{String: "answer", Valid: true},
 	})
-	if err != nil || n != 1 {
-		t.Fatalf("insert answer = %d, %v", n, err)
+	if err != nil || row.Inserted != 1 {
+		t.Fatalf("insert answer = %+v, %v", row, err)
 	}
 	rows, err := h.q.ListHubPostReplies(h.ctx, sqlc.ListHubPostRepliesParams{
 		PostID: postID, ParentReplyID: pgtype.Text{String: top, Valid: true},

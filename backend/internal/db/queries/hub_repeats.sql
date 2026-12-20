@@ -124,17 +124,21 @@ WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
 -- Original owner side
 -- ---------------------------------------------------------------------------
 
--- A redelivered event inserts nothing; zero rows tells the caller to skip the
--- count change (PST-RPT-007).
+-- A redelivered event inserts nothing, and neither does one whose original is
+-- not live at the insert (a removal can commit after the receiver's read, and
+-- cleanup waits longer than the statement timeout, PST-RPL-013); zero rows
+-- tells the caller to skip the count change (PST-RPT-007).
 -- name: InsertHubPostRepeat :execrows
 INSERT INTO vetchium.hub_post_repeats (
     target_post_id, repeater_hub_user_did, repeater_handle,
     repeater_tenant_id, repeat_post_id
 )
-VALUES (
-    sqlc.arg(target_post_id), sqlc.arg(repeater_hub_user_did),
-    sqlc.arg(repeater_handle), sqlc.arg(repeater_tenant_id),
-    sqlc.arg(repeat_post_id)
+SELECT sqlc.arg(target_post_id)::text, sqlc.arg(repeater_hub_user_did)::uuid,
+    sqlc.arg(repeater_handle)::text, sqlc.arg(repeater_tenant_id)::text,
+    sqlc.arg(repeat_post_id)::text
+WHERE EXISTS (
+    SELECT 1 FROM vetchium.hub_posts AS p
+    WHERE p.post_id = sqlc.arg(target_post_id) AND p.state = 'live'
 )
 ON CONFLICT (target_post_id, repeat_post_id) DO NOTHING;
 

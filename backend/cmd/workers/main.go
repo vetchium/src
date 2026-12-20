@@ -192,7 +192,7 @@ func run(log *slog.Logger) error {
 		}),
 		Relay: events.NewRelay(
 			cfg.MeshAPIServer.BaseURL, meshCredential,
-			cfg.MeshAPIServer.RequestTimeout,
+			cfg.MeshAPIServer.EventBatchTimeout,
 		),
 		Log:    log,
 		MaxAge: cfg.Workers.FederationEventMaxAge,

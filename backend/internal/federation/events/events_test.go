@@ -142,7 +142,7 @@ func TestTenantDestinationsDifferInTheDigestAndRoundTripTheWire(t *testing.T) {
 	}
 	request := wireRequest(event)
 	if request.DestinationPrincipalType != "" || request.DestinationPrincipalDID != "" ||
-		request.DestinationTenantID != "sgp" || len(request.Validate()) != 0 {
+		request.DestinationTenantID == nil || *request.DestinationTenantID != "sgp" || len(request.Validate()) != 0 {
 		t.Fatalf("wire request = %+v, %v", request, request.Validate())
 	}
 	back, err := FromWire(request, "usa1")
