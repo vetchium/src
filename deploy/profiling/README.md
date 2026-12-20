@@ -42,8 +42,57 @@ Each of the three hosts:
   without `sudo`. Accept each host key once, for example with
   `ssh <user>@<ip> true`, because the targets run SSH in batch mode.
 - An IPv4 address that the control host and the other two hosts reach.
+- A clock within 30 seconds of the control host's. A run's certificates start
+  when `make profiling` makes them, so a host that is behind refuses them. A
+  virtual machine's clock stops while its host sleeps; with chrony, add
+  `makestep 1 -1` so it steps the clock back on any offset.
+  `make profiling` checks the offset before it changes a host.
 
 Each load host needs Docker and the same SSH access. Nothing else.
+
+### Hosts as Lima VMs on macOS
+
+On a macOS control host with [Lima](https://lima-vm.io) (`brew install
+lima`), one target makes the three hosts. The VMs use Lima's shared network,
+which needs `socket_vmnet` in a root-owned path and Lima's sudoers file. Set
+both up once:
+
+```bash
+brew install socket_vmnet
+```
+
+```bash
+sudo install -d -o root -g wheel -m 755 /opt/socket_vmnet/bin
+```
+
+```bash
+sudo install -o root -g wheel -m 755 "$(brew --prefix)/opt/socket_vmnet/bin/socket_vmnet" /opt/socket_vmnet/bin/socket_vmnet
+```
+
+```bash
+limactl sudoers > /tmp/etc_sudoers.d_lima && sudo install -o root -g wheel -m 444 /tmp/etc_sudoers.d_lima /private/etc/sudoers.d/lima
+```
+
+Then:
+
+```bash
+make profiling-lima
+```
+
+It creates or starts `vetchium-profiling-global`, `vetchium-profiling-sgp`,
+and `vetchium-profiling-deu` from `deploy/profiling/lima/host.yaml`, with
+Docker Engine, chrony set to `makestep 1 -1`, and your `~/.ssh/*.pub` keys.
+Each VM gets an address on Lima's shared network, which the other VMs reach,
+and forwards no ports to this
+machine. The target records each VM's SSH host key and prints the
+`make profiling` command with the three addresses.
+
+`PROFILING_VM_CPUS` (default 4), `PROFILING_VM_MEMORY_GIB` (8), and
+`PROFILING_VM_DISK_GIB` (50) size a VM when it is created. To change the size
+of existing VMs, delete them first. `make profiling-lima-delete` deletes the
+three VMs and everything on them.
+
+No other target uses Lima, so a Linux control host needs none.
 
 ### Ports
 
