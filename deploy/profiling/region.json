@@ -447,7 +447,7 @@
       "security_opt": ["no-new-privileges:true"]
     },
     "cadvisor": {
-      "image": "gcr.io/cadvisor/cadvisor:v0.52.1@sha256:f40e65878e25c2e78ea037f73a449527a0fb994e303dc3e34cb6b187b4b91435",
+      "image": "ghcr.io/google/cadvisor:v0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916",
       "command": [
         "--housekeeping_interval=10s",
         "--docker_only=true",
