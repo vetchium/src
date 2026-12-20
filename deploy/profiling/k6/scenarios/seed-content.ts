@@ -34,7 +34,7 @@ import type {
   RequestOpeningChangeRequest,
 } from "typespec/orgs/openings/openings";
 import type { OrgOpening } from "typespec/orgs/openings/types";
-import { hubUsers, orgs, regions } from "../lib/accounts.ts";
+import { hubUsers, type OrgAccount, orgs, regions } from "../lib/accounts.ts";
 import { hub, orgs as orgsApi } from "../lib/client.ts";
 import { openingContent } from "../lib/content.ts";
 import { crossRegion, intEnv } from "../lib/env.ts";
@@ -52,21 +52,27 @@ const applicationsPerUser = intEnv("APPLICATIONS_PER_USER", 2);
 // Candidacies one Org user moves through the pipeline in the last phase.
 const candidaciesPerOrgUser = 20;
 
-const totalHubUsers = regions.reduce(
-  (sum, region) => sum + hubUsers(region).length,
+// The accounts the previous sizing already holds have their content; this run
+// creates content only for the accounts after them (PRF-LOAD-005). Follows and
+// applications may still target any account or Opening.
+const prevHubUsers = intEnv("PREV_HUB_USERS", 0);
+const prevOrgs = intEnv("PREV_ORGS", 0);
+
+const newHubUsers = regions.reduce(
+  (sum, region) => sum + Math.max(0, hubUsers(region).length - prevHubUsers),
   0,
 );
 
-// Three phases in order: the Orgs create and publish Openings (setup), the Hub
-// users follow, post, reply, and apply (the scenario), and the Org users work
-// the applications that arrived (teardown). Each Opening and application
-// exists before the phase that needs it starts.
+// Three phases in order: the new Orgs create and publish Openings (setup), the
+// new Hub users follow, post, reply, and apply (the scenario), and the new
+// Org users work the applications that arrived (teardown). Each Opening and
+// application exists before the phase that needs it starts.
 export const options: Options = {
   scenarios: {
     hub: {
       executor: "shared-iterations",
-      vus: intEnv("VUS", 20),
-      iterations: totalHubUsers,
+      vus: intEnv("SEED_VUS", 20),
+      iterations: newHubUsers,
       maxDuration: "6h",
     },
   },
@@ -79,7 +85,9 @@ export const options: Options = {
 
 export function setup(): void {
   for (const region of regions) {
-    orgs(region).forEach((org, orgIndex) => {
+    const list = orgs(region);
+    for (let orgIndex = prevOrgs; orgIndex < list.length; orgIndex++) {
+      const org = list[orgIndex] as OrgAccount;
       const admin = orgsApi(region, (org.users[0] as { token: string }).token);
       const manager = (org.users[0] as { email: string }).email;
       const recruiter = (org.users[1 % org.users.length] as { email: string })
@@ -113,17 +121,17 @@ export function setup(): void {
         };
         admin.post("request-opening-change", publish);
       }
-    });
+    }
   }
 }
 
-// The global iteration number picks the user, so every Hub user of every
+// The global iteration number picks the user, so every new Hub user of every
 // region runs exactly once.
 function userAt(iteration: number): { region: string; index: number } {
   let remaining = iteration;
   for (const region of regions) {
-    const count = hubUsers(region).length;
-    if (remaining < count) return { region, index: remaining };
+    const count = Math.max(0, hubUsers(region).length - prevHubUsers);
+    if (remaining < count) return { region, index: prevHubUsers + remaining };
     remaining -= count;
   }
   throw new Error(`iteration ${iteration} is past the last Hub user`);
@@ -241,7 +249,9 @@ export default function (): void {
 // third get an interview, and a third an offer.
 export function teardown(): void {
   for (const region of regions) {
-    for (const org of orgs(region)) {
+    const list = orgs(region);
+    for (let orgIndex = prevOrgs; orgIndex < list.length; orgIndex++) {
+      const org = list[orgIndex] as OrgAccount;
       org.users.forEach((user, position) => {
         const api = orgsApi(region, user.token);
         const listed =

@@ -1,7 +1,7 @@
 import { SharedArray } from "k6/data";
 
-// `make profiling-seed` writes this file; the k6 service mounts
-// deploy/profiling/.state at /state.
+// The seeder writes this file for every account of the sizing
+// (PRF-SEED-007); load.sh mounts it at /state.
 const accountsPath = "/state/accounts.json";
 
 export interface HubUser {
@@ -29,11 +29,16 @@ interface AccountsFile {
   regions: Record<string, RegionAccounts>;
 }
 
-// Each SharedArray parses the file once and every VU reads the same memory. A
-// SharedArray element is deserialized on each read, so the users and Orgs of a
-// region are one array each, not one element per region.
+// Each SharedArray builds once, in the first VU, and every VU reads the same
+// memory, so a file of hundreds of thousands of Hub users costs one copy. The
+// arrays share one parse, which only the first VU's initialization runs and
+// which the garbage collector frees afterwards. A SharedArray element is
+// deserialized on each read, so the users and Orgs of a region are one array
+// each, not one element per account.
+let parsed: AccountsFile | undefined;
 function load(): AccountsFile {
-  return JSON.parse(open(accountsPath)) as AccountsFile;
+  parsed ??= JSON.parse(open(accountsPath)) as AccountsFile;
+  return parsed;
 }
 
 const regionList = new SharedArray("regions", () =>
