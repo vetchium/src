@@ -262,7 +262,12 @@ code, targets, or text: it can be any Linux or macOS machine.
   `profiling-k6.json`, `profiling-hosts.json` (host and per-container CPU,
   memory, disk, and network), and `profiling-postgres.json` (connections,
   transactions, cache hit ratio, and the slowest statements from
-  `pg_stat_statements`). Grafana allows anonymous viewing on `127.0.0.1` only.
+  `pg_stat_statements`), and `profiling-gateway.json` (Traefik open
+  connections, 502/503/504 answers, request and response bytes, and p95
+  latency by entrypoint; worker job p95 run time against its interval and
+  failed runs). The profiling Traefik sets `--metrics.prometheus.buckets` to
+  5 ms to 10 s so its latency quantiles resolve. Grafana allows anonymous
+  viewing on `127.0.0.1` only.
 
 - **PRF-MON-004** `TestAuditTriggerCost` (`backend/internal/db`) measures the
   `audit_required` trigger on a 1,000-row fan-out commit against a scratch
