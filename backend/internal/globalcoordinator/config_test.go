@@ -16,7 +16,8 @@ func TestLoadConfigFile(t *testing.T) {
     "user": "vetchium_app",
     "name": "global_db",
     "passwordFile": "/run/secrets/global_app_postgres_password",
-    "sslMode": "disable"
+    "sslMode": "disable",
+    "maxConnections": 4
   },
   "env": "dev",
   "tls": {
@@ -52,7 +53,8 @@ func TestLoadConfigFileAcceptsProfiling(t *testing.T) {
     "user": "vetchium_app",
     "name": "global_db",
     "passwordFile": "/credential",
-    "sslMode": "disable"
+    "sslMode": "disable",
+    "maxConnections": 4
   },
   "env": "profiling",
   "tls": {
@@ -86,7 +88,8 @@ func TestLoadConfigFileRejectsUnknownFields(t *testing.T) {
     "user": "vetchium_app",
     "name": "global_db",
     "passwordFile": "/credential",
-    "sslMode": "disable"
+    "sslMode": "disable",
+    "maxConnections": 4
   },
   "env": "dev",
   "forbidden": true
@@ -246,7 +249,8 @@ func TestLoadConfigFileRejectsMalformedDigestKeyID(t *testing.T) {
     "user": "vetchium_app",
     "name": "global_db",
     "passwordFile": "/credential",
-    "sslMode": "disable"
+    "sslMode": "disable",
+    "maxConnections": 4
   },
   "env": "dev",
   "tls": {
@@ -265,6 +269,44 @@ func TestLoadConfigFileRejectsMalformedDigestKeyID(t *testing.T) {
 			_, err := LoadConfigFile(path)
 			if err == nil || !strings.Contains(err.Error(), "identityDigestKeyId") {
 				t.Fatalf("LoadConfigFile() error = %v, want identityDigestKeyId error", err)
+			}
+		})
+	}
+}
+
+func TestLoadConfigFileRequiresPositiveMaxConnections(t *testing.T) {
+	for _, value := range []string{"0", "-1", "null"} {
+		t.Run(value, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			contents := `{
+  "database": {
+    "host": "global-db",
+    "port": 5432,
+    "user": "vetchium_app",
+    "name": "global_db",
+    "passwordFile": "/credential",
+    "sslMode": "disable",
+    "maxConnections": ` + value + `
+  },
+  "env": "dev",
+  "tls": {
+    "certificateFile": "/server.crt",
+    "keyFile": "/server.key",
+    "clientCAFile": "/ca.crt",
+    "healthCertificateFile": "/health.crt",
+    "healthKeyFile": "/health.key",
+    "healthServerName": "global-coordinator.mesh.vetchium.com"
+  },
+  "identityDigestKeyId": "909577e87ebd5395"
+}`
+			if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := LoadConfigFile(path)
+			if err == nil || !strings.Contains(
+				err.Error(), "database.maxConnections must be a positive integer",
+			) {
+				t.Fatalf("LoadConfigFile() error = %v", err)
 			}
 		})
 	}

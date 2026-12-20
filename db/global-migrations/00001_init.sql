@@ -1,5 +1,12 @@
 -- +goose Up
 
+-- Application connections give up on a runaway statement, a lock wait, or a
+-- transaction left open. The owner role that runs migrations, db-seed, and the
+-- Playwright fixtures is unaffected.
+ALTER ROLE vetchium_app SET statement_timeout = '30s';
+ALTER ROLE vetchium_app SET lock_timeout = '10s';
+ALTER ROLE vetchium_app SET idle_in_transaction_session_timeout = '60s';
+
 CREATE SCHEMA IF NOT EXISTS vetchium;
 
 CREATE TYPE vetchium.global_principal_state AS ENUM (
@@ -533,3 +540,6 @@ DROP TYPE IF EXISTS vetchium.global_profile_slug_kind;
 DROP TYPE IF EXISTS vetchium.global_principal_state;
 DROP FUNCTION IF EXISTS vetchium.require_audit();
 DROP FUNCTION IF EXISTS vetchium.mark_transaction_audited();
+ALTER ROLE vetchium_app RESET idle_in_transaction_session_timeout;
+ALTER ROLE vetchium_app RESET lock_timeout;
+ALTER ROLE vetchium_app RESET statement_timeout;

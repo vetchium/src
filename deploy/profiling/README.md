@@ -126,7 +126,9 @@ when you do not give them. `make profiling` never reads them, so give the SSH
 settings again for each deploy.
 
 PostgreSQL settings come from each host's memory and CPU count. No service has
-a CPU or memory limit.
+a CPU or memory limit. The connection pools are fixed by the config
+(`database.maxConnections`), 60 for one tenant, so the `max_connections` floor
+of 200 holds on the smallest host.
 
 `make profiling-info` prints every URL and where the credentials are. The
 Admin portal needs a secure context in the browser, so open it through the

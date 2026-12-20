@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -415,7 +416,8 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "user": "pguser",
     "name": "tenant_db",
     "passwordFile": %q,
-    "sslMode": "disable"
+    "sslMode": "disable",
+    "maxConnections": {"adminAPI": 5, "hubAPI": 20, "orgsAPI": 10, "meshAPI": 10, "mcpServer": 5, "workers": 10}
   },
   "workers": {
     "retryBackoffLimit": "0s",
@@ -808,6 +810,46 @@ func TestLoadFileRejectsMissingOfferedPlans(t *testing.T) {
 	}
 }
 
+func TestLoadFileRequiresPositiveMaxConnections(t *testing.T) {
+	passwordFile := filepath.Join(t.TempDir(), "password")
+	valid, err := os.ReadFile(writeConfig(t, passwordFile, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(writeConfig(t, passwordFile, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Database.MaxConnections; got != (MaxConnections{
+		AdminAPI: 5, HubAPI: 20, OrgsAPI: 10, MeshAPI: 10,
+		MCPServer: 5, Workers: 10,
+	}) {
+		t.Fatalf("max connections = %+v", got)
+	}
+	for _, service := range []string{
+		"adminAPI", "hubAPI", "orgsAPI", "meshAPI", "mcpServer", "workers",
+	} {
+		for _, value := range []string{"0", "-1", "null"} {
+			t.Run(service+"="+value, func(t *testing.T) {
+				pattern := regexp.MustCompile(`"` + service + `": \d+`)
+				changed := pattern.ReplaceAllString(
+					string(valid), `"`+service+`": `+value,
+				)
+				path := filepath.Join(t.TempDir(), "config.json")
+				if err := os.WriteFile(path, []byte(changed), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				_, err := LoadFile(path)
+				want := "database.maxConnections." + service +
+					" must be a positive integer"
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("LoadFile() error = %v, want %q", err, want)
+				}
+			})
+		}
+	}
+}
+
 func TestCheckedInConfigs(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
 	for _, region := range []string{"deu", "ind1", "sgp", "usa1"} {
@@ -842,6 +884,11 @@ func TestCheckedInConfigs(t *testing.T) {
 						"config identifies tenant %q in %q, want tenant %q in %q",
 						cfg.TenantID, cfg.Env, region, test.env,
 					)
+				}
+				// PostgreSQL's default max_connections is 200; migrations,
+				// exporters, and administrators need the other half.
+				if got := cfg.Database.MaxConnections.total(); got > 100 {
+					t.Fatalf("pool sizes add up to %d, want at most 100", got)
 				}
 			})
 		}
@@ -893,7 +940,8 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "user": "pguser",
     "name": "tenant_db",
     "passwordFile": %q,
-    "sslMode": "verify-full"
+    "sslMode": "verify-full",
+    "maxConnections": {"adminAPI": 5, "hubAPI": 20, "orgsAPI": 10, "meshAPI": 10, "mcpServer": 5, "workers": 10}
   },
   "workers": {
     "retryBackoffLimit": "5m",

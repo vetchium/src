@@ -65,6 +65,24 @@ type Database struct {
 	Name         string
 	PasswordFile string
 	SSLMode      string
+	// MaxConnections is the pgx pool size of each service. One tenant's
+	// services together must stay well below PostgreSQL max_connections
+	// (database.md).
+	MaxConnections MaxConnections
+}
+
+type MaxConnections struct {
+	AdminAPI  int32
+	HubAPI    int32
+	OrgsAPI   int32
+	MeshAPI   int32
+	MCPServer int32
+	Workers   int32
+}
+
+func (m MaxConnections) total() int32 {
+	return m.AdminAPI + m.HubAPI + m.OrgsAPI + m.MeshAPI + m.MCPServer +
+		m.Workers
 }
 
 type AdminAPIServer struct {
@@ -272,6 +290,17 @@ type fileDatabase struct {
 	Name         string `json:"name"`
 	PasswordFile string `json:"passwordFile"`
 	SSLMode      string `json:"sslMode"`
+
+	MaxConnections fileMaxConnections `json:"maxConnections"`
+}
+
+type fileMaxConnections struct {
+	AdminAPI  int32 `json:"adminAPI"`
+	HubAPI    int32 `json:"hubAPI"`
+	OrgsAPI   int32 `json:"orgsAPI"`
+	MeshAPI   int32 `json:"meshAPI"`
+	MCPServer int32 `json:"mcpServer"`
+	Workers   int32 `json:"workers"`
 }
 
 type fileAdminAPIServer struct {
@@ -427,6 +456,19 @@ func LoadFile(path string) (Config, error) {
 		"database.sslMode":      raw.Database.SSLMode,
 	} {
 		if err := required(name, value); err != nil {
+			return Config{}, configError(path, err)
+		}
+	}
+	for name, value := range map[string]int32{
+		"database.maxConnections.adminAPI":  raw.Database.MaxConnections.AdminAPI,
+		"database.maxConnections.hubAPI":    raw.Database.MaxConnections.HubAPI,
+		"database.maxConnections.orgsAPI":   raw.Database.MaxConnections.OrgsAPI,
+		"database.maxConnections.meshAPI":   raw.Database.MaxConnections.MeshAPI,
+		"database.maxConnections.mcpServer": raw.Database.MaxConnections.MCPServer,
+		"database.maxConnections.workers":   raw.Database.MaxConnections.Workers,
+	} {
+		if value < 1 {
+			err := fmt.Errorf("%s must be a positive integer", name)
 			return Config{}, configError(path, err)
 		}
 	}
@@ -824,12 +866,13 @@ func LoadFile(path string) (Config, error) {
 		TenantID:          raw.TenantID,
 		Env:               environment,
 		Database: Database{
-			Host:         raw.Database.Host,
-			Port:         uint16(raw.Database.Port),
-			User:         raw.Database.User,
-			Name:         raw.Database.Name,
-			PasswordFile: raw.Database.PasswordFile,
-			SSLMode:      raw.Database.SSLMode,
+			Host:           raw.Database.Host,
+			Port:           uint16(raw.Database.Port),
+			User:           raw.Database.User,
+			Name:           raw.Database.Name,
+			PasswordFile:   raw.Database.PasswordFile,
+			SSLMode:        raw.Database.SSLMode,
+			MaxConnections: MaxConnections(raw.Database.MaxConnections),
 		},
 		AdminAPIServer: AdminAPIServer{
 			SessionTTL: adminSessionTTL,

@@ -20,6 +20,7 @@ func TestConnectKeepsPoolWhenDatabaseIsUnavailable(t *testing.T) {
 		context.Background(),
 		"postgresql://user:password@127.0.0.1:1/database"+
 			"?sslmode=disable&connect_timeout=1",
+		4,
 		logger,
 	)
 	if err != nil {
@@ -37,6 +38,7 @@ func TestConnectSetsBoundedConnectionTimeout(t *testing.T) {
 		context.Background(),
 		"postgresql://user:password@127.0.0.1:1/database"+
 			"?sslmode=disable",
+		4,
 		slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
 	)
 	if err != nil {
@@ -56,10 +58,43 @@ func TestConnectSetsBoundedConnectionTimeout(t *testing.T) {
 	}
 }
 
+func TestConnectSizesThePool(t *testing.T) {
+	pool, err := Connect(
+		context.Background(),
+		"postgresql://user:password@127.0.0.1:1/database"+
+			"?sslmode=disable&connect_timeout=1&pool_max_conns=3",
+		20,
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+	)
+	if err != nil {
+		t.Fatalf("Connect() error = %v", err)
+	}
+	defer pool.Close()
+	if got := pool.Config().MaxConns; got != 20 {
+		t.Fatalf("MaxConns = %d, want the configured 20", got)
+	}
+}
+
+func TestConnectRejectsNonPositivePoolSize(t *testing.T) {
+	for _, size := range []int32{0, -1} {
+		pool, err := Connect(
+			context.Background(),
+			"postgresql://user:password@127.0.0.1:1/database?sslmode=disable",
+			size,
+			slog.New(slog.NewTextHandler(io.Discard, nil)),
+		)
+		if err == nil {
+			pool.Close()
+			t.Fatalf("Connect(%d) error = nil, want pool size error", size)
+		}
+	}
+}
+
 func TestConnectRejectsInvalidConfiguration(t *testing.T) {
 	pool, err := Connect(
 		context.Background(),
 		"postgresql://%zz",
+		4,
 		slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
 	)
 	if err == nil {
@@ -73,6 +108,7 @@ func TestConnectInstrumentsThePool(t *testing.T) {
 		context.Background(),
 		"postgresql://user:password@127.0.0.1:1/database"+
 			"?sslmode=disable&connect_timeout=1",
+		4,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	if err != nil {

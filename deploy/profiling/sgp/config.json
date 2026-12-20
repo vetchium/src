@@ -8,7 +8,15 @@
     "user": "vetchium_app",
     "name": "tenant_db",
     "passwordFile": "/run/secrets/app_postgres_password",
-    "sslMode": "disable"
+    "sslMode": "disable",
+    "maxConnections": {
+      "adminAPI": 5,
+      "hubAPI": 20,
+      "orgsAPI": 10,
+      "meshAPI": 10,
+      "mcpServer": 5,
+      "workers": 10
+    }
   },
   "workers": {
     "retryBackoffLimit": "5m",

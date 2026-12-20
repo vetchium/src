@@ -14,12 +14,19 @@ import (
 const databaseConnectTimeout = 10 * time.Second
 
 func Connect(
-	ctx context.Context, databaseURL string, log *slog.Logger,
+	ctx context.Context, databaseURL string, maxConnections int32,
+	log *slog.Logger,
 ) (*pgxpool.Pool, error) {
+	if maxConnections < 1 {
+		return nil, fmt.Errorf("database pool size must be positive")
+	}
 	poolConfig, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database configuration: %w", err)
 	}
+	// The configuration, not the URL or the CPU count pgx defaults to, sizes
+	// the pool.
+	poolConfig.MaxConns = maxConnections
 	if poolConfig.ConnConfig.ConnectTimeout == 0 {
 		poolConfig.ConnConfig.ConnectTimeout = databaseConnectTimeout
 	}

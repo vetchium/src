@@ -57,7 +57,7 @@ func run(log *slog.Logger, address string) error {
 	ctx, stop := service.SignalContext()
 	defer stop()
 
-	pool, err := db.Connect(ctx, databaseURL, log)
+	pool, err := db.Connect(ctx, databaseURL, config.Database.MaxConnections, log)
 	if err != nil {
 		return err
 	}

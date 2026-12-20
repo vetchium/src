@@ -66,6 +66,22 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
 - Background work (workers, coordinator jobs) commits once per item; each
   item is one logical operation.
 
+## Connections and timeouts
+
+- `database.maxConnections` in the tenant config (`maxConnections` in the
+  coordinator config) sets each service's pgx pool; `db.Connect` applies it
+  and every key is required and positive. pgx otherwise uses the CPU count.
+  Tenant values: `hubAPI` 20, `orgsAPI` 10, `meshAPI` 10, `workers` 10,
+  `adminAPI` 5, `mcpServer` 5, coordinator 10.
+- One tenant's pools, times each service's replica count, stay at or below
+  half of `max_connections` (200 by default, at least 200 when profiling);
+  `TestCheckedInConfigs` caps one replica of each service at 100. The rest is
+  for migrations, exporters, and administrators.
+- The migrations set `statement_timeout` 30s, `lock_timeout` 10s, and
+  `idle_in_transaction_session_timeout` 60s on `vetchium_app` with
+  `ALTER ROLE` (the runner is the PostgreSQL administrator); the table owner
+  has none. A job whose statement can exceed 30 s works in batches.
+
 ## Audit trail
 
 - Every operation that commits an insert, update, or delete of application
