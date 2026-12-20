@@ -206,10 +206,10 @@ func applyFollowEnded(ctx context.Context, tx pgx.Tx, event events.Event) error 
 		return fmt.Errorf("clear follower: %w", err)
 	}
 	if cleared.WasFollower {
-		if err := q.AddHubFollowerCount(ctx, sqlc.AddHubFollowerCountParams{
+		if err := q.InsertHubFollowerDelta(ctx, sqlc.InsertHubFollowerDeltaParams{
 			HubUserDid: followee, Delta: -1,
 		}); err != nil {
-			return fmt.Errorf("count follower: %w", err)
+			return fmt.Errorf("record follower count: %w", err)
 		}
 	}
 	return nil

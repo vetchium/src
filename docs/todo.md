@@ -95,9 +95,6 @@ Each item: what is not done, and what must be decided first.
   `BrowserRouter`. The Preferences ideal-job editor shows "Unsaved changes"
   but does not block leaving. Decide whether hub-ui moves to a data router or
   the guard moves to `portal-ui`.
-- Hub replies deadlock with the fan-out worker, and replies to one post run
-  one at a time. The problems, the product decisions, and a proposed design
-  are in `docs/hub-replies-throughput.md`.
 - Database throughput: the connection pool, the serial deliverer, counters on
   hot rows, audit volume, and retention. The decisions and the build order are
   in `docs/database-throughput.md`.

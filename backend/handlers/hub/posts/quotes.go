@@ -242,10 +242,6 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 					return handlerauth.Result[postsspec.Post]{}, nil,
 						errors.New("quote target not read")
 				}
-				refused, err := admitPost(ctx, s, q, identity.UserDID)
-				if err != nil || refused != nil {
-					return handlerauth.Result[postsspec.Post]{}, refused, err
-				}
 				if refusal, err := unknownTags(ctx, q, request.Tags); err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				} else if refusal != nil {
@@ -255,8 +251,9 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
+				since, capLimit := postCap(s)
 				inserted, err := q.InsertHubQuotePost(ctx, sqlc.InsertHubQuotePostParams{
-					PostID: id, Body: dbvalue.Text(request.Body),
+					Since: since, CapLimit: capLimit, PostID: id, Body: dbvalue.Text(request.Body),
 					AllowReplies: allowReplies(request.AllowReplies),
 					TagOids:      tagOIDs(request.Tags),
 					QuoteTargetType: sqlc.NullVetchiumHubQuoteTargetType{
@@ -273,6 +270,10 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 				})
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
+				}
+				if inserted.InsertedRows == 0 && inserted.CapReached {
+					return handlerauth.Failure[postsspec.Post](
+						hubproblem.HubPostLimitReachedError)
 				}
 				if inserted.InsertedRows == 0 {
 					return handlerauth.AuthenticationFailure[postsspec.Post](

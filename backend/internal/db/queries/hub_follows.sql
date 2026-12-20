@@ -17,8 +17,8 @@ VALUES (
 ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO NOTHING;
 
 -- Reads, without a lock, whether the user is active. A follow takes the
--- per-user advisory lock instead of the user's row, because the row is also
--- the followee's follower_count that another user's follow updates.
+-- per-user advisory lock instead of the user's row, so two users who follow
+-- each other never wait for each other's row.
 -- name: HubUserIsActive :one
 SELECT EXISTS (
     SELECT 1
@@ -86,14 +86,16 @@ SELECT (SELECT count(*) FROM changed)::bigint AS updated_rows,
         AND COALESCE((SELECT bool_or(prev.is_follower) FROM prev), false)
     )::boolean AS was_follower;
 
--- name: AddHubFollowerCount :exec
-UPDATE vetchium.hub_users
-SET follower_count = follower_count + sqlc.arg(delta)::integer
-WHERE hub_user_did = sqlc.arg(hub_user_did);
+-- Records one follow or follow end at this user's tenant; the count job
+-- applies it to hub_user_counters (PST-FOL-010).
+-- name: InsertHubFollowerDelta :exec
+INSERT INTO vetchium.hub_user_count_deltas (hub_user_did, follower_delta)
+VALUES (sqlc.arg(hub_user_did), sqlc.arg(delta)::integer);
 
 -- name: GetHubFollowerCount :one
-SELECT u.follower_count
+SELECT COALESCE(c.follower_count, 0)::integer AS follower_count
 FROM vetchium.hub_users AS u
+LEFT JOIN vetchium.hub_user_counters AS c ON c.hub_user_did = u.hub_user_did
 WHERE u.hub_user_did = sqlc.arg(hub_user_did);
 
 -- Creates the copy, or refreshes the routing hint of an existing one when the

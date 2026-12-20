@@ -55,8 +55,7 @@ func applyQuoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		return err
 	}
 	q := sqlc.New(tx)
-	// The post lock comes first (PST-QTE-013).
-	target, err := q.LockHubPostForQuote(ctx, string(payload.TargetPostID))
+	target, err := q.GetHubPostForQuote(ctx, string(payload.TargetPostID))
 	if isNoRows(err) {
 		return nil
 	}
@@ -85,9 +84,10 @@ func applyQuoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		return fmt.Errorf("insert quote: %w", err)
 	}
 	if inserted == 1 {
-		if _, err := q.IncrementHubPostQuoteCount(
-			ctx, string(payload.TargetPostID)); err != nil {
-			return fmt.Errorf("increment quote count: %w", err)
+		if err := q.InsertHubPostQuoteDelta(ctx, sqlc.InsertHubPostQuoteDeltaParams{
+			PostID: string(payload.TargetPostID), Delta: 1,
+		}); err != nil {
+			return fmt.Errorf("record quote count: %w", err)
 		}
 	}
 	return nil
@@ -109,8 +109,7 @@ func applyUnquoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		return err
 	}
 	q := sqlc.New(tx)
-	// The post lock comes first (PST-QTE-013).
-	target, err := q.LockHubPostForQuote(ctx, string(payload.TargetPostID))
+	target, err := q.GetHubPostForQuote(ctx, string(payload.TargetPostID))
 	if isNoRows(err) || (err == nil &&
 		target.AuthorHubUserDid != event.Destination.DID) {
 		return nil
@@ -136,9 +135,10 @@ func applyUnquoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		return fmt.Errorf("delete quote: %w", err)
 	}
 	if deleted == 1 {
-		if _, err := q.DecrementHubPostQuoteCount(
-			ctx, string(payload.TargetPostID)); err != nil {
-			return fmt.Errorf("decrement quote count: %w", err)
+		if err := q.InsertHubPostQuoteDelta(ctx, sqlc.InsertHubPostQuoteDeltaParams{
+			PostID: string(payload.TargetPostID), Delta: -1,
+		}); err != nil {
+			return fmt.Errorf("record quote count: %w", err)
 		}
 	}
 	return nil

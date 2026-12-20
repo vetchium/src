@@ -126,11 +126,38 @@ async function awaitOnTimeline(reader: Session, post: Post): Promise<void> {
     .toBe(true);
 }
 
-/** Waits until the post owner's tenant lists this many top-level replies. */
+/** Waits until the post's reply count is this many, replies and sub-replies
+ * together. The count worker applies it after the replies commit
+ * (PST-RPL-014). */
+async function awaitReplyCount(
+  s: Session,
+  post: Post,
+  total: number,
+): Promise<void> {
+  await expect
+    .poll(
+      async () =>
+        (
+          await expectPost(
+            await s.posts.get(
+              { owner: post.owner.handle, post_id: post.post_id },
+              s.token,
+            ),
+            200,
+          )
+        ).reply_count,
+      { timeout: 30_000, intervals: [500] },
+    )
+    .toBe(total);
+}
+
+/** Waits until the post owner's tenant lists this many top-level replies and,
+ * with `total`, counts that many replies in all. */
 async function awaitTopReplies(
   s: Session,
   post: Post,
   count: number,
+  total?: number,
 ): Promise<void> {
   await expect
     .poll(
@@ -146,6 +173,7 @@ async function awaitTopReplies(
       { timeout: 30_000, intervals: [500] },
     )
     .toBe(count);
+  if (total !== undefined) await awaitReplyCount(s, post, total);
 }
 
 /** Waits until the post owner's tenant lists the sub-reply with these words. */
@@ -231,7 +259,7 @@ test("from the Timeline a viewer replies inline to a reply and to a sub-reply, a
   await say(a, post, `Sub A ${randomUUID()}`, topA, subB);
   const ownerWords = `Owner words ${randomUUID()}`;
   const ownerReply = await say(owner, post, ownerWords);
-  await awaitTopReplies(viewer, post, 2);
+  await awaitTopReplies(viewer, post, 2, 4);
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
@@ -315,7 +343,7 @@ test("the card previews 10 replies with 2 newest sub-replies and Load more repli
   for (let n = 1; n <= 3; n++) {
     await say(a, post, `Under ${n} ${randomUUID()}`, parent);
   }
-  await awaitTopReplies(viewer, post, 12);
+  await awaitTopReplies(viewer, post, 12, 15);
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
@@ -372,7 +400,7 @@ test("a card whose 10 top-level replies have no sub-replies shows them all and n
   for (let n = 1; n <= 10; n++) {
     await say(a, post, `Reply ${n} ${randomUUID()}`);
   }
-  await awaitTopReplies(viewer, post, 10);
+  await awaitTopReplies(viewer, post, 10, 10);
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
@@ -397,7 +425,7 @@ test("reply and sub-reply author names use a smaller font than the post author, 
   const post = await createPost(owner, `Font post ${randomUUID()}`);
   const top = await say(a, post, `Font top ${randomUUID()}`);
   const sub = await say(a, post, `Font sub ${randomUUID()}`, top);
-  await awaitTopReplies(viewer, post, 1);
+  await awaitTopReplies(viewer, post, 1, 2);
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
@@ -443,7 +471,7 @@ test("a card whose replies all fit shows no Load more replies (PST-THR-012)", as
   const post = await createPost(owner, `Few replies ${randomUUID()}`);
   const top = await say(a, post, `Reply 1 ${randomUUID()}`);
   await say(a, post, `Under 1 ${randomUUID()}`, top);
-  await awaitTopReplies(viewer, post, 1);
+  await awaitTopReplies(viewer, post, 1, 2);
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
@@ -531,7 +559,7 @@ test("the post page has the composer above the tabs, counts in the tabs, and the
   for (let n = 1; n <= 5; n++) {
     subs.push(await say(a, post, `Sub ${n}`, top));
   }
-  await awaitTopReplies(viewer, post, 1);
+  await awaitTopReplies(viewer, post, 1, 6);
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
@@ -575,7 +603,7 @@ test("on the post page a viewer replies to a sub-reply inline (PST-UI-024, PST-U
   const post = await createPost(owner, `Page reply ${randomUUID()}`);
   const top = await say(a, post, `Top ${randomUUID()}`);
   const sub = await say(a, post, `Sub ${randomUUID()}`, top);
-  await awaitTopReplies(viewer, post, 1);
+  await awaitTopReplies(viewer, post, 1, 2);
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
@@ -611,7 +639,7 @@ test("a reply to a sub-reply shows at once on the card and on the post page (PST
   for (let n = 1; n <= 4; n++) {
     subs.push(await say(a, post, `Sub ${n} ${randomUUID()}`, top));
   }
-  await awaitTopReplies(viewer, post, 1);
+  await awaitTopReplies(viewer, post, 1, 5);
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);
@@ -760,6 +788,7 @@ test("an answer to the viewer's sub-reply reads Replying to you (PST-UI-025)", a
   const mine = await say(viewer, post, `Mine ${randomUUID()}`, top);
   const answer = await say(a, post, `Answer ${randomUUID()}`, top, mine);
   await awaitSubReply(viewer, post, top, answer.body ?? "");
+  await awaitReplyCount(viewer, post, 3);
   await awaitOnTimeline(viewer, post);
   await signIn(page, viewer.user);
   await openTimeline(page);

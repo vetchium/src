@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
@@ -136,26 +137,14 @@ func Prepare(tenantID string, now time.Time, reply NewReply) commands.PrepareFun
 		ctx context.Context, tx pgx.Tx, operationID pgtype.UUID,
 	) (*problem.Details, error) {
 		q := sqlc.New(tx)
-		// The lock makes the cap and the insert agree for one replier.
-		if _, err := q.LockHubUserForPosting(ctx, reply.ReplierDID); err != nil {
-			return nil, fmt.Errorf("lock replier: %w", err)
-		}
-		count, err := q.CountHubRepliesSince(ctx, sqlc.CountHubRepliesSinceParams{
-			AuthorHubUserDid: reply.ReplierDID,
-			Since:            dbvalue.Timestamp(now.Add(-Window)),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("count recent replies: %w", err)
-		}
-		if count >= DailyLimit {
-			refusal := hubproblem.HubPostLimitReachedError
-			return &refusal, nil
-		}
 		var parent pgtype.Text
 		if reply.ParentReplyID != nil {
 			parent = dbvalue.Text(*reply.ParentReplyID)
 		}
-		if err := q.InsertPendingHubReplyText(ctx, sqlc.InsertPendingHubReplyTextParams{
+		// The statement counts the replier's replies and inserts below the
+		// cap with no lock; parallel replies of one replier can overshoot it
+		// by the number in flight (PST-RPL-001).
+		inserted, err := q.InsertPendingHubReplyText(ctx, sqlc.InsertPendingHubReplyTextParams{
 			ReplyID: reply.ReplyID, AuthorHubUserDid: reply.ReplierDID,
 			PostOwnerHubUserDid: reply.Post.OwnerDID,
 			PostOwnerHandle:     reply.Post.OwnerHandle,
@@ -164,8 +153,14 @@ func Prepare(tenantID string, now time.Time, reply NewReply) commands.PrepareFun
 			ParentAuthorHubUserDid:  reply.ParentAuthorDID,
 			ReplyToAuthorHubUserDid: reply.ReplyToAuthorDID,
 			OperationID:             operationID, Body: dbvalue.Text(reply.Body),
-		}); err != nil {
+			Since: dbvalue.Timestamp(now.Add(-Window)), CapLimit: DailyLimit,
+		})
+		if err != nil {
 			return nil, fmt.Errorf("insert pending reply text: %w", err)
+		}
+		if inserted == 0 {
+			refusal := hubproblem.HubPostLimitReachedError
+			return &refusal, nil
 		}
 		return nil, writeAudit(ctx, q, auditEvent{
 			tenantID: tenantID, action: "hub.reply.created",
@@ -219,6 +214,30 @@ func settle(
 	})
 }
 
+// insertReply inserts the structure row inside a savepoint: with no lock on
+// the post, a removal and its cleanup can finish between the read and the
+// insert, and the foreign key then rejects the row (gone), which must answer
+// not found and leave the transaction usable (PST-RPL-013).
+func insertReply(
+	ctx context.Context, tx pgx.Tx, params sqlc.InsertHubPostReplyParams,
+) (inserted int64, gone bool, err error) {
+	savepoint, err := tx.Begin(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() { _ = savepoint.Rollback(ctx) }()
+	inserted, err = sqlc.New(savepoint).InsertHubPostReply(ctx, params)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" &&
+		pgErr.ConstraintName == "hub_post_replies_post_id_fkey" {
+		return 0, true, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return inserted, false, savepoint.Commit(ctx)
+}
+
 // handleRegister runs at the post owner's tenant (PST-RPL-003, PST-RPL-007).
 func handleRegister(
 	ctx context.Context, tx pgx.Tx, command commands.Command,
@@ -251,7 +270,7 @@ func handleRegister(
 		return commands.Rejected(hubproblem.HubPostNotFoundError), nil
 	}
 	if err != nil {
-		return commands.Result{}, fmt.Errorf("lock post: %w", err)
+		return commands.Result{}, fmt.Errorf("read post: %w", err)
 	}
 	switch {
 	case post.AuthorHubUserDid != command.Authority.DID ||
@@ -272,15 +291,14 @@ func handleRegister(
 
 	var parent pgtype.Text
 	if payload.ParentReplyID != nil {
-		parentRow, err := q.GetHubPostReplyForUpdate(ctx,
-			sqlc.GetHubPostReplyForUpdateParams{
-				PostID: string(payload.PostID), ReplyID: string(*payload.ParentReplyID),
-			})
+		parentRow, err := q.GetHubPostReply(ctx, sqlc.GetHubPostReplyParams{
+			PostID: string(payload.PostID), ReplyID: string(*payload.ParentReplyID),
+		})
 		if isNoRows(err) {
 			return commands.Rejected(hubproblem.HubReplyNotFoundError), nil
 		}
 		if err != nil {
-			return commands.Result{}, fmt.Errorf("lock parent reply: %w", err)
+			return commands.Result{}, fmt.Errorf("read parent reply: %w", err)
 		}
 		if parentRow.State != sqlc.VetchiumHubPostReplyStateLive {
 			return commands.Rejected(hubproblem.HubReplyNotFoundError), nil
@@ -313,7 +331,7 @@ func handleRegister(
 		replyToHandle = dbvalue.Text(targetRow.AuthorHandle)
 	}
 
-	inserted, err := q.InsertHubPostReply(ctx, sqlc.InsertHubPostReplyParams{
+	inserted, gone, err := insertReply(ctx, tx, sqlc.InsertHubPostReplyParams{
 		PostID: string(payload.PostID), ReplyID: string(payload.ReplyID),
 		ParentReplyID: parent, ReplyToReplyID: replyTo,
 		ReplyToHandle: replyToHandle, AuthorHubUserDid: replier,
@@ -324,18 +342,21 @@ func handleRegister(
 	if err != nil {
 		return commands.Result{}, fmt.Errorf("insert reply: %w", err)
 	}
-	// A redelivered command inserts nothing and changes no count.
+	if gone {
+		return commands.Rejected(hubproblem.HubPostNotFoundError), nil
+	}
+	// A redelivered command inserts nothing and changes no count. The
+	// count job applies the delta (PST-RPL-014).
 	if inserted > 0 {
 		var childDelta int32
 		if parent.Valid {
 			childDelta = 1
 		}
-		if _, err := q.AdjustHubPostReplyCounts(ctx, sqlc.AdjustHubPostReplyCountsParams{
-			ReplyDelta: 1, PostID: string(payload.PostID),
-			ChildDelta: childDelta, ChildRowDelta: childDelta,
-			ParentReplyID: parent,
+		if err := q.InsertHubPostReplyDelta(ctx, sqlc.InsertHubPostReplyDeltaParams{
+			PostID: string(payload.PostID), ParentReplyID: parent,
+			ReplyDelta: 1, ChildDelta: childDelta, ChildRowDelta: childDelta,
 		}); err != nil {
-			return commands.Result{}, fmt.Errorf("adjust reply counts: %w", err)
+			return commands.Result{}, fmt.Errorf("record reply count: %w", err)
 		}
 		if err := writeAudit(ctx, q, auditEvent{
 			tenantID: command.TenantID, action: "hub.post.reply-registered",

@@ -2532,6 +2532,21 @@ export function hubPostReply(
   );
 }
 
+/** Moves a removed post's `removed_at` back past the minute that post cleanup
+ * waits after a removal (PST-RPL-013), so a test need not wait for it. */
+export function moveHubPostRemovedAtBack(
+  postID: string,
+  tenant: TestTenant,
+): void {
+  assertPostID(postID);
+  sqlScalarForTenant(
+    tenant,
+    `UPDATE vetchium.hub_posts
+     SET removed_at = now() - interval '2 minutes'
+     WHERE post_id = ${sqlLiteral(postID)} AND state <> 'live';`,
+  );
+}
+
 /** How many structure rows the post owner's tenant keeps for a post. */
 export function hubPostReplyRowCount(
   postID: string,

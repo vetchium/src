@@ -665,14 +665,16 @@ export const de = {
     pictureAlt: "Profilbild von {{name}}",
     edited: "bearbeitet",
     openInNewTab: "Beitrag in einem neuen Tab öffnen",
-    replyCount_one: "{{count}} Antwort",
-    replyCount_other: "{{count}} Antworten",
-    reshareCount_one: "{{count}} Wiederholung oder Zitat",
-    reshareCount_other: "{{count}} Wiederholungen und Zitate",
+    replyCount_one: "{{count, number(notation: compact)}} Antwort",
+    replyCount_other: "{{count, number(notation: compact)}} Antworten",
+    reshareCount_one:
+      "{{count, number(notation: compact)}} Wiederholung oder Zitat",
+    reshareCount_other:
+      "{{count, number(notation: compact)}} Wiederholungen und Zitate",
     repeatedBy: "Von {{name}} wiederholt",
     repeatedByYou: "Sie haben wiederholt",
-    repliesTab: "Antworten ({{count}})",
-    quotesTab: "Zitate ({{count}})",
+    repliesTab: "Antworten ({{count, number(notation: compact)}})",
+    quotesTab: "Zitate ({{count, number(notation: compact)}})",
     repeat: {
       menu: "Wiederholen oder zitieren",
       menuRepeated: "Wiederholen oder zitieren (bereits wiederholt)",
@@ -785,8 +787,10 @@ export const de = {
         "Weitere Antworten laden (öffnet in einem neuen Tab)",
       posted: "Antwort gesendet",
       viewIt: "Ansehen",
-      showMore_one: "{{count}} weitere Antwort anzeigen",
-      showMore_other: "{{count}} weitere Antworten anzeigen",
+      showMore_one:
+        "{{count, number(notation: compact)}} weitere Antwort anzeigen",
+      showMore_other:
+        "{{count, number(notation: compact)}} weitere Antworten anzeigen",
       hideReplies: "Antworten ausblenden",
       replyTo: "{{name}} antworten",
       replyingTo: "Antwort an {{name}}",

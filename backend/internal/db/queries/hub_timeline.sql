@@ -133,36 +133,36 @@ WHERE l.follow_log_id IN (
 
 -- Posts whose fan-out is pending (PST-TL-003): the oldest oldest_limit, then
 -- the newest newest_limit of the rest, so a backlog of one account's posts
--- never holds back the newer posts of other authors. The lock keeps two
--- workers off one post.
+-- never holds back the newer posts of other authors. The lock is on the
+-- progress row only and keeps two workers off one post; hub_posts is read
+-- without a lock.
 -- name: ListHubPostsToFanOut :many
 WITH oldest AS (
     SELECT o.post_id
-    FROM vetchium.hub_posts AS o
-    WHERE o.fanout_done_at IS NULL
+    FROM vetchium.hub_post_fanouts AS o
     ORDER BY o.created_at, o.post_id
     LIMIT sqlc.arg(oldest_limit)::int
 ), newest AS (
     SELECT n.post_id
-    FROM vetchium.hub_posts AS n
-    WHERE n.fanout_done_at IS NULL
-      AND n.post_id NOT IN (SELECT oldest.post_id FROM oldest)
+    FROM vetchium.hub_post_fanouts AS n
+    WHERE n.post_id NOT IN (SELECT oldest.post_id FROM oldest)
     ORDER BY n.created_at DESC, n.post_id DESC
     LIMIT sqlc.arg(newest_limit)::int
 )
 SELECT p.post_id, p.author_hub_user_did, u.handle AS author_handle, p.state,
-    p.version, p.created_at, p.fanout_cursor, p.kind, p.quote_owner_did,
-    p.quote_owner_address, p.quote_owner_tenant_id, p.quote_target_id
-FROM vetchium.hub_posts AS p
+    p.version, p.created_at, f.cursor AS fanout_cursor, p.kind,
+    p.quote_owner_did, p.quote_owner_address, p.quote_owner_tenant_id,
+    p.quote_target_id
+FROM vetchium.hub_post_fanouts AS f
+JOIN vetchium.hub_posts AS p ON p.post_id = f.post_id
 JOIN vetchium.hub_users AS u ON u.hub_user_did = p.author_hub_user_did
-WHERE p.fanout_done_at IS NULL
-  AND p.post_id IN (
-      SELECT oldest.post_id FROM oldest
-      UNION ALL
-      SELECT newest.post_id FROM newest
-  )
-ORDER BY p.created_at, p.post_id
-FOR UPDATE OF p SKIP LOCKED;
+WHERE f.post_id IN (
+    SELECT oldest.post_id FROM oldest
+    UNION ALL
+    SELECT newest.post_id FROM newest
+)
+ORDER BY f.created_at, f.post_id
+FOR UPDATE OF f SKIP LOCKED;
 
 -- The author's followers after the cursor, by DID (PST-TL-003).
 -- name: ListHubFollowersAfter :many
@@ -178,13 +178,13 @@ ORDER BY r.remote_hub_user_did
 LIMIT sqlc.arg(page_limit);
 
 -- name: SetHubPostFanoutCursor :exec
-UPDATE vetchium.hub_posts
-SET fanout_cursor = sqlc.arg(fanout_cursor)
+UPDATE vetchium.hub_post_fanouts
+SET cursor = sqlc.arg(fanout_cursor)
 WHERE post_id = sqlc.arg(post_id);
 
+-- Ends a post's fan-out, whether it finished or the post is no longer live.
 -- name: MarkHubPostFanoutDone :exec
-UPDATE vetchium.hub_posts
-SET fanout_done_at = now()
+DELETE FROM vetchium.hub_post_fanouts
 WHERE post_id = sqlc.arg(post_id);
 
 -- The database clock, so the trim job and the stored timestamps use one clock

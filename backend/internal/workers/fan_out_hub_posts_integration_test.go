@@ -47,8 +47,7 @@ func TestFanOutHubPostsPagesFollowersAndMarksDoneIntegration(t *testing.T) {
         WHERE kind = 'hub-timeline-post-added' AND aggregate_id = $1`, post); got != "2500" {
 		t.Fatalf("distinct followers = %s", got)
 	}
-	if got := f.scalar(`SELECT (fanout_done_at IS NOT NULL)::text
-        FROM vetchium.hub_posts WHERE post_id = $1`, post); got != "true" {
+	if got := f.fanOutDone(post); got != "true" {
 		t.Fatalf("fanout done = %s", got)
 	}
 	if got := f.auditCounts("hub.post.fanned-out", post); got != "[1000 1000 500]" {
@@ -88,8 +87,7 @@ func TestFanOutHubPostsMarksARemovedPostDoneWithoutEventsIntegration(t *testing.
         WHERE aggregate_id = $1`, post); got != "0" {
 		t.Fatalf("events = %s, want 0", got)
 	}
-	if got := f.scalar(`SELECT (fanout_done_at IS NOT NULL)::text
-        FROM vetchium.hub_posts WHERE post_id = $1`, post); got != "true" {
+	if got := f.fanOutDone(post); got != "true" {
 		t.Fatalf("fanout done = %s", got)
 	}
 	if got := f.auditCounts("hub.post.fanned-out", post); got != "[0]" {
@@ -114,8 +112,8 @@ func (f *postsFixture) fanOutEvents(post string) string {
 
 func (f *postsFixture) fanOutDone(post string) string {
 	f.t.Helper()
-	return f.scalar(`SELECT (fanout_done_at IS NOT NULL)::text
-        FROM vetchium.hub_posts WHERE post_id = $1`, post)
+	return f.scalar(`SELECT (NOT EXISTS (SELECT 1 FROM vetchium.hub_post_fanouts
+        WHERE post_id = $1))::text`, post)
 }
 
 // One commit finishes several small posts together, and a large account in
@@ -272,6 +270,8 @@ func (f *postsFixture) newRepeat(author, owner pgtype.UUID, original string) str
             quote_target_id)
         VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3,
             'owner', 'sgp', $4)`, id, author, owner, original)
+	f.exec(`INSERT INTO vetchium.hub_post_fanouts (post_id, created_at)
+        VALUES ($1, now())`, id)
 	return id
 }
 

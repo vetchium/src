@@ -5,7 +5,7 @@ SELECT
     u.profile_alias,
     u.resident_country,
     u.biography,
-    u.follower_count,
+    COALESCE(counters.follower_count, 0)::integer AS follower_count,
     u.profile_version,
     picture.object_id AS profile_picture_object_id,
     COALESCE(picture.format::text, '')::text AS profile_picture_format,
@@ -15,6 +15,8 @@ SELECT
     COALESCE(languages.items, '[]'::jsonb) AS language_abilities,
     COALESCE(education.items, '[]'::jsonb) AS educational_qualifications
 FROM vetchium.hub_users AS u
+LEFT JOIN vetchium.hub_user_counters AS counters
+    ON counters.hub_user_did = u.hub_user_did
 LEFT JOIN LATERAL (
     SELECT p.object_id, p.format
     FROM vetchium.hub_profile_picture_objects AS p

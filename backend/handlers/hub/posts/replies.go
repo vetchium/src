@@ -700,7 +700,7 @@ func setReplyState(
 			return
 		}
 		if err != nil {
-			s.InternalError(ctx, w, "lock post", err)
+			s.InternalError(ctx, w, "read post", err)
 			return
 		}
 		changed, err := q.SetHubPostReplyState(ctx, sqlc.SetHubPostReplyStateParams{
@@ -719,12 +719,12 @@ func setReplyState(
 		if changed.OldState != changed.NewState {
 			replyDelta, childDelta := countDeltas(
 				changed.OldState, changed.NewState, changed.ParentReplyID.Valid)
-			if _, err := q.AdjustHubPostReplyCounts(ctx,
-				sqlc.AdjustHubPostReplyCountsParams{
+			if err := q.InsertHubPostReplyDelta(ctx,
+				sqlc.InsertHubPostReplyDeltaParams{
 					ReplyDelta: replyDelta, PostID: string(request.PostID),
 					ChildDelta: childDelta, ParentReplyID: changed.ParentReplyID,
 				}); err != nil {
-				s.InternalError(ctx, w, "adjust reply counts", err)
+				s.InternalError(ctx, w, "record reply count", err)
 				return
 			}
 			payload, err := json.Marshal(map[string]any{

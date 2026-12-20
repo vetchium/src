@@ -67,8 +67,9 @@ type fanOutProgress struct {
 }
 
 // fanOutHubPostPage runs one commit for the oldest and the newest pending
-// posts and reports whether there were any. The posts are claimed under the commit, so two
-// workers never enqueue the same page.
+// posts and reports whether there were any. The progress rows are claimed
+// under the commit, so two workers never enqueue the same page; hub_posts is
+// read without a lock.
 //
 // The commit splits its 1,000 events evenly among the posts. A post that
 // needs fewer leaves its share to the others, so a large post gets the rest of
@@ -164,13 +165,16 @@ func (w *Worker) commitFanOutPost(
 		if err := hubfollows.EnqueueTimelinePost(ctx, q, timelinePost, item.followers); err != nil {
 			return err
 		}
-		if err := q.SetHubPostFanoutCursor(ctx, sqlc.SetHubPostFanoutCursorParams{
-			PostID: post.PostID, FanoutCursor: item.cursor,
-		}); err != nil {
-			return err
+		if !item.done {
+			if err := q.SetHubPostFanoutCursor(ctx, sqlc.SetHubPostFanoutCursorParams{
+				PostID: post.PostID, FanoutCursor: item.cursor,
+			}); err != nil {
+				return err
+			}
 		}
 	}
 	if item.done {
+		// Only the progress row changes; the post row is never written.
 		if err := q.MarkHubPostFanoutDone(ctx, post.PostID); err != nil {
 			return err
 		}

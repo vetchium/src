@@ -57,8 +57,7 @@ func applyRepeated(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		return err
 	}
 	q := sqlc.New(tx)
-	// The original's lock comes first (PST-QTE-013).
-	original, err := q.LockHubPostForQuote(ctx, string(payload.OriginalPostID))
+	original, err := q.GetHubPostForQuote(ctx, string(payload.OriginalPostID))
 	if isNoRows(err) {
 		return nil
 	}
@@ -89,9 +88,10 @@ func applyRepeated(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		return fmt.Errorf("insert repeat: %w", err)
 	}
 	if inserted == 1 {
-		if _, err := q.IncrementHubPostRepeatCount(
-			ctx, string(payload.OriginalPostID)); err != nil {
-			return fmt.Errorf("increment repeat count: %w", err)
+		if err := q.InsertHubPostRepeatDelta(ctx, sqlc.InsertHubPostRepeatDeltaParams{
+			PostID: string(payload.OriginalPostID), Delta: 1,
+		}); err != nil {
+			return fmt.Errorf("record repeat count: %w", err)
 		}
 	}
 	return nil
@@ -113,8 +113,7 @@ func applyUnrepeated(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		return err
 	}
 	q := sqlc.New(tx)
-	// The original's lock comes first (PST-QTE-013).
-	original, err := q.LockHubPostForQuote(ctx, string(payload.OriginalPostID))
+	original, err := q.GetHubPostForQuote(ctx, string(payload.OriginalPostID))
 	if isNoRows(err) || (err == nil &&
 		original.AuthorHubUserDid != event.Destination.DID) {
 		return nil
@@ -140,9 +139,10 @@ func applyUnrepeated(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		return fmt.Errorf("delete repeat: %w", err)
 	}
 	if deleted == 1 {
-		if _, err := q.DecrementHubPostRepeatCount(
-			ctx, string(payload.OriginalPostID)); err != nil {
-			return fmt.Errorf("decrement repeat count: %w", err)
+		if err := q.InsertHubPostRepeatDelta(ctx, sqlc.InsertHubPostRepeatDeltaParams{
+			PostID: string(payload.OriginalPostID), Delta: -1,
+		}); err != nil {
+			return fmt.Errorf("record repeat count: %w", err)
 		}
 	}
 	return nil

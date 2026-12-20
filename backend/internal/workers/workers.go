@@ -73,6 +73,7 @@ type Worker struct {
 	chatRequestExpiryDB               *pgxpool.Pool
 	hubPostDB                         *pgxpool.Pool
 	fanOutBudget                      time.Duration
+	countBudget                       time.Duration
 	orgQueries                        orgEmailQueries
 	orgs                              *orgJobs
 	orgAI                             *orgAIJobs
@@ -125,6 +126,7 @@ func New(
 		chatRequestExpiryDB:               db,
 		hubPostDB:                         db,
 		fanOutBudget:                      fanOutBudget(config.FanOutHubPostsTimer),
+		countBudget:                       fanOutBudget(config.ApplyHubCountsTimer),
 		orgQueries:                        queries,
 	}
 	w.jobs = []periodicJob{
@@ -207,6 +209,11 @@ func New(
 			name:     "fan-out-hub-posts",
 			interval: config.FanOutHubPostsTimer,
 			run:      w.fanOutHubPosts,
+		},
+		{
+			name:     "apply-hub-counts",
+			interval: config.ApplyHubCountsTimer,
+			run:      w.applyHubCounts,
 		},
 		{
 			name:     "trim-hub-timelines",

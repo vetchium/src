@@ -232,9 +232,9 @@ func Follower(command commands.Command) (commands.Principal, bool) {
 // lock, so two of one user's changes never hold the copy and the relationship
 // row in opposite orders. A follow takes the copy first and the followee's
 // relationship row second; a block takes them the other way round. The lock
-// is advisory because a follow in the same tenant updates the followee's
-// hub_users row (follower_count), and a row lock on the follower would make
-// two users who follow each other wait for each other's row.
+// is advisory because a row lock on the follower's hub_users row would make
+// two users who follow each other wait for each other's row. It also keeps
+// the follow caps (PST-FOL-004) exact: the count and the insert run under it.
 func lockUser(ctx context.Context, q *sqlc.Queries, did pgtype.UUID) error {
 	if err := q.LockIdempotency(ctx, "hub-follow:"+dbvalue.FormatUUID(did)); err != nil {
 		return fmt.Errorf("lock user relationship changes: %w", err)
@@ -416,10 +416,10 @@ func handleSet(
 			return commands.Result{}, fmt.Errorf("set follower: %w", err)
 		}
 		if set.BecameFollower {
-			if err := q.AddHubFollowerCount(ctx, sqlc.AddHubFollowerCountParams{
+			if err := q.InsertHubFollowerDelta(ctx, sqlc.InsertHubFollowerDeltaParams{
 				HubUserDid: followee, Delta: 1,
 			}); err != nil {
-				return commands.Result{}, fmt.Errorf("count follower: %w", err)
+				return commands.Result{}, fmt.Errorf("record follower count: %w", err)
 			}
 		}
 		following = following || set.UpdatedRows > 0
@@ -691,10 +691,10 @@ func Block(
 		return false, nil
 	}
 	if row.WasFollower {
-		if err := q.AddHubFollowerCount(ctx, sqlc.AddHubFollowerCountParams{
+		if err := q.InsertHubFollowerDelta(ctx, sqlc.InsertHubFollowerDeltaParams{
 			HubUserDid: blocker.DID, Delta: -1,
 		}); err != nil {
-			return false, fmt.Errorf("count follower: %w", err)
+			return false, fmt.Errorf("record follower count: %w", err)
 		}
 	}
 	if err := enqueueRelationshipChanged(ctx, q, tenantID, blocker, blocked,

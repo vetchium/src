@@ -85,7 +85,7 @@ func CheckEvent(
 	return nil
 }
 
-// lockReply locks the post and the reply copy an author event names. ok is
+// lockReply reads the post and locks the reply copy an author event names. ok is
 // false when the event changes nothing: the post or the copy is gone, the
 // destination does not own the post, or the reply is not the origin's.
 func lockReply(
@@ -97,7 +97,7 @@ func lockReply(
 		return sqlc.VetchiumHubPostReply{}, false, nil
 	}
 	if err != nil {
-		return sqlc.VetchiumHubPostReply{}, false, fmt.Errorf("lock post: %w", err)
+		return sqlc.VetchiumHubPostReply{}, false, fmt.Errorf("read post: %w", err)
 	}
 	if post.AuthorHubUserDid != destination {
 		return sqlc.VetchiumHubPostReply{}, false, nil
@@ -179,11 +179,11 @@ func applyRemoved(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	if cleared.ParentReplyID.Valid {
 		childDelta = -1
 	}
-	if _, err := q.AdjustHubPostReplyCounts(ctx, sqlc.AdjustHubPostReplyCountsParams{
+	if err := q.InsertHubPostReplyDelta(ctx, sqlc.InsertHubPostReplyDeltaParams{
 		ReplyDelta: -1, PostID: string(payload.PostID),
 		ChildDelta: childDelta, ParentReplyID: cleared.ParentReplyID,
 	}); err != nil {
-		return fmt.Errorf("adjust reply counts: %w", err)
+		return fmt.Errorf("record reply count: %w", err)
 	}
 	return nil
 }

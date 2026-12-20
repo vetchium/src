@@ -172,6 +172,9 @@ func TestPurgeHubPostsRetiresThenDeletesIntegration(t *testing.T) {
 		t.Errorf("retired audit counts = %s, want [2]", got)
 	}
 
+	// Cleanup starts a minute after removal (PST-RPL-013).
+	f.exec(`UPDATE vetchium.hub_posts SET removed_at = now() - interval '2 minutes'
+        WHERE post_id = ANY($1)`, []string{oldPost, oldQuote})
 	if err := worker.cleanRemovedHubPosts(f.ctx); err != nil {
 		t.Fatal(err)
 	}

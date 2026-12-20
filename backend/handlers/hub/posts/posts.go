@@ -197,51 +197,12 @@ func writePost(
 // first answer (PST-POS-001).
 const replayWindow = 24 * time.Hour
 
-// admitPost locks the author and applies the 24-hour cap (PST-POS-003). The
-// lock makes the cap and the insert agree for one author. It returns the
-// problem to answer, or nil to go on.
-func admitPost(
-	ctx context.Context, s *hubruntime.Server, q *sqlc.Queries, did pgtype.UUID,
-) (*handlerauth.Problem, error) {
-	if refused, err := lockPoster(ctx, q, did); err != nil || refused != nil {
-		return refused, err
-	}
-	return checkPostCap(ctx, s, q, did)
-}
-
-// lockPoster takes the author's posting lock. A caller that must read state
-// the lock protects, before the cap, calls it and checkPostCap itself.
-func lockPoster(
-	ctx context.Context, q *sqlc.Queries, did pgtype.UUID,
-) (*handlerauth.Problem, error) {
-	if _, err := q.LockHubUserForPosting(ctx, did); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return &handlerauth.Problem{
-				Details:         hubproblem.AuthenticationRequiredError,
-				WWWAuthenticate: hubauthn.BearerChallenge,
-			}, nil
-		}
-		return nil, err
-	}
-	return nil, nil
-}
-
-// checkPostCap applies the 24-hour cap to an author whose lock the caller
-// holds.
-func checkPostCap(
-	ctx context.Context, s *hubruntime.Server, q *sqlc.Queries, did pgtype.UUID,
-) (*handlerauth.Problem, error) {
-	count, err := q.CountHubPostsSince(ctx, sqlc.CountHubPostsSinceParams{
-		AuthorHubUserDid: did,
-		Since:            dbvalue.Timestamp(s.CurrentTime().Add(-window)),
-	})
-	if err != nil {
-		return nil, err
-	}
-	if count >= dailyLimit {
-		return &handlerauth.Problem{Details: hubproblem.HubPostLimitReachedError}, nil
-	}
-	return nil, nil
+// postCap is the 24-hour cap (PST-POS-003) as the insert statements take it:
+// the start of the rolling window and the limit. The statement counts and
+// inserts with no lock, so parallel requests of one author can overshoot the
+// cap by the number in flight.
+func postCap(s *hubruntime.Server) (pgtype.Timestamptz, int64) {
+	return dbvalue.Timestamp(s.CurrentTime().Add(-window)), dailyLimit
 }
 
 // createdPost reads a new post in the transaction that wrote it, so the
@@ -297,10 +258,6 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 			func(q *sqlc.Queries) (
 				handlerauth.Result[postsspec.Post], *handlerauth.Problem, error,
 			) {
-				refused, err := admitPost(ctx, s, q, identity.UserDID)
-				if err != nil || refused != nil {
-					return handlerauth.Result[postsspec.Post]{}, refused, err
-				}
 				if refusal, err := unknownTags(ctx, q, request.Tags); err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				} else if refusal != nil {
@@ -310,7 +267,9 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
+				since, capLimit := postCap(s)
 				inserted, err := q.InsertHubPost(ctx, sqlc.InsertHubPostParams{
+					Since: since, CapLimit: capLimit,
 					PostID: id, Body: dbvalue.Text(request.Body),
 					AllowReplies:     allowReplies(request.AllowReplies),
 					TagOids:          tagOIDs(request.Tags),
@@ -322,7 +281,16 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
-				if inserted.InsertedRows == 0 {
+				switch {
+				case inserted.InsertedRows > 0:
+				case inserted.CapReached:
+					return handlerauth.Failure[postsspec.Post](
+						hubproblem.HubPostLimitReachedError)
+				case !inserted.UserActive:
+					return handlerauth.AuthenticationFailure[postsspec.Post](
+						hubproblem.AuthenticationRequiredError,
+						hubauthn.BearerChallenge)
+				default:
 					return handlerauth.Failure[postsspec.Post](planRequired())
 				}
 				post, err := createdPost(ctx, s, q, identity.UserDID, id)

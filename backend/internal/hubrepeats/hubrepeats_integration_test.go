@@ -17,6 +17,7 @@ import (
 	"github.com/vetchium/src/typespec/hub"
 	hubposts "github.com/vetchium/src/typespec/hub/posts"
 
+	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/federation/events"
 	"backend/internal/postid"
@@ -71,12 +72,15 @@ func (f *fixture) cleanUp() {
 	for _, did := range f.users {
 		for _, sql := range []string{
 			`DELETE FROM vetchium.federation_inbox WHERE destination_principal_did = $1`,
+			`DELETE FROM vetchium.hub_user_count_deltas WHERE hub_user_did = $1`,
 			`DELETE FROM vetchium.hub_users WHERE hub_user_did = $1`,
 		} {
 			_, _ = f.owner.Exec(ctx, sql, did)
 		}
 	}
 	for _, id := range f.postIDs {
+		_, _ = f.owner.Exec(ctx, `DELETE FROM vetchium.hub_post_count_deltas
+            WHERE post_id = $1`, id)
 		_, _ = f.owner.Exec(ctx, `DELETE FROM vetchium.federation_event_watermarks
             WHERE aggregate_id = $1`, id)
 	}
@@ -96,6 +100,34 @@ func (f *fixture) scalar(sql string, args ...any) string {
 		f.t.Fatal(err)
 	}
 	return value
+}
+
+// applyCounts runs the count job's statements until the deltas of this
+// fixture's posts and users are gone, as the worker does (PST-RPL-014). Tests
+// share one database, so another test's apply can hold some of the rows for a
+// moment; the loop waits for them.
+func (f *fixture) applyCounts() {
+	f.t.Helper()
+	q := sqlc.New(f.owner)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := q.ApplyHubPostCountDeltas(f.ctx, 1000); err != nil {
+			f.t.Fatal(err)
+		}
+		if _, err := q.ApplyHubUserCountDeltas(f.ctx, 1000); err != nil {
+			f.t.Fatal(err)
+		}
+		if f.scalar(`SELECT ((SELECT count(*) FROM vetchium.hub_post_count_deltas
+            WHERE post_id = ANY($1)) + (SELECT count(*)
+            FROM vetchium.hub_user_count_deltas
+            WHERE hub_user_did = ANY($2)))::text`, f.postIDs, f.users) == "0" {
+			return
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatal("count deltas were not applied")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func (f *fixture) newUser() pgtype.UUID {
@@ -193,8 +225,9 @@ func (f *fixture) unrepeated(
 }
 
 func (f *fixture) count(post string) string {
-	return f.scalar(`SELECT repeat_count::text FROM vetchium.hub_posts
-        WHERE post_id = $1`, post)
+	f.applyCounts()
+	return f.scalar(`SELECT COALESCE(max(repeat_count), 0)::text
+        FROM vetchium.hub_post_counters WHERE post_id = $1`, post)
 }
 
 func (f *fixture) rows(post string) string {

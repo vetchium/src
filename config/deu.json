@@ -37,6 +37,7 @@
     "cleanRemovedHubPostsTimer": "1m",
     "purgeHubPostsTimer": "24h",
     "fanOutHubPostsTimer": "1m",
+    "applyHubCountsTimer": "15s",
     "trimHubTimelinesTimer": "24h",
     "reapHubRelationshipsTimer": "24h",
     "reconcileHubSignupTimer": "10s",

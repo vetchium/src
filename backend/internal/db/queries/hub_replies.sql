@@ -23,27 +23,29 @@ VALUES (
 -- Replier side
 -- ---------------------------------------------------------------------------
 
--- name: CountHubRepliesSince :one
-SELECT count(*)::bigint AS reply_count
-FROM vetchium.hub_reply_texts AS r
-WHERE r.author_hub_user_did = sqlc.arg(author_hub_user_did)
-  AND r.created_at > sqlc.arg(since)::timestamptz;
-
--- name: InsertPendingHubReplyText :exec
+-- Stores the pending reply text. The statement counts the author's replies
+-- since `since` and inserts only below cap_limit, with no lock: parallel
+-- requests of one author can overshoot the cap by the number in flight
+-- (PST-RPL-001). Zero rows means the cap is reached.
+-- name: InsertPendingHubReplyText :execrows
 INSERT INTO vetchium.hub_reply_texts (
     reply_id, author_hub_user_did, post_owner_hub_user_did,
     post_owner_handle, post_owner_tenant_id, post_id, parent_reply_id,
     parent_author_hub_user_did, reply_to_author_hub_user_did, operation_id,
     body, state
 )
-VALUES (
-    sqlc.arg(reply_id), sqlc.arg(author_hub_user_did),
+SELECT sqlc.arg(reply_id), sqlc.arg(author_hub_user_did),
     sqlc.arg(post_owner_hub_user_did), sqlc.arg(post_owner_handle),
     sqlc.arg(post_owner_tenant_id), sqlc.arg(post_id),
     sqlc.narg(parent_reply_id), sqlc.narg(parent_author_hub_user_did),
     sqlc.narg(reply_to_author_hub_user_did),
     sqlc.arg(operation_id), sqlc.arg(body), 'pending'
-);
+WHERE (
+    SELECT count(*)
+    FROM vetchium.hub_reply_texts AS r
+    WHERE r.author_hub_user_did = sqlc.arg(author_hub_user_did)
+      AND r.created_at > sqlc.arg(since)::timestamptz
+) < sqlc.arg(cap_limit)::bigint;
 
 -- Settles one pending reply (PST-RPL-008). Zero rows means the row is gone or
 -- no longer pending.
@@ -230,15 +232,17 @@ ORDER BY deleted.reply_id;
 -- Post owner side
 -- ---------------------------------------------------------------------------
 
--- Locks the post for one reply command (PST-RPL-003, PST-RPL-007).
+-- Reads the post for one reply command (PST-RPL-003, PST-RPL-007) with no
+-- lock: a reply inserts its structure row and a count delta and updates no
+-- shared row, so replies to one post never wait for each other.
 -- name: GetHubPostForReply :one
-SELECT p.post_id, p.author_hub_user_did, p.state, p.allow_replies,
-    p.reply_count
+SELECT p.post_id, p.author_hub_user_did, p.state, p.allow_replies
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
-  AND p.kind <> 'repeat'
-FOR UPDATE;
+  AND p.kind <> 'repeat';
 
+-- Locks the reply copy for an author event. FOR NO KEY UPDATE, so a sub-reply
+-- insert, which takes FOR KEY SHARE on its parent, never waits for it.
 -- name: GetHubPostReplyForUpdate :one
 SELECT r.post_id, r.reply_id, r.parent_reply_id, r.reply_to_reply_id,
     r.reply_to_handle, r.author_hub_user_did,
@@ -247,7 +251,7 @@ SELECT r.post_id, r.reply_id, r.parent_reply_id, r.reply_to_reply_id,
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
   AND r.reply_id = sqlc.arg(reply_id)
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- A redelivered command inserts nothing; zero rows tells the caller to skip
 -- the count change.
@@ -264,26 +268,17 @@ VALUES (
 )
 ON CONFLICT (post_id, reply_id) DO NOTHING;
 
--- Applies the count rule (PST-RPL-014): the caller passes the deltas. The
--- child row count only goes up.
--- name: AdjustHubPostReplyCounts :one
-WITH post AS (
-    UPDATE vetchium.hub_posts AS p
-    SET reply_count = p.reply_count + sqlc.arg(reply_delta)::integer
-    WHERE p.post_id = sqlc.arg(post_id)
-      AND sqlc.arg(reply_delta)::integer <> 0
-    RETURNING p.post_id
-), parent AS (
-    UPDATE vetchium.hub_post_replies AS r
-    SET child_count = r.child_count + sqlc.arg(child_delta)::integer,
-        child_row_count = r.child_row_count
-            + GREATEST(sqlc.arg(child_row_delta)::integer, 0)
-    WHERE r.post_id = sqlc.arg(post_id)
-      AND r.reply_id = sqlc.narg(parent_reply_id)::text
-    RETURNING r.reply_id
+-- Records one change to the counts (PST-RPL-014): the caller passes the
+-- deltas, and the count job applies them. The child row count only goes up,
+-- so only a registered sub-reply passes a child_row_delta.
+-- name: InsertHubPostReplyDelta :exec
+INSERT INTO vetchium.hub_post_count_deltas (
+    post_id, parent_reply_id, reply_delta, child_delta, child_row_delta
 )
-SELECT (SELECT count(*) FROM post)::bigint AS post_rows,
-    (SELECT count(*) FROM parent)::bigint AS parent_rows;
+VALUES (
+    sqlc.arg(post_id), sqlc.narg(parent_reply_id), sqlc.arg(reply_delta)::integer,
+    sqlc.arg(child_delta)::integer, sqlc.arg(child_row_delta)::integer
+);
 
 -- The owner hides or unhides a reply (PST-RPL-012). It returns the old and the
 -- new state so the caller applies the count rule. A repeat writes no row, so
@@ -296,7 +291,7 @@ WITH target AS (
     WHERE r.post_id = sqlc.arg(post_id)
       AND r.reply_id = sqlc.arg(reply_id)
       AND r.state IN ('live', 'hidden_by_owner')
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ),
 changed AS (
     UPDATE vetchium.hub_post_replies AS r
@@ -334,7 +329,7 @@ WITH target AS (
     WHERE r.post_id = sqlc.arg(post_id)
       AND r.reply_id = sqlc.arg(reply_id)
       AND r.state <> 'author_removed'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 )
 UPDATE vetchium.hub_post_replies AS r
 SET state = 'author_removed', body = NULL
@@ -478,11 +473,15 @@ WHERE r.post_id = sqlc.arg(post_id)
 -- Post cleanup (PST-RPL-013)
 -- ---------------------------------------------------------------------------
 
+-- Starts one minute after removal, longer than the 30 s statement_timeout, so
+-- a reply that read the post live has committed or aborted by then
+-- (PST-RPL-013).
 -- name: ListRemovedHubPostsForCleanup :many
 SELECT p.post_id, p.author_hub_user_did, p.version, p.cleanup_author_cursor
 FROM vetchium.hub_posts AS p
 WHERE p.state <> 'live'
   AND p.cleanup_done_at IS NULL
+  AND (p.removed_at IS NULL OR p.removed_at < now() - interval '1 minute')
 ORDER BY p.removed_at NULLS LAST, p.post_id
 LIMIT sqlc.arg(page_limit);
 
@@ -493,7 +492,7 @@ SELECT p.post_id, p.author_hub_user_did, p.state, p.version,
     p.cleanup_author_cursor, p.cleanup_done_at
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- One page of distinct reply authors, ordered by DID. Authors whose replies
 -- are all author_removed hold no words to mark and are left out.

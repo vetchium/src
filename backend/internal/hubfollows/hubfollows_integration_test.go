@@ -114,6 +114,7 @@ func (f *fixture) cleanUp() {
              WHERE aggregate_id = $1::text`,
 			`DELETE FROM vetchium.federation_event_watermarks
              WHERE aggregate_id = $1::text`,
+			`DELETE FROM vetchium.hub_user_count_deltas WHERE hub_user_did = $1`,
 			`DELETE FROM vetchium.hub_users WHERE hub_user_did = $1`,
 		} {
 			var arg any = did
@@ -139,6 +140,34 @@ func (f *fixture) scalar(sql string, args ...any) string {
 		f.t.Fatal(err)
 	}
 	return value
+}
+
+// applyCounts runs the count job's statements until the deltas of this
+// fixture's posts and users are gone, as the worker does (PST-RPL-014). Tests
+// share one database, so another test's apply can hold some of the rows for a
+// moment; the loop waits for them.
+func (f *fixture) applyCounts() {
+	f.t.Helper()
+	q := sqlc.New(f.owner)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := q.ApplyHubPostCountDeltas(f.ctx, 1000); err != nil {
+			f.t.Fatal(err)
+		}
+		if _, err := q.ApplyHubUserCountDeltas(f.ctx, 1000); err != nil {
+			f.t.Fatal(err)
+		}
+		if f.scalar(`SELECT ((SELECT count(*) FROM vetchium.hub_post_count_deltas
+            WHERE post_id = ANY($1)) + (SELECT count(*)
+            FROM vetchium.hub_user_count_deltas
+            WHERE hub_user_did = ANY($2)))::text`, []string{}, f.users) == "0" {
+			return
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatal("count deltas were not applied")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func (f *fixture) newUser() User {
@@ -241,12 +270,13 @@ func (f *fixture) copyState(follower, followee User) string {
 // authorityState reads the followed user's row as "follower:seq:blocked:count".
 func (f *fixture) authorityState(followee, follower User) string {
 	f.t.Helper()
+	f.applyCounts()
 	return f.scalar(`SELECT COALESCE((SELECT r.is_follower::text || ':' || r.follower_seq
             || ':' || r.is_blocked::text
             FROM vetchium.hub_relationships AS r
             WHERE r.local_hub_user_did = $1 AND r.remote_hub_user_did = $2),
-            'none') || ':' || (SELECT follower_count FROM vetchium.hub_users
-            WHERE hub_user_did = $1)`, followee.DID, follower.DID)
+            'none') || ':' || (SELECT COALESCE(max(follower_count), 0)
+            FROM vetchium.hub_user_counters WHERE hub_user_did = $1)`, followee.DID, follower.DID)
 }
 
 func (f *fixture) auditCount(action string, entityID string) string {
@@ -1717,9 +1747,10 @@ func TestSameTenantFollowsThatCrossOrCycleDoNotDeadlockIntegration(t *testing.T)
 			t.Errorf("copy = %s", got)
 		}
 	}
+	f.applyCounts()
 	for _, user := range f.users {
-		if got := f.scalar(`SELECT follower_count::text FROM vetchium.hub_users
-            WHERE hub_user_did = $1`, user); got != "1" {
+		if got := f.scalar(`SELECT COALESCE(max(follower_count), 0)::text
+            FROM vetchium.hub_user_counters WHERE hub_user_did = $1`, user); got != "1" {
 			t.Errorf("follower count = %s", got)
 		}
 	}

@@ -8,12 +8,20 @@
 -- Repeater side
 -- ---------------------------------------------------------------------------
 
--- Creates a Repeat (PST-RPT-004). Every tier repeats, so the statement has no
--- plan gate. The caller locks the user (LockHubUserForPosting) and counts
--- first. The partial unique index gates a second live Repeat of one original:
--- zero inserted rows means the user is not active or already repeats it.
+-- Creates a Repeat (PST-RPT-004) and its pending fan-out row. Every tier
+-- repeats, so the statement has no plan gate. It counts the author's posts
+-- since `since` and inserts only below cap_limit, with no lock
+-- (PST-POS-003). The partial unique index gates a second live Repeat of one
+-- original. Zero inserted rows means the cap is reached (cap_reached), the
+-- user is not active, or the user already repeats it; the caller reads the
+-- live Repeat to tell.
 -- name: InsertHubRepeatPost :one
-WITH inserted AS (
+WITH recent AS (
+    SELECT count(*)::bigint AS posts
+    FROM vetchium.hub_posts AS r
+    WHERE r.author_hub_user_did = sqlc.arg(author_hub_user_did)
+      AND r.created_at > sqlc.arg(since)::timestamptz
+), inserted AS (
     INSERT INTO vetchium.hub_posts (
         post_id, author_hub_user_did, kind, allow_replies,
         quote_target_type, quote_owner_principal_type, quote_owner_did,
@@ -26,10 +34,15 @@ WITH inserted AS (
     FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(author_hub_user_did)
       AND u.hub_user_state = 'active'
+      AND (SELECT recent.posts FROM recent) < sqlc.arg(cap_limit)::bigint
     ON CONFLICT (author_hub_user_did, quote_target_id)
         WHERE kind = 'repeat' AND state = 'live'
     DO NOTHING
-    RETURNING post_id, author_hub_user_did, kind, version
+    RETURNING post_id, author_hub_user_did, kind, version, created_at
+), fanout AS (
+    INSERT INTO vetchium.hub_post_fanouts (post_id, created_at)
+    SELECT inserted.post_id, inserted.created_at FROM inserted
+    RETURNING post_id
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
@@ -45,8 +58,11 @@ WITH inserted AS (
 )
 SELECT (SELECT count(*) FROM inserted)::bigint AS inserted_rows,
     (SELECT count(*) FROM audit)::bigint AS audit_rows,
+    (SELECT count(*) FROM fanout)::bigint AS fanout_rows,
     COALESCE((SELECT max(inserted.version) FROM inserted), 0)::bigint
-        AS version;
+        AS version,
+    ((SELECT recent.posts FROM recent) >= sqlc.arg(cap_limit)::bigint)::boolean
+        AS cap_reached;
 
 -- The author's live Repeat of one original, for a repeat that answers `200`
 -- with the existing ID (PST-RPT-004).
@@ -135,15 +151,11 @@ FROM vetchium.hub_post_repeats AS r
 WHERE r.target_post_id = sqlc.arg(target_post_id)
   AND r.repeat_post_id = sqlc.arg(repeat_post_id);
 
--- name: IncrementHubPostRepeatCount :execrows
-UPDATE vetchium.hub_posts AS p
-SET repeat_count = p.repeat_count + 1
-WHERE p.post_id = sqlc.arg(post_id);
-
--- name: DecrementHubPostRepeatCount :execrows
-UPDATE vetchium.hub_posts AS p
-SET repeat_count = GREATEST(p.repeat_count - 1, 0)
-WHERE p.post_id = sqlc.arg(post_id);
+-- Records one change to a post's Repeat count, applied by the count job
+-- (PST-RPT-007).
+-- name: InsertHubPostRepeatDelta :exec
+INSERT INTO vetchium.hub_post_count_deltas (post_id, repeat_delta)
+VALUES (sqlc.arg(post_id), sqlc.arg(delta)::integer);
 
 -- Deletes one batch of a removed post's Repeat rows (PST-RPL-013).
 -- name: DeleteHubPostRepeatsForCleanup :execrows

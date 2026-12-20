@@ -159,6 +159,8 @@ and `reap-hub-pending-follows` ends follows pending for 30 days.
 deletes every post more than five years after creation. `fan-out-hub-posts`
 sends each new post, quote, and Repeat to its author's followers' Timelines, and
 `trim-hub-timelines` deletes Timeline entries older than 90 days.
+`apply-hub-counts` applies the reply, quote, Repeat, and follower count
+changes, so a count follows a change within a minute.
 `reap-hub-relationships` removes the follow and block rows and copies of idle
 pairs after 30 days. Each job has
 a timer in the region's `config.json`.

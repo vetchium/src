@@ -3,8 +3,9 @@
 The developer settled these decisions on 2026-12-19. They come from profiling
 run `20261219T101427Z` (`seed-content`, then `timeline`, on three local VMs)
 and from a read of every query in `backend/internal/db/queries/`. The reply
-design in [`hub-replies-throughput.md`](hub-replies-throughput.md) stays; this
-doc changes its cap decision (section 3.3) and its cap lock (step 6).
+design of C3 and C4 is built; its rules are in
+[`posts.md`](../agent-guides/posts.md) (PST-RPL-007, PST-RPL-014, PST-TL-003).
+Its caps do not stay exact (D1).
 
 ## 1. Measurements
 
@@ -19,7 +20,7 @@ VictoriaMetrics kept the run's metrics. The numbers are for `sgp`.
 | Outbox backlog after the fan-out burst | about 33,000 events |
 | `audit_events` inserts | 120,364, about 4 times the next table |
 | `hub_users` updates | 10,064, one for each follow (`follower_count`) |
-| Deadlocks | 18 (P1 in `hub-replies-throughput.md`) |
+| Deadlocks | 18, all a reply against the fan-out job (fixed by C3) |
 
 Not verified:
 
@@ -66,7 +67,7 @@ Run `make profiling` after each group and compare with section 1.
 | --- | --- | --- | --- |
 | C1 | Set `pool_max_conns` for each service in its config: 20 for hub-api, sized so the sum of every service stays below `max_connections` (200) | `backend/internal/db/db.go`, `config/`, `deploy/*/<region>/config.json` | hub-api acquire wait is near 0 during `seed-content` |
 | C2 | Set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on `vetchium_app` | `db/migrations/`, `database.md` | The values are in the migration and the guide |
-| C3 | Remove `LockHubUserForPosting`. Build the reply design of `hub-replies-throughput.md` with no cap lock | `backend/handlers/hub/posts/posts.go`, `backend/internal/hubreplies/` | 0 deadlocks; replies to one post run in parallel |
+| C3 | Remove `LockHubUserForPosting`. Build the insert-only reply path with no cap lock (`posts.md`) | `backend/handlers/hub/posts/posts.go`, `backend/internal/hubreplies/` | 0 deadlocks; replies to one post run in parallel |
 | C4 | Move counters off hot rows. Post counts go through `hub_post_count_deltas` and a count worker. Follows insert a follower delta; the same worker applies it to a narrow `hub_user_counters` table | `db/migrations/`, `hubfollows`, `hubreplies`, `hubquotes`, `hubrepeats`, `workers` | `hub_users` updates stay near 0 while users follow |
 | C5 | Drop `following_count` from the Timeline response. Trim each Timeline to 1,000 entries in the `trim-hub-timelines` job, beside the 90-day trim, and run that job hourly instead of daily | `typespec/`, `backend/handlers/hub/posts/timeline.go`, `hubfollows`, `hub_timeline.sql` | No trim and no count in the Timeline write and read paths |
 | C6 | Deliver in batches. Claim up to 100 due rows with `SKIP LOCKED`, group them by destination tenant, send one relay call for each group, and repeat without a pause while batches are full. Run more than one loop at a time | `backend/internal/federation/events/deliverer.go`, a batch relay route in the mesh contract | Delivery keeps up with the `seed-content` insert rate |

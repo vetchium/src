@@ -414,7 +414,7 @@ test("create replays one post for one Idempotency-Key and refuses a changed body
   }
 });
 
-test("concurrent creates at 99 posts let exactly one through the 100-post cap", async ({
+test("concurrent creates at 99 posts may overshoot the 100-post cap by the requests in flight, and the next create is refused (PST-POS-003)", async ({
   request,
 }) => {
   const cast = new Cast(request);
@@ -427,13 +427,23 @@ test("concurrent creates at 99 posts let exactly one through the 100-post cap", 
         api.create({ body: `Race ${n}` }, author),
       ),
     );
-    const statuses = responses.map((response) => response.status()).sort();
-    expect(statuses).toEqual([201, 429, 429, 429, 429]);
+    const statuses = responses.map((response) => response.status());
+    const created = statuses.filter((status) => status === 201).length;
+    expect(created).toBeGreaterThanOrEqual(1);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(
+      5 - created,
+    );
     for (const response of responses.filter((r) => r.status() === 429)) {
       await expectProblem(response, 429, HubPostLimitReachedError.type);
     }
     expect(hubAuditEventsForActor(author.did, "hub.post.created")).toHaveLength(
-      1,
+      created,
+    );
+    // The count is exact once the requests have finished.
+    await expectProblem(
+      await api.create({ body: "After the race" }, author),
+      429,
+      HubPostLimitReachedError.type,
     );
   } finally {
     cast.cleanup();

@@ -28,12 +28,31 @@ func (h *repeatsHarness) repeat(author, owner pgtype.UUID, targetID string) (str
 		PostID: id, QuoteOwnerDid: owner, QuoteOwnerAddress: "owner",
 		QuoteOwnerTenantID: "tenant-b", QuoteTargetID: targetID,
 		AuthorHubUserDid: author, TenantID: "tenant-a",
+		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
+		CapLimit: 100,
 	})
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	if row.InsertedRows != row.AuditRows {
 		h.t.Fatalf("audit rows = %d, want %d", row.AuditRows, row.InsertedRows)
+	}
+	return id, row
+}
+
+// cappedRepeat runs the insert with a cap the author already reached.
+func (h *repeatsHarness) cappedRepeat(author, owner pgtype.UUID, targetID string) (string, sqlc.InsertHubRepeatPostRow) {
+	h.t.Helper()
+	id := h.newID()
+	row, err := h.q.InsertHubRepeatPost(h.ctx, sqlc.InsertHubRepeatPostParams{
+		PostID: id, QuoteOwnerDid: owner, QuoteOwnerAddress: "owner",
+		QuoteOwnerTenantID: "tenant-b", QuoteTargetID: targetID,
+		AuthorHubUserDid: author, TenantID: "tenant-a",
+		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
+		CapLimit: 1,
+	})
+	if err != nil {
+		h.t.Fatal(err)
 	}
 	return id, row
 }
@@ -54,9 +73,12 @@ func (h *repeatsHarness) remove(author pgtype.UUID, targetID string) (sqlc.Remov
 
 func (h *repeatsHarness) repeatCount(postID string) int32 {
 	h.t.Helper()
+	if _, err := h.q.ApplyHubPostCountDeltas(h.ctx, 1000); err != nil {
+		h.t.Fatal(err)
+	}
 	var n int32
 	if err := h.tx.QueryRow(h.ctx,
-		`SELECT repeat_count FROM vetchium.hub_posts WHERE post_id = $1`, postID).Scan(&n); err != nil {
+		`SELECT COALESCE(max(repeat_count), 0) FROM vetchium.hub_post_counters WHERE post_id = $1`, postID).Scan(&n); err != nil {
 		h.t.Fatal(err)
 	}
 	return n
@@ -86,12 +108,14 @@ func TestHubRepeatInsertGateAndRemove(t *testing.T) {
 		t.Fatalf("other author repeat = %+v", other)
 	}
 	// A Repeat counts toward the daily cap.
-	count, err := h.q.CountHubPostsSince(h.ctx, sqlc.CountHubPostsSinceParams{
-		AuthorHubUserDid: author,
-		Since:            pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
-	})
-	if err != nil || count != 1 {
+	var count int
+	if err := h.tx.QueryRow(h.ctx,
+		`SELECT count(*) FROM vetchium.hub_posts WHERE author_hub_user_did = $1`, author).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("count = %d, %v", count, err)
+	}
+	// At the cap the statement inserts nothing and says so (PST-POS-003).
+	if _, capped := h.cappedRepeat(author, owner, h.newID()); !capped.CapReached || capped.InsertedRows != 0 {
+		t.Fatalf("capped repeat = %+v", capped)
 	}
 
 	targets, err := h.q.ListHubLiveRepeatTargets(h.ctx, sqlc.ListHubLiveRepeatTargetsParams{
@@ -242,8 +266,8 @@ func TestHubPostRepeatRowsAndCounts(t *testing.T) {
 	if record() != 1 || record() != 0 {
 		t.Fatal("a redelivered event inserted a second row")
 	}
-	if n, err := h.q.IncrementHubPostRepeatCount(h.ctx, target); err != nil || n != 1 {
-		t.Fatalf("increment = %d, %v", n, err)
+	if err := h.q.InsertHubPostRepeatDelta(h.ctx, sqlc.InsertHubPostRepeatDeltaParams{PostID: target, Delta: 1}); err != nil {
+		t.Fatal(err)
 	}
 	if got := h.repeatCount(target); got != 1 {
 		t.Fatalf("count = %d", got)
@@ -260,7 +284,7 @@ func TestHubPostRepeatRowsAndCounts(t *testing.T) {
 		t.Fatal("delete did not report the missing row")
 	}
 	for range 2 {
-		if _, err := h.q.DecrementHubPostRepeatCount(h.ctx, target); err != nil {
+		if err := h.q.InsertHubPostRepeatDelta(h.ctx, sqlc.InsertHubPostRepeatDeltaParams{PostID: target, Delta: -1}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -317,15 +341,5 @@ func TestHubMutedOrBlockedAmong(t *testing.T) {
 	if err != nil || len(got) != 3 || !slices.Contains(got, muted) ||
 		!slices.Contains(got, blocked) || !slices.Contains(got, blocker) {
 		t.Fatalf("muted or blocked = %v, %v", got, err)
-	}
-}
-
-func TestHubPostLockForQuoteSkipsRepeats(t *testing.T) {
-	h := newRepeatsHarness(t)
-	repeater, owner := h.user("rp-r7"), h.user("rp-o7")
-	target := h.newID()
-	id, _ := h.repeat(repeater, owner, target)
-	if _, err := h.q.LockHubPostForQuote(h.ctx, id); err == nil {
-		t.Fatal("a Repeat was locked as a quote target")
 	}
 }

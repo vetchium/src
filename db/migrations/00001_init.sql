@@ -143,8 +143,6 @@ CREATE TABLE vetchium.hub_users (
             char_length(ideal_job) BETWEEN 1 AND 2000
         )
     ),
-    -- Maintained with hub_relationships.is_follower (PST-FOL-010).
-    follower_count integer NOT NULL DEFAULT 0 CHECK (follower_count >= 0),
     totp_secret_ciphertext bytea,
     totp_enabled boolean NOT NULL DEFAULT false,
     totp_last_timestep bigint,
@@ -4207,9 +4205,6 @@ CREATE TABLE vetchium.hub_posts (
     allow_replies boolean NOT NULL DEFAULT true,
     -- 0 to 3 Opening catalog tags, NULL when none (PST-TAG-004).
     tag_oids text[],
-    reply_count integer NOT NULL DEFAULT 0 CHECK (reply_count >= 0),
-    quote_count integer NOT NULL DEFAULT 0 CHECK (quote_count >= 0),
-    repeat_count integer NOT NULL DEFAULT 0 CHECK (repeat_count >= 0),
     state vetchium.hub_post_state NOT NULL DEFAULT 'live',
     revision integer NOT NULL DEFAULT 1,
     version bigint NOT NULL DEFAULT 1,
@@ -4221,12 +4216,6 @@ CREATE TABLE vetchium.hub_posts (
     -- The last reply author whose hub-post-removed event a cleanup commit
     -- enqueued; the next commit resumes after it.
     cleanup_author_cursor uuid,
-    -- Set when fan-out to followers finished; NULL while it is pending
-    -- (PST-TL-003).
-    fanout_done_at timestamptz,
-    -- The last follower DID whose hub-timeline-post-added event a fan-out
-    -- commit enqueued; the next commit resumes after it.
-    fanout_cursor uuid,
     -- The quote target reference (PST-OWN-004, PST-QTE-002). The address is a
     -- handle or an Org domain; the tenant is a routing hint only
     -- (federation.md). The target ID is a post ID or an Opening number.
@@ -4296,13 +4285,74 @@ CREATE INDEX hub_posts_created_idx ON vetchium.hub_posts (created_at, post_id);
 -- The post cleanup scan (PST-RPL-013).
 CREATE INDEX hub_posts_cleanup_idx ON vetchium.hub_posts (removed_at, post_id)
     WHERE state <> 'live' AND cleanup_done_at IS NULL;
--- The fan-out scan (PST-TL-003).
-CREATE INDEX hub_posts_fanout_idx ON vetchium.hub_posts (created_at, post_id)
-    WHERE fanout_done_at IS NULL;
 -- One live Repeat of a post for each author (PST-RPT-004).
 CREATE UNIQUE INDEX hub_posts_live_repeat_idx ON vetchium.hub_posts
     (author_hub_user_did, quote_target_id)
     WHERE kind = 'repeat' AND state = 'live';
+
+-- The pending fan-out of a post to its author's followers (PST-TL-003). A new
+-- post, quote, or Repeat inserts its row; the fan-out job deletes it when the
+-- fan-out ends. Only this table changes while a fan-out runs, never hub_posts.
+CREATE TABLE vetchium.hub_post_fanouts (
+    post_id text COLLATE "C" PRIMARY KEY
+        REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
+    -- The post's created_at, so the scan needs no join.
+    created_at timestamptz NOT NULL,
+    -- The last follower DID whose hub-timeline-post-added event a fan-out
+    -- commit enqueued; the next commit resumes after it.
+    cursor uuid
+);
+-- The fan-out scan (PST-TL-003).
+CREATE INDEX hub_post_fanouts_scan_idx ON vetchium.hub_post_fanouts
+    (created_at, post_id);
+
+-- The reply, quote, and Repeat counts of a post (PST-RPL-014). Only the count
+-- job writes it, so no request waits on a counter row. No row reads as 0.
+CREATE TABLE vetchium.hub_post_counters (
+    post_id text COLLATE "C" PRIMARY KEY
+        REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
+    reply_count integer NOT NULL DEFAULT 0 CHECK (reply_count >= 0),
+    quote_count integer NOT NULL DEFAULT 0 CHECK (quote_count >= 0),
+    repeat_count integer NOT NULL DEFAULT 0 CHECK (repeat_count >= 0)
+);
+
+-- One row for each change to a post's counts, inserted in the transaction of
+-- the change and applied once by the count job. No key and no foreign key, so
+-- an insert locks no shared row.
+CREATE TABLE vetchium.hub_post_count_deltas (
+    -- Orders the count job's batches; not a key.
+    delta_id bigint GENERATED ALWAYS AS IDENTITY,
+    post_id text COLLATE "C" NOT NULL,
+    -- The parent reply whose child_count and child_row_count change.
+    parent_reply_id text COLLATE "C",
+    reply_delta integer NOT NULL DEFAULT 0,
+    child_delta integer NOT NULL DEFAULT 0,
+    -- Only a registered sub-reply adds to it; the job applies the positive
+    -- part, so the child row count never goes down (PST-RPL-014).
+    child_row_delta integer NOT NULL DEFAULT 0,
+    quote_delta integer NOT NULL DEFAULT 0,
+    repeat_delta integer NOT NULL DEFAULT 0
+);
+-- The count job's scan (PST-RPL-014).
+CREATE INDEX hub_post_count_deltas_scan_idx
+    ON vetchium.hub_post_count_deltas (delta_id);
+
+-- The follower counts of Hub users (PST-FOL-010).
+CREATE TABLE vetchium.hub_user_counters (
+    hub_user_did uuid PRIMARY KEY
+        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    follower_count integer NOT NULL DEFAULT 0 CHECK (follower_count >= 0)
+);
+
+-- One row for each follow or follow end at this user's tenant, applied once
+-- by the count job.
+CREATE TABLE vetchium.hub_user_count_deltas (
+    delta_id bigint GENERATED ALWAYS AS IDENTITY,
+    hub_user_did uuid NOT NULL,
+    follower_delta integer NOT NULL
+);
+CREATE INDEX hub_user_count_deltas_scan_idx
+    ON vetchium.hub_user_count_deltas (delta_id);
 
 CREATE TABLE vetchium.hub_post_revisions (
     post_id text COLLATE "C" NOT NULL
@@ -4590,6 +4640,11 @@ $$;
 -- +goose StatementEnd
 
 -- +goose Down
+DROP TABLE IF EXISTS vetchium.hub_user_count_deltas;
+DROP TABLE IF EXISTS vetchium.hub_user_counters;
+DROP TABLE IF EXISTS vetchium.hub_post_count_deltas;
+DROP TABLE IF EXISTS vetchium.hub_post_counters;
+DROP TABLE IF EXISTS vetchium.hub_post_fanouts;
 DROP TABLE IF EXISTS vetchium.hub_post_replies;
 DROP TABLE IF EXISTS vetchium.hub_post_repeats;
 DROP TABLE IF EXISTS vetchium.hub_post_quotes;
