@@ -78,6 +78,27 @@ Run `make profiling` after each group and compare with section 1.
 | C11 | Add the foreign-key indexes that reads use: `hub_work_experiences`, `hub_certifications`, and `hub_educational_qualifications` on `hub_user_did`; `hub_sessions (hub_user_did)`; `org_sessions (org_user_id)` | `db/migrations/` | The indexes exist; actor columns such as `created_by` stay unindexed |
 | C12 | Measure the deferred `audit_required` trigger cost on a 1,000-row fan-out commit | profiling | The cost is known. If it is high, decide whether production keeps the trigger |
 
+C12 result (`TestAuditTriggerCost`, `backend/internal/db/audit_trigger_cost_test.go`):
+a scratch PostgreSQL 19.0 container under Docker Desktop on an Apple M3 Pro
+(12 CPUs), not a profiling VM. One transaction as `vetchium_app` inserts one
+post's 1,000 `hub_timeline_entries` rows and one audit event; the control
+writes the same rows to a copy of the table with the same primary key,
+indexes, and foreign key but no `audit_required` trigger. 300 runs for each
+variant, alternating which goes first, after 5 warm-up runs:
+
+| Phase | With trigger (median / p95) | Without (median / p95) | Median delta |
+| --- | --- | --- | --- |
+| Insert statements | 13.02 / 16.12 ms | 13.07 / 15.79 ms | -0.05 ms (-0.4 %) |
+| Commit | 1.26 / 3.86 ms | 0.86 / 7.16 ms | +0.40 ms (+46 %) |
+| Total | 14.42 / 19.92 ms | 14.09 / 20.05 ms | +0.33 ms (+2.4 %) |
+
+A run of 100 gave the same shape (total +0.31 ms, +2.1 %). The deferred check
+queues 1,000 trigger events and runs them at commit, about 0.4 µs a row. The
+commit share is large only because the commit is small; the whole
+transaction grows by about 2 %, under the 10 % threshold, so the cost does not
+look high. The developer decides whether production keeps the trigger. A
+profiling VM with a larger table and concurrent writers may differ.
+
 Leave the Org-side full scans (`org_opening_stages`, `org_openings`,
 `org_users`) alone until a run with a larger seed. Those tables hold about 200
 rows, so a full scan is the correct plan today.

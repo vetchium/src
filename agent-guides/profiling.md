@@ -255,6 +255,11 @@ code, targets, or text: it can be any Linux or macOS machine.
   transactions, cache hit ratio, and the slowest statements from
   `pg_stat_statements`). Grafana allows anonymous viewing on `127.0.0.1` only.
 
+- **PRF-MON-004** `TestAuditTriggerCost` (`backend/internal/db`) measures the
+  `audit_required` trigger on a 1,000-row fan-out commit against a scratch
+  database. Run it with `VETCHIUM_BENCH=1 make test-go
+  GOTESTFLAGS='-count=1 -run TestAuditTriggerCost -v'`; `make test` skips it.
+
 ## Out of scope
 
 TLS, DNS, the Hub and Orgs portals, AI models, dataset snapshots, firewall
