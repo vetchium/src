@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -64,16 +65,18 @@ func removeSeeded(t *testing.T, tenant, global *pgxpool.Pool) {
 	}
 }
 
-func TestSeedProducesAccountsThatSignIn(t *testing.T) {
-	tenantPool := scratchPool(t, "TENANT_DATABASE_URL")
-	globalPool := scratchPool(t, "GLOBAL_DATABASE_URL")
-	removeSeeded(t, tenantPool, globalPool)
-	t.Cleanup(func() { removeSeeded(t, tenantPool, globalPool) })
-
+// seedEnvironment writes the secrets and configuration of a scratch run and
+// returns a loader of configs for the given totals.
+func seedEnvironment(t *testing.T) (
+	load func(hubUsers, orgs, orgUsers string) (config, error),
+	accountsPath string,
+) {
+	t.Helper()
 	secrets := t.TempDir()
 	for name, value := range map[string]string{
 		"identity_digest_key":     "test-digest-secret\n",
 		"profiling_user_password": testPassword,
+		"profiling_session_key":   "test-session-key\n",
 	} {
 		if err := os.WriteFile(filepath.Join(secrets, name), []byte(value), 0o600); err != nil {
 			t.Fatal(err)
@@ -92,32 +95,143 @@ func TestSeedProducesAccountsThatSignIn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	accountsPath := filepath.Join(t.TempDir(), "accounts.json")
-	environment := map[string]string{
-		"PROFILING_GLOBAL_DSN":    os.Getenv("GLOBAL_DATABASE_URL"),
-		"PROFILING_SGP_DSN":       os.Getenv("TENANT_DATABASE_URL"),
-		"PROFILING_DEU_DSN":       os.Getenv("TENANT_DATABASE_URL"),
-		"PROFILING_SGP_BASE_URL":  "http://192.0.2.2",
-		"PROFILING_DEU_BASE_URL":  "http://192.0.2.3",
-		"PROFILING_SECRETS_DIR":   secrets,
-		"PROFILING_CONFIG_DIR":    configDir,
-		"PROFILING_ACCOUNTS_FILE": accountsPath,
-		"HUB_USERS":               "3",
-		"ORGS":                    "2",
-		"ORG_USERS":               "2",
-	}
-	cfg, err := loadConfig(func(name string) string { return environment[name] })
+	accountsPath = filepath.Join(t.TempDir(), "accounts.json")
+	return func(hubUsers, orgs, orgUsers string) (config, error) {
+		environment := map[string]string{
+			"PROFILING_GLOBAL_DSN":    os.Getenv("GLOBAL_DATABASE_URL"),
+			"PROFILING_SGP_DSN":       os.Getenv("TENANT_DATABASE_URL"),
+			"PROFILING_DEU_DSN":       os.Getenv("TENANT_DATABASE_URL"),
+			"PROFILING_SGP_BASE_URL":  "http://192.0.2.2",
+			"PROFILING_DEU_BASE_URL":  "http://192.0.2.3",
+			"PROFILING_SECRETS_DIR":   secrets,
+			"PROFILING_CONFIG_DIR":    configDir,
+			"PROFILING_ACCOUNTS_FILE": accountsPath,
+			"HUB_USERS":               hubUsers,
+			"ORGS":                    orgs,
+			"ORG_USERS":               orgUsers,
+		}
+		return loadConfig(func(name string) string { return environment[name] })
+	}, accountsPath
+}
+
+func quietLog() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func TestSeedIsAdditive(t *testing.T) {
+	tenantPool := scratchPool(t, "TENANT_DATABASE_URL")
+	globalPool := scratchPool(t, "GLOBAL_DATABASE_URL")
+	removeSeeded(t, tenantPool, globalPool)
+	t.Cleanup(func() { removeSeeded(t, tenantPool, globalPool) })
+	load, accountsPath := seedEnvironment(t)
+	ctx := context.Background()
+
+	small, err := load("3", "1", "2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := run(ctx, quietLog(), small); err != nil {
+		t.Fatal(err)
+	}
+	first := readAccounts(t, accountsPath)
+	var hubRows, orgRows int
+	count := func() {
+		if err := tenantPool.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM vetchium.hub_users WHERE handle LIKE 'prf%00-%'),
+			(SELECT count(*) FROM vetchium.orgs WHERE display_name LIKE 'Profiling Org %')`,
+		).Scan(&hubRows, &orgRows); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count()
+	if hubRows != 6 || orgRows != 2 {
+		t.Fatalf("after 3 and 1: %d Hub users, %d Orgs, want 6 and 2", hubRows, orgRows)
+	}
+
+	// The same totals again change nothing and rewrite the same file.
+	if err := run(ctx, quietLog(), small); err != nil {
+		t.Fatalf("repeat run: %v", err)
+	}
+	if again := readAccounts(t, accountsPath); !reflect.DeepEqual(first, again) {
+		t.Fatal("a repeat run changed accounts.json")
+	}
+	count()
+	if hubRows != 6 || orgRows != 2 {
+		t.Fatalf("repeat run inserted rows: %d Hub users, %d Orgs", hubRows, orgRows)
+	}
+
+	big, err := load("5", "2", "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(ctx, quietLog(), big); err != nil {
+		t.Fatal(err)
+	}
+	count()
+	if hubRows != 10 || orgRows != 4 {
+		t.Fatalf("after 5 and 2: %d Hub users, %d Orgs, want 10 and 4", hubRows, orgRows)
+	}
+	second := readAccounts(t, accountsPath)
+	for region, before := range first.Regions {
+		after := second.Regions[region]
+		if len(after.HubUsers) != 5 || len(after.Orgs) != 2 {
+			t.Fatalf("%s: %d Hub users and %d Orgs listed, want 5 and 2",
+				region, len(after.HubUsers), len(after.Orgs))
+		}
+		if !reflect.DeepEqual(before.HubUsers, after.HubUsers[:3]) ||
+			!reflect.DeepEqual(before.Orgs, after.Orgs[:1]) {
+			t.Fatalf("%s: tokens of the first accounts changed", region)
+		}
+		for _, user := range after.HubUsers {
+			if _, err := tenantsqlc.New(tenantPool).AuthenticateHubSession(
+				ctx, credentials.TokenHash(user.Token),
+			); err != nil {
+				t.Fatalf("%s %s: session: %v", region, user.Handle, err)
+			}
+		}
+		for _, org := range after.Orgs {
+			for _, user := range org.Users {
+				if _, err := tenantsqlc.New(tenantPool).AuthenticateOrgSession(
+					ctx, credentials.TokenHash(user.Token),
+				); err != nil {
+					t.Fatalf("%s: session: %v", user.Email, err)
+				}
+			}
+		}
+	}
+
+	// A smaller target, or another Org size, is refused before any write.
+	for _, totals := range [][3]string{{"4", "2", "2"}, {"5", "1", "2"}, {"5", "2", "3"}} {
+		cfg, err := load(totals[0], totals[1], totals[2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = run(ctx, quietLog(), cfg)
+		if err == nil || !strings.Contains(err.Error(), "sgp") && !strings.Contains(err.Error(), "deu") {
+			t.Fatalf("totals %v: error = %v, want a refusal naming a region", totals, err)
+		}
+	}
+	count()
+	if hubRows != 10 || orgRows != 4 {
+		t.Fatalf("a refused run wrote rows: %d Hub users, %d Orgs", hubRows, orgRows)
+	}
+}
+
+func TestSeedProducesAccountsThatSignIn(t *testing.T) {
+	tenantPool := scratchPool(t, "TENANT_DATABASE_URL")
+	globalPool := scratchPool(t, "GLOBAL_DATABASE_URL")
+	removeSeeded(t, tenantPool, globalPool)
+	t.Cleanup(func() { removeSeeded(t, tenantPool, globalPool) })
+
+	load, accountsPath := seedEnvironment(t)
+	cfg, err := load("3", "2", "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := quietLog()
 	ctx := context.Background()
 	if err := run(ctx, log, cfg); err != nil {
 		t.Fatal(err)
-	}
-	if err := run(ctx, log, cfg); err == nil ||
-		!strings.Contains(err.Error(), "already holds seeded accounts") {
-		t.Fatalf("second run error = %v, want a refusal", err)
 	}
 
 	info, err := os.Stat(accountsPath)

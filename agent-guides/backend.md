@@ -78,6 +78,8 @@ Applies to API servers and workers under `backend/`.
 - Each API server, `workers`, and `global-coordinator` service in both compose
   files sets `METRICS_LISTEN_ADDRESS=:9464` and gets a target in
   `dev/observability/victoriametrics-scrape.yml`. Never set it in `deploy/`.
+- Never name a metric label `job`, `instance`, `tenant`, or `run`: the scrape
+  sets them and renames the metric's own label to `exported_<name>`.
 - Change `deploy/production/` only when the task includes production.
 - MCP is not public. Before a `mcp.<tenant-domain>/mcp` router: authorization
   flow, TLS, request limits, and an allowed-origin policy. Never attach

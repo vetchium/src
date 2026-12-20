@@ -120,8 +120,7 @@ serving_services = $$(docker compose -f $(1) config --services | \
 	api-coverage-report repository-json-fmt repository-json-check-ready \
 	repository-json-check video-demos-deps video-demos-check \
 	video-demos-check-ready video-demo video-demos-voice-deps \
-	docker publish staging staging-clean profiling profiling-info profiling-seed \
-	profiling-clean profiling-load profiling-lima profiling-lima-delete \
+	docker publish staging staging-clean profiling profiling-clean \
 	profiling-k6-deps profiling-k6-check \
 	profiling-k6-check-ready \
 	clean docker-test test-runner
@@ -733,56 +732,38 @@ staging:
 staging-clean:
 	$(MAKE) -C deploy/staging clean
 
+# The sizings file `make profiling` reads; a relative path is relative to here.
+VMSIZING_FILE ?= deploy/profiling/vmsizing.json
+
 # Deploys the images `latest` names, or TAG=<tag>, to three hosts that already
-# run Docker, from scratch: GLOBAL_IP runs the global coordinator, SGP_IP and
-# DEU_IP run the `sgp` and `deu` tenants. The hosts can be remote; set
-# PROFILING_SSH_USER and PROFILING_SSH_OPTS for them. It then starts
-# VictoriaMetrics and Grafana on this machine, keeping earlier runs' metrics.
-# See agent-guides/profiling.md.
+# run Docker, from scratch, then measures whether the hosts carry the sizings
+# of deploy/profiling/vmsizing.json: GLOBAL_IP runs the global coordinator,
+# SGP_IP and DEU_IP run the `sgp` and `deu` tenants. The hosts can be remote;
+# set PROFILING_SSH_USER and PROFILING_SSH_OPTS for them.
+# VMSIZING=m or VMSIZING=xs,s,m selects sizings (default: the smallest). They run
+# smallest first, stopping at the first that does not pass, and the verdicts go
+# to deploy/profiling/reports/<run>/report.md. VMSIZING_FILE=<path> reads
+# another sizings file. LOAD_HOSTS='<host> …' runs k6 on those machines instead
+# of here. The file and the selection are checked before any host changes. It
+# starts VictoriaMetrics and Grafana on this machine, keeping earlier runs'
+# metrics, and leaves everything running for inspection. Needs Go on this
+# machine. See agent-guides/profiling.md.
 profiling:
 	@test -n "$(GLOBAL_IP)" && test -n "$(SGP_IP)" && test -n "$(DEU_IP)" || \
-		{ echo "usage: make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>"; exit 1; }
-	$(MAKE) -C deploy/profiling check-hosts secrets render deploy monitoring info \
-		TAG=$(if $(filter dev,$(TAG)),latest,$(TAG))
-
-# Prints where the last `make profiling` run answers and where its credentials
-# are.
-profiling-info:
-	$(MAKE) -C deploy/profiling info
-
-# Writes the Hub users and Orgs of the profiling environment into the three
-# databases through SSH forwards, once for each `make profiling` deploy. Needs
-# Go on this machine. HUB_USERS, ORGS, and ORG_USERS set the size of each
-# region; the sessions land in deploy/profiling/.state/accounts.json. The
-# addresses and SSH settings default to the last deploy's.
-profiling-seed:
+		{ echo "usage: make profiling GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip> [VMSIZING=xs,s,m] [LOAD_HOSTS='<host> …']"; exit 1; }
+	$(MAKE) -C deploy/profiling sizings-check SIZINGS_PATH='$(abspath $(VMSIZING_FILE))'
 	$(MAKE) --no-print-directory sqlc
-	$(MAKE) -C deploy/profiling seed
-
-# Runs one k6 scenario against the seeded hosts and writes its web dashboard
-# report to deploy/profiling/reports/<run>/. SCENARIO is seed-content,
-# timeline, openings, pipeline, or mixed; RATE (iterations per second) and
-# DURATION override the scenario's defaults. LOAD_HOSTS='<host> …' splits the
-# run across those machines instead of running k6 here.
-profiling-load:
-	$(MAKE) -C deploy/profiling load
+	$(MAKE) -C deploy/profiling check-hosts secrets render deploy monitoring \
+		TAG=$(if $(filter dev,$(TAG)),latest,$(TAG))
+	$(MAKE) -C deploy/profiling sizings SIZINGS_PATH='$(abspath $(VMSIZING_FILE))' \
+		TAG=$(if $(filter dev,$(TAG)),latest,$(TAG))
+	$(MAKE) -C deploy/profiling info
 
 # Deletes the profiling data, containers, and files on the three hosts and the
 # monitoring project and its metrics on this machine. The reports stay. The
 # addresses and SSH settings default to the last deploy's.
 profiling-clean:
 	$(MAKE) -C deploy/profiling clean
-
-# macOS with Lima only: starts the three profiling hosts as Lima VMs and prints
-# the `make profiling` command for their addresses. PROFILING_VM_CPUS (4),
-# PROFILING_VM_MEMORY_GIB (8), and PROFILING_VM_DISK_GIB (50) size a new VM.
-# `make profiling` never depends on it, so other control hosts need no Lima.
-profiling-lima:
-	$(MAKE) -C deploy/profiling lima
-
-# Deletes the three Lima VMs with everything on them.
-profiling-lima-delete:
-	$(MAKE) -C deploy/profiling lima-delete
 
 clean:
 	docker compose -f docker-compose-ci.json down --remove-orphans --volumes

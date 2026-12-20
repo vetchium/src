@@ -48,6 +48,7 @@ type config struct {
 	orgs         int
 	orgUsers     int
 	password     string
+	sessionKey   []byte
 	digestKey    identitydigest.Key
 }
 
@@ -96,6 +97,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if cfg.password, err = secretFile(secretsDir, "profiling_user_password"); err != nil {
 		return cfg, fmt.Errorf("PROFILING_SECRETS_DIR: %w", err)
 	}
+	sessionSecret, err := secretFile(secretsDir, "profiling_session_key")
+	if err != nil {
+		return cfg, fmt.Errorf("PROFILING_SECRETS_DIR: %w", err)
+	}
+	cfg.sessionKey = []byte(sessionSecret)
 	for _, entry := range regionTable {
 		upper := strings.ToUpper(entry.id)
 		region := regionConfig{id: entry.id, country: entry.country}

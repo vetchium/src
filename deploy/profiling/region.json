@@ -10,6 +10,7 @@
         "--entrypoints.admin.address=:8081",
         "--entrypoints.media.address=:8082",
         "--metrics.prometheus=true",
+        "--metrics.prometheus.buckets=0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10",
         "--ping=true",
         "--log.level=INFO",
         "--accesslog=false"
@@ -446,7 +447,7 @@
       "security_opt": ["no-new-privileges:true"]
     },
     "cadvisor": {
-      "image": "gcr.io/cadvisor/cadvisor:v0.52.1@sha256:f40e65878e25c2e78ea037f73a449527a0fb994e303dc3e34cb6b187b4b91435",
+      "image": "ghcr.io/google/cadvisor:v0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916",
       "command": [
         "--housekeeping_interval=10s",
         "--docker_only=true",

@@ -1,7 +1,8 @@
 # Profiling
 
 Applies to the profiling environment: `deploy/profiling/`,
-`backend/cmd/profiling-seed`, `backend/cmd/smtp-sink`, the k6 scenarios, and
+`backend/cmd/profiling-seed`, `backend/cmd/profiling-sizing`,
+`backend/cmd/smtp-sink`, the k6 scenarios, and
 the profiling monitoring stack. The runbook is
 [`deploy/profiling/README.md`](../deploy/profiling/README.md).
 
@@ -28,7 +29,9 @@ code, targets, or text: it can be any Linux or macOS machine.
   `node-exporter`, `cadvisor`, and `postgres-exporter`.
 - **PRF-ENV-005** Vetchium images are `$(REGISTRY)/<name>:$(TAG)`, default
   `ghcr.io/vetchium` and `latest`. Pin every third-party image by version and
-  digest.
+  digest. `cadvisor` is `ghcr.io/google/cadvisor` v0.54 or later: older
+  releases export no container on Docker's containerd image store, the default
+  of Docker 29.
 - **PRF-ENV-006** Ingress is plain HTTP by IP. Tenant Traefik serves
   `/api/hub/` and `/api/orgs/` on port 80, the Admin portal and its `/api` on
   `127.0.0.1:8081` (reached through an SSH tunnel), and signed media on 8082.
@@ -63,8 +66,12 @@ code, targets, or text: it can be any Linux or macOS machine.
 
 ## Deployment
 
-- **PRF-DEP-001** `make profiling GLOBAL_IP=… SGP_IP=… DEU_IP=…` deploys.
-  Optional: `TAG` (default `latest`), `REGISTRY`, `PROFILING_SSH_USER` (default
+- **PRF-DEP-001** `make profiling GLOBAL_IP=… SGP_IP=… DEU_IP=…` deploys the
+  hosts once and runs the selected sizings on them (PRF-SIZ-008). The only
+  profiling commands are `make profiling` and `make profiling-clean`; the
+  seeder, the load, and `info` are internal goals of `deploy/profiling/Makefile`.
+  Optional: `VMSIZING`, `VMSIZING_FILE`, `LOAD_HOSTS`, `TAG` (default `latest`),
+  `REGISTRY`, `PROFILING_SSH_USER` (default
   `$USER`), `PROFILING_SSH_OPTS` (extra `ssh` options for every host and load
   host), `PROFILING_REMOTE_DIR` (default `vetchium-profiling`, one directory
   name under the SSH user's home), and `PROFILING_RUN` (default the UTC time of
@@ -103,10 +110,11 @@ code, targets, or text: it can be any Linux or macOS machine.
 - **PRF-DEP-007** The target then starts or recreates the local Compose project
   `vetchium-profiling-monitoring`: VictoriaMetrics on `127.0.0.1:28428` and
   Grafana on `127.0.0.1:28090`. It never removes the VictoriaMetrics volume.
-- **PRF-DEP-008** `make profiling-info` prints the run, every URL, the Admin
-  portal SSH tunnels (local ports 18081 for `sgp` and 18082 for `deu`, because
-  the portal needs a secure context), and where each credential is. `make
-  profiling-clean` removes the profiling projects, volumes, and files on the
+- **PRF-DEP-008** The run ends by printing the report header and path, then
+  what the `info` goal prints: the run, every URL, the Admin portal SSH tunnels
+  (local ports 18081 for `sgp` and 18082 for `deu`, because the portal needs a
+  secure context), and where each credential is. The environment stays up.
+  `make profiling-clean` removes the profiling projects, volumes, and files on the
   three hosts, the k6 container and directory on `LOAD_HOSTS`, and the local
   monitoring project with its volume. It keeps `reports/`.
 - **PRF-DEP-009** `deploy/profiling/.secrets/`, `deploy/profiling/.state/`,
@@ -124,15 +132,6 @@ code, targets, or text: it can be any Linux or macOS machine.
   A deploy stops before any goal runs when `reports/<run>/` exists, so two
   deploys never share a run name and a refused deploy keeps the running
   environment's secrets.
-- **PRF-DEP-012** `make profiling-lima` runs only on macOS with Lima. It
-  creates or starts `vetchium-profiling-global`, `-sgp`, and `-deu` from
-  `deploy/profiling/lima/host.yaml`: Ubuntu 26.04, `vz`, Lima's `shared`
-  network (vzNAT keeps VMs apart), no mounts, no
-  port forwards, Docker Engine from Docker's script, chrony with
-  `makestep 1 -1`, and the control host's `~/.ssh/*.pub` keys. It records
-  each VM's host key and prints the `make profiling` command.
-  `make profiling-lima-delete` deletes the three VMs. No other target calls
-  Lima, so a Linux control host needs none.
 
 ## Seeding
 
@@ -153,8 +152,14 @@ code, targets, or text: it can be any Linux or macOS machine.
   `backend/cmd/profiling-seed/internal/globaldb/`, which `make sqlc` empties
   and regenerates. Insert in batches of 1000 rows with `unnest` array
   parameters, one transaction per batch.
-- **PRF-SEED-005** Sizes per region: `HUB_USERS` (default 1000), `ORGS`
-  (default 20), `ORG_USERS` per Org (default 5). Hub user `n` of region `r`
+- **PRF-SEED-005** `HUB_USERS` (default 1000), `ORGS` (default 20), and
+  `ORG_USERS` per Org (default 5) are target totals per region. The seeder
+  finds the seeded accounts each tenant and the global database already hold
+  and inserts only the missing ones. It exits non-zero, naming the region and
+  count, before any write when a database holds more than a target, holds
+  numbers other than 1..n, has a tenant and global count that differ, or holds
+  an Org whose user count is not `ORG_USERS`. The same totals again insert
+  nothing. Hub user `n` of region `r`
   has handle `prf<r>00-<n>` (`<n>` as 11 digits, because the handle shape
   is 8 characters, a hyphen, and 11 characters) and email
   `user<n>@<r>.profiling.test`. Org `n`
@@ -164,11 +169,14 @@ code, targets, or text: it can be any Linux or macOS machine.
   highest offered Org plan with enough seats for `ORG_USERS`. Every Org user
   holds every Org role. Plan limits must not cap the load.
 - **PRF-SEED-007** Each seeded Hub user and Org user gets one remembered
-  session that expires after 365 days. The token has the format the login
-  API issues; the row stores its SHA-256. The seeder writes
+  session that expires after 365 days. The token is the HMAC-SHA256, keyed by
+  `deploy/profiling/.secrets/profiling_session_key`, of region, kind (`hub` or
+  `org`), account number, and Org user number, in hex: the 64-character shape
+  the login API issues. The row stores its SHA-256. Each run writes
   `deploy/profiling/.state/accounts.json` with each region's base URLs, Hub
-  users (handle, token), and Orgs (domain, users with email and token).
-- **PRF-SEED-008** `make profiling-seed` runs the seeder on the control host
+  users (handle, token), and Orgs (domain, users with email and token) for
+  every account, old and new.
+- **PRF-SEED-008** The `seed` goal runs the seeder on the control host
   through SSH local forwards to each host's PostgreSQL, which binds
   `127.0.0.1:5432` only.
 
@@ -181,61 +189,213 @@ code, targets, or text: it can be any Linux or macOS machine.
 - **PRF-LOAD-002** `deploy/profiling/load.sh` runs k6 from the `grafana/k6`
   image it pins, read-only, with `no-new-privileges`. k6 writes to
   VictoriaMetrics with `experimental-prometheus-rw` and trend stats `p(50)`,
-  `p(95)`, `p(99)`, `min`, and `max`, tags every metric with `run` and
-  `load_host`, and exports the k6 web dashboard report to
-  `deploy/profiling/reports/<run>/<scenario>-<UTC time>.html`. Without
+  `p(95)`, `p(99)`, `min`, and `max`, tags every metric with `run`, `load_host`,
+  and `sizing`, and exports the k6 web dashboard report to
+  `deploy/profiling/reports/<run>/<scenario>-<sizing>-<UTC time>.html`. Without
   `LOAD_HOSTS`, k6 runs on the control host on the monitoring network with
   `load_host=control`, and mounts only `accounts.json` from `.state/`.
-- **PRF-LOAD-003** `make profiling-load SCENARIO=<name>` runs a scenario.
-  `RATE` (iterations per second, default 50) and `DURATION` (default `10m`)
-  override its defaults. The load scenarios use `ramping-arrival-rate`: they
-  ramp over the first 20% of `DURATION`, then hold.
+- **PRF-LOAD-003** The `sizings` goal runs `load.sh` for `seed-orgs`,
+  `seed-hub`, `seed-pipeline`, and `mixed` of one sizing. Its variables, all
+  from `profiling-sizing env`: `SIZING`, `RATE`, `WARMUP`, `HOLD`, `SEED_VUS`,
+  `PREV_HUB_USERS`, `PREV_ORGS`, `OPENINGS_PER_ORG`, `POSTS_PER_USER`,
+  `FOLLOWS_PER_USER`, and `APPLICATIONS_PER_USER`. `mixed` uses
+  `ramping-arrival-rate`: it ramps from 0 to `RATE` over `WARMUP`, then holds
+  for `HOLD`. Each share has `preAllocatedVUs` max(10, its rate per second)
+  and `maxVUs` max(100, 20 x its rate per second), so k6 drops iterations only
+  when answers take about 20 s.
 - **PRF-LOAD-004** Every request carries the tags `name` (the operation path),
   `region`, and `cross_region` (`true` when the caller's home region differs
   from the target's).
-- **PRF-LOAD-005** `seed-content` creates content through the APIs: Orgs
-  create and publish Openings; Hub users follow, post, reply, and apply; Org
-  users move candidacies through stages, schedule interviews, and make
-  offers. 30% of follows and applications cross regions. `OPENINGS_PER_ORG`
-  (10), `POSTS_PER_USER` (3), `FOLLOWS_PER_USER` (10), and
-  `APPLICATIONS_PER_USER` (2) set the volume; `VUS` (20) sets the parallelism.
-  The phases run in order: Orgs in `setup()`, Hub users in the scenario, Org
-  users in `teardown()`. Run it once for each seeded dataset. Its threshold is
-  `checks` `rate==1`, so any failed check makes `make` exit non-zero.
-- **PRF-LOAD-006** `timeline`: read the Timeline feed 80%, post 10%, reply 5%,
-  follow 5%.
-- **PRF-LOAD-007** `openings`: list or search Openings 60%, view one 30%,
-  apply 10%. 30% of the traffic targets the other region.
-- **PRF-LOAD-008** `pipeline`: Org users list applications, view a candidacy,
-  move it to the next stage, schedule an interview, and make an offer. An
-  iteration that finds no application to move counts `pipeline_empty` and
-  ends. A stale application version (409) is not a failure.
-- **PRF-LOAD-009** `mixed` runs `timeline`, `openings`, and `pipeline`
-  together at 60%, 30%, and 10% of `RATE`.
+- **PRF-LOAD-005** The content phases create content through the APIs for the
+  accounts the sizing adds: Hub users `PREV_HUB_USERS`+1 to the end of
+  `accounts.json`, and Orgs `PREV_ORGS`+1 to the end. Orgs create and publish
+  Openings; Hub users follow, post, reply, and apply; Org users of the new Orgs
+  move candidacies through stages, schedule interviews, and make offers.
+  Follows and applications may target any account or Opening, and 30% cross
+  regions. `OPENINGS_PER_ORG`, `POSTS_PER_USER`, `FOLLOWS_PER_USER`, and
+  `APPLICATIONS_PER_USER` set the volume. Three k6 runs make the phases, in
+  order: `seed-orgs` (one iteration for each new Org), `seed-hub` (each new Hub
+  user), and `seed-pipeline` (each user of a new Org). Each is one
+  `shared-iterations` scenario on `SEED_VUS` VUs with `maxDuration` `6h`; no
+  work runs in `setup()` or `teardown()`. Thresholds: `checks` `rate==1` and
+  `iterations` `count>=` the phase's iterations, because an iteration that
+  `maxDuration` cuts short is not counted. k6 exit 99 makes the sizing `fail`
+  (PRF-SIZ-005).
+- **PRF-LOAD-006** The Timeline workload of `mixed`: read the Timeline feed 80%,
+  post 10%, reply 5%, follow 5%.
+- **PRF-LOAD-007** The Openings workload of `mixed`: list or search Openings
+  60%, view one 30%, apply 10%. 30% of the traffic targets the other region.
+- **PRF-LOAD-008** The pipeline workload of `mixed`: Org users list
+  applications, view a candidacy, move it to the next stage, schedule an
+  interview, and make an offer. An iteration that finds no application to move
+  counts `pipeline_empty` and ends. A stale application version (409) is not a
+  failure.
+- **PRF-LOAD-009** `mixed` runs the Timeline, Openings, and pipeline workloads
+  together at 60%, 30%, and 10% of `RATE`. Its `setup()` logs
+  `PROFILING_HOLD_START=<unix>` and `PROFILING_HOLD_END=<unix>`, `WARMUP` and
+  `HOLD` after the start of the scenarios. There are no standalone workload
+  scenarios.
 - **PRF-LOAD-010** Thresholds report `http_req_failed` below 1% and
-  `http_req_duration` `p(99)` below 1000 ms without aborting the run.
-- **PRF-LOAD-011** Before it starts, `make profiling-load` warns when the
-  estimated posts per Hub user exceed 100 (PST-POS-003) or the follows exceed
-  200 (PST-FOL-004), the rolling 24-hour limits that answer 429. The estimate is
-  `RATE` x duration seconds x the scenario's share / the Hub users in
-  `.state/accounts.json`. Shares: `timeline` posts 10% and follows 5%, `mixed`
-  posts 6% and follows 3%, the others none.
+  `http_req_duration` `p(99)` below 1000 ms without aborting the run. A crossed
+  threshold makes k6 exit 99; the run for `mixed` goes on and the evaluator
+  decides (PRF-SIZ-005). The pass criteria are those of `vmsizing.json`.
+- **PRF-LOAD-011** For `mixed`, `load.sh` samples each load host's CPU every 20
+  s with `docker run --rm --entrypoint cat <k6 image> /proc/stat` (`control` on
+  the control host). It reads the hold from the logs: the latest start and the
+  earliest end of any instance. It writes `<RESULT_DIR>/hold.env`
+  (`HOLD_START`, `HOLD_END`) and `<RESULT_DIR>/load-cpu.txt` (PRF-SIZ-006: the
+  busy ratio between the first and last sample taken inside
+  [`HOLD_START`, `HOLD_END`]), and fails when it finds no hold or fewer than
+  two samples there.
 - **PRF-LOAD-012** `LOAD_HOSTS='<host> …'` runs k6 on those machines. Each
   needs Docker, the SSH access of PRF-DEP-001, and SSH TCP forwarding. A host
   may appear once. Before any host receives a token, the runner checks each
-  one: SSH, the reverse forward, and the k6 image with `no-new-privileges`.
+  one: SSH, a clock within 30 s of the control host's (the hold times come
+  from the load hosts, the CPU sample times from the control host), the
+  reverse forward, and the k6 image with `no-new-privileges`.
   It copies only `k6/lib/`, `k6/scenarios/`, and `accounts.json` into
   `~/<PROFILING_REMOTE_DIR>-load` (mode 0700). Host `i` of `N` runs execution
   segment `i-1/N:i/N` in the container `vetchium-profiling-k6`, so `RATE` is
   the total. Each sends its metrics through `ssh -R 28428:127.0.0.1:28428` to
   VictoriaMetrics, so the control host opens no port. Each writes
-  `<scenario>-<time>-<host>.html` and `.log`. `seed-content` runs on the first
-  load host only, because `setup()` and `teardown()` must run once. The
-  target exits non-zero when any load host fails.
+  `<scenario>-<sizing>-<time>-<host>.html` and `.log`. A content phase runs
+  on the first load host only, because its `iterations` threshold counts one
+  instance.
 - **PRF-LOAD-013** When the run ends, fails, or stops on `INT`, `TERM`, or
-  `HUP`, the runner removes the container and the directory on every load
-  host, because the directory holds session tokens and a k6 that lost its
-  SSH session keeps loading the hosts without sending metrics.
+  `HUP`, the runner stops its CPU samplers, then removes the container and the
+  directory on every load host, because the directory holds session tokens and
+  a k6 that lost its SSH session keeps loading the hosts without sending
+  metrics.
+- **PRF-LOAD-014** `load.sh` exits 0 when every k6 exited 0, 99 when every k6
+  exited 0 or 99 and one exited 99 (a crossed threshold), and 3 for any other
+  k6 status (a crash, an OOM kill, a lost SSH session) and for any failure of
+  its own.
+
+## VM sizings
+
+A sizing is one size of accounts, content, and traffic. Never call it a
+"tier": Hub and Org plans own that word.
+
+- **PRF-SIZ-001** `deploy/profiling/vmsizing.json` holds `criteria` and the
+  `sizings` array, smallest first. Counts are per region, except `rate`, which
+  is total iterations per second. The default sizings are `xs`, `s`, `m`, `l`,
+  and `xl`: 500, 2,000, 8,000, 32,000, and 128,000 Hub users; 10, 40, 160, 640,
+  and 2,560 Orgs; `rate` 25, 100, 400, 1,600, and 6,400; `seedVUs` 10, 20, 40,
+  80, and 160. Every sizing has 5 users for each Org, 10 Openings for each Org,
+  3 posts, 10 follows, and 2 applications for each Hub user, `warmup` `2m`, and
+  `hold` `10m`. The default criteria: `maxServerErrorRatio`,
+  `maxUnexpectedResponseRatio`, and `maxConnectionErrorRatio` 0.001,
+  `maxP99Milliseconds` 1000, `maxDroppedIterationRatio` 0.01, and
+  `maxLoadHostCpuRatio` 0.85. `VMSIZING_FILE` selects another file.
+- **PRF-SIZ-002** `go run ./cmd/profiling-sizing check --file F [--select
+  a,b] [--config-dir D]` validates the file and the selection before any host
+  changes, and prints the selected names in file order (the first sizing when
+  `--select` is empty). It names the sizing and the field in each message and
+  exits 2 on an invalid file or an unknown name. Rules:
+  - names are unique and match `[a-z0-9-]+`;
+  - every count is a positive integer;
+  - every duration matches `^\d+(ms|s|m|h)$`, the form `k6/lib/env.ts`
+    accepts, and is positive; `hold` is at least `1m`, so the CPU sampler of
+    PRF-LOAD-011 takes two samples inside it;
+  - `orgUsers` is the same in every sizing, because the seeder refuses Orgs of
+    another size (PRF-SEED-005);
+  - with `--config-dir`, an Org plan that `D/sgp/config.json` and
+    `D/deu/config.json` offer has a seat for each Org user (PRF-SEED-006);
+  - `hubUsers`, `orgs`, and `rate` strictly increase from one sizing to the
+    next, because each sizing's data contains the previous one's;
+  - seeded posts plus measured posts for each Hub user stay within 100
+    (PST-POS-003), and follows within 200 (PST-FOL-004). The measured count
+    is `rate` x (`warmup` + `hold`) seconds x 0.06 (posts) or 0.03 (follows),
+    divided by the Hub users of both regions;
+  - every criteria ratio is above 0 and at most 1, and `maxP99Milliseconds` is
+    positive.
+- **PRF-SIZ-003** `env --file F --select a,b --name m` prints `HUB_USERS`,
+  `ORGS`, `ORG_USERS`, `OPENINGS_PER_ORG`, `POSTS_PER_USER`,
+  `FOLLOWS_PER_USER`, `APPLICATIONS_PER_USER`, `SEED_VUS`, `RATE`, `WARMUP`,
+  `HOLD`, `PREV_HUB_USERS`, and `PREV_ORGS` as `NAME=value` lines. `PREV_*` come
+  from the previous sizing in the selection, and are 0 for the first, so
+  the content phases create content only for the accounts the sizing adds.
+- **PRF-SIZ-004** `evaluate` queries VictoriaMetrics' Prometheus API at the
+  hold end over `[<hold seconds>s]`, with subqueries sampled every 30 s for
+  peaks. Scraped series filter by `run`; k6 series by `run` and `sizing`. It
+  exits 0 for pass, 10 for fail, 11 for inconclusive, and any other code for a
+  tool error. A missing series never passes a sizing: before it decides, it
+  needs k6 requests, k6 iterations plus drops of at least
+  (1 - `maxDroppedIterationRatio`) x `rate` x the hold seconds (fewer means lost
+  metrics), Traefik requests above 0 for `sgp` and `deu`, the Traefik `web`
+  latency histogram, `node_vmstat_oom_kill` of the three hosts,
+  `workers_job_interval_seconds` of both tenants (absent when the images
+  predate the workers metrics), and both container snapshots with lines for
+  the three hosts. Otherwise it is a tool error that names each missing item.
+- **PRF-SIZ-005** The verdict follows these rules in order:
+  1. `fail` with the reason "failed while creating content" when
+     `--seed-content-ok` is `false`. No metric criteria run.
+  2. `fail` on any server-side criterion: the Traefik 5xx ratio of all
+     tenants, or of any one tenant, above `maxServerErrorRatio`; the
+     unexpected answer ratio (`k6_http_reqs_total` with
+     `expected_response="false"` and `status!="0"`, over all k6 requests)
+     above `maxUnexpectedResponseRatio`; the p99 latency at the gateway,
+     `histogram_quantile(0.99, sum by (le)
+     (increase(traefik_entrypoint_request_duration_seconds_bucket{entrypoint="web"}[<hold>])))`,
+     above `maxP99Milliseconds`; a container with a higher `restartCount`,
+     `oomKilled` true, or a status other than `running`; a kernel OOM kill
+     (`node_vmstat_oom_kill`); a worker job with any `result="error"` run, a
+     p95 run time above its interval, or no completed run in the hold while
+     its interval is shorter than the hold. The `migrate` and `global-migrate`
+     containers are one-shot (`restart: "no"`) and are excluded by name.
+  3. `inconclusive` when a load host's CPU averaged above
+     `maxLoadHostCpuRatio`. The load generators distort the client-side
+     figures, so the report tells the reader to add `LOAD_HOSTS`.
+  4. `fail` when the connection error ratio (`k6_http_reqs_total` with
+     `status="0"`) is above `maxConnectionErrorRatio`, or k6 dropped more than
+     `maxDroppedIterationRatio` of the scheduled iterations
+     (`k6_dropped_iterations_total` over iterations plus drops): the servers
+     answered too slowly for k6 to keep the rate.
+  5. `pass` otherwise.
+  `k6/lib/client.ts` marks every status a call accepts, such as a 409 for a
+  stale version, as an expected response.
+- **PRF-SIZ-006** The container snapshot has one line for each container,
+  `<host> <name> <status> <restartCount> <oomKilled>`. The load CPU file has
+  one line for each load host, `<load_host> <busy ratio 0..1>` (`control` when
+  k6 runs on the control host).
+- **PRF-SIZ-007** `evaluate` keeps `deploy/profiling/reports/<run>/report.json`
+  with every sizing evaluated in the run, and regenerates `report.md` from it.
+  The header holds the run, the image tag (`TAG` of `run.env`), each host's CPUs
+  and memory from node-exporter, the load hosts, and "Highest sizing carried:
+  <name>" or "none". Each sizing section holds the verdict and reasons, every
+  criterion with its measured value and limit, the seeding times, the Go
+  services' server p99 and the slowest operation's k6 p99 (information only),
+  k6 requests, iterations, drops, and peak active VUs against initialized VUs
+  (`k6_vus`, `k6_vus_max`), the worker jobs with their runs, and the headroom
+  during the hold: CPU, memory, disk busy ratio, free space on the filesystem
+  that holds `/var/lib/docker` (the longest of the mount points `/`, `/var`,
+  `/var/lib`, and `/var/lib/docker` that node-exporter reports), PostgreSQL
+  connections against `max_connections`, network, Traefik open connections,
+  the top 5 containers of each host by CPU and by memory, response bytes for
+  each request and the egress for 30 days, and the resource closest to its
+  limit (CPU, memory, disk busy, filesystem, or PostgreSQL connections). Byte
+  rates below 1 MiB/s print in KiB/s. Grafana links open the four profiling
+  dashboards on the hold's time range.
+
+- **PRF-SIZ-008** `make profiling` runs these steps in order, and no host
+  changes before the first two: `profiling-sizing check`, `make sqlc` (the
+  seeder needs its generated code), then check-hosts, secrets, render, deploy,
+  and monitoring. The `sizings` goal builds `profiling-sizing` first (`go run`
+  turns every exit code into 1), copies the sizings file to
+  `reports/<run>/vmsizing.json`, and reads only that copy for the rest of the
+  run: `check --config-dir`, then each selected sizing in the file's order.
+  For each sizing: `env` (captured, and a failure stops the run before
+  `eval`), the container snapshot over SSH on the three hosts (`docker
+  inspect` of every container labelled
+  `com.docker.compose.project=vetchium-profiling`), the `seed` goal with the
+  sizing's totals (timed), the three content phases (timed), `mixed` with
+  `WARMUP` and `HOLD`, a 15 s wait for the last scrape, the second snapshot,
+  and `evaluate` with `--tag` and `--load-hosts`. A content phase that exits
+  99 skips the rest and records `--seed-content-ok false`; `mixed` exit 0 or
+  99 goes to `evaluate`; any other `load.sh` status fails the run. The loop
+  stops unless `evaluate` exits 0. Exit codes 10 and 11 are verdicts and the
+  run still succeeds; any other code fails it. The run ends with the report
+  header, the report path, and the `info` goal.
 
 ## Monitoring
 
@@ -253,7 +413,13 @@ code, targets, or text: it can be any Linux or macOS machine.
   `profiling-k6.json`, `profiling-hosts.json` (host and per-container CPU,
   memory, disk, and network), and `profiling-postgres.json` (connections,
   transactions, cache hit ratio, and the slowest statements from
-  `pg_stat_statements`). Grafana allows anonymous viewing on `127.0.0.1` only.
+  `pg_stat_statements`), and `profiling-gateway.json` (Traefik open
+  connections, 502/503/504 answers, request and response bytes, and p95
+  latency by entrypoint; worker job p95 run time against its interval and
+  failed runs). The profiling Traefik sets `--metrics.prometheus.buckets` to
+  5 ms to 10 s so its latency quantiles resolve. `workers_job_duration_seconds`
+  buckets reach 3600 s. Grafana allows anonymous
+  viewing on `127.0.0.1` only.
 
 - **PRF-MON-004** `TestAuditTriggerCost` (`backend/internal/db`) measures the
   `audit_required` trigger on a 1,000-row fan-out commit against a scratch

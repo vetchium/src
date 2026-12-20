@@ -28,6 +28,8 @@ func newRegistry() *prometheus.Registry {
 		poolStats,
 		federationEvents,
 		federationBatchSize,
+		jobDuration,
+		jobInterval,
 	)
 	return r
 }
