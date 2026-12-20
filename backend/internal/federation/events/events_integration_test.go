@@ -464,6 +464,14 @@ func failingRelay(t *testing.T) *scriptedRelay {
 	}}
 }
 
+func TestOutboxEventIDsAreVersion7(t *testing.T) {
+	h := newHarness(t)
+	eventID := h.enqueue(1, namePayload{DisplayName: "V7"})
+	if version := eventID.Bytes[6] >> 4; version != 7 {
+		t.Fatalf("event id version = %d, want 7", version)
+	}
+}
+
 func TestLocalEventAppliesInProcess(t *testing.T) {
 	h := newHarness(t)
 	relay := failingRelay(t)

@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -212,7 +213,7 @@ func Enqueue(ctx context.Context, q sqlc.Querier, event Outgoing) (pgtype.UUID, 
 	if !federationspec.IsJSONObject(payload) {
 		return pgtype.UUID{}, fmt.Errorf("federation event payload is not an object")
 	}
-	eventID, err := dbvalue.NewUUID()
+	eventID, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
 		return pgtype.UUID{}, err
 	}
@@ -253,7 +254,7 @@ func EnqueueAll(ctx context.Context, q sqlc.Querier, outgoing []Outgoing) error 
 		if !federationspec.IsJSONObject(payload) {
 			return fmt.Errorf("federation event payload is not an object")
 		}
-		eventID, err := dbvalue.NewUUID()
+		eventID, err := dbvalue.NewUUIDv7(time.Now())
 		if err != nil {
 			return err
 		}

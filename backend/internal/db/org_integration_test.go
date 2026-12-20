@@ -512,3 +512,59 @@ func TestSeededCapabilitiesMatchTheContractIntegration(t *testing.T) {
 		}
 	}
 }
+
+func TestAppendHeavyKeysAreVersion7AndForeignKeysAreIndexedIntegration(t *testing.T) {
+	pool := orgTestPool(t)
+	ctx := context.Background()
+
+	var auditVersion int
+	if err := pool.QueryRow(ctx, `WITH inserted AS (
+            INSERT INTO vetchium.audit_events (
+                tenant_id, action, entity_type, entity_id, actor_type, source
+            ) VALUES ('sgp', 'test.v7.default', 'test', 'v7', 'worker',
+                'workers')
+            RETURNING audit_event_id
+        ) SELECT get_byte(uuid_send(audit_event_id), 6) >> 4 FROM inserted`,
+	).Scan(&auditVersion); err != nil {
+		t.Fatal(err)
+	}
+	if auditVersion != 7 {
+		t.Fatalf("audit event id version = %d, want 7", auditVersion)
+	}
+
+	for table, column := range map[string]string{
+		"hub_sessions":   "hub_session_id",
+		"org_sessions":   "org_session_id",
+		"admin_sessions": "admin_session_id",
+	} {
+		var defaultExpression string
+		if err := pool.QueryRow(ctx, `SELECT column_default
+            FROM information_schema.columns
+            WHERE table_schema = 'vetchium' AND table_name = $1
+              AND column_name = $2`, table, column).Scan(&defaultExpression); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(defaultExpression, "uuidv7()") {
+			t.Errorf("%s.%s default = %q, want uuidv7()", table, column, defaultExpression)
+		}
+	}
+
+	for table, column := range map[string]string{
+		"hub_work_experiences":           "hub_user_did",
+		"hub_certifications":             "hub_user_did",
+		"hub_educational_qualifications": "hub_user_did",
+		"hub_sessions":                   "hub_user_did",
+		"org_sessions":                   "org_user_id",
+	} {
+		var exists bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (
+            SELECT 1 FROM pg_indexes
+            WHERE schemaname = 'vetchium' AND tablename = $1
+              AND indexdef LIKE '%(' || $2 || ')')`, table, column).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if !exists {
+			t.Errorf("%s has no index on %s", table, column)
+		}
+	}
+}

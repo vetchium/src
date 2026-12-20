@@ -73,7 +73,7 @@ $$;
 -- audit write never fails for a missed ensure-partitions run or a backdated
 -- fixture; retention never drops it.
 CREATE TABLE vetchium.audit_events (
-    audit_event_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    audit_event_id uuid NOT NULL DEFAULT uuidv7(),
     tenant_id text NOT NULL,
     action text NOT NULL,
     entity_type text NOT NULL,
@@ -433,6 +433,9 @@ CREATE TABLE vetchium.hub_work_experiences (
     )
 );
 
+CREATE INDEX hub_work_experiences_user_idx
+    ON vetchium.hub_work_experiences (hub_user_did);
+
 CREATE TABLE vetchium.hub_certifications (
     certification_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
@@ -453,6 +456,9 @@ CREATE TABLE vetchium.hub_certifications (
         updated_at >= created_at
     )
 );
+
+CREATE INDEX hub_certifications_user_idx
+    ON vetchium.hub_certifications (hub_user_did);
 
 CREATE TABLE vetchium.hub_websites (
     website_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -536,6 +542,9 @@ CREATE TABLE vetchium.hub_educational_qualifications (
         updated_at >= created_at
     )
 );
+
+CREATE INDEX hub_educational_qualifications_user_idx
+    ON vetchium.hub_educational_qualifications (hub_user_did);
 
 -- Serialize bounded profile-entry inserts through the owner row. The API also
 -- checks limits to return a useful problem, while these triggers preserve the
@@ -971,7 +980,7 @@ CREATE INDEX federation_tenant_event_watermarks_updated_idx
     ON vetchium.federation_tenant_event_watermarks (updated_at);
 
 CREATE TABLE vetchium.hub_sessions (
-    hub_session_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    hub_session_id uuid PRIMARY KEY DEFAULT uuidv7(),
     hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
         ON DELETE CASCADE,
     session_token_hash bytea NOT NULL UNIQUE
@@ -985,6 +994,9 @@ CREATE TABLE vetchium.hub_sessions (
         authenticated_at >= created_at AND authenticated_at <= expires_at
     )
 );
+
+CREATE INDEX hub_sessions_user_idx
+    ON vetchium.hub_sessions (hub_user_did);
 
 CREATE TABLE vetchium.hub_login_challenges (
     hub_login_challenge_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1308,7 +1320,7 @@ CREATE TABLE vetchium.admin_users (
 );
 
 CREATE TABLE vetchium.admin_sessions (
-    admin_session_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    admin_session_id uuid PRIMARY KEY DEFAULT uuidv7(),
     admin_user_id uuid NOT NULL REFERENCES vetchium.admin_users (admin_user_id)
         ON DELETE CASCADE,
     session_token_hash bytea NOT NULL,
@@ -1910,7 +1922,7 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 CREATE TABLE vetchium.org_sessions (
-    org_session_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_session_id uuid PRIMARY KEY DEFAULT uuidv7(),
     org_user_id uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
         ON DELETE CASCADE,
     session_token_hash bytea NOT NULL UNIQUE
@@ -1923,6 +1935,9 @@ CREATE TABLE vetchium.org_sessions (
         authenticated_at >= created_at AND authenticated_at <= expires_at
     )
 );
+
+CREATE INDEX org_sessions_user_idx
+    ON vetchium.org_sessions (org_user_id);
 
 CREATE TABLE vetchium.org_login_challenges (
     org_login_challenge_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
