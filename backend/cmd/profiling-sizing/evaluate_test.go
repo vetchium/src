@@ -48,7 +48,7 @@ func named(tenant, name string, v float64) Sample {
 }
 
 func job(tenant, name string, v float64) Sample {
-	return Sample{Labels: map[string]string{"tenant": tenant, "job": name}, Value: v}
+	return Sample{Labels: map[string]string{"tenant": tenant, "worker_job": name}, Value: v}
 }
 
 func mount(tenant, point string, v float64) Sample {

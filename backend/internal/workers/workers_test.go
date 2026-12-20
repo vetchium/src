@@ -313,14 +313,14 @@ func TestRunPeriodicJobRecordsRunTimeAndInterval(t *testing.T) {
 	)
 	body := recorder.Body.String()
 	for _, want := range []string{
-		`workers_job_interval_seconds{job="metered"} 1.5`,
-		`workers_job_duration_seconds_count{job="metered",result="error"} 1`,
+		`workers_job_interval_seconds{worker_job="metered"} 1.5`,
+		`workers_job_duration_seconds_count{result="error",worker_job="metered"} 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("metrics lack %q", want)
 		}
 	}
-	if strings.Contains(body, `job="metered",result="success"`) {
+	if strings.Contains(body, `result="success",worker_job="metered"`) {
 		t.Error("a failed job was recorded as a success")
 	}
 }

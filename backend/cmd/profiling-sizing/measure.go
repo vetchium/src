@@ -311,16 +311,16 @@ func sortValues(v []TenantValue) {
 
 func (g *gatherer) workers(r, w string) []WorkerJob {
 	p95 := g.byTenant(fmt.Sprintf(
-		`histogram_quantile(0.95, sum by (le, tenant, job) (increase(workers_job_duration_seconds_bucket{%s}[%s])))`,
-		r, w), "job")
+		`histogram_quantile(0.95, sum by (le, tenant, worker_job) (increase(workers_job_duration_seconds_bucket{%s}[%s])))`,
+		r, w), "worker_job")
 	interval := g.byTenant(fmt.Sprintf(
-		`max by (tenant, job) (workers_job_interval_seconds{%s})`, r), "job")
+		`max by (tenant, worker_job) (workers_job_interval_seconds{%s})`, r), "worker_job")
 	runs := g.byTenant(fmt.Sprintf(
-		`sum by (tenant, job) (increase(workers_job_duration_seconds_count{%s}[%s]))`,
-		r, w), "job")
+		`sum by (tenant, worker_job) (increase(workers_job_duration_seconds_count{%s}[%s]))`,
+		r, w), "worker_job")
 	fails := g.byTenant(fmt.Sprintf(
-		`sum by (tenant, job) (increase(workers_job_duration_seconds_count{%s,result="error"}[%s]))`,
-		r, w), "job")
+		`sum by (tenant, worker_job) (increase(workers_job_duration_seconds_count{%s,result="error"}[%s]))`,
+		r, w), "worker_job")
 	jobs := map[[2]string]*WorkerJob{}
 	get := func(v TenantValue) *WorkerJob {
 		key := [2]string{v.Tenant, v.Name}

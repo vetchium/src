@@ -318,8 +318,8 @@
             "uid": "victoriametrics"
           },
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, tenant, job) (rate(workers_job_duration_seconds_bucket{tenant=~\"$tenant\"}[$__rate_interval])))",
-          "legendFormat": "p95 {{tenant}} {{job}}"
+          "expr": "histogram_quantile(0.95, sum by (le, tenant, worker_job) (rate(workers_job_duration_seconds_bucket{tenant=~\"$tenant\"}[$__rate_interval])))",
+          "legendFormat": "p95 {{tenant}} {{worker_job}}"
         },
         {
           "datasource": {
@@ -327,8 +327,8 @@
             "uid": "victoriametrics"
           },
           "refId": "B",
-          "expr": "max by (tenant, job) (workers_job_interval_seconds{tenant=~\"$tenant\"})",
-          "legendFormat": "interval {{tenant}} {{job}}"
+          "expr": "max by (tenant, worker_job) (workers_job_interval_seconds{tenant=~\"$tenant\"})",
+          "legendFormat": "interval {{tenant}} {{worker_job}}"
         }
       ]
     },
@@ -370,8 +370,8 @@
             "uid": "victoriametrics"
           },
           "refId": "A",
-          "expr": "sum by (tenant, job) (rate(workers_job_duration_seconds_count{tenant=~\"$tenant\",result=\"error\"}[$__rate_interval]))",
-          "legendFormat": "{{tenant}} {{job}}"
+          "expr": "sum by (tenant, worker_job) (rate(workers_job_duration_seconds_count{tenant=~\"$tenant\",result=\"error\"}[$__rate_interval]))",
+          "legendFormat": "{{tenant}} {{worker_job}}"
         }
       ]
     }

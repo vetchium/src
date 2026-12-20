@@ -17,7 +17,7 @@ const (
 var jobDuration = prometheus.NewHistogramVec(
 	prometheus.HistogramOpts{
 		Name: "workers_job_duration_seconds",
-		Help: "Time one run of a periodic worker job took, by job and result.",
+		Help: "Time one run of a periodic worker job took, by worker job and result.",
 		// Jobs range from a single-row claim to a batch sweep that runs up
 		// to an hour, so a p95 near a long interval stays measurable.
 		Buckets: []float64{
@@ -25,7 +25,7 @@ var jobDuration = prometheus.NewHistogramVec(
 			120, 300, 600, 1800, 3600,
 		},
 	},
-	[]string{"job", "result"},
+	[]string{"worker_job", "result"},
 )
 
 var jobInterval = prometheus.NewGaugeVec(
@@ -33,7 +33,7 @@ var jobInterval = prometheus.NewGaugeVec(
 		Name: "workers_job_interval_seconds",
 		Help: "Configured wait between two runs of a periodic worker job.",
 	},
-	[]string{"job"},
+	[]string{"worker_job"},
 )
 
 // SetJobInterval records the wait a job takes between runs. A job whose run
