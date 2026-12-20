@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -163,63 +164,75 @@ func writeJSON(w http.ResponseWriter, body string) {
 	_, _ = io.WriteString(w, body)
 }
 
+// batchBody answers testRequest with the given result JSON.
+func batchBody(result string) string {
+	return `{"results":[` + result + `]}`
+}
+
+const testResultID = `"event_id":"f4847331-5a4f-4eae-a5f4-cc131b0cd270"`
+
+func problemResult(details problem.Details) string {
+	encoded, _ := json.Marshal(details)
+	return `{` + testResultID + `,"problem":` + string(encoded) + `}`
+}
+
 func TestRelayClientClassifiesAnswers(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		respond func(http.ResponseWriter)
-		check   func(Delivery, error) bool
+		check   func([]Delivery, error) bool
 	}{
 		{"receipt", func(w http.ResponseWriter) {
-			writeJSON(w, `{"outcome":"superseded"}`)
-		}, func(d Delivery, err error) bool {
-			return err == nil && d.Receipt != nil &&
-				d.Receipt.Outcome == federationspec.EventSuperseded
+			writeJSON(w, batchBody(`{`+testResultID+`,"outcome":"superseded"}`))
+		}, func(d []Delivery, err error) bool {
+			return err == nil && len(d) == 1 &&
+				d[0].Outcome == federationspec.EventSuperseded && d[0].Problem == nil
 		}},
-		{"conflict is definite", func(w http.ResponseWriter) {
-			writeProblem(w, federationproblem.EventConflictError)
-		}, func(d Delivery, err error) bool {
-			return err == nil && d.Problem != nil && d.Problem.Status == 409
+		{"per-event problem is an answer", func(w http.ResponseWriter) {
+			writeJSON(w, batchBody(problemResult(federationproblem.EventConflictError)))
+		}, func(d []Delivery, err error) bool {
+			return err == nil && len(d) == 1 && d[0].Outcome == "" &&
+				d[0].Problem != nil && d[0].Problem.Status == 409
 		}},
-		{"origin mismatch is definite", func(w http.ResponseWriter) {
-			writeProblem(w, federationproblem.EventOriginMismatchError)
-		}, func(d Delivery, err error) bool {
-			return err == nil && d.Problem != nil && d.Problem.Status == 403
-		}},
-		{"unknown destination is definite", func(w http.ResponseWriter) {
-			writeProblem(w, federationproblem.DestinationNotFoundError)
-		}, func(d Delivery, err error) bool {
-			return err == nil && d.Problem != nil && d.Problem.Status == 404
-		}},
-		{"undelivered retries", func(w http.ResponseWriter) {
-			writeProblem(w, federationproblem.EventUndeliveredError)
-		}, func(_ Delivery, err error) bool { return err != nil }},
-		{"misdirected retries", func(w http.ResponseWriter) {
-			writeProblem(w, federationproblem.DestinationMisdirectedError)
-		}, func(_ Delivery, err error) bool { return err != nil }},
-		{"unknown kind retries", func(w http.ResponseWriter) {
-			writeProblem(w, problem.ValidationFailedError)
-		}, func(_ Delivery, err error) bool { return err != nil }},
-		{"rejected credential retries", func(w http.ResponseWriter) {
+		{"rejected credential", func(w http.ResponseWriter) {
 			writeProblem(w,
 				coordinatorproblem.MeshRelayAuthenticationRequiredError)
-		}, func(_ Delivery, err error) bool { return err != nil }},
-		{"unknown outcome retries", func(w http.ResponseWriter) {
-			writeJSON(w, `{"outcome":"delivered"}`)
-		}, func(_ Delivery, err error) bool { return err != nil }},
-		{"extra receipt field retries", func(w http.ResponseWriter) {
-			writeJSON(w, `{"outcome":"applied","extra":1}`)
-		}, func(_ Delivery, err error) bool { return err != nil }},
+		}, func(_ []Delivery, err error) bool { return err != nil }},
+		{"whole-request refusal", func(w http.ResponseWriter) {
+			writeProblem(w, problem.ValidationFailedError)
+		}, func(_ []Delivery, err error) bool { return err != nil }},
+		{"unknown outcome", func(w http.ResponseWriter) {
+			writeJSON(w, batchBody(`{`+testResultID+`,"outcome":"delivered"}`))
+		}, func(_ []Delivery, err error) bool { return err != nil }},
+		{"outcome and problem", func(w http.ResponseWriter) {
+			writeJSON(w, batchBody(`{`+testResultID+`,"outcome":"applied","problem":`+
+				`{"type":"t","title":"T","status":409}}`))
+		}, func(_ []Delivery, err error) bool { return err != nil }},
+		{"neither outcome nor problem", func(w http.ResponseWriter) {
+			writeJSON(w, batchBody(`{`+testResultID+`}`))
+		}, func(_ []Delivery, err error) bool { return err != nil }},
+		{"another event", func(w http.ResponseWriter) {
+			writeJSON(w, batchBody(
+				`{"event_id":"c0a3a3c4-5b6d-4e7f-8a9b-0c1d2e3f4a5b","outcome":"applied"}`))
+		}, func(_ []Delivery, err error) bool { return err != nil }},
+		{"missing result", func(w http.ResponseWriter) {
+			writeJSON(w, `{"results":[]}`)
+		}, func(_ []Delivery, err error) bool { return err != nil }},
+		{"extra result field", func(w http.ResponseWriter) {
+			writeJSON(w, batchBody(`{`+testResultID+`,"outcome":"applied","extra":1}`))
+		}, func(_ []Delivery, err error) bool { return err != nil }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			server := httptest.NewServer(http.HandlerFunc(
 				func(w http.ResponseWriter, r *http.Request) {
-					var request federationspec.DeliverEventRequest
-					if r.URL.Path != "/mesh/events/deliver" ||
+					var request federationspec.DeliverEventsRequest
+					if r.URL.Path != "/mesh/events/deliver-batch" ||
 						r.Header.Get("Authorization") != "Bearer secret" ||
 						json.NewDecoder(r.Body).Decode(&request) != nil ||
-						request.EventID != testRequest().EventID {
+						len(request.Events) != 1 ||
+						request.Events[0].EventID != testRequest().EventID {
 						t.Errorf("request = %s %q", r.URL.Path,
 							r.Header.Get("Authorization"))
 					}
@@ -228,9 +241,12 @@ func TestRelayClientClassifiesAnswers(t *testing.T) {
 			))
 			defer server.Close()
 			client := NewRelay(server.URL+"/", "secret", time.Second)
-			delivery, err := client.Deliver(context.Background(), testRequest())
-			if !test.check(delivery, err) {
-				t.Fatalf("delivery = %+v, err = %v", delivery, err)
+			deliveries, err := client.DeliverBatch(
+				context.Background(),
+				[]federationspec.DeliverEventRequest{testRequest()},
+			)
+			if !test.check(deliveries, err) {
+				t.Fatalf("deliveries = %+v, err = %v", deliveries, err)
 			}
 		})
 	}
@@ -245,33 +261,40 @@ func TestRelayClientConnectionFailureRetries(t *testing.T) {
 	address := listener.Addr().String()
 	_ = listener.Close()
 	client := NewRelay("http://"+address, "secret", time.Second)
-	if _, err := client.Deliver(
-		context.Background(), testRequest(),
+	if _, err := client.DeliverBatch(
+		context.Background(), []federationspec.DeliverEventRequest{testRequest()},
 	); !errors.Is(err, meshwire.ErrNotSent) {
 		t.Fatalf("err = %v, want not sent", err)
 	}
 }
 
-func TestPeerClientPassesClientProblems(t *testing.T) {
+func TestPeerClientAnswersEachEvent(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		respond func(http.ResponseWriter)
-		check   func(Delivery, error) bool
+		check   func([]Delivery, error) bool
 	}{
 		{"receipt", func(w http.ResponseWriter) {
-			writeJSON(w, `{"outcome":"applied"}`)
-		}, func(d Delivery, err error) bool {
-			return err == nil && d.Receipt != nil
+			writeJSON(w, batchBody(`{`+testResultID+`,"outcome":"applied"}`))
+		}, func(d []Delivery, err error) bool {
+			return err == nil && len(d) == 1 && d[0].Outcome == federationspec.EventApplied
 		}},
-		{"misdirected", func(w http.ResponseWriter) {
-			writeProblem(w, federationproblem.DestinationMisdirectedError)
-		}, func(d Delivery, err error) bool {
-			return err == nil && d.Problem != nil && d.Problem.Status == 421
+		{"misdirected event", func(w http.ResponseWriter) {
+			writeJSON(w, batchBody(
+				problemResult(federationproblem.DestinationMisdirectedError)))
+		}, func(d []Delivery, err error) bool {
+			return err == nil && len(d) == 1 && d[0].Problem != nil &&
+				d[0].Problem.Status == 421
 		}},
 		{"server error", func(w http.ResponseWriter) {
 			writeProblem(w, problem.InternalServerError)
-		}, func(_ Delivery, err error) bool {
+		}, func(_ []Delivery, err error) bool {
+			return errors.Is(err, meshwire.ErrOutcomeUnknown)
+		}},
+		{"unreadable answer", func(w http.ResponseWriter) {
+			writeJSON(w, `{"results":[]}`)
+		}, func(_ []Delivery, err error) bool {
 			return errors.Is(err, meshwire.ErrOutcomeUnknown)
 		}},
 	} {
@@ -293,11 +316,12 @@ func TestPeerClientPassesClientProblems(t *testing.T) {
 					return server.URL
 				},
 			}
-			delivery, err := client.Deliver(
-				context.Background(), "usa1", testRequest(),
+			deliveries, err := client.DeliverBatch(
+				context.Background(), "usa1",
+				[]federationspec.DeliverEventRequest{testRequest()},
 			)
-			if !test.check(delivery, err) {
-				t.Fatalf("delivery = %+v, err = %v", delivery, err)
+			if !test.check(deliveries, err) {
+				t.Fatalf("deliveries = %+v, err = %v", deliveries, err)
 			}
 		})
 	}
@@ -306,10 +330,30 @@ func TestPeerClientPassesClientProblems(t *testing.T) {
 func TestPeerClientRejectsAnInvalidTenantBeforeSending(t *testing.T) {
 	t.Parallel()
 	client := NewPeer(&tls.Config{MinVersion: tls.VersionTLS12}, time.Second)
-	if _, err := client.Deliver(
-		context.Background(), "US", testRequest(),
+	if _, err := client.DeliverBatch(
+		context.Background(), "US", []federationspec.DeliverEventRequest{testRequest()},
 	); !errors.Is(err, meshwire.ErrNotSent) {
 		t.Fatalf("err = %v, want not sent", err)
+	}
+}
+
+func TestForEachBoundsConcurrency(t *testing.T) {
+	t.Parallel()
+	var running, peak, done atomic.Int32
+	ForEach(3, 20, func(int) {
+		now := running.Add(1)
+		for {
+			seen := peak.Load()
+			if now <= seen || peak.CompareAndSwap(seen, now) {
+				break
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+		running.Add(-1)
+		done.Add(1)
+	})
+	if done.Load() != 20 || peak.Load() > 3 || peak.Load() < 2 {
+		t.Fatalf("done = %d, peak = %d", done.Load(), peak.Load())
 	}
 }
 

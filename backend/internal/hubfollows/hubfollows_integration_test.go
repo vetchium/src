@@ -1461,8 +1461,9 @@ func (f *fixture) endedAt(follower, followee User, seq int64) {
 		f.t.Fatalf("unfollow event = %s", got)
 	}
 	// The delivery above stands for the outbox's: the reaper keeps a copy
-	// while an event of the pair is undelivered.
-	f.exec(`UPDATE vetchium.federation_outbox SET delivered_at = now()
+	// while an event of the pair is undelivered, and a delivered event
+	// leaves the outbox.
+	f.exec(`DELETE FROM vetchium.federation_outbox
         WHERE kind = 'hub-follow-ended' AND destination_principal_did = $1`,
 		followee.DID)
 }
@@ -1872,14 +1873,16 @@ func TestReaperKeepsACopyWhoseEndedEventIsUndeliveredIntegration(t *testing.T) {
 }
 
 func TestReaperDeletesACopyOnceTheEndedEventIsDeliveredOrFailedIntegration(t *testing.T) {
-	for _, column := range []string{"delivered_at", "failed_at"} {
-		t.Run(column, func(t *testing.T) {
+	for name, settle := range map[string]string{
+		"delivered": `DELETE FROM vetchium.federation_outbox`,
+		"failed":    `UPDATE vetchium.federation_outbox SET failed_at = now()`,
+	} {
+		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			follower, followee := f.newUser(), f.newUser()
 			f.agedCopy(follower, followee)
-			f.exec("UPDATE vetchium.federation_outbox SET "+column+` = now()
-                WHERE kind = 'hub-follow-ended' AND destination_principal_did = $1`,
-				followee.DID)
+			f.exec(settle+` WHERE kind = 'hub-follow-ended'
+                AND destination_principal_did = $1`, followee.DID)
 			f.reap(follower, followee)
 			if got := f.copyState(follower, followee); got != "gone" {
 				t.Fatalf("copy = %s", got)

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/vetchium/src/typespec/directory"
+	"github.com/vetchium/src/typespec/problem"
 )
 
 func validEvent() DeliverEventRequest {
@@ -104,5 +105,56 @@ func TestEventDeliveryOutcomes(t *testing.T) {
 	}
 	if IsEventDeliveryOutcome("delivered") {
 		t.Fatal("unknown outcome accepted")
+	}
+}
+
+func TestDeliverEventsRequestValidation(t *testing.T) {
+	t.Parallel()
+	batch := func(count int) DeliverEventsRequest {
+		request := DeliverEventsRequest{}
+		for range count {
+			request.Events = append(request.Events, validEvent())
+		}
+		return request
+	}
+	if fields := batch(MaxDeliverEvents).Validate(); len(fields) != 0 {
+		t.Fatalf("full batch rejected: %v", fields)
+	}
+	for _, count := range []int{0, MaxDeliverEvents + 1} {
+		if fields := batch(count).Validate(); !slices.Equal(fields, []string{"events"}) {
+			t.Fatalf("%d events: fields = %v", count, fields)
+		}
+	}
+	request := batch(3)
+	request.Events[2].AggregateVersion = 0
+	request.Events[2].Kind = "Bad"
+	if fields := request.Validate(); !slices.Equal(fields,
+		[]string{"events[2].kind", "events[2].aggregate_version"}) {
+		t.Fatalf("fields = %v", fields)
+	}
+	request.Normalize()
+}
+
+func TestEventDeliveryResultEncodesOneAnswer(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		result EventDeliveryResult
+		want   string
+	}{
+		{
+			EventDeliveryResult{EventID: "e", Outcome: EventApplied},
+			`{"event_id":"e","outcome":"applied"}`,
+		},
+		{
+			EventDeliveryResult{EventID: "e", Problem: &problem.Details{
+				Type: "t", Title: "T", Status: 409,
+			}},
+			`{"event_id":"e","problem":{"type":"t","title":"T","status":409}}`,
+		},
+	} {
+		encoded, err := json.Marshal(test.result)
+		if err != nil || string(encoded) != test.want {
+			t.Fatalf("encoded = %s, %v, want %s", encoded, err, test.want)
+		}
 	}
 }

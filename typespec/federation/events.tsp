@@ -58,48 +58,66 @@ enum EventDeliveryOutcome {
   Duplicate: "duplicate",
 }
 
-model EventReceipt {
-  outcome: EventDeliveryOutcome;
+/** Events of one source tenant. Each is received in a transaction of its own,
+ * so one refused event never fails the others. */
+model DeliverEventsRequest {
+  @minItems(1)
+  @maxItems(100)
+  events: DeliverEventRequest[];
+}
+
+/** What became of one event. Exactly one of `outcome` and `problem` is
+ * present. A problem is one the single-event answer would have been:
+ * `federation-event-conflict`, `federation-destination-misdirected`,
+ * `federation-event-origin-mismatch`, `federation-destination-not-found`
+ * (relay), `validation-failed` for an unregistered kind, or
+ * `federation-event-undelivered` when routing or the peer failed. None of them
+ * recorded or applied the event except a receipt's outcome. */
+model EventDeliveryResult {
+  event_id: EventID;
+  outcome?: EventDeliveryOutcome;
+  problem?: Vetchium.Problem.Details;
+}
+
+model DeliverEventsResponse {
+  /** One result for each request event, in request order. */
+  results: EventDeliveryResult[];
 }
 
 alias DeliveredResponse = {
   @statusCode status_code: 200;
   @header("Cache-Control") cache_control: "no-store";
-  @body body: EventReceipt;
+  @body body: DeliverEventsResponse;
 };
 
-/** None of these recorded or applied the event. */
+/** Refusals of the whole request, before any event is routed. */
 alias DeliveryErrors =
   | Vetchium.Problem.InvalidJSONErrorResponse
   | Vetchium.Problem.ValidationFailedErrorResponse
-  | Vetchium.Problem.FederationEventConflictErrorResponse
-  | Vetchium.Problem.FederationDestinationMisdirectedErrorResponse
-  | Vetchium.Problem.FederationEventOriginMismatchErrorResponse
   | Vetchium.Problem.InternalServerErrorResponse;
 
-/** Resolves the destination principal's home tenant, then delivers the event
- * there: in mesh-api for this tenant, otherwise at that tenant's peer. */
+/** Resolves each distinct destination principal's home tenant once, then
+ * delivers the events there: in mesh-api for this tenant, otherwise in one
+ * call to each other tenant's peer. */
 @route("/mesh/events")
 @tag("Tenant-local outbox event relay")
 @useAuth(BearerAuth)
 interface EventRelayOperations {
-  @route("/deliver")
+  @route("/deliver-batch")
   @post
-  deliver(@body request: DeliverEventRequest):
+  deliverBatch(@body request: DeliverEventsRequest):
     | DeliveredResponse
     | DeliveryErrors
-    | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse
-    | Vetchium.Problem.FederationDestinationNotFoundErrorResponse
-    | Vetchium.Problem.FederationEventUndeliveredErrorResponse;
+    | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse;
 }
 
 @route("/api/mesh/events")
 @tag("Authenticated peer outbox event delivery")
 @useAuth(Vetchium.Authentication.MutualTLSAuth)
 interface EventPeerOperations {
-  @route("/deliver")
+  @route("/deliver-batch")
   @post
-  deliver(@body request: DeliverEventRequest):
+  deliverBatch(@body request: DeliverEventsRequest):
     | DeliveredResponse
     | DeliveryErrors
     | Vetchium.Problem.MeshPeerAuthenticationRequiredErrorResponse;

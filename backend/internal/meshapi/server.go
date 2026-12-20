@@ -44,12 +44,13 @@ type CommandPeers interface {
 	) (commands.PeerOutcome, error)
 }
 
-// EventPeers delivers an outbox event to another tenant's peer listener.
+// EventPeers delivers outbox events to another tenant's peer listener in one
+// call and answers each, in order.
 type EventPeers interface {
-	Deliver(
+	DeliverBatch(
 		context.Context, directoryspec.TenantID,
-		federationspec.DeliverEventRequest,
-	) (events.Delivery, error)
+		[]federationspec.DeliverEventRequest,
+	) ([]events.Delivery, error)
 }
 
 type Server struct {

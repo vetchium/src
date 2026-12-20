@@ -2,11 +2,13 @@ package federation
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/vetchium/src/typespec/directory"
+	"github.com/vetchium/src/typespec/problem"
 )
 
 type EventKind string
@@ -95,6 +97,40 @@ func IsEventDeliveryOutcome(value EventDeliveryOutcome) bool {
 	}
 }
 
-type EventReceipt struct {
-	Outcome EventDeliveryOutcome `json:"outcome"`
+// MaxDeliverEvents is the most events one delivery carries.
+const MaxDeliverEvents = 100
+
+// DeliverEventsRequest carries events of one source tenant.
+type DeliverEventsRequest struct {
+	Events []DeliverEventRequest `json:"events"`
+}
+
+func (r *DeliverEventsRequest) Normalize() {}
+
+// Validate names a field of an event as events[i].field.
+func (r DeliverEventsRequest) Validate() []string {
+	if len(r.Events) < 1 || len(r.Events) > MaxDeliverEvents {
+		return []string{"events"}
+	}
+	fields := []string{}
+	for i, event := range r.Events {
+		for _, field := range event.Validate() {
+			fields = append(fields, fmt.Sprintf("events[%d].%s", i, field))
+		}
+	}
+	return fields
+}
+
+// EventDeliveryResult is a receipt's outcome or the problem that refused the
+// event; exactly one is set.
+type EventDeliveryResult struct {
+	EventID EventID              `json:"event_id"`
+	Outcome EventDeliveryOutcome `json:"outcome,omitempty"`
+	Problem *problem.Details     `json:"problem,omitempty"`
+}
+
+// DeliverEventsResponse holds one result for each request event, in request
+// order.
+type DeliverEventsResponse struct {
+	Results []EventDeliveryResult `json:"results"`
 }

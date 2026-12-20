@@ -1,7 +1,8 @@
 // Package metrics exposes process metrics in the Prometheus text format: Go
 // runtime and process figures, HTTP request durations by route, and
-// PostgreSQL query durations by sqlc query name. Every label value comes from
-// a closed set (registered route patterns, status codes, query names), so no
+// PostgreSQL query durations by sqlc query name, and outbox event delivery
+// attempts by result. Every label value comes from a closed set (registered
+// route patterns, status codes, query names, delivery results), so no
 // request path, identifier, or personal data reaches a label.
 package metrics
 
@@ -25,6 +26,8 @@ func newRegistry() *prometheus.Registry {
 		httpDuration,
 		queryDuration,
 		poolStats,
+		federationEvents,
+		federationBatchSize,
 	)
 	return r
 }

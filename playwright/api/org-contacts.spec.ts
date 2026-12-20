@@ -23,7 +23,11 @@ import {
   setHubHome,
   verifyProfessionalEmail,
 } from "../lib/hub-applicant.ts";
-import { meshPeerRequest, meshRelayRequest } from "../lib/mesh.ts";
+import {
+  meshPeerDeliverEvent,
+  meshPeerRequest,
+  meshRelayRequest,
+} from "../lib/mesh.ts";
 import {
   addOrgMember,
   inviteeAddress,
@@ -596,12 +600,11 @@ test("the agency chat-requests switch reaches the agency, and hub-account-delete
           hub_user_did: applicant.did,
         },
       };
-      const accountDelivered = meshPeerRequest(
+      const accountDelivered = meshPeerDeliverEvent(
         applicant.tenant,
         provider.tenant,
         accountDeletedEvent,
         apiCoverage,
-        { path: "/api/mesh/events/deliver" },
       );
       expect(
         accountDelivered.status,
@@ -776,7 +779,7 @@ test("a deleted Hub account leaves a Contact with a conversation read-only and i
       expect(noted.status(), await noted.text()).toBe(200);
 
       // Account deletion is not built, so its notice is delivered directly.
-      const delivered = meshPeerRequest(
+      const delivered = meshPeerDeliverEvent(
         applicant.tenant,
         provider.tenant,
         {
@@ -790,7 +793,6 @@ test("a deleted Hub account leaves a Contact with a conversation read-only and i
           payload: { hub_user_did: applicant.did },
         } satisfies DeliverEventRequest,
         apiCoverage,
-        { path: "/api/mesh/events/deliver" },
       );
       expect(delivered.status, JSON.stringify(delivered.body)).toBe(200);
 

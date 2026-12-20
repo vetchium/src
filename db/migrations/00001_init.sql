@@ -668,7 +668,8 @@ CREATE TABLE vetchium.federation_command_ledger (
 -- Effects of committed authoritative changes, delivered at least once to the
 -- home tenant of the destination principal, re-resolved on every attempt.
 -- payload_bytes keeps the enqueued JSON byte for byte; jsonb would rewrite
--- it.
+-- it. A delivered row leaves for federation_outbox_history, so the table
+-- holds only pending and failed rows.
 CREATE TABLE vetchium.federation_outbox (
     event_id uuid PRIMARY KEY,
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
@@ -689,26 +690,105 @@ CREATE TABLE vetchium.federation_outbox (
     lease_token uuid,
     leased_until timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
-    delivered_at timestamptz,
     failed_at timestamptz,
     last_error text,
     CONSTRAINT federation_outbox_lease_check CHECK (
         (lease_token IS NULL) = (leased_until IS NULL)
-    ),
-    CONSTRAINT federation_outbox_result_check CHECK (
-        NOT (delivered_at IS NOT NULL AND failed_at IS NOT NULL)
     )
 );
 
 CREATE INDEX federation_outbox_due_idx
     ON vetchium.federation_outbox (next_attempt_at, created_at, event_id)
-    WHERE delivered_at IS NULL AND failed_at IS NULL;
+    WHERE failed_at IS NULL;
 
 -- The reap-hub-relationships job asks whether an event for a pair is still
 -- undelivered (PST-REL-015).
 CREATE INDEX federation_outbox_undelivered_aggregate_idx
     ON vetchium.federation_outbox (kind, destination_principal_did, aggregate_id)
-    WHERE delivered_at IS NULL AND failed_at IS NULL;
+    WHERE failed_at IS NULL;
+
+-- What an operator needs to trace a delivered event: no payload, which may
+-- carry personal data and which nothing reads once the event is delivered.
+-- The primary key leads with event_id for lookups; the partition key
+-- delivered_at must be part of it.
+CREATE TABLE vetchium.federation_outbox_history (
+    event_id uuid NOT NULL,
+    kind text NOT NULL,
+    destination_principal_type text NOT NULL,
+    destination_principal_did uuid NOT NULL,
+    aggregate_type text NOT NULL,
+    aggregate_id text NOT NULL,
+    aggregate_version bigint NOT NULL,
+    attempt_count integer NOT NULL,
+    enqueued_at timestamptz NOT NULL,
+    delivered_at timestamptz NOT NULL,
+    -- The receiver's answer.
+    outcome text NOT NULL CHECK (
+        outcome IN ('applied', 'superseded', 'duplicate')
+    ),
+    PRIMARY KEY (event_id, delivered_at)
+) PARTITION BY RANGE (delivered_at);
+
+REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.federation_outbox_history
+    FROM vetchium_app;
+
+-- The application role has no DDL rights, so a job asks this function, which
+-- runs as the table owner, to create the partitions of a monthly-partitioned
+-- table. Months are UTC calendar months. The allowlist is the only table list;
+-- add a table here when it becomes partitioned by month.
+-- +goose StatementBegin
+CREATE FUNCTION vetchium.ensure_monthly_partitions(
+    parent regclass, months_ahead integer
+)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    month_start timestamp;
+    partition_name text;
+    created integer := 0;
+BEGIN
+    IF parent NOT IN ('vetchium.federation_outbox_history'::regclass) THEN
+        RAISE EXCEPTION '% is not partitioned by month', parent
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    IF months_ahead IS NULL OR months_ahead NOT BETWEEN 0 AND 12 THEN
+        RAISE EXCEPTION 'months_ahead must be between 0 and 12'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    FOR offset_months IN 0..months_ahead LOOP
+        month_start := date_trunc('month', now() AT TIME ZONE 'UTC')
+            + make_interval(months => offset_months);
+        partition_name := pg_catalog.format(
+            '%s_%s', (SELECT relname FROM pg_class WHERE oid = parent),
+            to_char(month_start, 'YYYY_MM')
+        );
+        IF to_regclass(pg_catalog.format('vetchium.%I', partition_name)) IS NULL THEN
+            EXECUTE pg_catalog.format(
+                'CREATE TABLE vetchium.%I PARTITION OF %s '
+                'FOR VALUES FROM (%L) TO (%L)',
+                partition_name, parent,
+                month_start AT TIME ZONE 'UTC',
+                (month_start + interval '1 month') AT TIME ZONE 'UTC'
+            );
+            created := created + 1;
+        END IF;
+    END LOOP;
+    RETURN created;
+END;
+$$;
+-- +goose StatementEnd
+
+REVOKE ALL ON FUNCTION vetchium.ensure_monthly_partitions(regclass, integer)
+    FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION vetchium.ensure_monthly_partitions(regclass, integer)
+    TO vetchium_app;
+
+SELECT vetchium.ensure_monthly_partitions(
+    'vetchium.federation_outbox_history', 1
+);
 
 -- One receipt per event ever received, so a redelivery is a no-op.
 CREATE TABLE vetchium.federation_inbox (
@@ -4571,7 +4651,9 @@ CREATE INDEX idempotency_expiry_idx
 -- without it. Sessions of the table owner (migrations, fixtures, operators)
 -- are not application writes. Exempt: idempotency_ledger and
 -- federation_command_ledger, the replay ledgers, which record responses
--- rather than changes.
+-- rather than changes; federation_outbox_history, which has no trigger; and
+-- the delivery updates and deletes of federation_outbox, whose trigger fires
+-- on insert only (an enqueue happens beside an audited change).
 -- +goose StatementBegin
 CREATE FUNCTION vetchium.mark_transaction_audited()
 RETURNS trigger
@@ -4625,7 +4707,8 @@ BEGIN
         FROM pg_catalog.pg_class AS c
         WHERE c.relnamespace = 'vetchium'::regnamespace
           AND c.relkind = 'r'
-          AND c.relname <> 'audit_events'
+          AND NOT c.relispartition
+          AND c.relname NOT IN ('audit_events', 'federation_outbox')
     LOOP
         EXECUTE pg_catalog.format(
             'CREATE CONSTRAINT TRIGGER audit_required '
@@ -4638,6 +4721,13 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
+
+-- Claiming, retrying, failing, and completing an outbox row write no audit
+-- event of their own (a failure audits itself).
+CREATE CONSTRAINT TRIGGER audit_required
+AFTER INSERT ON vetchium.federation_outbox
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION vetchium.require_audit();
 
 -- +goose Down
 DROP TABLE IF EXISTS vetchium.hub_user_count_deltas;
@@ -4793,6 +4883,8 @@ DROP TYPE IF EXISTS vetchium.org_billing_interval;
 DROP TABLE IF EXISTS vetchium.org_plans;
 DROP TABLE IF EXISTS vetchium.federation_event_watermarks;
 DROP TABLE IF EXISTS vetchium.federation_inbox;
+DROP TABLE IF EXISTS vetchium.federation_outbox_history;
+DROP FUNCTION IF EXISTS vetchium.ensure_monthly_partitions(regclass, integer);
 DROP TABLE IF EXISTS vetchium.federation_outbox;
 DROP TABLE IF EXISTS vetchium.federation_command_ledger;
 DROP TABLE IF EXISTS vetchium.hub_account_email_changes;

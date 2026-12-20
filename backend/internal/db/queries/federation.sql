@@ -365,96 +365,80 @@ SELECT unnest(sqlc.arg(event_ids)::uuid[]),
     unnest(sqlc.arg(aggregate_versions)::bigint[]),
     unnest(sqlc.arg(payloads)::bytea[]);
 
--- name: ClaimFederationOutboxEvent :one
+-- Claims up to batch_size due rows under one lease. SKIP LOCKED lets several
+-- deliverers claim disjoint rows; an expired lease makes a row due again. A
+-- claim writes no audit event: the attempt count, logs, and metrics keep it.
+-- name: ClaimFederationOutboxEvents :many
 WITH candidate AS (
     SELECT event_id
     FROM vetchium.federation_outbox
-    WHERE delivered_at IS NULL AND failed_at IS NULL
+    WHERE failed_at IS NULL
       AND next_attempt_at <= now()
       AND (leased_until IS NULL OR leased_until <= now())
     ORDER BY next_attempt_at, created_at, event_id
-    LIMIT 1
+    LIMIT sqlc.arg(batch_size)::int
     FOR UPDATE SKIP LOCKED
-), claimed AS (
-    UPDATE vetchium.federation_outbox AS event
-    SET lease_token = sqlc.arg(lease_token),
-        leased_until = sqlc.arg(leased_until),
-        attempt_count = attempt_count + 1
-    WHERE event.event_id = (SELECT event_id FROM candidate)
+)
+UPDATE vetchium.federation_outbox AS event
+SET lease_token = sqlc.arg(lease_token),
+    leased_until = sqlc.arg(leased_until),
+    attempt_count = attempt_count + 1
+FROM candidate
+WHERE event.event_id = candidate.event_id
+RETURNING event.event_id, event.kind, event.destination_principal_type,
+    event.destination_principal_did, event.aggregate_type,
+    event.aggregate_id, event.aggregate_version, event.payload_bytes,
+    event.attempt_count, event.created_at;
+
+-- Moves delivered rows to the history in one statement. The final INSERT's
+-- row count is the number of rows moved; a row whose lease was lost, or that
+-- is not pending, stays. outcomes is the receiver's answer for each id.
+-- name: CompleteFederationOutboxEvents :execrows
+WITH delivered AS (
+    SELECT unnest(sqlc.arg(event_ids)::uuid[]) AS event_id,
+        unnest(sqlc.arg(outcomes)::text[]) AS outcome
+), moved AS (
+    DELETE FROM vetchium.federation_outbox AS event
+    USING delivered
+    WHERE event.event_id = delivered.event_id
+      AND event.lease_token = sqlc.arg(lease_token)
+      AND event.failed_at IS NULL
     RETURNING event.event_id, event.kind, event.destination_principal_type,
         event.destination_principal_did, event.aggregate_type,
-        event.aggregate_id, event.aggregate_version, event.payload_bytes,
-        event.attempt_count, event.created_at
-), audit AS (
-    INSERT INTO vetchium.audit_events (
-        tenant_id, action, entity_type, entity_id, actor_type, actor_id,
-        source, idempotency_key, payload
-    )
-    SELECT sqlc.arg(tenant_id), 'federation.event.delivery-claimed',
-        'federation_event', event_id::text, 'worker', 'federation-events',
-        'workers', event_id::text,
-        jsonb_build_object('kind', kind, 'attempt', attempt_count)
-    FROM claimed
+        event.aggregate_id, event.aggregate_version, event.attempt_count,
+        event.created_at
+)
+INSERT INTO vetchium.federation_outbox_history (
+    event_id, kind, destination_principal_type, destination_principal_did,
+    aggregate_type, aggregate_id, aggregate_version, attempt_count,
+    enqueued_at, delivered_at, outcome
 )
 SELECT event_id, kind, destination_principal_type, destination_principal_did,
-    aggregate_type, aggregate_id, aggregate_version, payload_bytes,
-    attempt_count, created_at
-FROM claimed;
+    aggregate_type, aggregate_id, aggregate_version, attempt_count,
+    created_at, now(), delivered.outcome
+FROM moved
+JOIN delivered USING (event_id);
 
--- The final SELECT's row count is the affected-row count.
--- name: CompleteFederationOutboxEvent :execrows
-WITH completed AS (
-    UPDATE vetchium.federation_outbox
-    SET delivered_at = now(), lease_token = NULL, leased_until = NULL,
-        last_error = NULL
-    WHERE event_id = sqlc.arg(event_id)
-      AND lease_token = sqlc.arg(lease_token)
-      AND delivered_at IS NULL AND failed_at IS NULL
-    RETURNING event_id, kind, attempt_count
-), audit AS (
-    INSERT INTO vetchium.audit_events (
-        tenant_id, action, entity_type, entity_id, actor_type, actor_id,
-        source, idempotency_key, payload
-    )
-    SELECT sqlc.arg(tenant_id), 'federation.event.delivered',
-        'federation_event', event_id::text, 'worker', 'federation-events',
-        'workers', event_id::text,
-        jsonb_build_object(
-            'kind', kind, 'attempt', attempt_count,
-            'outcome', sqlc.arg(outcome)::text
-        )
-    FROM completed
-)
-SELECT event_id FROM completed;
+-- Schedules each row's next attempt from its attempt count. reasons[i] is the
+-- last error of event_ids[i].
+-- name: RetryFederationOutboxEvents :execrows
+UPDATE vetchium.federation_outbox AS event
+SET lease_token = NULL, leased_until = NULL,
+    next_attempt_at = now() + LEAST(
+        interval '5 minutes',
+        interval '1 second' * power(2, LEAST(event.attempt_count, 8))
+    ),
+    last_error = left(retried.reason, 200)
+FROM (
+    SELECT unnest(sqlc.arg(event_ids)::uuid[]) AS event_id,
+        unnest(sqlc.arg(reasons)::text[]) AS reason
+) AS retried
+WHERE event.event_id = retried.event_id
+  AND event.lease_token = sqlc.arg(lease_token)
+  AND event.failed_at IS NULL;
 
--- The final SELECT's row count is the affected-row count.
--- name: RetryFederationOutboxEvent :execrows
-WITH retried AS (
-    UPDATE vetchium.federation_outbox
-    SET lease_token = NULL, leased_until = NULL,
-        next_attempt_at = now() + LEAST(
-            interval '5 minutes',
-            interval '1 second' * power(2, LEAST(attempt_count, 8))
-        ),
-        last_error = left(sqlc.arg(last_error), 200)
-    WHERE event_id = sqlc.arg(event_id)
-      AND lease_token = sqlc.arg(lease_token)
-      AND delivered_at IS NULL AND failed_at IS NULL
-    RETURNING event_id, kind, attempt_count
-), audit AS (
-    INSERT INTO vetchium.audit_events (
-        tenant_id, action, entity_type, entity_id, actor_type, actor_id,
-        source, idempotency_key, payload
-    )
-    SELECT sqlc.arg(tenant_id), 'federation.event.retry-scheduled',
-        'federation_event', event_id::text, 'worker', 'federation-events',
-        'workers', event_id::text,
-        jsonb_build_object('kind', kind, 'attempt', attempt_count)
-    FROM retried
-)
-SELECT event_id FROM retried;
-
--- The final SELECT's row count is the affected-row count.
+-- The final SELECT's row count is the affected-row count. A failure stays in
+-- the outbox for an operator and is audited.
 -- name: FailFederationOutboxEvent :execrows
 WITH failed AS (
     UPDATE vetchium.federation_outbox
@@ -462,7 +446,7 @@ WITH failed AS (
         last_error = left(sqlc.arg(last_error), 200)
     WHERE event_id = sqlc.arg(event_id)
       AND lease_token = sqlc.arg(lease_token)
-      AND delivered_at IS NULL AND failed_at IS NULL
+      AND failed_at IS NULL
     RETURNING event_id, kind, attempt_count
 ), audit AS (
     INSERT INTO vetchium.audit_events (

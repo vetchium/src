@@ -90,37 +90,39 @@ type AdminAPIServer struct {
 }
 
 type Workers struct {
-	RetryBackoffLimit            time.Duration
-	PruneAdminSessionsTimer      time.Duration
-	PruneEphemeralDataTimer      time.Duration
-	DeliverHubEmailTimer         time.Duration
-	HubEmailLeaseTTL             time.Duration
-	HubEmailMaxAttempts          int
-	AdvanceHubSubscriptionsTimer time.Duration
-	ExpireOrgOpeningsTimer       time.Duration
-	ExpireOrgEngagementsTimer    time.Duration
-	ExpireApplicationOffersTimer time.Duration
-	RetainApplicationsTimer      time.Duration
-	RetainOrgContactsTimer       time.Duration
-	ExpireChatRequestsTimer      time.Duration
-	RefreshHubApplicationsTimer  time.Duration
-	ReapHubPendingRepliesTimer   time.Duration
-	ReapHubPendingFollowsTimer   time.Duration
-	CleanRemovedHubPostsTimer    time.Duration
-	PurgeHubPostsTimer           time.Duration
-	FanOutHubPostsTimer          time.Duration
-	ApplyHubCountsTimer          time.Duration
-	TrimHubTimelinesTimer        time.Duration
-	ReapHubRelationshipsTimer    time.Duration
-	ReconcileHubSignupTimer      time.Duration
-	ReconcileHubEmailChangeTimer time.Duration
-	DriveFederationCommandsTimer time.Duration
-	DeliverFederationEventsTimer time.Duration
-	DeliverOrgEmailTimer         time.Duration
-	OrgEmailLeaseTTL             time.Duration
-	OrgEmailMaxAttempts          int
-	ReconcileOrgSignupTimer      time.Duration
-	VerifyOrgDomainsTimer        time.Duration
+	RetryBackoffLimit                  time.Duration
+	PruneAdminSessionsTimer            time.Duration
+	PruneEphemeralDataTimer            time.Duration
+	DeliverHubEmailTimer               time.Duration
+	HubEmailLeaseTTL                   time.Duration
+	HubEmailMaxAttempts                int
+	AdvanceHubSubscriptionsTimer       time.Duration
+	ExpireOrgOpeningsTimer             time.Duration
+	ExpireOrgEngagementsTimer          time.Duration
+	ExpireApplicationOffersTimer       time.Duration
+	RetainApplicationsTimer            time.Duration
+	RetainOrgContactsTimer             time.Duration
+	ExpireChatRequestsTimer            time.Duration
+	RefreshHubApplicationsTimer        time.Duration
+	ReapHubPendingRepliesTimer         time.Duration
+	ReapHubPendingFollowsTimer         time.Duration
+	CleanRemovedHubPostsTimer          time.Duration
+	PurgeHubPostsTimer                 time.Duration
+	FanOutHubPostsTimer                time.Duration
+	ApplyHubCountsTimer                time.Duration
+	TrimHubTimelinesTimer              time.Duration
+	ReapHubRelationshipsTimer          time.Duration
+	ReconcileHubSignupTimer            time.Duration
+	ReconcileHubEmailChangeTimer       time.Duration
+	DriveFederationCommandsTimer       time.Duration
+	DeliverFederationEventsTimer       time.Duration
+	DeliverFederationEventsConcurrency int
+	EnsurePartitionsTimer              time.Duration
+	DeliverOrgEmailTimer               time.Duration
+	OrgEmailLeaseTTL                   time.Duration
+	OrgEmailMaxAttempts                int
+	ReconcileOrgSignupTimer            time.Duration
+	VerifyOrgDomainsTimer              time.Duration
 }
 
 type HubAPIServer struct {
@@ -309,37 +311,39 @@ type fileAdminAPIServer struct {
 }
 
 type fileWorkers struct {
-	RetryBackoffLimit            string `json:"retryBackoffLimit"`
-	PruneAdminSessionsTimer      string `json:"pruneAdminSessionsTimer"`
-	PruneEphemeralDataTimer      string `json:"pruneEphemeralDataTimer"`
-	DeliverHubEmailTimer         string `json:"deliverHubEmailTimer"`
-	HubEmailLeaseTTL             string `json:"hubEmailLeaseTTL"`
-	HubEmailMaxAttempts          int    `json:"hubEmailMaxAttempts"`
-	AdvanceHubSubscriptionsTimer string `json:"advanceHubSubscriptionsTimer"`
-	ExpireOrgOpeningsTimer       string `json:"expireOrgOpeningsTimer"`
-	ExpireOrgEngagementsTimer    string `json:"expireOrgEngagementsTimer"`
-	ExpireApplicationOffersTimer string `json:"expireApplicationOffersTimer"`
-	RetainApplicationsTimer      string `json:"retainApplicationsTimer"`
-	RetainOrgContactsTimer       string `json:"retainOrgContactsTimer"`
-	ExpireChatRequestsTimer      string `json:"expireChatRequestsTimer"`
-	RefreshHubApplicationsTimer  string `json:"refreshHubApplicationsTimer"`
-	ReapHubPendingRepliesTimer   string `json:"reapHubPendingRepliesTimer"`
-	ReapHubPendingFollowsTimer   string `json:"reapHubPendingFollowsTimer"`
-	CleanRemovedHubPostsTimer    string `json:"cleanRemovedHubPostsTimer"`
-	PurgeHubPostsTimer           string `json:"purgeHubPostsTimer"`
-	FanOutHubPostsTimer          string `json:"fanOutHubPostsTimer"`
-	ApplyHubCountsTimer          string `json:"applyHubCountsTimer"`
-	TrimHubTimelinesTimer        string `json:"trimHubTimelinesTimer"`
-	ReapHubRelationshipsTimer    string `json:"reapHubRelationshipsTimer"`
-	ReconcileHubSignupTimer      string `json:"reconcileHubSignupTimer"`
-	ReconcileHubEmailChangeTimer string `json:"reconcileHubEmailChangeTimer"`
-	DriveFederationCommandsTimer string `json:"driveFederationCommandsTimer"`
-	DeliverFederationEventsTimer string `json:"deliverFederationEventsTimer"`
-	DeliverOrgEmailTimer         string `json:"deliverOrgEmailTimer"`
-	OrgEmailLeaseTTL             string `json:"orgEmailLeaseTTL"`
-	OrgEmailMaxAttempts          int    `json:"orgEmailMaxAttempts"`
-	ReconcileOrgSignupTimer      string `json:"reconcileOrgSignupTimer"`
-	VerifyOrgDomainsTimer        string `json:"verifyOrgDomainsTimer"`
+	RetryBackoffLimit                  string `json:"retryBackoffLimit"`
+	PruneAdminSessionsTimer            string `json:"pruneAdminSessionsTimer"`
+	PruneEphemeralDataTimer            string `json:"pruneEphemeralDataTimer"`
+	DeliverHubEmailTimer               string `json:"deliverHubEmailTimer"`
+	HubEmailLeaseTTL                   string `json:"hubEmailLeaseTTL"`
+	HubEmailMaxAttempts                int    `json:"hubEmailMaxAttempts"`
+	AdvanceHubSubscriptionsTimer       string `json:"advanceHubSubscriptionsTimer"`
+	ExpireOrgOpeningsTimer             string `json:"expireOrgOpeningsTimer"`
+	ExpireOrgEngagementsTimer          string `json:"expireOrgEngagementsTimer"`
+	ExpireApplicationOffersTimer       string `json:"expireApplicationOffersTimer"`
+	RetainApplicationsTimer            string `json:"retainApplicationsTimer"`
+	RetainOrgContactsTimer             string `json:"retainOrgContactsTimer"`
+	ExpireChatRequestsTimer            string `json:"expireChatRequestsTimer"`
+	RefreshHubApplicationsTimer        string `json:"refreshHubApplicationsTimer"`
+	ReapHubPendingRepliesTimer         string `json:"reapHubPendingRepliesTimer"`
+	ReapHubPendingFollowsTimer         string `json:"reapHubPendingFollowsTimer"`
+	CleanRemovedHubPostsTimer          string `json:"cleanRemovedHubPostsTimer"`
+	PurgeHubPostsTimer                 string `json:"purgeHubPostsTimer"`
+	FanOutHubPostsTimer                string `json:"fanOutHubPostsTimer"`
+	ApplyHubCountsTimer                string `json:"applyHubCountsTimer"`
+	TrimHubTimelinesTimer              string `json:"trimHubTimelinesTimer"`
+	ReapHubRelationshipsTimer          string `json:"reapHubRelationshipsTimer"`
+	ReconcileHubSignupTimer            string `json:"reconcileHubSignupTimer"`
+	ReconcileHubEmailChangeTimer       string `json:"reconcileHubEmailChangeTimer"`
+	DriveFederationCommandsTimer       string `json:"driveFederationCommandsTimer"`
+	DeliverFederationEventsTimer       string `json:"deliverFederationEventsTimer"`
+	DeliverFederationEventsConcurrency int    `json:"deliverFederationEventsConcurrency"`
+	EnsurePartitionsTimer              string `json:"ensurePartitionsTimer"`
+	DeliverOrgEmailTimer               string `json:"deliverOrgEmailTimer"`
+	OrgEmailLeaseTTL                   string `json:"orgEmailLeaseTTL"`
+	OrgEmailMaxAttempts                int    `json:"orgEmailMaxAttempts"`
+	ReconcileOrgSignupTimer            string `json:"reconcileOrgSignupTimer"`
+	VerifyOrgDomainsTimer              string `json:"verifyOrgDomainsTimer"`
 }
 
 type fileHubAPIServer struct {
@@ -844,6 +848,19 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
+	if raw.Workers.DeliverFederationEventsConcurrency < 1 ||
+		raw.Workers.DeliverFederationEventsConcurrency > 16 {
+		err := fmt.Errorf(
+			"workers.deliverFederationEventsConcurrency must be between 1 and 16",
+		)
+		return Config{}, configError(path, err)
+	}
+	ensurePartitionsTimer, err := positiveDuration(
+		"workers.ensurePartitionsTimer", raw.Workers.EnsurePartitionsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
 	orgWorkers, err := parseOrgWorkers(raw.Workers)
 	if err != nil {
 		return Config{}, configError(path, err)
@@ -907,37 +924,39 @@ func LoadFile(path string) (Config, error) {
 			},
 		},
 		Workers: Workers{
-			RetryBackoffLimit:            retryBackoffLimit,
-			PruneAdminSessionsTimer:      pruneTimer,
-			PruneEphemeralDataTimer:      pruneEphemeralTimer,
-			DeliverHubEmailTimer:         deliverHubEmailTimer,
-			HubEmailLeaseTTL:             hubEmailLeaseTTL,
-			HubEmailMaxAttempts:          raw.Workers.HubEmailMaxAttempts,
-			AdvanceHubSubscriptionsTimer: advanceHubSubscriptionsTimer,
-			ExpireOrgOpeningsTimer:       expireOrgOpeningsTimer,
-			ExpireOrgEngagementsTimer:    expireOrgEngagementsTimer,
-			ExpireApplicationOffersTimer: expireApplicationOffersTimer,
-			RetainApplicationsTimer:      retainApplicationsTimer,
-			RetainOrgContactsTimer:       retainOrgContactsTimer,
-			ExpireChatRequestsTimer:      expireChatRequestsTimer,
-			RefreshHubApplicationsTimer:  refreshHubApplicationsTimer,
-			ReapHubPendingRepliesTimer:   reapHubPendingRepliesTimer,
-			ReapHubPendingFollowsTimer:   reapHubPendingFollowsTimer,
-			CleanRemovedHubPostsTimer:    cleanRemovedHubPostsTimer,
-			PurgeHubPostsTimer:           purgeHubPostsTimer,
-			FanOutHubPostsTimer:          fanOutHubPostsTimer,
-			ApplyHubCountsTimer:          applyHubCountsTimer,
-			TrimHubTimelinesTimer:        trimHubTimelinesTimer,
-			ReapHubRelationshipsTimer:    reapHubRelationshipsTimer,
-			ReconcileHubSignupTimer:      reconcileHubSignupTimer,
-			ReconcileHubEmailChangeTimer: reconcileHubEmailChangeTimer,
-			DriveFederationCommandsTimer: driveFederationCommandsTimer,
-			DeliverFederationEventsTimer: deliverFederationEventsTimer,
-			DeliverOrgEmailTimer:         orgWorkers.DeliverOrgEmailTimer,
-			OrgEmailLeaseTTL:             orgWorkers.OrgEmailLeaseTTL,
-			OrgEmailMaxAttempts:          orgWorkers.OrgEmailMaxAttempts,
-			ReconcileOrgSignupTimer:      orgWorkers.ReconcileOrgSignupTimer,
-			VerifyOrgDomainsTimer:        orgWorkers.VerifyOrgDomainsTimer,
+			RetryBackoffLimit:                  retryBackoffLimit,
+			PruneAdminSessionsTimer:            pruneTimer,
+			PruneEphemeralDataTimer:            pruneEphemeralTimer,
+			DeliverHubEmailTimer:               deliverHubEmailTimer,
+			HubEmailLeaseTTL:                   hubEmailLeaseTTL,
+			HubEmailMaxAttempts:                raw.Workers.HubEmailMaxAttempts,
+			AdvanceHubSubscriptionsTimer:       advanceHubSubscriptionsTimer,
+			ExpireOrgOpeningsTimer:             expireOrgOpeningsTimer,
+			ExpireOrgEngagementsTimer:          expireOrgEngagementsTimer,
+			ExpireApplicationOffersTimer:       expireApplicationOffersTimer,
+			RetainApplicationsTimer:            retainApplicationsTimer,
+			RetainOrgContactsTimer:             retainOrgContactsTimer,
+			ExpireChatRequestsTimer:            expireChatRequestsTimer,
+			RefreshHubApplicationsTimer:        refreshHubApplicationsTimer,
+			ReapHubPendingRepliesTimer:         reapHubPendingRepliesTimer,
+			ReapHubPendingFollowsTimer:         reapHubPendingFollowsTimer,
+			CleanRemovedHubPostsTimer:          cleanRemovedHubPostsTimer,
+			PurgeHubPostsTimer:                 purgeHubPostsTimer,
+			FanOutHubPostsTimer:                fanOutHubPostsTimer,
+			ApplyHubCountsTimer:                applyHubCountsTimer,
+			TrimHubTimelinesTimer:              trimHubTimelinesTimer,
+			ReapHubRelationshipsTimer:          reapHubRelationshipsTimer,
+			ReconcileHubSignupTimer:            reconcileHubSignupTimer,
+			ReconcileHubEmailChangeTimer:       reconcileHubEmailChangeTimer,
+			DriveFederationCommandsTimer:       driveFederationCommandsTimer,
+			DeliverFederationEventsTimer:       deliverFederationEventsTimer,
+			DeliverFederationEventsConcurrency: raw.Workers.DeliverFederationEventsConcurrency,
+			EnsurePartitionsTimer:              ensurePartitionsTimer,
+			DeliverOrgEmailTimer:               orgWorkers.DeliverOrgEmailTimer,
+			OrgEmailLeaseTTL:                   orgWorkers.OrgEmailLeaseTTL,
+			OrgEmailMaxAttempts:                orgWorkers.OrgEmailMaxAttempts,
+			ReconcileOrgSignupTimer:            orgWorkers.ReconcileOrgSignupTimer,
+			VerifyOrgDomainsTimer:              orgWorkers.VerifyOrgDomainsTimer,
 		},
 		HubAPIServer: HubAPIServer{
 			Signup:               admission,

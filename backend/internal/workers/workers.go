@@ -3,6 +3,7 @@ package workers
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -33,7 +34,8 @@ type FederationCommandRecovery interface {
 }
 
 // FederationEventDelivery drains this tenant's outbox of events for every
-// destination principal, remote or local.
+// destination principal, remote or local, until a batch is not full.
+// Concurrent calls claim disjoint events.
 type FederationEventDelivery interface {
 	Deliver(context.Context) (int, error)
 }
@@ -49,7 +51,9 @@ type Worker struct {
 	federationCommandTimer            time.Duration
 	federationCommands                FederationCommandRecovery
 	federationEventTimer              time.Duration
+	federationEventConcurrency        int
 	federationEvents                  FederationEventDelivery
+	ensurePartitionsTimer             time.Duration
 	pictureQueries                    pictureDeletionQueries
 	pictureStore                      PictureStore
 	logoStore                         LogoStore
@@ -109,6 +113,8 @@ func New(
 		reconcileHubEmailChangeTimer:      config.ReconcileHubEmailChangeTimer,
 		federationCommandTimer:            config.DriveFederationCommandsTimer,
 		federationEventTimer:              config.DeliverFederationEventsTimer,
+		federationEventConcurrency:        config.DeliverFederationEventsConcurrency,
+		ensurePartitionsTimer:             config.EnsurePartitionsTimer,
 		pictureQueries:                    queries,
 		logoQueries:                       queries,
 		offerLetterQueries:                queries,
@@ -225,6 +231,11 @@ func New(
 			interval: config.ReapHubRelationshipsTimer,
 			run:      w.reapHubRelationships,
 		},
+		{
+			name:     "ensure-partitions",
+			interval: config.EnsurePartitionsTimer,
+			run:      w.ensurePartitions,
+		},
 	}
 	if hubEmailDelivery != nil {
 		w.hubEmailDelivery = hubEmailDelivery
@@ -284,12 +295,20 @@ func (w *Worker) EnableFederationCommands(recovery FederationCommandRecovery) {
 	})
 }
 
+// EnableFederationEvents runs one delivery loop for each configured
+// concurrent deliverer.
 func (w *Worker) EnableFederationEvents(delivery FederationEventDelivery) {
 	w.federationEvents = delivery
-	w.jobs = append(w.jobs, periodicJob{
-		name: "deliver-federation-events", interval: w.federationEventTimer,
-		run: w.deliverFederationEvents,
-	})
+	for i := range w.federationEventConcurrency {
+		name := "deliver-federation-events"
+		if i > 0 {
+			name = fmt.Sprintf("%s-%d", name, i+1)
+		}
+		w.jobs = append(w.jobs, periodicJob{
+			name: name, interval: w.federationEventTimer,
+			run: w.deliverFederationEvents,
+		})
+	}
 }
 
 func (w *Worker) EnableAliasOperations(directory AliasReleaseDirectory) {

@@ -88,8 +88,12 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
 - Every operation that commits an insert, update, or delete of application
   data writes at least one audit event in the same transaction, whatever the
   caller (portal API, mesh, worker). Exempt: the audit table itself,
-  migrations, and the replay ledgers (`idempotency_ledger`,
-  `federation_command_ledger`, `global_command_ledger`).
+  migrations, the replay ledgers (`idempotency_ledger`,
+  `federation_command_ledger`, `global_command_ledger`), and the outbox
+  ledgers: `federation_outbox` needs the mark only to insert, and its claim,
+  retry, failure, and completion write no audit event of their own (a
+  failure writes `federation.event.delivery-failed`);
+  `federation_outbox_history` has no trigger.
 - PostgreSQL enforces this. An insert into `audit_events`
   (`global_audit_events` in the coordinator) marks the transaction; the
   deferred `audit_required` constraint trigger on every other table refuses
@@ -97,7 +101,10 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   table owner (migrations, `db-seed`, Playwright fixtures) is exempt; the
   replay ledgers are named in `vetchium.require_audit()`. Every table needs
   the trigger: the loop at the end of each `00001_init.sql` adds it to the
-  tables above it, and `make migration-check` fails on a table without it.
+  tables above it, and `make migration-check` fails on a table without it,
+  except the outbox history and a partition, which takes its parent's. The
+  `federation_outbox` trigger fires on insert only, so a batch update or
+  delete queues no deferred trigger events.
 - A write query that can run in a transaction of its own carries its audit
   CTE; one that only ever runs beside an audited statement may rely on it.
 - Typed columns for everything used to authorize, filter, or paginate:
@@ -120,6 +127,21 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
 - Test success (expected audit data) and failure of either write (both roll
   back), plus actor and correlation, sensitive-data exclusion, bulk, and
   replays where they apply.
+
+## Partitions
+
+- A table that grows without bound is partitioned by month (UTC) on its time
+  column. The application role has no DDL rights, so
+  `vetchium.ensure_monthly_partitions(parent regclass, months_ahead int)`, a
+  `SECURITY DEFINER` function with a fixed `search_path`, creates the current
+  and following months' partitions if missing and returns how many it
+  created. Its allowlist names the tables it serves; add a table there when
+  it becomes partitioned. The migration creates the first partitions; the
+  workers' `ensure-partitions` job (`workers.ensurePartitionsTimer`, daily)
+  keeps the next month ready. A new partitioned table has no
+  `audit_required` trigger on the parent or a partition unless it needs one.
+- Rows leave a partitioned history table by dropping a partition, not by
+  `DELETE`; the application role cannot update or delete its rows.
 
 ## Generation
 

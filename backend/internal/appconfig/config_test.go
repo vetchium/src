@@ -446,6 +446,8 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "reconcileHubEmailChangeTimer": "1m",
     "driveFederationCommandsTimer": "1m",
     "deliverFederationEventsTimer": "1m",
+    "deliverFederationEventsConcurrency": 4,
+    "ensurePartitionsTimer": "24h",
     "deliverOrgEmailTimer": "1s",
     "orgEmailLeaseTTL": "1m",
     "orgEmailMaxAttempts": 5,
@@ -737,6 +739,55 @@ func TestLoadFileRequiresPositiveDeliverFederationEventsTimer(t *testing.T) {
 	}
 }
 
+func TestLoadFileBoundsFederationDeliveryConcurrencyAndPartitionTimer(t *testing.T) {
+	passwordFile := filepath.Join(t.TempDir(), "password")
+	for _, test := range []struct {
+		name        string
+		replacement string
+		old         string
+		want        string
+	}{
+		{
+			"zero deliverers", `"deliverFederationEventsConcurrency": 0`,
+			`"deliverFederationEventsConcurrency": 4`,
+			"workers.deliverFederationEventsConcurrency must be between 1 and 16",
+		},
+		{
+			"too many deliverers", `"deliverFederationEventsConcurrency": 17`,
+			`"deliverFederationEventsConcurrency": 4`,
+			"workers.deliverFederationEventsConcurrency must be between 1 and 16",
+		},
+		{
+			"partition timer", `"ensurePartitionsTimer": "0s"`,
+			`"ensurePartitionsTimer": "24h"`,
+			"workers.ensurePartitionsTimer must be positive",
+		},
+	} {
+		path := writeConfig(t, passwordFile, "")
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(contents), test.old) {
+			t.Fatalf("%s: base config lacks %s", test.name, test.old)
+		}
+		if err := os.WriteFile(path, []byte(strings.Replace(
+			string(contents), test.old, test.replacement, 1,
+		)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadFile(path); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: LoadFile() error = %v, want %q", test.name, err, test.want)
+		}
+	}
+	path := writeConfig(t, passwordFile, "")
+	config, err := LoadFile(path)
+	if err != nil || config.Workers.DeliverFederationEventsConcurrency != 4 ||
+		config.Workers.EnsurePartitionsTimer != 24*time.Hour {
+		t.Fatalf("workers = %+v, err = %v", config.Workers, err)
+	}
+}
+
 func TestLoadFileRejectsOfferedPlansRules(t *testing.T) {
 	passwordFile := filepath.Join(t.TempDir(), "password")
 	for _, test := range []struct {
@@ -971,6 +1022,8 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "reconcileHubEmailChangeTimer": "1m",
     "driveFederationCommandsTimer": "1m",
     "deliverFederationEventsTimer": "1m",
+    "deliverFederationEventsConcurrency": 4,
+    "ensurePartitionsTimer": "24h",
     "deliverOrgEmailTimer": "1s",
     "orgEmailLeaseTTL": "1m",
     "orgEmailMaxAttempts": 5,

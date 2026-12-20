@@ -5,7 +5,9 @@ import {
   isAggregateType,
   isEventDeliveryOutcome,
   isEventKind,
+  MaxDeliverEvents,
   validateDeliverEventRequest,
+  validateDeliverEventsRequest,
 } from "./events.ts";
 
 const valid: DeliverEventRequest = {
@@ -65,4 +67,20 @@ test("delivery outcomes are applied, superseded, or duplicate", () => {
     assert.equal(isEventDeliveryOutcome(outcome), true);
   }
   assert.equal(isEventDeliveryOutcome("delivered"), false);
+});
+
+test("delivery batches hold 1 to 100 events and name each bad field", () => {
+  const batch = (count: number) => ({
+    events: Array.from({ length: count }, () => valid),
+  });
+  assert.deepEqual(validateDeliverEventsRequest(batch(MaxDeliverEvents)), []);
+  for (const count of [0, MaxDeliverEvents + 1]) {
+    assert.deepEqual(validateDeliverEventsRequest(batch(count)), ["events"]);
+  }
+  const bad = batch(3);
+  bad.events[2] = { ...valid, kind: "Bad", aggregate_version: 0 };
+  assert.deepEqual(validateDeliverEventsRequest(bad), [
+    "events[2].kind",
+    "events[2].aggregate_version",
+  ]);
 });

@@ -28,7 +28,7 @@ import {
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { hubIdempotencyKey } from "../lib/hub-api.ts";
 import { type Applicant, setHubHome } from "../lib/hub-applicant.ts";
-import { meshPeerRequest } from "../lib/mesh.ts";
+import { meshPeerDeliverEvent } from "../lib/mesh.ts";
 import {
   addOrgMember,
   inviteeAddress,
@@ -304,7 +304,7 @@ test("MKT-REQ-003: a request is refused while one is pending or the conversation
     await expectProblem(await agency.send(to, opening), 403, PROBLEMS.blocked);
 
     // Account deletion is not built, so its notice is delivered directly.
-    const delivered = meshPeerRequest(
+    const delivered = meshPeerDeliverEvent(
       person.tenant,
       provider.tenant,
       {
@@ -318,7 +318,6 @@ test("MKT-REQ-003: a request is refused while one is pending or the conversation
         payload: { hub_user_did: person.did },
       } satisfies DeliverEventRequest,
       apiCoverage,
-      { path: "/api/mesh/events/deliver" },
     );
     expect(delivered.status, JSON.stringify(delivered.body)).toBe(200);
     await expectProblem(

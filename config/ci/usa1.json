@@ -44,6 +44,8 @@
     "reconcileHubEmailChangeTimer": "1s",
     "driveFederationCommandsTimer": "1s",
     "deliverFederationEventsTimer": "250ms",
+    "deliverFederationEventsConcurrency": 4,
+    "ensurePartitionsTimer": "24h",
     "deliverOrgEmailTimer": "250ms",
     "orgEmailLeaseTTL": "10s",
     "orgEmailMaxAttempts": 5,

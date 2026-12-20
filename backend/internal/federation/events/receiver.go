@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -81,13 +82,51 @@ func NewReceiver(config ReceiverConfig) *Receiver {
 	return &Receiver{config: config}
 }
 
+// IsLocal reports whether this tenant homes principal.
+func (r *Receiver) IsLocal(ctx context.Context, principal Principal) (bool, error) {
+	return r.config.Locator.IsLocal(ctx, sqlc.New(r.config.Pool), principal)
+}
+
 // Receive applies event in its own transaction. The origin of an event from
 // another tenant is resolved first, so no transaction is held across the
 // directory call.
 func (r *Receiver) Receive(
 	ctx context.Context, event Event,
 ) (federationspec.EventDeliveryOutcome, error) {
-	home := r.resolveOrigin(ctx, event)
+	return r.receive(ctx, event, r.resolveOrigin(ctx, event))
+}
+
+// Received is the answer for one event of ReceiveBatch: an outcome, or the
+// error that recorded and applied nothing.
+type Received struct {
+	Outcome federationspec.EventDeliveryOutcome
+	Err     error
+}
+
+// maxDirectoryLookups bounds the concurrent directory calls of one batch.
+const maxDirectoryLookups = 8
+
+// ReceiveBatch applies each event in a transaction of its own, in order, so
+// one refused or failing event never affects another. It resolves each
+// distinct origin principal once, before any transaction opens, and returns
+// one answer for each event.
+func (r *Receiver) ReceiveBatch(ctx context.Context, events []Event) []Received {
+	homes := r.resolveOrigins(ctx, events)
+	received := make([]Received, len(events))
+	for i, event := range events {
+		var home *originHome
+		if principal, ok := r.originOf(event); ok {
+			home = homes[principal]
+		}
+		outcome, err := r.receive(ctx, event, home)
+		received[i] = Received{Outcome: outcome, Err: err}
+	}
+	return received
+}
+
+func (r *Receiver) receive(
+	ctx context.Context, event Event, home *originHome,
+) (federationspec.EventDeliveryOutcome, error) {
 	tx, err := r.config.Pool.Begin(ctx)
 	if err != nil {
 		return "", fmt.Errorf("begin federation event: %w", err)
@@ -103,21 +142,59 @@ func (r *Receiver) Receive(
 	return outcome, nil
 }
 
-// resolveOrigin looks up where the directory homes the origin of an event
-// from another tenant. An event from this tenant is checked against the
-// local database in its transaction instead.
-func (r *Receiver) resolveOrigin(ctx context.Context, event Event) *originHome {
+// originOf names the principal an event from another tenant reports on, or
+// false for an event that needs no directory lookup: one from this tenant
+// (checked against the local database in its transaction), of an
+// unregistered kind, or naming no valid origin.
+func (r *Receiver) originOf(event Event) (Principal, bool) {
 	if event.SourceTenantID == r.config.TenantID {
-		return nil
+		return Principal{}, false
 	}
 	entry, ok := r.config.Registry.registration(event.Kind)
 	if !ok {
-		return nil
+		return Principal{}, false
 	}
 	principal, ok := entry.origin(event)
-	if !ok || !principal.valid() {
+	return principal, ok && principal.valid()
+}
+
+// resolveOrigin looks up where the directory homes the origin of an event
+// from another tenant.
+func (r *Receiver) resolveOrigin(ctx context.Context, event Event) *originHome {
+	principal, ok := r.originOf(event)
+	if !ok {
 		return nil
 	}
+	return r.lookupOrigin(ctx, principal)
+}
+
+// resolveOrigins looks up each distinct origin principal of the events once,
+// concurrently up to maxDirectoryLookups.
+func (r *Receiver) resolveOrigins(
+	ctx context.Context, events []Event,
+) map[Principal]*originHome {
+	var principals []Principal
+	homes := map[Principal]*originHome{}
+	for _, event := range events {
+		principal, ok := r.originOf(event)
+		if _, seen := homes[principal]; ok && !seen {
+			homes[principal] = nil
+			principals = append(principals, principal)
+		}
+	}
+	found := make([]*originHome, len(principals))
+	ForEach(maxDirectoryLookups, len(principals), func(i int) {
+		found[i] = r.lookupOrigin(ctx, principals[i])
+	})
+	for i, principal := range principals {
+		homes[principal] = found[i]
+	}
+	return homes
+}
+
+func (r *Receiver) lookupOrigin(
+	ctx context.Context, principal Principal,
+) *originHome {
 	home := &originHome{principal: principal}
 	if r.config.Directory == nil {
 		home.err = errors.New("no directory to locate the event origin")
@@ -142,6 +219,24 @@ func (r *Receiver) resolveOrigin(ctx context.Context, event Event) *originHome {
 		home.tenantID, home.found = string(resolved.HomeTenantID), true
 	}
 	return home
+}
+
+// ForEach runs fn(0) through fn(count-1), at most limit at a time, and
+// returns when all are done. Each call must write only its own slot of any
+// shared result.
+func ForEach(limit, count int, fn func(i int)) {
+	var group sync.WaitGroup
+	slots := make(chan struct{}, max(1, limit))
+	for i := range count {
+		slots <- struct{}{}
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			defer func() { <-slots }()
+			fn(i)
+		}()
+	}
+	group.Wait()
 }
 
 // originHomed reports whether the event's origin is homed at the tenant

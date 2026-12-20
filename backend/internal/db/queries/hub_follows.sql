@@ -323,7 +323,7 @@ WITH doomed AS (
           WHERE o.kind = 'hub-follow-ended'
             AND o.destination_principal_did = c.remote_hub_user_did
             AND o.aggregate_id = c.local_hub_user_did::text
-            AND o.delivered_at IS NULL AND o.failed_at IS NULL
+            AND o.failed_at IS NULL
       )
       AND NOT EXISTS (
           SELECT 1

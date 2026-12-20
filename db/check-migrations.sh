@@ -1,7 +1,8 @@
 #!/bin/sh
 # Applies each migration set to a scratch PostgreSQL bootstrapped like the
 # real ones, rolls it all the way back, requires the schema to be empty, and
-# applies it again. Then it requires the audit trigger on every table and
+# applies it again. Then it requires the audit trigger on every table (a
+# partition has its parent's; the federation outbox history is exempt) and
 # exercises it and the read-only Opening tag catalog as the application role.
 # Usage: db/check-migrations.sh <postgres-image>
 set -eu
@@ -42,7 +43,9 @@ check() {
     unguarded=$(docker exec "$database" psql -U check -d check -tA -c "
         SELECT c.relname FROM pg_class AS c
         WHERE c.relnamespace = 'vetchium'::regnamespace
-          AND c.relkind = 'r'
+          AND c.relkind IN ('r', 'p')
+          AND NOT c.relispartition
+          AND c.relname <> 'federation_outbox_history'
           AND NOT EXISTS (
               SELECT 1 FROM pg_trigger AS t
               WHERE t.tgrelid = c.oid AND t.tgname IN (
@@ -140,6 +143,76 @@ INSERT INTO vetchium.idempotency_ledger (
 SQL
 }
 
+# The federation outbox needs an audit event to enqueue only; delivery moves
+# its rows to the history, which has no trigger, in any transaction.
+check_tenant_outbox() {
+    database="$run_id-migrations"
+    echo "==> migrations: federation outbox and history"
+    expect_refused "$database" "an unaudited outbox insert" <<'SQL'
+INSERT INTO vetchium.federation_outbox (
+    event_id, kind, destination_principal_type, destination_principal_did,
+    aggregate_type, aggregate_id, aggregate_version, payload_bytes
+) VALUES (
+    gen_random_uuid(), 'check', 'org', gen_random_uuid(), 'check', 'check', 1,
+    '\x7b7d'
+);
+SQL
+    expect_accepted "$database" "an audited outbox insert" <<'SQL'
+BEGIN;
+INSERT INTO vetchium.federation_outbox (
+    event_id, kind, destination_principal_type, destination_principal_did,
+    aggregate_type, aggregate_id, aggregate_version, payload_bytes
+) VALUES (
+    gen_random_uuid(), 'check', 'org', gen_random_uuid(), 'check', 'check', 1,
+    '\x7b7d'
+);
+INSERT INTO vetchium.audit_events (
+    tenant_id, action, entity_type, entity_id, actor_type, source
+) VALUES ('check', 'check', 'check', 'check', 'check', 'check');
+COMMIT;
+SQL
+    expect_accepted "$database" "an unaudited outbox claim and move to history" <<'SQL'
+UPDATE vetchium.federation_outbox SET attempt_count = attempt_count + 1;
+WITH moved AS (
+    DELETE FROM vetchium.federation_outbox RETURNING *
+)
+INSERT INTO vetchium.federation_outbox_history (
+    event_id, kind, destination_principal_type, destination_principal_did,
+    aggregate_type, aggregate_id, aggregate_version, attempt_count,
+    enqueued_at, delivered_at, outcome
+)
+SELECT event_id, kind, destination_principal_type, destination_principal_did,
+    aggregate_type, aggregate_id, aggregate_version, attempt_count,
+    created_at, now(), 'applied'
+FROM moved;
+SQL
+    expect_denied "$database" "updating the outbox history" <<'SQL'
+UPDATE vetchium.federation_outbox_history SET kind = 'rewritten';
+SQL
+    expect_accepted "$database" "creating monthly partitions twice" <<'SQL'
+SELECT vetchium.ensure_monthly_partitions(
+    'vetchium.federation_outbox_history', 2
+);
+SELECT vetchium.ensure_monthly_partitions(
+    'vetchium.federation_outbox_history', 2
+);
+SQL
+    if output=$(as_app "$database" 2>&1 <<'SQL'
+SELECT vetchium.ensure_monthly_partitions('vetchium.hub_users', 1);
+SQL
+    ); then
+        echo "app role check: a partition of a table outside the allowlist was created" >&2
+        exit 1
+    fi
+    case "$output" in
+    *"is not partitioned by month"*) ;;
+    *)
+        echo "app role check: the partition allowlist failed for another reason: $output" >&2
+        exit 1
+        ;;
+    esac
+}
+
 check_global_audit() {
     database="$run_id-global-migrations"
     echo "==> global-migrations: audit enforcement"
@@ -191,5 +264,6 @@ SQL
 check migrations
 check global-migrations
 check_tenant_audit
+check_tenant_outbox
 check_tenant_catalog
 check_global_audit

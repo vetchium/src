@@ -5,6 +5,7 @@ import {
   type PrincipalDID,
   type PrincipalType,
 } from "../directory/directory.ts";
+import type { Details } from "../problem/details.ts";
 import { isCommandKind } from "./commands.ts";
 
 export type EventKind = string;
@@ -88,6 +89,39 @@ export function isEventDeliveryOutcome(
   );
 }
 
-export interface EventReceipt {
-  outcome: EventDeliveryOutcome;
+export const MaxDeliverEvents = 100;
+
+export interface DeliverEventsRequest {
+  events: DeliverEventRequest[];
+}
+
+/** Names a field of an event as `events[i].field`. */
+export function validateDeliverEventsRequest(
+  request: DeliverEventsRequest,
+): string[] {
+  if (
+    !Array.isArray(request.events) ||
+    request.events.length < 1 ||
+    request.events.length > MaxDeliverEvents
+  ) {
+    return ["events"];
+  }
+  return request.events.flatMap((event, index) =>
+    validateDeliverEventRequest(event).map(
+      (field) => `events[${index}].${field}`,
+    ),
+  );
+}
+
+/** A receipt's outcome or the problem that refused the event; exactly one is
+ * present. */
+export interface EventDeliveryResult {
+  event_id: EventID;
+  outcome?: EventDeliveryOutcome;
+  problem?: Details;
+}
+
+/** One result for each request event, in request order. */
+export interface DeliverEventsResponse {
+  results: EventDeliveryResult[];
 }

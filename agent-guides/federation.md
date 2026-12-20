@@ -329,20 +329,43 @@ command-result ledger at the authority; no per-feature reliability protocol.
     watermark; its writes commit with the inbox receipt, whose
     `federation.event.received` audit event covers them. An error rolls back
     and the event is redelivered.
-  - The workers' `deliver-federation-events` job claims due events with a
-    lease, applies a local destination in process in the transaction that
-    completes it, and otherwise posts to the relay `POST /mesh/events/deliver`,
-    which forwards to the home tenant's peer `POST /api/mesh/events/deliver`.
-    Retries back off from 2 seconds to 5 minutes; from the tenth attempt each
-    failure logs at error. `federation-event-conflict` (`409`) and
-    `federation-destination-not-found` (`404`) fail the event, with an error
-    log; everything else is retried.
+  - The workers' `deliver-federation-events` jobs claim up to 100 due events
+    in one statement (`FOR UPDATE SKIP LOCKED`, one lease for the batch).
+    `workers.deliverFederationEventsConcurrency` (1 to 16, 4 in the shipped
+    configs) loops run at once; each repeats without a pause while its batch
+    is full. A local destination is applied in process, each event in a
+    transaction of its own that also moves its outbox row to the history, so
+    one failing event never blocks another. The rest go in one relay
+    `POST /mesh/events/deliver-batch` (at most 100 events, answering one
+    result for each, in order). The relay resolves each distinct destination
+    principal once, applies the events its tenant homes in process, and sends
+    each other home tenant's events in one peer `POST
+    /api/mesh/events/deliver-batch`, in parallel, at most 8 calls at a time.
+    The peer resolves each distinct origin principal once, then applies each
+    event in its own transaction, so one bad event never fails the batch.
+    Never cache a directory answer. A result holds an outcome or a problem:
+    `federation-event-conflict`, `federation-destination-not-found`, and
+    `federation-event-origin-mismatch` fail that event, with an error log;
+    everything else, including a whole-call failure, retries only the events
+    it covers. Retries back off from 2 seconds to 5 minutes; from the tenth
+    attempt each failure logs at error.
+  - Delivery mechanics write no audit event: the claim, the delivery, and a
+    retry live in the outbox row's `attempt_count` and `last_error`, in logs,
+    and in the `federation_events_total` and `federation_delivery_batch_size`
+    metrics. A permanent failure writes `federation.event.delivery-failed`;
+    the receiver's `federation.event.received` stays.
+  - A delivered row leaves `federation_outbox` for
+    `federation_outbox_history` in one statement per batch, so the outbox
+    holds only pending and failed rows. The history, partitioned by month
+    on `delivered_at`, keeps the event id, kind, destination principal,
+    aggregate type, id, and version, attempt count, enqueue and delivery
+    times, and the receiver's outcome; it keeps no payload.
   - Register each kind with an `Origin`: the principal the event reports on
     (an Org for `hub-application-changed` and `hub-application-removed`). The
     handler runs only when the source tenant homes it — this tenant's
     database for an in-process or relay-local event, `resolve-principal`
-    before the transaction for a peer's — else the receiver records nothing and answers `403
-    federation-event-origin-mismatch`, which fails the event.
+    before the transaction for a peer's — else the receiver records nothing and answers
+    `federation-event-origin-mismatch` for that event, which fails it.
   - The watermark key is (kind, destination principal, aggregate type, id):
     one change may feed several projections. An event at or below it is
     recorded `superseded` and not applied; a redelivered id is `duplicate`,
