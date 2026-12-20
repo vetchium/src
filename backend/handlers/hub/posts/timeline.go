@@ -200,11 +200,6 @@ func ListTimeline(s *hubruntime.Server) http.HandlerFunc {
 			s.InternalError(ctx, w, "read timeline posts", err)
 			return
 		}
-		response.FollowingCount, err = s.Queries.CountHubFollowing(ctx, identity.UserDID)
-		if err != nil {
-			s.InternalError(ctx, w, "count following", err)
-			return
-		}
 		w.Header().Set("Cache-Control", "no-store")
 		s.JSON(ctx, w, http.StatusOK, response)
 	}

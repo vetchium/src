@@ -1197,7 +1197,7 @@ func TestPrepareRefreshesTheRoutingHintOfAnExistingCopyIntegration(t *testing.T)
 	}
 }
 
-func TestTimelinePostAddedTrimsToTheNewest1000Integration(t *testing.T) {
+func TestTimelinePostAddedDoesNotTrimIntegration(t *testing.T) {
 	f := newFixture(t)
 	reader, author := f.newUser(), f.newUser()
 	f.follow(reader, author)
@@ -1218,13 +1218,14 @@ func TestTimelinePostAddedTrimsToTheNewest1000Integration(t *testing.T) {
 		reader.DID)
 	newest := f.newPost(author, time.Now().UTC(), "live")
 	f.postAdded(reader, author, newest, time.Now().UTC().Truncate(time.Second), 1)
-	if got := f.timelineCount(reader, author); got != MaxTimelineEntries {
+	// The trim-hub-timelines job enforces the bound (PST-TL-008).
+	if got := f.timelineCount(reader, author); got != MaxTimelineEntries+1 {
 		t.Fatalf("entries after the newest = %d", got)
 	}
 	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_timeline_entries
         WHERE reader_hub_user_did = $1 AND post_id IN ($2, $3)`,
-		reader.DID, oldest, newest); got != "1" {
-		t.Fatalf("oldest and newest kept = %s, want only the newest", got)
+		reader.DID, oldest, newest); got != "2" {
+		t.Fatalf("oldest and newest kept = %s, want both", got)
 	}
 }
 

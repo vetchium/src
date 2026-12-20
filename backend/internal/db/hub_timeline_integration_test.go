@@ -92,8 +92,9 @@ func TestHubTimelineTrimKeepsNewest(t *testing.T) {
 			newest = id
 		}
 	}
-	deleted, err := h.q.TrimHubTimeline(h.ctx, sqlc.TrimHubTimelineParams{
-		ReaderHubUserDid: reader, Keep: 1000})
+	deleted, err := h.q.DeleteHubTimelineEntriesBeyondNewest(h.ctx,
+		sqlc.DeleteHubTimelineEntriesBeyondNewestParams{
+			ReaderHubUserDid: reader, Keep: 1000, Batch: 1000})
 	if err != nil || deleted != 3 {
 		t.Fatalf("trim deleted %d, %v", deleted, err)
 	}
@@ -105,8 +106,9 @@ func TestHubTimelineTrimKeepsNewest(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].PostID != newest {
 		t.Fatalf("newest = %+v, %v", rows, err)
 	}
-	if again, err := h.q.TrimHubTimeline(h.ctx, sqlc.TrimHubTimelineParams{
-		ReaderHubUserDid: reader, Keep: 1000}); err != nil || again != 0 {
+	if again, err := h.q.DeleteHubTimelineEntriesBeyondNewest(h.ctx,
+		sqlc.DeleteHubTimelineEntriesBeyondNewestParams{
+			ReaderHubUserDid: reader, Keep: 1000, Batch: 1000}); err != nil || again != 0 {
 		t.Fatalf("second trim deleted %d, %v", again, err)
 	}
 }
@@ -473,8 +475,9 @@ func TestHubTimelineOrdersAndTrimsByEntryAt(t *testing.T) {
 	if err != nil || len(rows) != 3 || rows[0].PostID != oldPost || rows[1].PostID != middle || rows[2].PostID != oldest {
 		t.Fatalf("order = %+v, %v", rows, err)
 	}
-	if deleted, err := h.q.TrimHubTimeline(h.ctx, sqlc.TrimHubTimelineParams{
-		ReaderHubUserDid: reader, Keep: 2}); err != nil || deleted != 1 {
+	if deleted, err := h.q.DeleteHubTimelineEntriesBeyondNewest(h.ctx,
+		sqlc.DeleteHubTimelineEntriesBeyondNewestParams{
+			ReaderHubUserDid: reader, Keep: 2, Batch: 1000}); err != nil || deleted != 1 {
 		t.Fatalf("trim deleted %d, %v", deleted, err)
 	}
 	if n := h.timelineCount(reader); n != 2 {

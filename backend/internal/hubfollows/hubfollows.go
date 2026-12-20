@@ -45,18 +45,18 @@ const (
 	MaxFollowConflictRetries = 3
 )
 
-// MaxTimelineEntries is the most entries one Timeline keeps (PST-TL-005).
+// MaxTimelineEntries is the most entries one Timeline keeps. Writes never
+// trim; the trim-hub-timelines job enforces it (PST-TL-005, PST-TL-008).
 const MaxTimelineEntries = 1000
 
-// AddTimelinePost inserts one Timeline entry for reader and then trims the
-// Timeline to its newest MaxTimelineEntries (PST-TL-005). A repeat inserts
+// AddTimelinePost inserts one Timeline entry for reader. A repeat inserts
 // nothing, and it replaces a repeat entry of the same post (PST-RPT-011). It
 // runs in the caller's transaction.
 func AddTimelinePost(
 	ctx context.Context, q *sqlc.Queries, reader pgtype.UUID, author User,
 	postID string, createdAt time.Time,
 ) error {
-	inserted, err := q.InsertHubTimelineEntry(ctx, sqlc.InsertHubTimelineEntryParams{
+	_, err := q.InsertHubTimelineEntry(ctx, sqlc.InsertHubTimelineEntryParams{
 		ReaderHubUserDid: reader, AuthorHubUserDid: author.DID,
 		AuthorHandle: author.Handle, AuthorTenantID: author.TenantID,
 		PostID: postID, EntryAt: dbvalue.Timestamp(createdAt),
@@ -64,10 +64,7 @@ func AddTimelinePost(
 	if err != nil {
 		return fmt.Errorf("insert timeline entry: %w", err)
 	}
-	if inserted == 0 {
-		return nil
-	}
-	return trimTimeline(ctx, q, reader)
+	return nil
 }
 
 // AddTimelineRepeat inserts a repeat entry for reader: the original post of
@@ -77,7 +74,7 @@ func AddTimelineRepeat(
 	ctx context.Context, q *sqlc.Queries, reader pgtype.UUID, repeater, owner User,
 	originalPostID string, repeatedAt time.Time,
 ) error {
-	inserted, err := q.InsertHubTimelineRepeatEntry(ctx,
+	_, err := q.InsertHubTimelineRepeatEntry(ctx,
 		sqlc.InsertHubTimelineRepeatEntryParams{
 			ReaderHubUserDid: reader, AuthorHubUserDid: owner.DID,
 			AuthorHandle: owner.Handle, AuthorTenantID: owner.TenantID,
@@ -87,18 +84,6 @@ func AddTimelineRepeat(
 		})
 	if err != nil {
 		return fmt.Errorf("insert timeline repeat entry: %w", err)
-	}
-	if inserted == 0 {
-		return nil
-	}
-	return trimTimeline(ctx, q, reader)
-}
-
-func trimTimeline(ctx context.Context, q *sqlc.Queries, reader pgtype.UUID) error {
-	if _, err := q.TrimHubTimeline(ctx, sqlc.TrimHubTimelineParams{
-		ReaderHubUserDid: reader, Keep: MaxTimelineEntries,
-	}); err != nil {
-		return fmt.Errorf("trim timeline: %w", err)
 	}
 	return nil
 }
@@ -132,7 +117,7 @@ func insertBackfill(
 	}); err != nil {
 		return fmt.Errorf("insert timeline entries: %w", err)
 	}
-	return trimTimeline(ctx, q, reader)
+	return nil
 }
 
 // deleteTimelineEntries removes the entries of author from reader's Timeline

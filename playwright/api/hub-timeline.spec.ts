@@ -143,7 +143,7 @@ for (const scenario of scenarios) {
       const empty = await expectTimeline(
         await w.from.posts.timeline({}, free.token),
       );
-      expect(empty).toEqual({ posts: [], following_count: 0 });
+      expect(empty).toEqual({ posts: [] });
 
       const theirs = await say(w.at, w.a, "Not on b's Timeline");
       const first = w.canPost
@@ -185,7 +185,6 @@ for (const scenario of scenarios) {
       expect(page.posts.every((post) => post.blocked_by_owner === false)).toBe(
         true,
       );
-      expect(page.following_count).toBe(0);
       expect(page.next_pagination_key).toBeUndefined();
 
       // The author's own Timeline holds only the author's post.
@@ -218,7 +217,6 @@ for (const scenario of scenarios) {
         a1.post_id,
       ]);
       expect(page.posts[0]!.owner.handle).toBe(w.a.handle);
-      expect(page.following_count).toBe(1);
 
       // A post written after the follow arrives by event, not by the read.
       const a4 = await say(w.at, w.a, "A four");
@@ -270,7 +268,6 @@ for (const scenario of scenarios) {
         await w.from.posts.timeline({}, w.b.token),
       );
       expect(page.posts.map((post) => post.post_id)).toEqual([own.post_id]);
-      expect(page.following_count).toBe(0);
 
       // A post written while unfollowed never reaches the Timeline, and a
       // refollow backfills the latest posts again.
@@ -415,7 +412,6 @@ for (const scenario of scenarios) {
             await w.from.posts.timeline({}, w.b.token),
           );
           expect(page.posts.map((post) => post.post_id)).toEqual([own.post_id]);
-          expect(page.following_count).toBe(1);
         } finally {
           setHubHome(w.a.did, w.a.tenant);
         }
@@ -449,7 +445,6 @@ for (const scenario of scenarios) {
         p5.post_id,
         p4.post_id,
       ]);
-      expect(first.following_count).toBe(1);
       expect(first.next_pagination_key).toBeDefined();
 
       // A removed post leaves a short page, and the key still advances.

@@ -27,9 +27,6 @@ model ListTimelineResponse {
    */
   posts: Post[];
 
-  /** Users in `pending` or `following`. */
-  following_count: int32;
-
   next_pagination_key?: Vetchium.PaginationKey;
 }
 

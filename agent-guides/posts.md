@@ -704,23 +704,26 @@ mesh reads, commands, events, workers, and Hub portal screens.
   accepted followers, so a post that arrives while the copy is `pending` was
   made after the accept and before the settle (PST-FOL-006). A second event
   for the same post is a no-op. A direct entry replaces a repeat entry for the
-  same post (PST-RPT-011). Then it deletes the reader's entries beyond the
-  newest 1,000 by `entry_at`.
+  same post (PST-RPT-011). It, the follow settle, own-post inserts, and Repeat
+  receivers never trim: a Timeline can hold more than 1,000 entries until the
+  `trim-hub-timelines` job runs (PST-TL-008).
 - **PST-TL-006** `/api/hub/timeline/list` reads the reader's entries, then
   reads the posts from each author's tenant in parallel through the fan-out
   helper (PST-RD-001) with `/mesh/posts/get-many`. A post that is removed or
   in a region that does not answer is left out with no notice. A page can be
-  short; the list ends only when the next key is absent. The response has
-  `following_count`.
+  short; the list ends only when the next key is absent. The response has no
+  `following_count`; hub-ui reads the count from `follows/list` only.
 - **PST-TL-007** Unfollow, block, the block receiver, a settle that ends the
   follow, and the pending-follow reaper delete the entries that came through
   the other user from the reader's Timeline: direct entries of that author and
   repeat entries of that repeater (PST-FOL-007, PST-REL-006). A repeat entry
   of the other user's post that a third user repeated stays.
-- **PST-TL-008** The daily `trim-hub-timelines` job deletes entries with
-  `entry_at` more than 90 days old and `hub_follow_log` rows more than
-  24 hours old, at most 1,000 rows of one table in each commit, and audits
-  each commit.
+- **PST-TL-008** The hourly `trim-hub-timelines` job deletes entries with
+  `entry_at` more than 90 days old, each Timeline's entries beyond its newest
+  1,000 by `(entry_at, post_id)`, and `hub_follow_log` rows more than 24 hours
+  old, at most 1,000 rows of one table in each commit, and audits each
+  commit. It finds over-limit readers with one grouped count in an
+  index-only scan, 100 readers at a time (about 100 ms for 1 million entries).
 - **PST-TL-009** Fan-out sends one event per follower. A shared stream for
   large accounts is deferred (`docs/todo.md`).
 

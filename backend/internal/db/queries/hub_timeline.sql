@@ -63,8 +63,21 @@ WHERE vetchium.hub_timeline_entries.repeater_hub_user_did IS NOT NULL
   AND vetchium.hub_timeline_entries.author_hub_user_did
       = EXCLUDED.author_hub_user_did;
 
--- Deletes the reader's entries beyond the newest `keep` (PST-TL-005).
--- name: TrimHubTimeline :execrows
+-- Readers with more than `keep` entries after `after_reader`, in reader order,
+-- found by one ordered index-only pass that stops at page_limit hits
+-- (PST-TL-008).
+-- name: ListOverLimitHubTimelineReaders :many
+SELECT e.reader_hub_user_did
+FROM vetchium.hub_timeline_entries AS e
+WHERE e.reader_hub_user_did > sqlc.arg(after_reader)::uuid
+GROUP BY e.reader_hub_user_did
+HAVING count(*) > sqlc.arg(keep)::int
+ORDER BY e.reader_hub_user_did
+LIMIT sqlc.arg(page_limit)::int;
+
+-- Deletes up to `batch` of the reader's entries beyond the newest `keep`
+-- (PST-TL-008).
+-- name: DeleteHubTimelineEntriesBeyondNewest :execrows
 DELETE FROM vetchium.hub_timeline_entries AS e
 USING (
     SELECT t.post_id
@@ -72,6 +85,7 @@ USING (
     WHERE t.reader_hub_user_did = sqlc.arg(reader_hub_user_did)
     ORDER BY t.entry_at DESC, t.post_id DESC
     OFFSET sqlc.arg(keep)::int
+    LIMIT sqlc.arg(batch)::int
 ) AS doomed
 WHERE e.reader_hub_user_did = sqlc.arg(reader_hub_user_did)
   AND e.post_id = doomed.post_id;
