@@ -76,6 +76,9 @@ In this picture:
 - French people are stored in Germany, in a shard of their own.
 - India is too large for one database, so it has two cells.
 - A small country needs one small shard. It does not need its own database.
+- The file store holds pictures and documents. The database holds only the ID of
+  each file. [SeaweedFS](https://github.com/seaweedfs/seaweedfs) (Apache 2.0)
+  can do this job.
 
 ### One idea explains the rest
 
@@ -234,7 +237,8 @@ flowchart LR
   S3 --> T3["Adds the post ID<br/>to 12 Timelines"]
 ```
 
-A Timeline holds post IDs. It does not hold the text.
+A Timeline holds post IDs. It does not hold the text. It keeps the newest 1,000
+posts.
 
 ### 6.3 A person reads their Timeline
 
@@ -282,7 +286,7 @@ sequenceDiagram
   participant A as Old cell
   participant B as New cell
   participant D as Directory
-  A->>B: Copy the shard, then send each change
+  A->>B: Copy the shard and its files, then send each change
   Note over A,B: People continue to work. This step can take hours.
   T->>A: Refuse new writes for this shard
   A->>B: Send the last changes
@@ -296,8 +300,9 @@ A test moved a small shard between two PostgreSQL 19 databases under load.
 Writes stopped for 127 ms, and both copies were equal. Section 11 lists what
 the test did not cover.
 
-After a move to another region, people must sign in again and select the new
-region. A move inside a region does not require it.
+A session is valid in one region only, so a stolen session has a limited use.
+After a move to another region, people must sign in again. A move inside a
+region does not require it.
 
 ### 7.2 Countries change
 
@@ -315,8 +320,7 @@ flowchart TB
 ```
 
 The last case is the expensive one. Other shards hold the old shard number of
-each moved account. The account's follows must be sent again, up to 5,000 for
-each person.
+each moved account. The person's follow list must be sent to them again.
 
 ## 8. When something fails
 
@@ -381,8 +385,8 @@ evidence that must change the decision.
 
 - **For:** Reading is fast and common. One event serves all followers in a
   shard.
-- **Against:** Timelines use the most storage of all measured data. Many of
-  them belong to people who seldom return.
+- **Against:** Timelines use much storage. Many of them belong to people who
+  seldom return.
 - **Change the decision if:** most people are inactive. Timelines could then be
   built on request for them.
 
@@ -398,229 +402,160 @@ evidence that must change the decision.
 
 ## 10. Compare the alternatives
 
-The proposal contains two separate choices. You can accept one and reject the
+The design makes two separate choices. You can accept one and reject the
 other.
 
-1. **The arrangement:** how the data is divided. The proposal divides it into
-   shards and cells.
-2. **The engine:** which database runs in each cell. The proposal uses
-   PostgreSQL.
+1. **The arrangement:** how the data is divided between locations.
+2. **The engine:** which database runs in each cell.
 
 ```mermaid
 flowchart TB
   Q1{"Who divides the data<br/>between locations?"}
   Q1 -->|"The application"| E{"Which engine<br/>runs in each cell?"}
-  Q1 -->|"The database"| D["Distributed database<br/>section 10.4"]
-  E --> S["Transactional engines<br/>PostgreSQL, SQLite<br/>section 10.2"]
-  E --> A["Analytical engines<br/>DuckDB, ClickHouse<br/>section 10.3"]
+  Q1 -->|"The database"| D["One distributed database<br/>section 10.2"]
+  E --> S["An engine for exact changes<br/>section 10.3"]
+  E --> A["An engine for reports<br/>section 10.4"]
 ```
 
-The facts below come from documentation, licence files, and one small test.
-The judgments are ours. Challenge any of them.
+### 10.1 The arrangement
 
-### 10.1 The work that the database must do
+| Arrangement | R1 size | R3 move a country | R4 countries change | R5 work together | R6 failures stay local |
+| --- | --- | --- | --- | --- | --- |
+| **Shards in cells** | Yes | Yes | Mostly. Some splits are expensive. | Yes, with commands and events | Yes |
+| One database for each country | No. India is too large. | Yes | No. Each split or merge rebuilds databases. | Yes, with commands and events | Yes |
+| One database for each region | No. A region can be too large. | No. The country's rows must be found in every table. | No | Yes, with commands and events | Yes |
+| One database for each account | Yes | Yes, with millions of moves | Yes | Yes, with commands and events | Yes |
+| One distributed database | Yes | Yes | Partly. The location is often part of each key. | Yes, built in | Partly. All regions share one system. |
 
-An engine is good or bad only for a given type of work. This is the main work:
+One database for each account looks good in this table. Its problem is
+operation. Each change to the table structure must run once for each account,
+which is billions of times.
 
-| # | Work | What the engine needs |
-| --- | --- | --- |
-| W1 | Find one session, one profile, or one post | A fast read of one row by its key |
-| W2 | Save an application, its audit record, and its event together | A transaction over several tables |
-| W3 | Give two applicants the next number, never the same one | Safe changes to one row by several writers |
-| W4 | Refuse a second application by the same person | A unique rule that is checked at once |
-| W5 | Add one post to thousands of Timelines | Large inserts that do not stop other work |
-| W6 | Change or erase one person's data | Fast updates and deletes of single rows |
-| W7 | Continue after a server fails | A standby that has all confirmed data |
-| W8 | Count and compare across millions of rows | Fast scans of a few columns |
+### 10.2 One distributed database
 
-W1 to W7 are **transactional** work. They touch few rows and must be exact.
-W8 is **analytical** work. It reads many rows and changes none. Most of
-Vetchium's work is W1 to W7.
+A distributed database looks like one database and stores rows in many
+locations. It can change rows in two regions in one transaction.
 
-### 10.2 Transactional engines in a cell
+| System | Licence | Strength | Weakness for these requirements |
+| --- | --- | --- | --- |
+| YugabyteDB | [Apache 2.0 core](https://github.com/yugabyte/yugabyte-db/blob/master/LICENSE.md) | It can [keep each row in a selected location](https://docs.yugabyte.com/stable/explore/multi-region-deployments/row-level-geo-partitioning/) | All countries depend on one system |
+| TiDB | Apache 2.0 | It can [place data by region](https://docs.pingcap.com/tidb/stable/placement-rules-in-sql/) | All countries depend on one system. Each write asks [one leader for a time value, twice](https://docs.pingcap.com/tidb/stable/multi-data-centers-in-one-city-deployment/). That leader is far from most regions. |
+| Cassandra | Apache 2.0 | It accepts writes in every location | Copies [become equal later](https://cassandra.apache.org/doc/latest/cassandra/architecture/guarantees.html). Version 5.0 has no general transactions. Version 6 adds them, but we found only a test release. |
+| FoundationDB | Apache 2.0 | Strict transactions over many machines | It stores keys and values only. A transaction is limited to [5 seconds and 10 MB](https://apple.github.io/foundationdb/known-limitations.html). |
+| Citus, Vitess | [AGPL](https://github.com/citusdata/citus/blob/main/LICENSE), Apache 2.0 | They divide PostgreSQL (Citus) or MySQL (Vitess) over many servers | They help inside one region. They do not decide where a country lives. |
+
+Three known systems fail R7, because their licences are not open source:
+[CockroachDB](https://www.cockroachlabs.com/enterprise-license-update/),
+[ScyllaDB](https://github.com/scylladb/scylladb/blob/master/LICENSE-ScyllaDB-Source-Available.md),
+and [MongoDB](https://github.com/mongodb/mongo/blob/master/LICENSE-Community.txt).
+
+**YugabyteDB is the strongest alternative.** With it, an application from
+France to India is one transaction. The design then needs no commands, no
+"pending", and no move tool. It has three costs:
+
+1. **Shared failure.** One wrong command or one fault in the system can affect
+   every country. With cells, it affects one cell.
+2. **Distance.** A transaction over two regions waits for the network several
+   times. We assume 100 to 250 ms for each wait between distant regions.
+3. **Independence.** A country can require a system that it does not share. A
+   cell can leave the group. A part of one database cannot.
+
+If these three costs are small to you, YugabyteDB is the better choice.
+
+### 10.3 The engine: exact changes
+
+Most of the work in a cell reads or changes a few rows, and must be exact.
+
+| Work in a cell | PostgreSQL | MySQL | SQLite | DuckDB | ClickHouse |
+| --- | --- | --- | --- | --- | --- |
+| Find one profile or one post | Fast | Fast | Fast | Slower | Slow |
+| Save an application, its answer, and its event together | Yes | Yes | Yes | Yes | Experimental |
+| Refuse a second application at once | Yes | Yes | Yes | Yes | No |
+| Give two applicants different numbers at the same time | Yes | Yes | Yes, one after the other | The second one fails and repeats | No |
+| Let several servers use one database | Yes | Yes | No | Yes, in server mode | Yes |
+| Continue on a standby after a failure | Built in | Built in | Needs another tool | Needs another tool | Built in |
+| Copy one shard while people use it | Built in, by row | Built in, by database | Copy one file | Copy one file | Not designed for it |
 
 #### PostgreSQL
 
-PostgreSQL does W1 to W7. Many clients write at the same time from several
-servers. Two writers wait for each other only when they change the same row. It
-can make each commit wait until a standby has the data (W7).
+PostgreSQL meets every row. Its built-in copy function can
+[select rows by a filter](https://www.postgresql.org/docs/19/logical-replication-row-filter.html).
+One database can then hold many shards, and each shard can still move alone.
 
-- **Weak points:** one primary takes all writes of a cell. It needs regular
-  cleanup of old row versions, and connections use memory. It is slow at W8 on
-  large tables.
+Its weak points are one primary for all writes of a cell, regular cleanup of
+old rows, and slow reports over large tables.
 
-#### SQLite, one file for each shard
+#### MySQL
 
-This option deserves a fair hearing, because its best property is the one that
-this design needs. A shard is one file, so a move copies one file.
+MySQL is close to PostgreSQL. Its copy function selects databases and tables,
+but not rows. Each shard must then be a separate database inside the server.
+Each change to the table structure must run once for each shard.
 
-**How many writers does it allow?** WAL mode lets readers continue during a
-write. It does not let two writers work at once. The SQLite documentation says
-that there [can only be one writer at a time](https://www.sqlite.org/wal.html).
-A separate branch of SQLite has
-[`BEGIN CONCURRENT`](https://sqlite.org/hctree/doc/begin-concurrent/doc/begin_concurrent.md),
-which allows several. The [release history](https://www.sqlite.org/changes.html)
-up to version 3.55.0 does not list it.
+#### SQLite
 
-We tested version 3.54.1 in WAL mode on one laptop. Each transaction added a
-post, a Timeline row, and an audit record.
+SQLite stores one shard in one file, so a move copies one file. No other engine
+makes a move so simple.
 
-| Test | Transactions each second | Longest wait |
-| --- | --- | --- |
-| 1 writer, 1 file | 11,382 | 10 ms |
-| 8 writers, 1 file | 10,940 | 2,854 ms |
-| 8 writers, 8 files | 18,860 | 293 ms |
+- One file allows [one writer at a time](https://www.sqlite.org/wal.html), and
+  readers continue. This is enough for one shard. In a small test, one file
+  accepted about 11,000 transactions each second.
+- All programs that use a file must run on
+  [the same host](https://www.sqlite.org/wal.html). A group of servers needs an
+  extra service in front of the files.
+- A standby needs another tool. [Litestream](https://litestream.io/tips/)
+  copies changes after they are saved, so a failure can lose the last ones.
+  [rqlite](https://rqlite.io/docs/faq/) keeps safe copies, but it is a database
+  server again.
 
-- A second writer got `database is locked` while the first was open. A reader
-  continued.
-- More writers on one file gave no more speed. They only waited longer.
-- **One writer is still fast enough for one shard.** Assume 1 million accounts
-  with 50 writes each day. Assume a peak of five times the average. That is
-  about 2,900 writes each second.
-
-A production disk can give lower numbers than this laptop.
-
-The single writer is therefore not the reason to reject SQLite. These are the
-reasons:
-
-| Reason | Effect |
-| --- | --- |
-| All users of a file must be [on the same host](https://www.sqlite.org/wal.html) | API servers and background jobs on other hosts cannot open it. We must write a database server in front of the files. |
-| No standby is included (W7) | [Litestream](https://litestream.io/tips/) copies changes after the commit, so a failure can lose the last ones. |
-| [rqlite](https://rqlite.io/docs/faq/) adds safe copies | It is a server again, and all writes go through one leader. The simple file is gone. |
-| Fewer safety functions | It has no deferred triggers and no database roles. PostgreSQL can refuse a commit that has no audit record. With SQLite, only the application can. |
-| One schema upgrade for each file | 1,000 shards need 1,000 upgrades. With PostgreSQL, 25 to 117 cells need one each. |
-| A question across shards opens many files | Search and Admin pages must read each file and merge the answers. |
-
-[Turso](https://github.com/tursodatabase/turso) is a new database that is
-compatible with SQLite and has concurrent writes. Its authors have not
-declared version 1.0. It removes the limit that matters least here, and the
-other reasons stay.
-
-**Verdict:** possible, but we would build the server, the failover, and the
-upgrade tool ourselves. PostgreSQL already includes the first two.
-
-**SQLite wins if:** each server owns its shards alone, and a loss of the last
+**Choose SQLite if:** one server can own a shard alone, and a loss of the last
 second of data is acceptable.
 
-### 10.3 Analytical engines: DuckDB and ClickHouse
+### 10.4 The engine: reports
 
-Both engines are open source and fast at W8. Both store data by column. A query
-over one column then reads only that column. The same layout makes W1 and W6
-slower, because one row is spread over many places.
+DuckDB and ClickHouse store data by column. They are fast when a question reads
+one column of many millions of rows. "How many Openings did each country have
+last month?" is such a question.
 
-#### DuckDB
+The same layout makes them a poor main store for this product:
 
-DuckDB runs inside a program, like SQLite, and has the MIT licence.
+- **DuckDB** (MIT licence) is
+  [designed for analytical queries](https://duckdb.org/why_duckdb). When two
+  writers change one row, [the second one fails](https://duckdb.org/docs/2.0/connect/concurrency.html)
+  and must repeat its work.
+- **ClickHouse** (Apache 2.0) has
+  [no full transactions](https://clickhouse.com/docs/about-us/distinctive-features),
+  and [duplicates disappear later](https://clickhouse.com/docs/guides/developer/deduplication).
+  One person could have two applications for one Opening.
 
-- It has real transactions over several tables.
-- One process can write with many threads. Version 2.0 also has
-  [a server mode for several processes](https://duckdb.org/docs/2.0/connect/concurrency.html).
-- Two writers that change the same row do not wait. The second one
-  [fails and must start again](https://duckdb.org/docs/2.0/connect/concurrency.html).
-  W3 meets this case often, for example on a popular Opening.
-- Its authors [design it for analytical queries](https://duckdb.org/why_duckdb).
-
-**Verdict:** not as the main store. It is a good tool for reports on exported
-files, and it needs no server for that.
-
-#### ClickHouse
-
-ClickHouse is a server with the Apache 2.0 licence. It can use many machines.
-
-- Its documentation lists
-  [no full transactions](https://clickhouse.com/docs/about-us/distinctive-features)
-  as a disadvantage. [Transaction support is experimental](https://clickhouse.com/docs/guides/developer/transactional)
-  and does not cover replicated tables. This fails W2.
-- It does not check for an existing key before an insert.
-  [Duplicates disappear later](https://clickhouse.com/docs/guides/developer/deduplication).
-  This fails W4: one person could have two applications.
-- It is [not efficient for single rows](https://clickhouse.com/docs/about-us/distinctive-features),
-  and it lacks fast single updates and deletes. This fails W1 and W6.
-
-**Verdict:** not as the main store. It is the strongest choice for W8 at large
-size.
-
-#### Where they fit: beside PostgreSQL
-
-An analytical engine can be a second store in each region. It gets a copy of
-selected data and is never the authority.
+They are good at a second job. A region can send a copy of selected data to
+ClickHouse and run reports there.
 
 ```mermaid
 flowchart LR
   subgraph region["One region"]
-    U["People and Orgs"] -->|"W1 to W7"| P[("PostgreSQL cells<br/>the authority")]
+    U["People and Orgs"] -->|"reads and changes"| P[("PostgreSQL cells<br/>the authority")]
     P -->|"stream of changes"| CH[("ClickHouse<br/>a copy, seconds late")]
-    CH -->|"W8"| R["Reports, usage counts,<br/>abuse detection"]
+    CH --> R["Reports and<br/>abuse detection"]
   end
 ```
 
-- The copy tool can be [Debezium](https://github.com/debezium/debezium)
-  (Apache 2.0) or [PeerDB](https://github.com/PeerDB-io/peerdb) (AGPL).
-- The copy must stay in the same region. A shard move must also remove the
-  shard from the old copy and build it in the new one.
-- An erased person must also disappear from the copy.
-- **Add it when** a report slows a cell, and a PostgreSQL standby cannot serve
-  that report.
+Two rules apply to this copy. It stays in the region of its source. When a
+person or a shard leaves the source, it also leaves the copy.
 
-### 10.4 Distributed databases
+The design does not need ClickHouse on the first day. It is useful when reports
+make a cell slow. For small reports, DuckDB can read exported files without a
+server.
 
-These systems divide the data themselves. They replace the arrangement, not
-only the engine.
+### 10.5 Result
 
-| System | Licence | For | Against |
+| Need | Choice | Main reason | Change it if |
 | --- | --- | --- | --- |
-| YugabyteDB | [Apache 2.0 core](https://github.com/yugabyte/yugabyte-db/blob/master/LICENSE.md) | PostgreSQL language. It can [place rows by location](https://docs.yugabyte.com/stable/explore/multi-region-deployments/row-level-geo-partitioning/) and commit across locations. | [No constraint triggers](https://docs.yugabyte.com/stable/reference/configuration/postgresql-compatibility/). All countries share one system and one schema. |
-| TiDB | Apache 2.0 | It can [place data by region](https://docs.pingcap.com/tidb/stable/placement-rules-in-sql/). | MySQL language, [with no triggers or stored procedures](https://docs.pingcap.com/tidb/stable/mysql-compatibility/) |
-| Citus | [AGPL](https://github.com/citusdata/citus/blob/main/LICENSE) | An extension of PostgreSQL. It moves shards between nodes. | All nodes form one cluster with shared control data. It fits inside one region, not across the world. |
-| Vitess | Apache 2.0 | It divides MySQL by key | MySQL language. It is a layer to operate over many MySQL servers. |
-| FoundationDB | Apache 2.0 | Strict transactions over many machines | It stores keys and values, with no SQL. A transaction has a limit of [5 seconds and 10 MB](https://apple.github.io/foundationdb/known-limitations.html). |
-| Cassandra | Apache 2.0 | It accepts writes in many locations | [Writes become equal later](https://cassandra.apache.org/doc/latest/cassandra/architecture/guarantees.html). The stable version 5.0 has no general transactions, so it fails W2. Version 6 adds them, but we found only a test release. Check it again. |
-| CockroachDB | [Not open source](https://www.cockroachlabs.com/enterprise-license-update/) | It can place rows by location | It fails R7 |
-| ScyllaDB | [Source available](https://github.com/scylladb/scylladb/blob/master/LICENSE-ScyllaDB-Source-Available.md) | A faster form of Cassandra | It fails R7 |
-| MongoDB | [Server Side Public License](https://github.com/mongodb/mongo/blob/master/LICENSE-Community.txt) | Flexible documents | It fails R7: this licence is not an approved open source licence |
+| Arrangement | Shards in cells | A fault stays in one cell, and a country can move | Many features need two owners to agree at the same instant |
+| Engine | PostgreSQL | One database holds many shards, and each can move alone | Another engine is much cheaper to operate in a test |
+| Reports | ClickHouse, when reports make a cell slow | It is fast at this work | Reports stay small |
 
-**YugabyteDB is the strongest alternative.** It would remove commands,
-"pending", and most of the move tool. The debate is about three costs:
-
-1. **Shared failure.** One fault or one wrong command in the system can affect
-   all countries. Separate cells limit it to one cell.
-2. **Distance.** A transaction over two regions waits for the network several
-   times. We assume 100 to 250 ms for each round trip between distant regions.
-3. **Independence.** A country that requires its own separate system cannot
-   share a cluster with others.
-
-If you give these costs a low weight, choose YugabyteDB.
-
-### 10.5 The arrangements against the requirements
-
-This table compares ways to divide the data. R7 depends on the engine, so it is
-not here.
-
-| Arrangement | R1 size | R3 move a country | R4 countries change | R6 failures stay local |
-| --- | --- | --- | --- | --- |
-| **Shards in cells** | Yes | Yes | Mostly. Some splits are expensive. | Yes |
-| One database for each country | No. India is too large. | Yes | No. A split or merge changes databases. | Yes |
-| One database for each region | No | No. Rows of many countries are mixed. | No | Yes |
-| One database for each account | Yes | Yes, but with millions of moves | Yes | Yes |
-| One worldwide distributed database | Yes | Yes | Partly. The location is often part of each key. | Partly |
-
-One database for each account looks best in this table. It fails elsewhere: a
-schema upgrade then runs billions of times. An Org's many employees also share
-one database, so large Orgs still need a normal server.
-
-### 10.6 Result
-
-| Need | Choice | Change it if |
-| --- | --- | --- |
-| Arrangement | Shards in cells | Many features need two owners to agree at the same instant |
-| Main engine | PostgreSQL | One cell cannot hold one shard, or a test shows that another engine is much cheaper to operate |
-| Reports | None at first, then ClickHouse in each region | Reports stay small. DuckDB or a standby is then enough. |
-| Search | PostgreSQL at first, then a search index in each region | PostgreSQL search stays fast enough |
-
-The two choices are separate. If a better engine appears, one cell can use it
-while the others keep PostgreSQL. Shards, commands, and events do not depend on
-the engine. The move tool does, so it needs a new copy method.
+The strengths and weaknesses come from the documentation of each system. The
+judgments are ours. Challenge any of them.
 
 ## 11. Known weak points
 
@@ -645,7 +580,7 @@ Start here if you want to argue against the design.
 | --- | --- | --- |
 | Accounts in a shard | 1 million, or 200 GB if that comes first | Assumption |
 | Data in a cell | 4 TB | Assumption |
-| Full Timeline, 1,000 entries | 465 KB | Measured on test data |
+| Full Timeline, 1,000 posts | 465 KB | Measured on test data |
 | Average Timeline | 100 KB | Assumption |
 | Cells for 1 billion Hub users | 25 with average Timelines, 117 with full ones | Calculated, Timeline data only |
 | Copy time for 100 GB | About 35 minutes | Calculated from a small test |
@@ -657,7 +592,7 @@ Start here if you want to argue against the design.
 - A shard with 1 million accounts.
 - The extra cost of the shard check on each write.
 - A failure in the middle of a move.
-- Any database other than PostgreSQL and SQLite.
+- The alternatives in section 10, except one small test of SQLite.
 
 ## 12. Questions for reviewers
 
