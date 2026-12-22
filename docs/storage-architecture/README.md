@@ -398,24 +398,229 @@ evidence that must change the decision.
 
 ## 10. Compare the alternatives
 
-"Yes" means that the option meets the requirement without extra parts.
+The proposal contains two separate choices. You can accept one and reject the
+other.
 
-| Option | R1 size | R3 move a country | R4 countries change | R6 failures stay local | R7 open source |
-| --- | --- | --- | --- | --- | --- |
-| **Shards in cells (this proposal)** | Yes | Yes | Mostly: some splits are expensive | Yes | Yes |
-| One PostgreSQL database for each country | No: India is too large | Yes | No: a split or merge changes databases | Yes | Yes |
-| One PostgreSQL database for each region | No | No: rows of many countries are mixed | No | Yes | Yes |
-| One SQLite file for each shard | Partly: one writer at a time | Yes | Mostly | Yes | Yes |
-| [YugabyteDB](https://github.com/yugabyte/yugabyte-db/blob/master/LICENSE.md), one worldwide cluster | Yes | Yes: it can place rows by location | Partly: the location is part of each key | Partly: all regions share one schema | Yes, the core |
-| [CockroachDB](https://www.cockroachlabs.com/enterprise-license-update/) | Yes | Yes | Partly | Partly | No |
+1. **The arrangement:** how the data is divided. The proposal divides it into
+   shards and cells.
+2. **The engine:** which database runs in each cell. The proposal uses
+   PostgreSQL.
 
-The strongest alternative is YugabyteDB. It moves work from the application to
-the database. Its cost is one shared system for all countries, and fewer
-PostgreSQL functions. For example, its documentation lists
-[constraint triggers as unsupported](https://docs.yugabyte.com/stable/reference/configuration/postgresql-compatibility/).
+```mermaid
+flowchart TB
+  Q1{"Who divides the data<br/>between locations?"}
+  Q1 -->|"The application"| E{"Which engine<br/>runs in each cell?"}
+  Q1 -->|"The database"| D["Distributed database<br/>section 10.4"]
+  E --> S["Transactional engines<br/>PostgreSQL, SQLite<br/>section 10.2"]
+  E --> A["Analytical engines<br/>DuckDB, ClickHouse<br/>section 10.3"]
+```
 
-This comparison comes from documentation and from our own judgment. We did not
-run these alternatives. Challenge any cell that you disagree with.
+The facts below come from documentation, licence files, and one small test.
+The judgments are ours. Challenge any of them.
+
+### 10.1 The work that the database must do
+
+An engine is good or bad only for a given type of work. This is the main work:
+
+| # | Work | What the engine needs |
+| --- | --- | --- |
+| W1 | Find one session, one profile, or one post | A fast read of one row by its key |
+| W2 | Save an application, its audit record, and its event together | A transaction over several tables |
+| W3 | Give two applicants the next number, never the same one | Safe changes to one row by several writers |
+| W4 | Refuse a second application by the same person | A unique rule that is checked at once |
+| W5 | Add one post to thousands of Timelines | Large inserts that do not stop other work |
+| W6 | Change or erase one person's data | Fast updates and deletes of single rows |
+| W7 | Continue after a server fails | A standby that has all confirmed data |
+| W8 | Count and compare across millions of rows | Fast scans of a few columns |
+
+W1 to W7 are **transactional** work. They touch few rows and must be exact.
+W8 is **analytical** work. It reads many rows and changes none. Most of
+Vetchium's work is W1 to W7.
+
+### 10.2 Transactional engines in a cell
+
+#### PostgreSQL
+
+PostgreSQL does W1 to W7. Many clients write at the same time from several
+servers. Two writers wait for each other only when they change the same row. It
+can make each commit wait until a standby has the data (W7).
+
+- **Weak points:** one primary takes all writes of a cell. It needs regular
+  cleanup of old row versions, and connections use memory. It is slow at W8 on
+  large tables.
+
+#### SQLite, one file for each shard
+
+This option deserves a fair hearing, because its best property is the one that
+this design needs. A shard is one file, so a move copies one file.
+
+**How many writers does it allow?** WAL mode lets readers continue during a
+write. It does not let two writers work at once. The SQLite documentation says
+that there [can only be one writer at a time](https://www.sqlite.org/wal.html).
+A separate branch of SQLite has
+[`BEGIN CONCURRENT`](https://sqlite.org/hctree/doc/begin-concurrent/doc/begin_concurrent.md),
+which allows several. The [release history](https://www.sqlite.org/changes.html)
+up to version 3.55.0 does not list it.
+
+We tested version 3.54.1 in WAL mode on one laptop. Each transaction added a
+post, a Timeline row, and an audit record.
+
+| Test | Transactions each second | Longest wait |
+| --- | --- | --- |
+| 1 writer, 1 file | 11,382 | 10 ms |
+| 8 writers, 1 file | 10,940 | 2,854 ms |
+| 8 writers, 8 files | 18,860 | 293 ms |
+
+- A second writer got `database is locked` while the first was open. A reader
+  continued.
+- More writers on one file gave no more speed. They only waited longer.
+- **One writer is still fast enough for one shard.** Assume 1 million accounts
+  with 50 writes each day. Assume a peak of five times the average. That is
+  about 2,900 writes each second.
+
+A production disk can give lower numbers than this laptop.
+
+The single writer is therefore not the reason to reject SQLite. These are the
+reasons:
+
+| Reason | Effect |
+| --- | --- |
+| All users of a file must be [on the same host](https://www.sqlite.org/wal.html) | API servers and background jobs on other hosts cannot open it. We must write a database server in front of the files. |
+| No standby is included (W7) | [Litestream](https://litestream.io/tips/) copies changes after the commit, so a failure can lose the last ones. |
+| [rqlite](https://rqlite.io/docs/faq/) adds safe copies | It is a server again, and all writes go through one leader. The simple file is gone. |
+| Fewer safety functions | It has no deferred triggers and no database roles. PostgreSQL can refuse a commit that has no audit record. With SQLite, only the application can. |
+| One schema upgrade for each file | 1,000 shards need 1,000 upgrades. With PostgreSQL, 25 to 117 cells need one each. |
+| A question across shards opens many files | Search and Admin pages must read each file and merge the answers. |
+
+[Turso](https://github.com/tursodatabase/turso) is a new database that is
+compatible with SQLite and has concurrent writes. Its authors have not
+declared version 1.0. It removes the limit that matters least here, and the
+other reasons stay.
+
+**Verdict:** possible, but we would build the server, the failover, and the
+upgrade tool ourselves. PostgreSQL already includes the first two.
+
+**SQLite wins if:** each server owns its shards alone, and a loss of the last
+second of data is acceptable.
+
+### 10.3 Analytical engines: DuckDB and ClickHouse
+
+Both engines are open source and fast at W8. Both store data by column. A query
+over one column then reads only that column. The same layout makes W1 and W6
+slower, because one row is spread over many places.
+
+#### DuckDB
+
+DuckDB runs inside a program, like SQLite, and has the MIT licence.
+
+- It has real transactions over several tables.
+- One process can write with many threads. Version 2.0 also has
+  [a server mode for several processes](https://duckdb.org/docs/2.0/connect/concurrency.html).
+- Two writers that change the same row do not wait. The second one
+  [fails and must start again](https://duckdb.org/docs/2.0/connect/concurrency.html).
+  W3 meets this case often, for example on a popular Opening.
+- Its authors [design it for analytical queries](https://duckdb.org/why_duckdb).
+
+**Verdict:** not as the main store. It is a good tool for reports on exported
+files, and it needs no server for that.
+
+#### ClickHouse
+
+ClickHouse is a server with the Apache 2.0 licence. It can use many machines.
+
+- Its documentation lists
+  [no full transactions](https://clickhouse.com/docs/about-us/distinctive-features)
+  as a disadvantage. [Transaction support is experimental](https://clickhouse.com/docs/guides/developer/transactional)
+  and does not cover replicated tables. This fails W2.
+- It does not check for an existing key before an insert.
+  [Duplicates disappear later](https://clickhouse.com/docs/guides/developer/deduplication).
+  This fails W4: one person could have two applications.
+- It is [not efficient for single rows](https://clickhouse.com/docs/about-us/distinctive-features),
+  and it lacks fast single updates and deletes. This fails W1 and W6.
+
+**Verdict:** not as the main store. It is the strongest choice for W8 at large
+size.
+
+#### Where they fit: beside PostgreSQL
+
+An analytical engine can be a second store in each region. It gets a copy of
+selected data and is never the authority.
+
+```mermaid
+flowchart LR
+  subgraph region["One region"]
+    U["People and Orgs"] -->|"W1 to W7"| P[("PostgreSQL cells<br/>the authority")]
+    P -->|"stream of changes"| CH[("ClickHouse<br/>a copy, seconds late")]
+    CH -->|"W8"| R["Reports, usage counts,<br/>abuse detection"]
+  end
+```
+
+- The copy tool can be [Debezium](https://github.com/debezium/debezium)
+  (Apache 2.0) or [PeerDB](https://github.com/PeerDB-io/peerdb) (AGPL).
+- The copy must stay in the same region. A shard move must also remove the
+  shard from the old copy and build it in the new one.
+- An erased person must also disappear from the copy.
+- **Add it when** a report slows a cell, and a PostgreSQL standby cannot serve
+  that report.
+
+### 10.4 Distributed databases
+
+These systems divide the data themselves. They replace the arrangement, not
+only the engine.
+
+| System | Licence | For | Against |
+| --- | --- | --- | --- |
+| YugabyteDB | [Apache 2.0 core](https://github.com/yugabyte/yugabyte-db/blob/master/LICENSE.md) | PostgreSQL language. It can [place rows by location](https://docs.yugabyte.com/stable/explore/multi-region-deployments/row-level-geo-partitioning/) and commit across locations. | [No constraint triggers](https://docs.yugabyte.com/stable/reference/configuration/postgresql-compatibility/). All countries share one system and one schema. |
+| TiDB | Apache 2.0 | It can [place data by region](https://docs.pingcap.com/tidb/stable/placement-rules-in-sql/). | MySQL language, [with no triggers or stored procedures](https://docs.pingcap.com/tidb/stable/mysql-compatibility/) |
+| Citus | [AGPL](https://github.com/citusdata/citus/blob/main/LICENSE) | An extension of PostgreSQL. It moves shards between nodes. | All nodes form one cluster with shared control data. It fits inside one region, not across the world. |
+| Vitess | Apache 2.0 | It divides MySQL by key | MySQL language. It is a layer to operate over many MySQL servers. |
+| FoundationDB | Apache 2.0 | Strict transactions over many machines | It stores keys and values, with no SQL. A transaction has a limit of [5 seconds and 10 MB](https://apple.github.io/foundationdb/known-limitations.html). |
+| Cassandra | Apache 2.0 | It accepts writes in many locations | [Writes become equal later](https://cassandra.apache.org/doc/latest/cassandra/architecture/guarantees.html). The stable version 5.0 has no general transactions, so it fails W2. Version 6 adds them, but we found only a test release. Check it again. |
+| CockroachDB | [Not open source](https://www.cockroachlabs.com/enterprise-license-update/) | It can place rows by location | It fails R7 |
+| ScyllaDB | [Source available](https://github.com/scylladb/scylladb/blob/master/LICENSE-ScyllaDB-Source-Available.md) | A faster form of Cassandra | It fails R7 |
+| MongoDB | [Server Side Public License](https://github.com/mongodb/mongo/blob/master/LICENSE-Community.txt) | Flexible documents | It fails R7: this licence is not an approved open source licence |
+
+**YugabyteDB is the strongest alternative.** It would remove commands,
+"pending", and most of the move tool. The debate is about three costs:
+
+1. **Shared failure.** One fault or one wrong command in the system can affect
+   all countries. Separate cells limit it to one cell.
+2. **Distance.** A transaction over two regions waits for the network several
+   times. We assume 100 to 250 ms for each round trip between distant regions.
+3. **Independence.** A country that requires its own separate system cannot
+   share a cluster with others.
+
+If you give these costs a low weight, choose YugabyteDB.
+
+### 10.5 The arrangements against the requirements
+
+This table compares ways to divide the data. R7 depends on the engine, so it is
+not here.
+
+| Arrangement | R1 size | R3 move a country | R4 countries change | R6 failures stay local |
+| --- | --- | --- | --- | --- |
+| **Shards in cells** | Yes | Yes | Mostly. Some splits are expensive. | Yes |
+| One database for each country | No. India is too large. | Yes | No. A split or merge changes databases. | Yes |
+| One database for each region | No | No. Rows of many countries are mixed. | No | Yes |
+| One database for each account | Yes | Yes, but with millions of moves | Yes | Yes |
+| One worldwide distributed database | Yes | Yes | Partly. The location is often part of each key. | Partly |
+
+One database for each account looks best in this table. It fails elsewhere: a
+schema upgrade then runs billions of times. An Org's many employees also share
+one database, so large Orgs still need a normal server.
+
+### 10.6 Result
+
+| Need | Choice | Change it if |
+| --- | --- | --- |
+| Arrangement | Shards in cells | Many features need two owners to agree at the same instant |
+| Main engine | PostgreSQL | One cell cannot hold one shard, or a test shows that another engine is much cheaper to operate |
+| Reports | None at first, then ClickHouse in each region | Reports stay small. DuckDB or a standby is then enough. |
+| Search | PostgreSQL at first, then a search index in each region | PostgreSQL search stays fast enough |
+
+The two choices are separate. If a better engine appears, one cell can use it
+while the others keep PostgreSQL. Shards, commands, and events do not depend on
+the engine. The move tool does, so it needs a new copy method.
 
 ## 11. Known weak points
 
@@ -452,6 +657,7 @@ Start here if you want to argue against the design.
 - A shard with 1 million accounts.
 - The extra cost of the shard check on each write.
 - A failure in the middle of a move.
+- Any database other than PostgreSQL and SQLite.
 
 ## 12. Questions for reviewers
 
@@ -469,10 +675,12 @@ Start here if you want to argue against the design.
 
 | Word | Meaning |
 | --- | --- |
+| Analytical engine | A database that is fast at counting and comparing many rows |
 | Command | A request from one cell to another to change a record. It has a unique ID. |
 | Event | A message that reports a completed change |
 | Handle | The permanent public name of a Hub user |
 | Shard map | The table that gives the cell, region, and country of each shard |
 | Standby | A copy of a database that takes over after a failure |
+| Schema | The definition of the tables in a database |
 | Status copy | A record that repeats facts from another shard. It is not the authority. |
 | Transaction | A set of changes that all succeed or all fail |

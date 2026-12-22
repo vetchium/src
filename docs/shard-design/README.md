@@ -446,7 +446,7 @@ snapshot. A reply copy stays with the post owner. Get legal advice on both.
 | Keep one database for each tenant | No work | It has the problems in section 3 |
 | One database for each country | Simple to explain | About 250 databases, most almost empty. India still does not fit in one. |
 | PostgreSQL partitions by country | Built in | One primary still takes all writes. Each table needs about 250 partitions. |
-| SQLite, one file for each shard | A move copies one file | One writer at a time, no built-in failover, and one migration for each file. 289 queries write inside `WITH`, which SQLite does not support. |
+| SQLite, one file for each shard | A move copies one file | All processes must run on the file's host, there is no built-in failover, and each file needs its own migration. 289 queries write inside `WITH`, which SQLite does not support. The [other document](../storage-architecture/README.md) compares engines in detail. |
 | CockroachDB | Automatic placement | [Not open source since version 24.3](https://www.cockroachlabs.com/enterprise-license-update/) |
 | YugabyteDB | Placement by row, [Apache 2.0 core](https://github.com/yugabyte/yugabyte-db/blob/master/LICENSE.md) | Its documentation lists [constraint triggers as unsupported](https://docs.yugabyte.com/stable/reference/configuration/postgresql-compatibility/). The audit rule needs them. All countries share one schema. |
 | Citus | Moves shards between nodes | It [refuses triggers on tables distributed by a key](https://github.com/citusdata/citus/blob/main/src/backend/distributed/commands/trigger.c) by default. It has no rules for countries or regions. |
