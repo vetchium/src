@@ -98,6 +98,9 @@ Each item: what is not done, and what must be decided first.
 - Database throughput: the connection pool, the serial deliverer, counters on
   hot rows, audit volume, and retention. The decisions and the build order are
   in `docs/database-throughput.md`.
+- Query lock waits: password hashing under a row lock, `FOR UPDATE` on `orgs`
+  and `hub_users`, and the Org lock on Contacts. The inventory and the
+  undecided candidates are in `docs/query-locking.md`.
 - Timeline fan-out sends one event for each post and tenant. For very large
   accounts, a gRPC stream or a shared firehose stays an option (PST-TL-009).
 - Timeline posts, not built: communities, votes, moderators, and rank;
