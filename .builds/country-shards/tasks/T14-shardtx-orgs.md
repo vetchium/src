@@ -33,3 +33,8 @@ BRIEF "Common rules".
 - Both trees are out of the analyzer's list.
 
 ## Carried over
+
+From T01: `ChangeOrgPassword` and `ChangeAdminPassword` take no credential lock,
+so a session that a sign-in commits during the change survives it. Fix both the
+way T01 fixed `backend/handlers/hub/auth/password.go`, with a two-connection
+test for each.

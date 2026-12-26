@@ -36,8 +36,3 @@ BRIEF "Common rules", and all of `make test`.
 - `make test` passes.
 
 ## Carried over
-
-From T01: `ChangeOrgPassword` and `ChangeAdminPassword` take no credential lock,
-so a session that a sign-in commits during the change survives it. T01 fixed the
-Hub handler (`handlers/hub/auth/password.go`). Fix the two, or record them in
-`docs/todo.md`.
