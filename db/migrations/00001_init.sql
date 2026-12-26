@@ -4449,7 +4449,7 @@ FOR EACH ROW EXECUTE FUNCTION vetchium.touch_hub_relationship();
 
 -- One row per follow the user sent, for the daily limit (PST-FOL-004).
 CREATE TABLE vetchium.hub_follow_log (
-    follow_log_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    follow_log_id uuid PRIMARY KEY DEFAULT uuidv7(),
     hub_user_did uuid NOT NULL
         REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
     followed_at timestamptz NOT NULL DEFAULT now()
@@ -4635,11 +4635,11 @@ CREATE TABLE vetchium.hub_post_counters (
 );
 
 -- One row for each change to a post's counts, inserted in the transaction of
--- the change and applied once by the count job. No key and no foreign key, so
--- an insert locks no shared row.
+-- the change and applied once by the count job. No foreign key, so an insert
+-- locks no shared row.
 CREATE TABLE vetchium.hub_post_count_deltas (
-    -- Orders the count job's batches; not a key.
-    delta_id bigint GENERATED ALWAYS AS IDENTITY,
+    -- Orders the count job's batches. It is not the commit order.
+    delta_id uuid PRIMARY KEY DEFAULT uuidv7(),
     post_id text COLLATE "C" NOT NULL,
     -- The parent reply whose child_count and child_row_count change.
     parent_reply_id text COLLATE "C",
@@ -4651,9 +4651,6 @@ CREATE TABLE vetchium.hub_post_count_deltas (
     quote_delta integer NOT NULL DEFAULT 0,
     repeat_delta integer NOT NULL DEFAULT 0
 );
--- The count job's scan (PST-RPL-014).
-CREATE INDEX hub_post_count_deltas_scan_idx
-    ON vetchium.hub_post_count_deltas (delta_id);
 
 -- The follower counts of Hub users (PST-FOL-010).
 CREATE TABLE vetchium.hub_user_counters (
@@ -4665,12 +4662,10 @@ CREATE TABLE vetchium.hub_user_counters (
 -- One row for each follow or follow end at this user's tenant, applied once
 -- by the count job.
 CREATE TABLE vetchium.hub_user_count_deltas (
-    delta_id bigint GENERATED ALWAYS AS IDENTITY,
+    delta_id uuid PRIMARY KEY DEFAULT uuidv7(),
     hub_user_did uuid NOT NULL,
     follower_delta integer NOT NULL
 );
-CREATE INDEX hub_user_count_deltas_scan_idx
-    ON vetchium.hub_user_count_deltas (delta_id);
 
 CREATE TABLE vetchium.hub_post_revisions (
     post_id text COLLATE "C" NOT NULL

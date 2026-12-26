@@ -241,3 +241,57 @@ func TestApplyHubCountsSkipsWhileAnotherWorkerHoldsTheLockIntegration(t *testing
 		t.Fatalf("counts after the lock was free = %s, want 1/0/0", got)
 	}
 }
+
+// Delta ids are UUIDv7, which does not follow commit order, so the job deletes
+// exactly the rows that it summed: writes that commit while it runs are
+// neither lost nor counted twice (CS-TBL-005, PST-RPL-014).
+func TestApplyHubCountsLosesNothingBesideConcurrentWritersIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	f.clearCountState()
+	t.Cleanup(f.clearCountState)
+	user := f.newUser()
+	post := f.newPost(user, false)
+	const writers, changes = 2, 150
+
+	done := make(chan error, writers)
+	for range writers {
+		go func() {
+			for range changes {
+				if _, err := f.owner.Exec(f.ctx, `WITH follower AS (
+                    INSERT INTO vetchium.hub_user_count_deltas
+                        (hub_user_did, follower_delta)
+                    VALUES ($1, 1)
+                ) INSERT INTO vetchium.hub_post_count_deltas (post_id, quote_delta)
+                VALUES ($2, 1)`, user, post); err != nil {
+					done <- err
+					return
+				}
+			}
+			done <- nil
+		}()
+	}
+	for running := writers; running > 0; {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			running--
+		default:
+			if err := f.worker().applyHubCounts(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := f.worker().applyHubCounts(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := itoa(writers * changes)
+	if got := f.scalar(`SELECT follower_count::text FROM vetchium.hub_user_counters
+        WHERE hub_user_did = $1`, user); got != want {
+		t.Fatalf("follower count = %s, want %s", got, want)
+	}
+	if got := f.postCounts(post); got != "0/"+want+"/0" {
+		t.Fatalf("post counts = %s, want 0/%s/0", got, want)
+	}
+}
