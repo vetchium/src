@@ -145,7 +145,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM vetchium.org_signup_completions
 WHERE token_hash = sqlc.arg(token_hash)
   AND expires_at > now();
@@ -171,7 +172,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM vetchium.org_signup_completions
 WHERE operation_id = sqlc.arg(operation_id)
   AND expires_at > now();
@@ -261,7 +263,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM inserted;
 
 -- name: MarkOrgSignupCompletionReserved :one
@@ -312,7 +315,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- A definite claim conflict means the signup can never succeed, so the
@@ -372,7 +376,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: RecordOrgSignupCompletionRetry :exec
@@ -537,7 +542,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: CompleteProvisioningOrg :one
@@ -631,7 +637,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: AbandonExpiredOrgSignupCompletion :one
@@ -699,7 +706,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: ListRecoverableOrgSignupCompletions :many
@@ -723,7 +731,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM vetchium.org_signup_completions
 WHERE state NOT IN ('completed', 'failed')
   AND next_attempt_at <= now()

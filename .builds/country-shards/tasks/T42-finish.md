@@ -36,8 +36,3 @@ BRIEF "Common rules", and all of `make test`.
 - `make test` passes.
 
 ## Carried over
-
-From T09: `ui/hub-follows.spec.ts` "a refused follow starts the next follow
-with a new Idempotency-Key" failed once in a full run and passed alone: two
-clicks on the Follow button can collapse into one request. Add it to the
-flaky specs in `docs/todo.md`, or fix the spec.

@@ -125,7 +125,10 @@ CREATE TABLE vetchium.audit_events (
         length(btrim(actor_type)) > 0 AND
         length(btrim(source)) > 0
     ),
-    PRIMARY KEY (created_at, audit_event_id)
+    PRIMARY KEY (created_at, audit_event_id, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id >= 0)
 ) PARTITION BY RANGE (created_at);
 
 CREATE TABLE vetchium.audit_events_default
@@ -773,7 +776,7 @@ CREATE INDEX federation_operations_expired_idx
     WHERE state IN ('succeeded', 'failed');
 
 CREATE TABLE vetchium.federation_command_ledger (
-    command_id uuid PRIMARY KEY,
+    command_id uuid NOT NULL,
     source_tenant_id text NOT NULL
         CHECK (source_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'),
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
@@ -781,7 +784,11 @@ CREATE TABLE vetchium.federation_command_ledger (
     request_digest bytea NOT NULL CHECK (octet_length(request_digest) = 32),
     response_status integer NOT NULL CHECK (response_status BETWEEN 200 AND 599),
     response_body bytea NOT NULL,
-    completed_at timestamptz NOT NULL DEFAULT now()
+    completed_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (command_id, country_shard_id)
 );
 
 -- Effects of committed authoritative changes, delivered at least once to the
@@ -790,7 +797,7 @@ CREATE TABLE vetchium.federation_command_ledger (
 -- it. A delivered row leaves for federation_outbox_history, so the table
 -- holds only pending and failed rows.
 CREATE TABLE vetchium.federation_outbox (
-    event_id uuid PRIMARY KEY,
+    event_id uuid NOT NULL,
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
     destination_principal_type text NOT NULL CHECK (
         destination_principal_type IN ('hub_user', 'org', 'tenant')
@@ -824,7 +831,11 @@ CREATE TABLE vetchium.federation_outbox (
             = (destination_tenant_id IS NOT NULL)
         AND (destination_principal_type = 'tenant')
             = (destination_principal_did IS NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (event_id, country_shard_id)
 );
 
 CREATE INDEX federation_outbox_due_idx
@@ -866,7 +877,10 @@ CREATE TABLE vetchium.federation_outbox_history (
     outcome text NOT NULL CHECK (
         outcome IN ('applied', 'superseded', 'duplicate')
     ),
-    PRIMARY KEY (event_id, delivered_at)
+    PRIMARY KEY (event_id, delivered_at, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0)
 ) PARTITION BY RANGE (delivered_at);
 
 REVOKE UPDATE, DELETE, TRUNCATE ON vetchium.federation_outbox_history
@@ -1033,9 +1047,10 @@ BEGIN
             expired.bound FROM 'TO \(''([^'']+)''\)'
         )::timestamptz;
         CONTINUE WHEN range_end IS NULL OR range_end > older_than;
+        -- A dropped partition belongs to no account (CS-TBL-002).
         INSERT INTO vetchium.audit_events (
             tenant_id, action, entity_type, entity_id, actor_type, actor_id,
-            source, payload
+            source, payload, country_shard_id
         ) VALUES (
             audited_tenant, 'database.partition.dropped', 'database_partition',
             expired.name, 'worker', 'workers', 'workers',
@@ -1045,7 +1060,7 @@ BEGIN
                     WHERE oid = parent),
                 'partition', expired.name,
                 'range_start', range_start, 'range_end', range_end
-            )
+            ), 0
         );
         EXECUTE pg_catalog.format('DROP TABLE %s', expired.partition);
         dropped := dropped + 1;
@@ -1069,7 +1084,7 @@ SELECT vetchium.ensure_monthly_partitions('vetchium.audit_events', 3);
 
 -- One receipt per event ever received, so a redelivery is a no-op.
 CREATE TABLE vetchium.federation_inbox (
-    event_id uuid PRIMARY KEY,
+    event_id uuid NOT NULL,
     source_tenant_id text NOT NULL
         CHECK (source_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'),
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
@@ -1079,7 +1094,11 @@ CREATE TABLE vetchium.federation_inbox (
     payload_digest bytea NOT NULL CHECK (octet_length(payload_digest) = 32),
     -- false when a newer version of the aggregate had already been applied.
     applied boolean NOT NULL,
-    received_at timestamptz NOT NULL DEFAULT now()
+    received_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (event_id, country_shard_id)
 );
 
 -- The retention job prunes receipts by age.
@@ -1097,7 +1116,10 @@ CREATE TABLE vetchium.federation_event_watermarks (
     aggregate_id text NOT NULL CHECK (length(btrim(aggregate_id)) > 0),
     aggregate_version bigint NOT NULL CHECK (aggregate_version > 0),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (kind, destination_principal_did, aggregate_type, aggregate_id)
+    PRIMARY KEY (kind, destination_principal_did, aggregate_type, aggregate_id, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0)
 );
 
 -- The retention job prunes watermarks by the time they last advanced.
@@ -1114,7 +1136,10 @@ CREATE TABLE vetchium.federation_tenant_event_watermarks (
     aggregate_id text NOT NULL CHECK (length(btrim(aggregate_id)) > 0),
     aggregate_version bigint NOT NULL CHECK (aggregate_version > 0),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (kind, destination_tenant_id, aggregate_type, aggregate_id)
+    PRIMARY KEY (kind, destination_tenant_id, aggregate_type, aggregate_id, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0)
 );
 
 CREATE INDEX federation_tenant_event_watermarks_updated_idx
@@ -1226,7 +1251,7 @@ CREATE TABLE vetchium.hub_totp_recovery_codes (
 );
 
 CREATE TABLE vetchium.hub_signup_requests (
-    hub_signup_request_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    hub_signup_request_id uuid NOT NULL DEFAULT gen_random_uuid(),
     email_address text NOT NULL,
     display_name text NOT NULL,
     preferred_language vetchium.hub_frontend_locale NOT NULL,
@@ -1249,7 +1274,11 @@ CREATE TABLE vetchium.hub_signup_requests (
     ),
     CONSTRAINT hub_signup_requests_expiry_check CHECK (
         expires_at > created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (hub_signup_request_id, country_shard_id)
 );
 
 CREATE UNIQUE INDEX hub_signup_requests_active_email_idx
@@ -1267,7 +1296,7 @@ CREATE TYPE vetchium.hub_signup_completion_state AS ENUM (
 -- saga. The encrypted payload contains the data needed to finish creating the
 -- local account after a process restart; command IDs never change once sent.
 CREATE TABLE vetchium.hub_signup_completions (
-    operation_id uuid PRIMARY KEY,
+    operation_id uuid NOT NULL,
     hub_signup_request_id uuid NOT NULL UNIQUE,
     token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
     idempotency_key text NOT NULL,
@@ -1317,7 +1346,11 @@ CREATE TABLE vetchium.hub_signup_completions (
         AND provisioning_expires_at > created_at
         AND expires_at > provisioning_expires_at
         AND ((state IN ('completed', 'failed')) = (completed_at IS NOT NULL))
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (operation_id, country_shard_id)
 );
 
 CREATE INDEX hub_signup_completions_recovery_idx
@@ -1446,7 +1479,7 @@ CREATE UNIQUE INDEX hub_account_email_changes_one_live
     WHERE state NOT IN ('succeeded', 'failed');
 
 CREATE TABLE vetchium.hub_email_outbox (
-    hub_email_outbox_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    hub_email_outbox_id uuid NOT NULL DEFAULT gen_random_uuid(),
     kind text NOT NULL CHECK (kind IN (
         'signup',
         'signup-registered-elsewhere',
@@ -1483,7 +1516,11 @@ CREATE TABLE vetchium.hub_email_outbox (
     ),
     CONSTRAINT hub_email_outbox_result_consistent CHECK (
         NOT (sent_at IS NOT NULL AND failed_at IS NOT NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (hub_email_outbox_id, country_shard_id)
 );
 
 CREATE TYPE vetchium.admin_user_state AS ENUM (
@@ -2335,7 +2372,7 @@ VALUES
 -- The email domain must be exactly the claimed domain. verification_token is
 -- the public DNS value; the signup link token is stored only as its hash.
 CREATE TABLE vetchium.org_signup_requests (
-    org_signup_request_id uuid PRIMARY KEY,
+    org_signup_request_id uuid NOT NULL,
     email_address text NOT NULL,
     domain vetchium.org_domain NOT NULL,
     preferred_language vetchium.org_frontend_locale NOT NULL,
@@ -2353,7 +2390,11 @@ CREATE TABLE vetchium.org_signup_requests (
     ),
     CONSTRAINT org_signup_requests_expiry_check CHECK (
         expires_at > created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_signup_request_id, country_shard_id)
 );
 
 CREATE UNIQUE INDEX org_signup_requests_active_email_idx
@@ -2371,7 +2412,7 @@ CREATE TYPE vetchium.org_signup_completion_state AS ENUM (
 -- encrypted payload holds what finishing the local Org needs after a restart;
 -- command IDs never change once sent.
 CREATE TABLE vetchium.org_signup_completions (
-    operation_id uuid PRIMARY KEY,
+    operation_id uuid NOT NULL,
     org_signup_request_id uuid NOT NULL UNIQUE,
     token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
     idempotency_key text NOT NULL,
@@ -2404,7 +2445,11 @@ CREATE TABLE vetchium.org_signup_completions (
         AND provisioning_expires_at > created_at
         AND expires_at > provisioning_expires_at
         AND ((state IN ('completed', 'failed')) = (completed_at IS NOT NULL))
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (operation_id, country_shard_id)
 );
 
 CREATE INDEX org_signup_completions_recovery_idx
@@ -2412,7 +2457,7 @@ CREATE INDEX org_signup_completions_recovery_idx
     WHERE state NOT IN ('completed', 'failed');
 
 CREATE TABLE vetchium.org_email_outbox (
-    org_email_outbox_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_email_outbox_id uuid NOT NULL DEFAULT gen_random_uuid(),
     kind text NOT NULL CHECK (kind IN (
         'signup-dns-instructions',
         'signup-link',
@@ -2436,7 +2481,11 @@ CREATE TABLE vetchium.org_email_outbox (
     ),
     CONSTRAINT org_email_outbox_result_consistent CHECK (
         NOT (sent_at IS NOT NULL AND failed_at IS NOT NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_email_outbox_id, country_shard_id)
 );
 
 CREATE TYPE vetchium.org_opening_state AS ENUM (
@@ -5263,7 +5312,7 @@ CREATE TABLE vetchium.hub_post_counters (
 -- locks no shared row.
 CREATE TABLE vetchium.hub_post_count_deltas (
     -- Orders the count job's batches. It is not the commit order.
-    delta_id uuid PRIMARY KEY DEFAULT uuidv7(),
+    delta_id uuid NOT NULL DEFAULT uuidv7(),
     post_id text COLLATE "C" NOT NULL,
     -- The parent reply whose child_count and child_row_count change.
     parent_reply_id text COLLATE "C",
@@ -5273,7 +5322,11 @@ CREATE TABLE vetchium.hub_post_count_deltas (
     -- part, so the child row count never goes down (PST-RPL-014).
     child_row_delta integer NOT NULL DEFAULT 0,
     quote_delta integer NOT NULL DEFAULT 0,
-    repeat_delta integer NOT NULL DEFAULT 0
+    repeat_delta integer NOT NULL DEFAULT 0,
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (delta_id, country_shard_id)
 );
 
 -- The follower counts of Hub users (PST-FOL-010).
@@ -5292,9 +5345,13 @@ CREATE TABLE vetchium.hub_user_counters (
 -- One row for each follow or follow end at this user's tenant, applied once
 -- by the count job.
 CREATE TABLE vetchium.hub_user_count_deltas (
-    delta_id uuid PRIMARY KEY DEFAULT uuidv7(),
+    delta_id uuid NOT NULL DEFAULT uuidv7(),
     hub_user_did uuid NOT NULL,
-    follower_delta integer NOT NULL
+    follower_delta integer NOT NULL,
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (delta_id, country_shard_id)
 );
 
 CREATE TABLE vetchium.hub_post_revisions (
@@ -5545,11 +5602,14 @@ CREATE TABLE vetchium.idempotency_ledger (
     response_ciphertext bytea,
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
-    PRIMARY KEY (operation, binding_id, idempotency_key),
+    PRIMARY KEY (operation, binding_id, idempotency_key, country_shard_id),
     CONSTRAINT idempotency_response_consistent CHECK (
         (response_status IS NULL) = (response_ciphertext IS NULL)
     ),
-    CONSTRAINT idempotency_expiry_check CHECK (expires_at > created_at)
+    CONSTRAINT idempotency_expiry_check CHECK (expires_at > created_at),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id >= 0)
 );
 
 CREATE INDEX idempotency_expiry_idx

@@ -765,10 +765,15 @@ test("a refused follow starts the next follow with a new Idempotency-Key, and a 
   await expect(
     page.getByText("You can't follow, reply to, or quote this user"),
   ).toBeVisible();
-  // A network error is not an answer: the retry repeats the key.
+  // A network error is not an answer: the retry repeats the key. A click while
+  // a follow is in flight does nothing, so each one waits for the button: its
+  // name is "Follow" again only when it stops loading.
   await followButton(page).click();
+  await expect.poll(() => keys.length).toBe(2);
+  await expect(followButton(page)).toBeVisible();
   await followButton(page).click();
   await expect.poll(() => keys.length).toBe(3);
+  await expect(followButton(page)).toBeVisible();
   expect(keys[1]).not.toBe(keys[0]);
   expect(keys[2]).toBe(keys[1]);
   // The limit names its figure and also ends the key.

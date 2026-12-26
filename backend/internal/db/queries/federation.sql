@@ -329,7 +329,7 @@ VALUES (
     sqlc.arg(aggregate_id), sqlc.arg(request_digest),
     sqlc.arg(response_status), sqlc.arg(response_body)
 )
-ON CONFLICT (command_id) DO UPDATE
+ON CONFLICT (command_id, country_shard_id) DO UPDATE
 SET command_id = vetchium.federation_command_ledger.command_id
 WHERE vetchium.federation_command_ledger.source_tenant_id =
         EXCLUDED.source_tenant_id
@@ -419,17 +419,17 @@ WITH delivered AS (
     RETURNING event.event_id, event.kind, event.destination_principal_type,
         event.destination_principal_did, event.destination_tenant_id,
         event.aggregate_type, event.aggregate_id, event.aggregate_version,
-        event.attempt_count, event.created_at
+        event.attempt_count, event.created_at, event.country_shard_id
 )
 INSERT INTO vetchium.federation_outbox_history (
     event_id, kind, destination_principal_type, destination_principal_did,
     destination_tenant_id, aggregate_type, aggregate_id, aggregate_version,
-    attempt_count, enqueued_at, delivered_at, outcome
+    attempt_count, enqueued_at, delivered_at, outcome, country_shard_id
 )
 SELECT event_id, kind, destination_principal_type, destination_principal_did,
     destination_tenant_id, aggregate_type, aggregate_id, aggregate_version,
     attempt_count,
-    created_at, now(), delivered.outcome
+    created_at, now(), delivered.outcome, country_shard_id
 FROM moved
 JOIN delivered USING (event_id);
 
@@ -496,7 +496,8 @@ VALUES (
     sqlc.arg(aggregate_type), sqlc.arg(aggregate_id),
     sqlc.arg(aggregate_version)
 )
-ON CONFLICT (kind, destination_principal_did, aggregate_type, aggregate_id)
+ON CONFLICT (kind, destination_principal_did, aggregate_type, aggregate_id,
+    country_shard_id)
 DO UPDATE SET aggregate_version = EXCLUDED.aggregate_version,
     updated_at = now()
 WHERE watermark.aggregate_version < EXCLUDED.aggregate_version
@@ -513,7 +514,8 @@ VALUES (
     sqlc.arg(aggregate_type), sqlc.arg(aggregate_id),
     sqlc.arg(aggregate_version)
 )
-ON CONFLICT (kind, destination_tenant_id, aggregate_type, aggregate_id)
+ON CONFLICT (kind, destination_tenant_id, aggregate_type, aggregate_id,
+    country_shard_id)
 DO UPDATE SET aggregate_version = EXCLUDED.aggregate_version,
     updated_at = now()
 WHERE watermark.aggregate_version < EXCLUDED.aggregate_version

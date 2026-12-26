@@ -194,3 +194,90 @@ func TestOrgRowsKeepTheCountryShardOfTheirParent(t *testing.T) {
 			cleared, openingShard, applicationShard)
 	}
 }
+
+// Only the two ledgers hold rows that belong to no account (CS-TBL-002).
+func TestOnlyTheTwoLedgersAcceptZero(t *testing.T) {
+	conn := shardConn(t)
+	ctx := context.Background()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx,
+		`SELECT vetchium.use_country_shard(0)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, accepted := range []string{
+		`INSERT INTO vetchium.audit_events (
+            tenant_id, action, entity_type, entity_id, actor_type, source
+        ) VALUES ('check', 'check', 'check', 'check', 'check', 'check')`,
+		`INSERT INTO vetchium.idempotency_ledger (
+            operation, binding_id, idempotency_key, request_digest, expires_at
+        ) VALUES ('check', 'check', 'check', sha256('check'),
+            now() + interval '1 hour')`,
+	} {
+		if _, err := tx.Exec(ctx, accepted); err != nil {
+			t.Fatalf("ledger row with 0: %v", err)
+		}
+	}
+	nested, err := tx.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = nested.Rollback(ctx) }()
+	_, err = nested.Exec(ctx, `INSERT INTO vetchium.hub_user_count_deltas (
+            hub_user_did, follower_delta
+        ) VALUES (uuidv7(), 1)`)
+	var failure *pgconn.PgError
+	if !errors.As(err, &failure) || failure.Code != "23514" {
+		t.Fatalf("delta with 0: error = %v, want a check violation", err)
+	}
+}
+
+// ensure_monthly_partitions builds a partition with LIKE, which must carry the
+// column, the key, and the check of the parent (CS-TBL-001).
+func TestNewPartitionsHaveTheCountryShard(t *testing.T) {
+	conn := shardConn(t)
+	ctx := context.Background()
+	for _, parent := range []string{
+		"audit_events", "federation_outbox_history",
+	} {
+		t.Run(parent, func(t *testing.T) {
+			tx, err := conn.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			var created int
+			if err := tx.QueryRow(ctx, `SELECT vetchium.ensure_monthly_partitions(
+                    ('vetchium.' || $1)::regclass, 12)`,
+				parent).Scan(&created); err != nil {
+				t.Fatal(err)
+			}
+			if created == 0 {
+				t.Fatal("no partition was missing")
+			}
+			var bad int
+			if err := tx.QueryRow(ctx, `SELECT count(*)
+                FROM pg_inherits AS i
+                WHERE i.inhparent = ('vetchium.' || $1)::regclass
+                  AND NOT (
+                    EXISTS (SELECT 1 FROM pg_constraint AS k
+                        JOIN pg_attribute AS a ON a.attrelid = k.conrelid
+                            AND a.attnum = k.conkey[cardinality(k.conkey)]
+                        WHERE k.conrelid = i.inhrelid AND k.contype = 'p'
+                          AND a.attname = 'country_shard_id')
+                    AND EXISTS (SELECT 1 FROM pg_constraint AS k
+                        WHERE k.conrelid = i.inhrelid AND k.contype = 'c'
+                          AND pg_get_constraintdef(k.oid)
+                              LIKE '%country_shard_id >%')
+                  )`, parent).Scan(&bad); err != nil {
+				t.Fatal(err)
+			}
+			if bad != 0 {
+				t.Fatalf("%d partitions lack the key or the check", bad)
+			}
+		})
+	}
+}

@@ -37,3 +37,8 @@ BRIEF "Common rules".
 ## Carried over
 From T04: admission already checks the table (Hub: `AllowsHubSignup` at request and completion; Org: `Holds` in the complete-signup handler) and answers `signup-unavailable`. Playwright `DEFAULT_COUNTRY` is in `lib/hub-signup.ts`; `lib/orgs-api.ts` `signupOrg` uses it.
 From T07: `countryshards.Accounts` reads only `account_country_shards`; add the local accounts tables to `Number`. There is no separate lookup method: `directoryclient.Client.ResolvePrincipal` consults the stored number first and stores the directory's answer for another tenant's account.
+
+From T11: when the fallback to 1 goes, the application-role writes in
+`db/check-migrations.sh` (`check_tenant_audit`, `check_tenant_outbox`) must
+name a number. `drop_expired_partitions` already writes 0, and the move of a
+delivered event to `federation_outbox_history` already copies the number.

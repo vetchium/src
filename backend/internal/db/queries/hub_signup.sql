@@ -266,7 +266,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM vetchium.hub_signup_completions
 WHERE token_hash = sqlc.arg(token_hash)
   AND expires_at > now();
@@ -294,7 +295,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM vetchium.hub_signup_completions
 WHERE operation_id = sqlc.arg(operation_id)
   AND expires_at > now();
@@ -433,7 +435,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: MarkHubSignupCompletionReserved :one
@@ -486,7 +489,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: RecordHubSignupCompletionRetry :exec
@@ -620,7 +624,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: CompleteProvisioningHubUser :one
@@ -703,7 +708,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: AbandonExpiredHubSignupCompletion :one
@@ -779,7 +785,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- The reserve-hub-principal directory-email-claim-conflict path (GU-SIG-004):
@@ -854,7 +861,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: ListRecoverableHubSignupCompletions :many
@@ -880,7 +888,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM vetchium.hub_signup_completions
 WHERE state NOT IN ('completed', 'failed')
   AND next_attempt_at <= now()
