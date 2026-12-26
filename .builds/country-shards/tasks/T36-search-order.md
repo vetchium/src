@@ -1,4 +1,4 @@
-# T27 Openings: Return sort values and compare text by bytes
+# T36 Openings: Return sort values and compare text by bytes
 
 ## Requirements
 

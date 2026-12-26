@@ -22,44 +22,55 @@ T07 todo Tenants: Keep a copy of country_shards and of looked-up accounts
 ### M3 Rows and writes name their country_shard
 
 T08 todo Database: Give the follow log and the count deltas UUIDv7 keys
-T09 todo Database: Add country_shard_id to owned tables and their keys
-T10 todo Backend: Open tenant transactions by country_shard in hub-api
-T11 todo Backend: Open tenant transactions by country_shard in orgs-api and admin-api
-T12 todo Federation: Open tenant transactions by country_shard
-T13 todo Workers: Use one transaction for each country_shard
-T14 todo Signup: Carry the data country from the first request
-T15 todo Credentials: Encrypt stored secrets with one key for each country_shard
-T16 todo Timeline: Send one event to each country_shard with followers
+T09 todo Database: Add country_shard_id to the Hub tables and their keys
+T10 todo Database: Add country_shard_id to the Org tables and their keys
+T11 todo Database: Add country_shard_id to ledgers, outboxes, and signup tables
+T12 todo Backend: Add transactions that name a country_shard
+T13 todo Backend: Name the country_shard of every write in hub-api
+T14 todo Backend: Open tenant transactions by country_shard in orgs-api and admin-api
+T15 todo Federation: Open tenant transactions by country_shard
+T16 todo Backend: Name the country_shard in the shared domain packages
+T17 todo Workers: Use one transaction for each country_shard
+T18 todo Signup: Carry the data country from the first request
+T19 todo Signup: Name the country and location in links and emails
+T20 todo Playwright: Use two countries in each tenant
+T21 todo Credentials: Encrypt stored secrets with one key for each country_shard
+T22 todo Timeline: Send one event to each country_shard with followers
 
 ### M4 Signup and sign-in without a tenant choice
 
-T17 todo Directory: Find released domains and unfinished email changes at sign-in
-T18 todo API: Find the tenant of an account before sign-in
-T19 todo Hub portal: Sign up by country and sign in without a region
-T20 todo Orgs portal: Sign up by country and sign in by domain
-T21 todo Playwright: Cover signup and sign-in across tenants
+T23 todo Directory: Find released domains and unfinished email changes at sign-in
+T24 todo API: Find the tenant of an account before sign-in
+T25 todo Hub portal: Sign in without a region
+T26 todo Hub portal: Sign up by country
+T27 todo Orgs portal: Sign up by country and sign in by domain
+T28 todo Playwright: Cover signup and sign-in across tenants
 
 ### M5 Messages between accounts
 
-T22 todo Database: Store the country_shard of other accounts, not their tenant
-T23 todo Federation: Address commands and events by country_shard
-T24 todo Federation: Use one transaction for each number between local accounts
-T25 todo Playwright: Cover messages between numbers, tenants, and moved numbers
+T29 todo Federation: Address commands by country_shard
+T30 todo Federation: Address events by country_shard
+T31 todo Database: Store the country_shard of other accounts, not their tenant
+T32 todo Federation: Use one transaction for each number in local commands
+T33 todo Federation: Use one transaction for each number in local events
+T34 todo Playwright: Cover messages between numbers, tenants, and moved numbers
 
 ### M6 One number for each transaction
 
-T26 todo Database: Refuse a second country_shard in a transaction
+T35 todo Database: Refuse a second country_shard in a transaction
 
 ### M7 Opening search over all tenants
 
-T27 todo Openings: Return sort values and compare text by bytes
-T28 todo Openings: Search every tenant and merge the answers
-T29 todo Hub portal: Search the Openings of every tenant
+T36 todo Openings: Return sort values and compare text by bytes
+T37 todo Openings: Search every tenant and merge the answers
+T38 todo Openings: Cache answers and pause tenants that do not answer
+T39 todo Hub portal: Search the Openings of every tenant
 
 ### M8 Proof and finish
 
-T30 todo Tests: Copy one country to an empty tenant
-T31 todo Profiling: Seed country shards and measure the write check
-T32 todo Docs: Finish the country shards build
+T40 todo Tests: Copy one country to an empty tenant
+T41 todo Profiling: Seed country shards and measure the write check
+T42 todo Docs: Finish the country shards build
+T43 todo Review: Fix the findings of the branch review
 
 ## Notes

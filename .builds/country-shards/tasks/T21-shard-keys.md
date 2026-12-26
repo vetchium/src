@@ -1,4 +1,4 @@
-# T15 Credentials: Encrypt stored secrets with one key for each country_shard
+# T21 Credentials: Encrypt stored secrets with one key for each country_shard
 
 ## Requirements
 
@@ -16,7 +16,7 @@ CS-KEY-001, CS-KEY-002.
 
 1. Add owned table `country_shard_keys` (portal, encrypted key, number). Bind portal and number as additional authenticated data.
 2. Add a keyring: at start and after each table refresh, create the missing keys of held numbers (`ON CONFLICT DO NOTHING`, then read), audited, one transaction for each number. Load on demand when a process sees a number without a key.
-3. Each encrypt and decrypt of the purposes in CS-KEY-001 takes the number of the row. Remove the tenant id from no derivation that CS-KEY-002 keeps.
+3. Each encrypt and decrypt of the purposes in CS-KEY-001 takes the number of the row. Remove the tenant id from no derivation that CS-KEY-002 keeps. An idempotent replay decrypts with the key of the stored row's number.
 4. Update the profiling seeder and any fixture that writes ciphertext.
 
 ## Tests

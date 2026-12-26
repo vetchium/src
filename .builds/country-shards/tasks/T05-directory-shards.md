@@ -15,7 +15,7 @@ CS-GEN-001, CS-GEN-002, CS-TAB-003, CS-DIR-001.
 ## Steps
 
 1. Add `vetchium.country_shards` to the global schema by CS-DIR-001: identity starting at 101, `data_country`, `tenant_id`, `version`, timestamps, unique (country, tenant), and a trigger that refuses delete, a changed number or country, and a tenant change without version + 1.
-2. Add `global-coordinator country-shards apply|check -table <file>` by CS-TAB-003, one audit event for each new row.
+2. Add `global-coordinator country-shards apply|check -table <file>` by CS-TAB-003, one audit event for each new row. The event names the row's tenant in `actor_tenant_id` and has `"actor": "operator"` in the payload. `apply` inserts in file order.
 3. Add the read `list-country-shards` to the contract, the coordinator, the mesh relay, and `directoryclient`.
 4. Run `apply` and `check` as one-shot steps after the global migration in `docker-compose.json`, `docker-compose-ci.json`, staging, and profiling, and `check` in the production deploy. Add `make country-shards-apply` and `country-shards-check` for production, and the runbook text.
 

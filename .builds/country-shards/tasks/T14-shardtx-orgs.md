@@ -1,4 +1,4 @@
-# T11 Backend: Open tenant transactions by country_shard in orgs-api and admin-api
+# T14 Backend: Open tenant transactions by country_shard in orgs-api and admin-api
 
 ## Requirements
 
@@ -10,7 +10,7 @@ CS-WRT-001, CS-WRT-002, CS-WRT-003.
 
 ## Exemplars
 
-T10's change to `backend/handlers/hub`.
+T13's change to `backend/handlers/hub`.
 
 ## Steps
 

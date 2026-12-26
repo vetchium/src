@@ -1,4 +1,4 @@
-# T20 Orgs portal: Sign up by country and sign in by domain
+# T27 Orgs portal: Sign up by country and sign in by domain
 
 ## Requirements
 
@@ -10,7 +10,7 @@ CS-SGN-001, CS-LOG-001, CS-LOG-002, CS-LOG-004, CS-LOG-006.
 
 ## Exemplars
 
-T19's components in `portal-ui`; `facts/signup-signin.md` sections 3 and 4.
+The components of T25 and T26 in `portal-ui`; `facts/signup-signin.md` sections 3 and 4.
 
 ## Steps
 

@@ -18,8 +18,8 @@ Q4, Q5.
 2. Hub user's chat request: create the Contact with `ON CONFLICT DO NOTHING`, then lock the Contact. Take no Org lock.
 3. `CreateOrgContact`: handle the conflict with a Contact created by a chat request, without a unique violation and without counting twice.
 4. Keep the Org lock in the agency's own chat request.
-5. Q5: add `BenchmarkApplyToOneOpening` to `backend/internal/hubapply` (skips without a database). Measure 1, 8, and 32 parallel applicants on one Opening. Record lock time, rate, and the machine in section 3 Q5 of `docs/query-locking.md`.
-6. Rewrite `docs/query-locking.md` sections 2 to 4 for what T01 to T03 built. T32 recounts the inventory.
+5. Q5: add `BenchmarkApplyToOneOpening` to `backend/internal/hubapply` (skips without a database). Measure 1, 8, and 32 parallel applicants on one Opening. Record lock time, rate, and the machine in section 3 Q5 of `docs/query-locking.md`. Run the benchmark also at the commit before T01 (use a temporary worktree and remove it) and record before and after.
+6. Rewrite `docs/query-locking.md` sections 2 to 4 for what T01 to T03 built. T42 recounts the inventory.
 
 ## Tests
 

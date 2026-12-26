@@ -1,4 +1,4 @@
-# T09 Database: Add country_shard_id to owned tables and their keys
+# T09 Database: Add country_shard_id to the Hub tables and their keys
 
 ## Requirements
 
@@ -14,16 +14,15 @@ CS-TBL-001, CS-TBL-002, CS-TBL-003.
 
 ## Steps
 
-1. Add `vetchium.use_country_shard(integer)` (transaction-local setting `vetchium.country_shard_id`) and `vetchium.current_country_shard_id()` (stable). TEMPORARY until T14: with no setting the function returns 1. Mark it `-- TEMPORARY(T14)`.
-2. Add the column to each table of CS-TBL-001, last in the primary key and in every foreign key between these tables. Script the edit, then read the whole diff. Keep a unique index without the number where a value must stay unique alone.
-3. Constraint: `> 0`, but `>= 0` in `idempotency_ledger` and `audit_events`. Cover the partitioned tables and both partition functions.
-4. Extend each `ON CONFLICT` target of the facts file. Joins keep working on the old columns; add the number to a join only where an index needs it.
-5. `make migration-check`: fail on a table that neither has the column nor is in the list of tables without it, on a primary key of an owned table that does not end in it, and on a foreign key between owned tables that omits it.
-6. Explain plans: compare the hot queries (sign-in, timeline, post page, application lists, outbox claim) before and after on seeded data. No new sequential scan.
+1. Add `vetchium.use_country_shard(integer)` (transaction-local setting `vetchium.country_shard_id`) and `vetchium.current_country_shard_id()`: `STABLE`, `SELECT NULLIF(pg_catalog.current_setting('vetchium.country_shard_id', true), '')::integer`. On a pooled connection the setting is `''` after the transaction, not NULL. Until T18 wrap it in `COALESCE(..., 1)`, marked `-- TEMPORARY(T18)`.
+2. Add the column to `hub_users`, every table that references it, `federation_operations` (`hub_account_email_changes` references it), last in the primary key and in every foreign key between owned tables. Script the edit, then read the whole diff. Keep a unique index without the number where a value must stay unique alone. A foreign key with `ON DELETE SET NULL` names the column that it clears: `ON DELETE SET NULL (<column>)`, or PostgreSQL clears the number too. The column has no foreign key to `vetchium.country_shards`: that table is a copy.
+3. Constraint `> 0`. Extend the `ON CONFLICT` targets of the Hub tables in the facts file. Joins keep working on the old columns; add the number to a join only where an index needs it.
 
 ## Tests
 
-- Integration: a child row with another number than its parent is refused; 0 is refused outside the two ledgers.
+- One connection commits a transaction that names 101; a later insert without a number gets 1 (after T18: a not-null violation, not a cast error).
+- A child row with another number than its parent is refused.
+- Delete a row that a `SET NULL` key references.
 - All existing tests pass unchanged except direct inserts.
 
 ## Checks
@@ -32,6 +31,6 @@ BRIEF "Common rules".
 
 ## Acceptance
 
-- Count of tables with the column equals the design's 111 plus new owned tables; explain any difference in Notes and correct the design document.
+- Every Hub table of CS-TBL-001 has the column in its key.
 
 ## Carried over

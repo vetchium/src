@@ -1,4 +1,4 @@
-# T16 Timeline: Send one event to each country_shard with followers
+# T22 Timeline: Send one event to each country_shard with followers
 
 ## Requirements
 
@@ -14,7 +14,7 @@ CS-MSG-006.
 
 ## Steps
 
-1. Relationships know the follower's number: store it now beside `remote_tenant_id` (T22 removes the tenant).
+1. Relationships know the follower's number: store it now beside `remote_tenant_id` (T31 removes the tenant). The number comes from the answer that the receiver already gets before its transaction (`resolveInitiator`), or from the local row. Make no directory call inside the transaction.
 2. Fan-out: the author's own number is written directly; each other number with followers, local or remote, gets one event. The event names the destination number; its watermark key uses it. `RegisterTenantDestination` becomes a `country_shard` destination.
 3. The receiver inserts entries only for readers of that number.
 4. Update PST-TL-003 and PST-TL-009 and the tenant-destination rules in `federation.md`.
@@ -31,5 +31,6 @@ BRIEF "Common rules", and all of `make test`.
 ## Acceptance
 
 - `make test` passes.
+- `git grep "TEMPORARY(T22)"` finds nothing.
 
 ## Carried over

@@ -15,11 +15,12 @@ CS-TAB-001, CS-TAB-002, CS-GEN-002.
 ## Steps
 
 1. Replace every `signup-regions.json` with `country-table.json` in the format of CS-TAB-001, and config key `signupRegionsFile` with `countryTableFile`. Derive `countries` from today's `recommendations`; every other country that signup accepts goes to `defaultTenant`. Locations: `germany`, `india`, `singapore`, `us-east`.
-2. In CI only, also give `CA` to both `usa1` and `sgp`. Keep `hubSignupEnabled: false` for `deu` in CI.
+2. In CI only: `CA` is in `usa1` and `sgp`, and `NP` is in `ind1`, also in the CI portal tables. Keep `hubSignupEnabled: false` for `deu` in CI.
 3. Rename `backend/internal/regions` to `backend/internal/countrytable`: load, strict validation (each country once, known tenants, unique locations, `defaultTenant` present, every accepted country present), and lookups by country, tenant, and (country, location).
 4. Change the portal tables and `parseRegionTable` in the same way, with display names of the locations in all three locales of `hub-ui`, `orgs-ui`, and the email templates.
-5. Keep today's screens working: derive the existing region choice from the new table. T19 and T20 replace the screens.
+5. Keep today's screens working: derive the existing region choice from the new table. T25 and T27 replace the screens.
 6. Extend the drift test over all environments, profiling included.
+7. Admission changes here. A tenant accepts only a country that the table gives it, for Hub at `request-signup` and for Org at `complete-signup`. Until T18 the refusals are the existing problems. In the same commit, `playwright/lib/hub-signup.ts` gets `DEFAULT_COUNTRY: Record<TestTenant, string>` = `{deu: "DE", ind1: "IN", sgp: "SG", usa1: "US"}` in place of the default `FR`. Change `dev-seed` and every spec that pairs a tenant with a country that it does not hold.
 
 ## Tests
 
