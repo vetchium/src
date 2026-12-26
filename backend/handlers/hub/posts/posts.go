@@ -253,7 +253,7 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:posts:create", dbvalue.FormatUUID(identity.UserDID),
+			s, w, r, identity.CountryShardID, "hub:posts:create", dbvalue.FormatUUID(identity.UserDID),
 			key, request, s.CurrentTime().Add(replayWindow),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[postsspec.Post], *handlerauth.Problem, error,

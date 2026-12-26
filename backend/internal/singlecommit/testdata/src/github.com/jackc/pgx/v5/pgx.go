@@ -8,3 +8,5 @@ type Tx interface {
 	Rollback(ctx context.Context) error
 	Exec(ctx context.Context, sql string, args ...any) error
 }
+
+type TxOptions struct{ BeginQuery string }

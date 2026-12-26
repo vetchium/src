@@ -38,3 +38,5 @@ From T01: `ChangeOrgPassword` and `ChangeAdminPassword` take no credential lock,
 so a session that a sign-in commits during the change survives it. Fix both the
 way T01 fixed `backend/handlers/hub/auth/password.go`, with a two-connection
 test for each.
+From T12: `OrgIdentity.CountryShardID` exists (step 1 is done), and every Org and
+Admin `RunIdempotent` call names its number (Admin 0).

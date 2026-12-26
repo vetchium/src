@@ -68,7 +68,7 @@ func AddPersonNote(s *orgsruntime.Server) http.HandlerFunc {
 			[]pgtype.UUID{hubDID})[dbvalue.FormatUUID(hubDID)]
 		now := s.CurrentTime()
 		type result = handlerauth.Result[contacts.AddedNote]
-		handlerauth.RunIdempotent(s, w, r, "orgs:add-person-note",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:add-person-note",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(replayWindow),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				ctx := r.Context()
@@ -180,7 +180,7 @@ func AddContactNote(s *orgsruntime.Server) http.HandlerFunc {
 		}
 		now := s.CurrentTime()
 		type result = handlerauth.Result[contacts.AddedNote]
-		handlerauth.RunIdempotent(s, w, r, "orgs:add-contact-note",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:add-contact-note",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(replayWindow),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				locked, err := q.LockOrgContactByHandle(r.Context(), sqlc.LockOrgContactByHandleParams{
@@ -231,7 +231,7 @@ func EditContactNote(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[contacts.ContactNote]
-		handlerauth.RunIdempotent(s, w, r, "orgs:edit-contact-note",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:edit-contact-note",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(replayWindow),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				ctx := r.Context()

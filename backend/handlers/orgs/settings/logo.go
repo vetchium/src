@@ -324,7 +324,7 @@ func RemoveLogo(s *orgsruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		handlerauth.RunIdempotent(
-			s, w, r, logoRemoveOperation,
+			s, w, r, identity.CountryShardID, logoRemoveOperation,
 			dbvalue.FormatUUID(identity.UserID), key, struct{}{},
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (

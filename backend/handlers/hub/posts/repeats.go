@@ -74,7 +74,7 @@ func Repeat(s *hubruntime.Server) http.HandlerFunc {
 			}
 		}
 		handlerauth.RunIdempotent(
-			s, w, r, repeatOperation, binding, key, request,
+			s, w, r, identity.CountryShardID, repeatOperation, binding, key, request,
 			s.CurrentTime().Add(replayWindow),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[postsspec.RepeatPostResponse], *handlerauth.Problem, error,

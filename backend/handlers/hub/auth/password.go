@@ -41,8 +41,15 @@ func RequestPasswordReset(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		now := s.CurrentTime()
+		number, err := handlerauth.ShardOrZero(
+			s.Queries.GetHubPasswordResetAccountShard(r.Context(), emailAddress),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Hub account for password reset", err)
+			return
+		}
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:request-password-reset", emailAddress, key,
+			s, w, r, number, "hub:request-password-reset", emailAddress, key,
 			request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,
@@ -98,8 +105,15 @@ func CompletePasswordReset(s *hubruntime.Server) http.HandlerFunc {
 		}
 		resetHash := credentials.TokenHash(string(request.ResetToken))
 		binding := base64.RawURLEncoding.EncodeToString(resetHash)
+		number, err := handlerauth.ShardOrZero(
+			s.Queries.GetHubPasswordResetTokenShard(r.Context(), resetHash),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Hub password reset", err)
+			return
+		}
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:complete-password-reset", binding, key,
+			s, w, r, number, "hub:complete-password-reset", binding, key,
 			request, s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,

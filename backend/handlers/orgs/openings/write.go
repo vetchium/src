@@ -62,7 +62,7 @@ func SaveOpeningWorkingCopy(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[openings.OrgOpening]
-		handlerauth.RunIdempotent(s, w, r, "orgs:save-opening-working-copy",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:save-opening-working-copy",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				withIDs, newQuestionIDs, err := withQuestionIDs(*request.Content, now)
@@ -129,7 +129,7 @@ func DiscardOpeningWorkingCopy(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[openings.OrgOpening]
-		handlerauth.RunIdempotent(s, w, r, "orgs:discard-opening-working-copy",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:discard-opening-working-copy",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				historyID, err := dbvalue.NewUUIDv7(now)
@@ -173,7 +173,7 @@ func DiscardOpening(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[openings.OrgOpening]
-		handlerauth.RunIdempotent(s, w, r, "orgs:discard-opening",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:discard-opening",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				historyID, err := dbvalue.NewUUIDv7(now)
@@ -217,7 +217,7 @@ func SetOpeningTeam(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[openings.OrgOpening]
-		handlerauth.RunIdempotent(s, w, r, "orgs:set-opening-team",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:set-opening-team",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				historyID, err := dbvalue.NewUUIDv7(now)

@@ -36,8 +36,18 @@ func RequestPasswordReset(s *orgsruntime.Server) http.HandlerFunc {
 		}
 		now := s.CurrentTime()
 		binding := string(request.Domain) + "/" + string(request.EmailAddress)
+		number, err := handlerauth.ShardOrZero(
+			s.Queries.GetOrgPasswordResetAccountShard(r.Context(), sqlc.GetOrgPasswordResetAccountShardParams{
+				Domain:       string(request.Domain),
+				EmailAddress: string(request.EmailAddress),
+			}),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Org account for password reset", err)
+			return
+		}
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:request-password-reset", binding, key, request,
+			s, w, r, number, "orgs:request-password-reset", binding, key, request,
 			now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,
@@ -92,8 +102,15 @@ func CompletePasswordReset(s *orgsruntime.Server) http.HandlerFunc {
 		}
 		resetHash := credentials.TokenHash(string(request.ResetToken))
 		binding := base64.RawURLEncoding.EncodeToString(resetHash)
+		number, err := handlerauth.ShardOrZero(
+			s.Queries.GetOrgPasswordResetTokenShard(r.Context(), resetHash),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Org password reset", err)
+			return
+		}
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:complete-password-reset", binding, key,
+			s, w, r, number, "orgs:complete-password-reset", binding, key,
 			request, s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,

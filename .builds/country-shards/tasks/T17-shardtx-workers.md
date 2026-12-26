@@ -34,3 +34,6 @@ BRIEF "Common rules".
 - The analyzer's list of unconverted packages is empty and removed.
 
 ## Carried over
+
+From T12: remove `internal/workers` from `internal/namedshard`.
+`PruneExpiredIdempotency` already deletes by number as well as key.

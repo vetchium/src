@@ -74,7 +74,7 @@ func RequestSignup(s *orgsruntime.Server) http.HandlerFunc {
 
 		now := s.CurrentTime()
 		handlerauth.RunIdempotent(
-			s, w, r, requestSignupOperation, emailAddress, key, request,
+			s, w, r, handlerauth.SignupCountryShard, requestSignupOperation, emailAddress, key, request,
 			now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,

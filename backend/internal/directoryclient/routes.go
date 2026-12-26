@@ -9,7 +9,6 @@ import (
 	directoryspec "github.com/vetchium/src/typespec/directory"
 
 	"backend/internal/countryshards"
-	"backend/internal/db/sqlc"
 )
 
 // The directory answers with a country_shard number, never a tenant. Each
@@ -63,7 +62,7 @@ type AccountCache interface {
 // the tenant database, and returns the table so the process can start it.
 // Call it before the client is used.
 func (c *Client) UseTenantCopy(
-	db sqlc.DBTX, tenantID, process string, log *slog.Logger,
+	db countryshards.Database, tenantID, process string, log *slog.Logger,
 ) *countryshards.Table {
 	c.tenantID = directoryspec.TenantID(tenantID)
 	c.accounts = countryshards.NewAccounts(db)

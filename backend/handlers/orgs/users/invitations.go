@@ -80,7 +80,7 @@ func InviteUsers(s *orgsruntime.Server) http.HandlerFunc {
 		expiresAt := now.Add(s.InvitationTTL)
 		type result = handlerauth.Result[users.InviteUsersResponse]
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:invite-users",
+			s, w, r, identity.CountryShardID, "orgs:invite-users",
 			dbvalue.FormatUUID(identity.UserID), key, request,
 			now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
@@ -269,7 +269,7 @@ func ResendInvitation(s *orgsruntime.Server) http.HandlerFunc {
 		expiresAt := now.Add(s.InvitationTTL)
 		type result = handlerauth.Result[users.ResendInvitationResponse]
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:resend-invitation",
+			s, w, r, identity.CountryShardID, "orgs:resend-invitation",
 			dbvalue.FormatUUID(identity.UserID), key, request,
 			now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
@@ -400,8 +400,15 @@ func AcceptInvitation(s *orgsruntime.Server) http.HandlerFunc {
 		}
 		tokenHash := credentials.TokenHash(string(request.InvitationToken))
 		type result = handlerauth.Result[users.AcceptInvitationResponse]
+		number, err := handlerauth.ShardOrZero(
+			s.Queries.GetOrgInvitationShard(r.Context(), tokenHash),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Org invitation", err)
+			return
+		}
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:accept-invitation",
+			s, w, r, number, "orgs:accept-invitation",
 			base64.RawURLEncoding.EncodeToString(tokenHash), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {

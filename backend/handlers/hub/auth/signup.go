@@ -102,7 +102,7 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 		}
 
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:request-signup", emailAddress, key, request,
+			s, w, r, handlerauth.SignupCountryShard, "hub:request-signup", emailAddress, key, request,
 			now.Add(signupTTL),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,

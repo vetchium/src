@@ -85,7 +85,7 @@ func (t transition) run(
 	identity, _ := middleware.OrgIdentityFromContext(r.Context())
 	now := s.CurrentTime()
 	type result = handlerauth.Result[applications.ApplicationDetail]
-	handlerauth.RunIdempotent(s, w, r, t.operation,
+	handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, t.operation,
 		dbvalue.FormatUUID(identity.UserID), key, t.request,
 		now.Add(24*time.Hour),
 		func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {

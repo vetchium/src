@@ -18,6 +18,7 @@ import (
 
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
+	"backend/internal/shardtx"
 )
 
 // Cipher protects persisted response bodies, which can contain credentials.
@@ -58,6 +59,9 @@ type Request struct {
 	Key       common.IdempotencyKey
 	Payload   any
 	ExpiresAt time.Time
+	// CountryShardID is the number of the account that the request is for,
+	// and 0 for an admin and for a request that matches no account.
+	CountryShardID int32
 }
 
 // Key validates and returns the idempotency key supplied by the caller.
@@ -85,7 +89,7 @@ func Run[T any](
 		return
 	}
 	digest := sha256.Sum256(requestJSON)
-	tx, err := s.DB.Begin(r.Context())
+	tx, err := shardtx.Begin(r.Context(), s.DB, request.CountryShardID)
 	if err != nil {
 		s.InternalError(r.Context(), w, "begin idempotent operation", err)
 		return

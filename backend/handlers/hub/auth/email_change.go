@@ -56,7 +56,7 @@ func RequestEmailChange(s *hubruntime.Server) http.HandlerFunc {
 		)
 		globallyRegistered := err == nil && details == nil
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:request-email-change",
+			s, w, r, identity.CountryShardID, "hub:request-email-change",
 			dbvalue.FormatUUID(identity.UserDID), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (

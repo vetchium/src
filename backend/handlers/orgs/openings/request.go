@@ -112,7 +112,7 @@ func RequestOpeningChange(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[openings.OrgOpening]
-		handlerauth.RunIdempotent(s, w, r, "orgs:request-opening-change",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:request-opening-change",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				current, err := loadOpening(r.Context(), q, identity, request.OpeningNumber)
@@ -254,7 +254,7 @@ func DecideOpeningRequest(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[openings.OrgOpening]
-		handlerauth.RunIdempotent(s, w, r, "orgs:decide-opening-request",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:decide-opening-request",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				current, err := loadOpening(r.Context(), q, identity, request.OpeningNumber)
@@ -325,7 +325,7 @@ func WithdrawOpeningRequest(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[openings.OrgOpening]
-		handlerauth.RunIdempotent(s, w, r, "orgs:withdraw-opening-request",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:withdraw-opening-request",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				current, err := loadOpeningWithRequester(r.Context(), q, identity, request.OpeningNumber, true)

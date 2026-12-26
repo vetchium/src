@@ -33,3 +33,8 @@ BRIEF "Common rules".
 - Only `internal/workers` and the packages of T16 remain in the analyzer's list.
 
 ## Carried over
+
+From T12: `internal/namedshard` lists the packages still to convert, with the
+task beside each entry; remove this task's entries. A package function named
+`Begin` is not reported at its call. The mesh handlers have no entry because
+they begin and write nothing themselves, so search them by hand.

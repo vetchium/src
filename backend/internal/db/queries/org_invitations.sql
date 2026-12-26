@@ -311,6 +311,11 @@ WHERE i.token_hash = sqlc.arg(token_hash)
   AND i.expires_at > now()
   AND o.org_state = 'active';
 
+-- name: GetOrgInvitationShard :one
+SELECT country_shard_id
+FROM vetchium.org_user_invitations
+WHERE token_hash = sqlc.arg(token_hash);
+
 -- Locks the invitation's Org so acceptance is serialized with every other
 -- seat-consuming statement, and returns the plan the cap derives from.
 -- name: LockOrgForInvitation :one

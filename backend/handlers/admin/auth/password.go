@@ -90,7 +90,7 @@ func CompletePasswordReset(s *adminruntime.Server) http.HandlerFunc {
 		resetHash := credentials.TokenHash(string(request.ResetToken))
 		binding := base64.RawURLEncoding.EncodeToString(resetHash)
 		handlerauth.RunIdempotent(
-			s, w, r, "admin:complete-password-reset", binding, key,
+			s, w, r, 0, "admin:complete-password-reset", binding, key,
 			request, s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,

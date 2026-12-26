@@ -103,7 +103,7 @@ func SendChatRequest(s *orgsruntime.Server) http.HandlerFunc {
 		}
 		now := s.CurrentTime()
 		type result = handlerauth.Result[contacts.ChatRequest]
-		handlerauth.RunIdempotent(s, w, r, "orgs:send-chat-request",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:send-chat-request",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(replayWindow),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				ctx := r.Context()
@@ -248,7 +248,7 @@ func AcceptChatRequest(s *orgsruntime.Server) http.HandlerFunc {
 		org := dbvalue.FormatUUID(identity.OrgDID)
 		now := s.CurrentTime()
 		type result = handlerauth.Result[contacts.ConversationDetail]
-		handlerauth.RunIdempotent(s, w, r, "orgs:accept-chat-request",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:accept-chat-request",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(replayWindow),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				ctx := r.Context()
@@ -295,7 +295,7 @@ func DeclineChatRequest(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[contacts.ChatRequest]
-		handlerauth.RunIdempotent(s, w, r, "orgs:decline-chat-request",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:decline-chat-request",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(replayWindow),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				ctx := r.Context()

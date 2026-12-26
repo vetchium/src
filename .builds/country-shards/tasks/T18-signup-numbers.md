@@ -42,3 +42,5 @@ From T11: when the fallback to 1 goes, the application-role writes in
 `db/check-migrations.sh` (`check_tenant_audit`, `check_tenant_outbox`) must
 name a number. `drop_expired_partitions` already writes 0, and the move of a
 delivered event to `federation_outbox_history` already copies the number.
+From T12: the Hub and Org signup requests name
+`handlerauth.SignupCountryShard` (`TEMPORARY(T18)`, value 1).

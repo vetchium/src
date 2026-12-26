@@ -232,7 +232,7 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 			}
 		}
 		handlerauth.RunIdempotent(
-			s, w, r, createQuoteOperation, binding, key, request,
+			s, w, r, identity.CountryShardID, createQuoteOperation, binding, key, request,
 			s.CurrentTime().Add(replayWindow),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[postsspec.Post], *handlerauth.Problem, error,

@@ -8,7 +8,8 @@ SELECT
     totp_enabled,
     totp_secret_ciphertext,
     preferred_language,
-    resident_country
+    resident_country,
+    country_shard_id
 FROM vetchium.hub_users
 WHERE email_address = $1;
 
@@ -152,6 +153,12 @@ WHERE token_hash = $1
   AND consumed_at IS NULL
   AND expires_at > now();
 
+-- name: GetHubLoginChallengeShard :one
+-- Read before the transaction of the second factor, which names this number.
+SELECT country_shard_id
+FROM vetchium.hub_login_challenges
+WHERE token_hash = $1;
+
 -- name: GetHubLoginChallenge :one
 SELECT
     c.hub_login_challenge_id,
@@ -237,7 +244,8 @@ FROM session;
 SELECT
     u.hub_user_did,
     s.hub_session_id,
-    s.authenticated_at
+    s.authenticated_at,
+    u.country_shard_id
 FROM vetchium.hub_sessions AS s
 JOIN vetchium.hub_users AS u USING (hub_user_did)
 WHERE s.session_token_hash = $1

@@ -2,14 +2,20 @@
 SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0));
 
 -- name: DeleteExpiredIdempotency :exec
+-- Deletes only the row that this transaction's number can write; an expired row
+-- of another number stays for PruneExpiredIdempotency. LockIdempotency, not the
+-- primary key, keeps (operation, binding, key) unique.
 DELETE FROM vetchium.idempotency_ledger
 WHERE operation = $1
   AND binding_id = $2
   AND idempotency_key = $3
+  AND country_shard_id = vetchium.current_country_shard_id()
   AND expires_at <= now();
 
 -- name: GetIdempotency :one
-SELECT request_digest, response_status, response_ciphertext, expires_at
+-- A replay finds its row whatever number the row has.
+SELECT request_digest, response_status, response_ciphertext, expires_at,
+    country_shard_id
 FROM vetchium.idempotency_ledger
 WHERE operation = $1
   AND binding_id = $2
@@ -33,17 +39,19 @@ SET response_status = $4,
     response_ciphertext = $5
 WHERE operation = $1
   AND binding_id = $2
-  AND idempotency_key = $3;
+  AND idempotency_key = $3
+  AND country_shard_id = vetchium.current_country_shard_id();
 
 -- name: DeleteIdempotency :exec
 DELETE FROM vetchium.idempotency_ledger
 WHERE operation = $1
   AND binding_id = $2
-  AND idempotency_key = $3;
+  AND idempotency_key = $3
+  AND country_shard_id = vetchium.current_country_shard_id();
 
 -- name: PruneExpiredIdempotency :execrows
 WITH candidates AS MATERIALIZED (
-    SELECT operation, binding_id, idempotency_key
+    SELECT operation, binding_id, idempotency_key, country_shard_id
     FROM vetchium.idempotency_ledger AS candidate
     WHERE expires_at <= now()
     ORDER BY expires_at
@@ -54,7 +62,8 @@ DELETE FROM vetchium.idempotency_ledger AS ledger
 USING candidates
 WHERE ledger.operation = candidates.operation
   AND ledger.binding_id = candidates.binding_id
-  AND ledger.idempotency_key = candidates.idempotency_key;
+  AND ledger.idempotency_key = candidates.idempotency_key
+  AND ledger.country_shard_id = candidates.country_shard_id;
 
 -- name: IdempotencyRecorded :one
 -- Tells, without a lock, whether a live record answers this key. A handler

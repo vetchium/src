@@ -26,6 +26,7 @@ import (
 	"backend/cmd/profiling-seed/internal/tenantdb"
 	"backend/internal/credentials"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtx"
 )
 
 // batchSize is the number of rows of one transaction (PRF-SEED-004).
@@ -260,7 +261,8 @@ func (s regionSeeder) token(kind string, account, user int) (string, []byte) {
 	return sessionToken(s.cfg.sessionKey, s.region.id, kind, account, user)
 }
 
-func inTransaction(
+//vetchium:global-database
+func inGlobalTransaction(
 	ctx context.Context, pool *pgxpool.Pool, work func(pgx.Tx) error,
 ) error {
 	tx, err := pool.Begin(ctx)
@@ -349,7 +351,7 @@ func (s regionSeeder) seedHubUsers(
 			principals.ActivatedPayloads = append(principals.ActivatedPayloads, activated)
 			batch = append(batch, hubAccount{Handle: handle, Token: token})
 		}
-		if err := inTransaction(ctx, s.tenant, func(tx pgx.Tx) error {
+		if err := shardtx.Run(ctx, s.tenant, s.countryShard, func(tx pgx.Tx) error {
 			queries := tenantdb.New(tx)
 			if err := queries.InsertHubUsers(ctx, users); err != nil {
 				return err
@@ -358,7 +360,7 @@ func (s regionSeeder) seedHubUsers(
 		}); err != nil {
 			return fmt.Errorf("tenant database: %w", err)
 		}
-		if err := inTransaction(ctx, s.global, func(tx pgx.Tx) error {
+		if err := inGlobalTransaction(ctx, s.global, func(tx pgx.Tx) error {
 			return globaldb.New(tx).InsertHubPrincipals(ctx, principals)
 		}); err != nil {
 			return fmt.Errorf("global database: %w", err)
@@ -484,7 +486,7 @@ func (s regionSeeder) seedOrgs(
 			}
 			batch = append(batch, account)
 		}
-		if err := inTransaction(ctx, s.tenant, func(tx pgx.Tx) error {
+		if err := shardtx.Run(ctx, s.tenant, s.countryShard, func(tx pgx.Tx) error {
 			queries := tenantdb.New(tx)
 			if err := queries.InsertOrgs(ctx, orgRows); err != nil {
 				return err
@@ -493,7 +495,7 @@ func (s regionSeeder) seedOrgs(
 		}); err != nil {
 			return fmt.Errorf("tenant database: %w", err)
 		}
-		if err := inTransaction(ctx, s.global, func(tx pgx.Tx) error {
+		if err := inGlobalTransaction(ctx, s.global, func(tx pgx.Tx) error {
 			return globaldb.New(tx).InsertOrgPrincipals(ctx, principals)
 		}); err != nil {
 			return fmt.Errorf("global database: %w", err)

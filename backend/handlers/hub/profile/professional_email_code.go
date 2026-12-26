@@ -37,7 +37,7 @@ func RequestProfessionalEmailCode(s *hubruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:profile:request-professional-email-code",
+			s, w, r, identity.CountryShardID, "hub:profile:request-professional-email-code",
 			dbvalue.FormatUUID(identity.UserDID), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (
@@ -136,7 +136,7 @@ func VerifyProfessionalEmailCode(s *hubruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:profile:verify-professional-email-code",
+			s, w, r, identity.CountryShardID, "hub:profile:verify-professional-email-code",
 			dbvalue.FormatUUID(identity.UserDID), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (

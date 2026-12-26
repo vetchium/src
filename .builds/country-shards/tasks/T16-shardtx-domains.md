@@ -30,3 +30,7 @@ BRIEF "Common rules".
 - Only `internal/workers` remains in the analyzer's list.
 
 ## Carried over
+
+From T12: `go tool namedshard` cannot check this task. These packages write
+through the caller's `Queries`, so they have no entry in its list. Find every
+place for `use_country_shard` by search and by the tests of this task.

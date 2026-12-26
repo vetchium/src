@@ -41,7 +41,7 @@ func mutationHandler[T apiserver.Request](
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		handlerauth.RunIdempotent(
-			s, w, r, operation, dbvalue.FormatUUID(identity.UserDID),
+			s, w, r, identity.CountryShardID, operation, dbvalue.FormatUUID(identity.UserDID),
 			key, request, s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,

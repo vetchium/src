@@ -5,7 +5,8 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
 ## Ownership
 
 - Reach PostgreSQL only through sqlc queries; no ad hoc SQL in handlers or
-  middleware (except a fixed connection probe).
+  middleware (except a fixed connection probe, and the begin statement of
+  `backend/internal/shardtx`, which names the transaction's `country_shard`).
 - `backend/internal/db/queries/` is the source; `backend/internal/db/sqlc/` is
   generated and never edited, not even to wrap a line. `backend/sqlc.yaml`
   holds generator settings.
@@ -60,6 +61,12 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   `MATERIALIZED` CTE and join the write to it. Inside `IN (...)` or an
   inlined CTE the plan may rescan the subquery, and each rescan skips the
   rows it just locked, so one statement takes more than the limit.
+- Open every write transaction of the tenant database with
+  `backend/internal/shardtx` (CS-WRT-001 in
+  [`country-shards.md`](country-shards.md)). `go tool namedshard`, run by
+  `make test-go-static`, reports a `Begin` on a pool and a write query on
+  pool-bound Queries. A function that begins a transaction on the global
+  database outside the coordinator carries `//vetchium:global-database`.
 - A handler commits once per request. Two commits only where an external call
   must sit between them (an object-store upload, an identity-provider
   exchange), and then never hold a transaction open across that call.

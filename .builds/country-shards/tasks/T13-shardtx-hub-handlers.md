@@ -31,3 +31,7 @@ BRIEF "Common rules".
 - `backend/handlers/hub` and `backend/internal/handlerauth` are not in the analyzer's list.
 
 ## Carried over
+
+From T12: `RunIdempotent` already names the number for every caller, and
+`HubLoginRow`/session identities carry it. `handlerauth.WithCredentialLock`
+still begins an unnamed transaction.

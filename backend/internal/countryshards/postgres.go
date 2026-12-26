@@ -12,9 +12,18 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtx"
 )
 
+// Database is the tenant pool. The copy's tables have no number, so its writes
+// name 0.
+type Database interface {
+	sqlc.DBTX
+	shardtx.Beginner
+}
+
 type postgresStore struct {
+	db       Database
 	queries  *sqlc.Queries
 	tenantID string
 	process  string
@@ -22,9 +31,9 @@ type postgresStore struct {
 
 // NewStore keeps the copy in the tenant database. A change is audited in the
 // name of the process.
-func NewStore(db sqlc.DBTX, tenantID, process string) Store {
+func NewStore(db Database, tenantID, process string) Store {
 	return &postgresStore{
-		queries: sqlc.New(db), tenantID: tenantID, process: process,
+		db: db, queries: sqlc.New(db), tenantID: tenantID, process: process,
 	}
 }
 
@@ -54,10 +63,13 @@ func (s *postgresStore) Save(
 	if err != nil {
 		return fmt.Errorf("encode country_shards: %w", err)
 	}
-	_, err = s.queries.StoreCountryShards(ctx, sqlc.StoreCountryShardsParams{
-		Shards: encoded, TenantID: s.tenantID, Process: s.process,
+	return shardtx.Run(ctx, s.db, 0, func(tx pgx.Tx) error {
+		_, err := sqlc.New(tx).StoreCountryShards(ctx,
+			sqlc.StoreCountryShardsParams{
+				Shards: encoded, TenantID: s.tenantID, Process: s.process,
+			})
+		return err
 	})
-	return err
 }
 
 // Accounts is the stored numbers of accounts of other tenants. Only a
@@ -67,11 +79,12 @@ func (s *postgresStore) Save(
 // TEMPORARY(T18): the local account tables have no valid number yet, so a
 // local account is asked of the directory and not stored here.
 type Accounts struct {
+	db      Database
 	queries *sqlc.Queries
 }
 
-func NewAccounts(db sqlc.DBTX) *Accounts {
-	return &Accounts{queries: sqlc.New(db)}
+func NewAccounts(db Database) *Accounts {
+	return &Accounts{db: db, queries: sqlc.New(db)}
 }
 
 // Number returns the stored number of an account.
@@ -105,11 +118,13 @@ func (a *Accounts) Remember(
 	if err != nil {
 		return fmt.Errorf("parse account DID: %w", err)
 	}
-	err = a.queries.RememberAccountCountryShard(ctx,
-		sqlc.RememberAccountCountryShardParams{
-			AccountDid: parsed, PrincipalType: string(principalType),
-			CountryShardID: int32(id),
-		})
+	err = shardtx.Run(ctx, a.db, 0, func(tx pgx.Tx) error {
+		return sqlc.New(tx).RememberAccountCountryShard(ctx,
+			sqlc.RememberAccountCountryShardParams{
+				AccountDid: parsed, PrincipalType: string(principalType),
+				CountryShardID: int32(id),
+			})
+	})
 	if err != nil {
 		return fmt.Errorf("store account country_shard: %w", err)
 	}

@@ -72,7 +72,7 @@ func SendMessage(s *orgsruntime.Server) http.HandlerFunc {
 		message := outgoing{text: request.Text, suggestion: request.Suggestion}
 		now := s.CurrentTime()
 		type result = handlerauth.Result[contacts.ConversationMessage]
-		handlerauth.RunIdempotent(s, w, r, "orgs:send-message",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:send-message",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(replayWindow),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				ctx := r.Context()
@@ -321,7 +321,7 @@ func DeleteMessage(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[contacts.ConversationMessage]
-		handlerauth.RunIdempotent(s, w, r, "orgs:delete-message",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:delete-message",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(replayWindow),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				ctx := r.Context()

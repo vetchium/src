@@ -505,6 +505,8 @@ test-go-static: typespec-deps sqlc
 	done
 	@echo "==> singlecommit backend"
 	@cd backend && go tool singlecommit ./...
+	@echo "==> namedshard backend"
+	@cd backend && go tool namedshard ./...
 
 test-go-lint: typespec-deps sqlc tools
 	@for m in $(GO_MODULES); do \

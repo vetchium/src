@@ -93,7 +93,7 @@ func ProposeEngagement(s *orgsruntime.Server) http.HandlerFunc {
 		}
 		now := s.CurrentTime()
 		type result = handlerauth.Result[marketplace.Engagement]
-		handlerauth.RunIdempotent(s, w, r, "orgs:propose-engagement",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:propose-engagement",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				id, err := dbvalue.NewUUIDv7(now)
@@ -176,7 +176,7 @@ func changeAsConsumer[R any, PR interface {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[marketplace.Engagement]
-		handlerauth.RunIdempotent(s, w, r, change.operation,
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, change.operation,
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				engagementID, version := target(request)

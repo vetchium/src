@@ -98,7 +98,7 @@ func ReplaceOpeningPipeline(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[openings.OpeningPipeline]
-		handlerauth.RunIdempotent(s, w, r, "orgs:replace-opening-pipeline",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:replace-opening-pipeline",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				// Criterion ids are checked against the forms read here. A write
