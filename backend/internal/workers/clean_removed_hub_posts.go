@@ -13,6 +13,7 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/federation/events"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -33,29 +34,41 @@ const (
 // A crash resumes at the next step. The commit that finds nothing left marks
 // the post done.
 func (w *Worker) cleanRemovedHubPosts(ctx context.Context) error {
-	posts, err := w.queries.ListRemovedHubPostsForCleanup(ctx, hubPostCleanupPostsPerRun)
+	numbers, err := w.queries.ListRemovedHubPostShards(ctx)
 	if err != nil {
-		return fmt.Errorf("list removed Hub posts: %w", err)
+		return fmt.Errorf("list country shards with removed Hub posts: %w", err)
 	}
-	for _, post := range posts {
-		for range hubPostCleanupCommitsPerPost {
-			done, err := w.cleanHubPostPage(ctx, post.PostID)
+	return eachCountryShard(ctx, numbers, len(numbers),
+		func(number int32) (bool, error) {
+			posts, err := w.queries.ListRemovedHubPostsForCleanup(ctx,
+				sqlc.ListRemovedHubPostsForCleanupParams{
+					CountryShardID: number, PageLimit: hubPostCleanupPostsPerRun,
+				})
 			if err != nil {
-				return fmt.Errorf("clean removed Hub post: %w", err)
+				return false, fmt.Errorf("list removed Hub posts: %w", err)
 			}
-			if done {
-				break
+			for _, post := range posts {
+				for range hubPostCleanupCommitsPerPost {
+					done, err := w.cleanHubPostPage(ctx, number, post.PostID)
+					if err != nil {
+						return false, fmt.Errorf("clean removed Hub post: %w", err)
+					}
+					if done {
+						break
+					}
+				}
 			}
-		}
-	}
-	return nil
+			return false, nil
+		})
 }
 
 // cleanHubPostPage runs one commit of a post's cleanup and reports whether
 // that commit finished it. The post is read again under the commit, so two
 // workers never enqueue the same page.
-func (w *Worker) cleanHubPostPage(ctx context.Context, postID string) (bool, error) {
-	tx, err := w.hubPostDB.Begin(ctx)
+func (w *Worker) cleanHubPostPage(
+	ctx context.Context, number int32, postID string,
+) (bool, error) {
+	tx, err := shardtx.Begin(ctx, w.hubPostDB, number)
 	if err != nil {
 		return false, err
 	}
@@ -137,9 +150,10 @@ func (w *Worker) cleanHubPostStep(
 		}
 		return "authors", int64(len(authors)), nil
 	}
-	replies, err := q.DeleteHubPostReplyLeaves(ctx, sqlc.DeleteHubPostReplyLeavesParams{
-		PostID: post.PostID, Batch: hubPostCleanupRowsPerCommit,
-	})
+	replies, err := q.DeleteHubPostReplyLeaves(ctx,
+		sqlc.DeleteHubPostReplyLeavesParams{
+			PostID: post.PostID, Batch: hubPostCleanupRowsPerCommit,
+		})
 	if err != nil {
 		return "", 0, err
 	}

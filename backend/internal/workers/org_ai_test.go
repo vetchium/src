@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"backend/internal/db/sqlc"
 )
 
@@ -17,6 +19,24 @@ type orgAIStub struct {
 	cutoffs   []time.Time
 	abandoned []sqlc.AbandonOrgAIReservationsRow
 	deleted   []int32
+}
+
+func (s *orgAIStub) ListOrgAICreditGrantShards(
+	context.Context, []string,
+) ([]int32, error) {
+	return []int32{testShard}, nil
+}
+
+func (s *orgAIStub) ListStaleOrgAIReservationShards(
+	context.Context, pgtype.Timestamptz,
+) ([]int32, error) {
+	return []int32{testShard}, nil
+}
+
+func (s *orgAIStub) ListExpiredOrgAIUsageTextShards(
+	context.Context,
+) ([]int32, error) {
+	return []int32{testShard}, nil
 }
 
 func (s *orgAIStub) GrantOrgAICredits(
@@ -34,7 +54,7 @@ func (s *orgAIStub) AbandonOrgAIReservations(
 }
 
 func (s *orgAIStub) DeleteExpiredOrgAIUsageTexts(
-	context.Context, string,
+	context.Context, sqlc.DeleteExpiredOrgAIUsageTextsParams,
 ) (int32, error) {
 	count := s.deleted[0]
 	s.deleted = s.deleted[1:]
@@ -46,8 +66,9 @@ func orgAIWorker(stub *orgAIStub, now time.Time) *Worker {
 		tenantID: "test",
 		log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 		orgAI: &orgAIJobs{
-			queries: stub, reservationTimeout: 10 * time.Minute,
-			now: func() time.Time { return now },
+			queries: stub, write: directWrite[orgAIQueries](stub),
+			reservationTimeout: 10 * time.Minute,
+			now:                func() time.Time { return now },
 		},
 	}
 }

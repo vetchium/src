@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/federation/events"
 	"backend/internal/hubfollows"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -40,30 +42,32 @@ func (w *Worker) fanOutHubPosts(ctx context.Context) error {
 		budget = hubFanOutDefaultBudget
 	}
 	deadline := time.Now().Add(budget)
-	for {
-		found, err := w.fanOutHubPostPage(ctx)
-		if err != nil {
-			return fmt.Errorf("fan out Hub post: %w", err)
-		}
-		if !found || !time.Now().Before(deadline) {
-			return nil
-		}
+	numbers, err := sqlc.New(w.hubPostDB).ListHubPostFanoutShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards with posts to fan out: %w", err)
 	}
+	return eachCountryShard(ctx, numbers, math.MaxInt32,
+		func(number int32) (bool, error) {
+			found, err := w.fanOutHubPostPage(ctx, number)
+			if err != nil {
+				return false, fmt.Errorf("fan out Hub post: %w", err)
+			}
+			return found && time.Now().Before(deadline), nil
+		})
 }
 
-// fanOutHubPostPage runs one commit for the oldest and the newest pending
-// posts and reports whether there were any. The progress rows are claimed
-// under the commit, so two workers never enqueue the same post; hub_posts is
-// read without a lock. A post that is no longer live only loses its row.
-func (w *Worker) fanOutHubPostPage(ctx context.Context) (bool, error) {
-	tx, err := w.hubPostDB.Begin(ctx)
+func (w *Worker) fanOutHubPostPage(
+	ctx context.Context, number int32,
+) (bool, error) {
+	tx, err := shardtx.Begin(ctx, w.hubPostDB, number)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
 	posts, err := q.ListHubPostsToFanOut(ctx, sqlc.ListHubPostsToFanOutParams{
-		OldestLimit: hubFanOutOldestPosts, NewestLimit: hubFanOutNewestPosts,
+		CountryShardID: number,
+		OldestLimit:    hubFanOutOldestPosts, NewestLimit: hubFanOutNewestPosts,
 	})
 	if err != nil {
 		return false, err

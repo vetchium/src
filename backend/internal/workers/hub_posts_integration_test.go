@@ -16,6 +16,8 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/postid"
+	"backend/internal/shardtest"
+	"backend/internal/shardtx"
 )
 
 // postsFixture holds the pools and the rows one test seeds; its cleanup
@@ -35,11 +37,7 @@ func newPostsFixture(t *testing.T) *postsFixture {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +72,8 @@ func newPostsFixture(t *testing.T) *postsFixture {
 func (f *postsFixture) worker() *Worker {
 	return &Worker{
 		queries: sqlc.New(f.app), hubPostDB: f.app, tenantID: "sgp",
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		write: poolWrite[sqlc.Querier](f.app),
+		log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
 
@@ -325,7 +324,7 @@ func TestCleanRemovedHubPostsResumesAfterTheCursorIntegration(t *testing.T) {
 	})
 	// Only the authors after the cursor are enqueued, in one commit that
 	// does not finish the post.
-	if done, err := f.worker().cleanHubPostPage(f.ctx, post); err != nil || done {
+	if done, err := f.worker().cleanHubPostPage(f.ctx, shardtest.Number, post); err != nil || done {
 		t.Fatalf("page = %v, %v", done, err)
 	}
 	if got := f.scalar(`SELECT count(*)::text FROM vetchium.federation_outbox
@@ -379,7 +378,7 @@ func TestCleanupRemovesAReplyCommittedAfterTheRemovalIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replying, err := f.app.Begin(f.ctx)
+	replying, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,9 +400,12 @@ func TestCleanupRemovesAReplyCommittedAfterTheRemovalIntegration(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	removed, err := sqlc.New(f.app).RemoveHubPost(f.ctx, sqlc.RemoveHubPostParams{
-		PostID: post, AuthorHubUserDid: owner, TenantID: "sgp",
-	})
+	removed, err := shardtx.Statement(f.ctx, f.app, shardtest.Number,
+		func(q *sqlc.Queries) (sqlc.RemoveHubPostRow, error) {
+			return q.RemoveHubPost(f.ctx, sqlc.RemoveHubPostParams{
+				PostID: post, AuthorHubUserDid: owner, TenantID: "sgp",
+			})
+		})
 	if err != nil || removed.RemovedRows != 1 {
 		t.Fatalf("removal = %+v, %v", removed, err)
 	}

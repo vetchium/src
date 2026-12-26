@@ -394,7 +394,8 @@ func TestHubProfileQueryLifecycleIntegration(t *testing.T) {
         WHERE object_id = $1`, expiredID); err != nil {
 		t.Fatal(err)
 	}
-	if count, err := q.QueueExpiredHubProfilePictureUploads(ctx, "sgp"); err != nil || count < 1 {
+	if count, err := q.QueueExpiredHubProfilePictureUploads(ctx,
+		sqlc.QueueExpiredHubProfilePictureUploadsParams{CountryShardID: 1, TenantID: "sgp"}); err != nil || count < 1 {
 		t.Fatalf("expired uploads queued = %d, %v", count, err)
 	}
 	var expiredAuditCount int
@@ -458,7 +459,8 @@ func TestHubProfileQueryLifecycleIntegration(t *testing.T) {
 		pendingAliasReleases != 1 {
 		t.Fatalf("pending alias releases = %d, %v", pendingAliasReleases, err)
 	}
-	releases, err := q.ListRecoverableHubAliasReleases(ctx, 100)
+	releases, err := q.ListRecoverableHubAliasReleases(ctx,
+		sqlc.ListRecoverableHubAliasReleasesParams{CountryShardID: 1, BatchSize: 100})
 	if err != nil || len(releases) != 1 ||
 		releases[0].AggregateID != dbvalue.FormatUUID(did) {
 		t.Fatalf("recoverable alias releases = %+v, %v", releases, err)
@@ -482,7 +484,7 @@ func TestHubProfileQueryLifecycleIntegration(t *testing.T) {
 		(!deletedPictures[objectID] || !deletedPictures[replacementID]); i++ {
 		leaseToken := profileTestUUID(t)
 		claimed, err := q.ClaimHubProfilePictureDeletion(ctx,
-			sqlc.ClaimHubProfilePictureDeletionParams{
+			sqlc.ClaimHubProfilePictureDeletionParams{CountryShardID: 1,
 				LeaseToken: leaseToken, TenantID: "sgp",
 			})
 		if err != nil {
@@ -605,7 +607,8 @@ func TestHubAliasMutationLifecycleIntegration(t *testing.T) {
 	if err != nil || !state.HasPendingChange {
 		t.Fatalf("pending alias mutation state = %+v, %v", state, err)
 	}
-	changes, err := q.ListRecoverableHubAliasChanges(ctx, 100)
+	changes, err := q.ListRecoverableHubAliasChanges(ctx,
+		sqlc.ListRecoverableHubAliasChangesParams{CountryShardID: 1, BatchSize: 100})
 	if err != nil || len(changes) != 1 || changes[0].OperationID != operationID {
 		t.Fatalf("recoverable alias changes = %+v, %v", changes, err)
 	}

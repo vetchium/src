@@ -140,10 +140,11 @@ WHERE vetchium.hub_timeline_entries.repeater_hub_user_did IS NOT NULL
 -- found by one ordered index-only pass that stops at page_limit hits
 -- (PST-TL-008).
 -- name: ListOverLimitHubTimelineReaders :many
-SELECT e.reader_hub_user_did
+SELECT e.reader_hub_user_did, e.country_shard_id
 FROM vetchium.hub_timeline_entries AS e
 WHERE e.reader_hub_user_did > sqlc.arg(after_reader)::uuid
-GROUP BY e.reader_hub_user_did
+  AND e.country_shard_id = sqlc.arg(country_shard_id)
+GROUP BY e.reader_hub_user_did, e.country_shard_id
 HAVING count(*) > sqlc.arg(keep)::int
 ORDER BY e.reader_hub_user_did
 LIMIT sqlc.arg(page_limit)::int;
@@ -198,6 +199,7 @@ WITH doomed AS (
     SELECT e.reader_hub_user_did, e.post_id
     FROM vetchium.hub_timeline_entries AS e
     WHERE e.entry_at < sqlc.arg(before)::timestamptz
+    AND e.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY e.entry_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
@@ -205,13 +207,15 @@ WITH doomed AS (
 DELETE FROM vetchium.hub_timeline_entries AS e
 USING doomed
 WHERE e.reader_hub_user_did = doomed.reader_hub_user_did
-  AND e.post_id = doomed.post_id;
+  AND e.post_id = doomed.post_id
+  AND e.country_shard_id = sqlc.arg(country_shard_id);
 
 -- name: DeleteOldHubFollowLog :execrows
 WITH picked AS MATERIALIZED (
     SELECT o.follow_log_id
     FROM vetchium.hub_follow_log AS o
     WHERE o.followed_at < sqlc.arg(before)::timestamptz
+    AND o.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY o.followed_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
@@ -229,12 +233,14 @@ WHERE l.follow_log_id = picked.follow_log_id;
 WITH oldest AS (
     SELECT o.post_id
     FROM vetchium.hub_post_fanouts AS o
+    WHERE o.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY o.created_at, o.post_id
     LIMIT sqlc.arg(oldest_limit)::int
 ), newest AS (
     SELECT n.post_id
     FROM vetchium.hub_post_fanouts AS n
     WHERE n.post_id NOT IN (SELECT oldest.post_id FROM oldest)
+    AND n.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY n.created_at DESC, n.post_id DESC
     LIMIT sqlc.arg(newest_limit)::int
 )
@@ -249,6 +255,7 @@ WHERE f.post_id IN (
     UNION ALL
     SELECT newest.post_id FROM newest
 )
+  AND f.country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY f.created_at, f.post_id
 FOR UPDATE OF f SKIP LOCKED;
 
@@ -293,3 +300,23 @@ WHERE post_id = ANY(sqlc.arg(post_ids)::text[]);
 -- name: GetHubTimelineCutoffs :one
 SELECT (now() - interval '90 days')::timestamptz AS entries_before,
     (now() - interval '24 hours')::timestamptz AS follow_log_before;
+
+-- name: ListHubPostFanoutShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_post_fanouts;
+
+-- name: ListOldHubTimelineEntryShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_timeline_entries
+WHERE entry_at < sqlc.arg(before)::timestamptz;
+
+-- name: ListOldHubFollowLogShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_follow_log
+WHERE followed_at < sqlc.arg(before)::timestamptz;
+
+-- name: ListOverLimitHubTimelineShards :many
+SELECT DISTINCT e.country_shard_id
+FROM vetchium.hub_timeline_entries AS e
+GROUP BY e.reader_hub_user_did, e.country_shard_id
+HAVING count(*) > sqlc.arg(keep)::int;

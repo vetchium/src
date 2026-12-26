@@ -14,6 +14,7 @@ import (
 	federationspec "github.com/vetchium/src/typespec/federation"
 
 	"backend/internal/dbvalue"
+	"backend/internal/shardtest"
 )
 
 // The stack's own workers share the database and may expire the offer
@@ -24,10 +25,7 @@ func TestExpireApplicationOffersIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	owner := shardtest.OwnerPool(t, databaseURL)
 	defer owner.Close()
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
@@ -140,7 +138,7 @@ func TestExpireApplicationOffersIntegration(t *testing.T) {
 		}
 	}
 
-	if _, err := expireOfferBatch(ctx, app, "sgp"); err != nil {
+	if _, err := expireOfferBatch(ctx, app, "sgp", shardtest.Number); err != nil {
 		t.Fatal(err)
 	}
 	scalar := func(sql string, args ...any) string {
@@ -191,7 +189,7 @@ func TestExpireApplicationOffersIntegration(t *testing.T) {
 		len(projected.PendingActions) != 0 {
 		t.Fatalf("projection payload = %s", payload)
 	}
-	if _, err := expireOfferBatch(ctx, app, "sgp"); err != nil {
+	if _, err := expireOfferBatch(ctx, app, "sgp", shardtest.Number); err != nil {
 		t.Fatal(err)
 	}
 	if got := scalar(`SELECT count(*)::text FROM vetchium.audit_events

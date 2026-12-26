@@ -99,7 +99,7 @@ func TestRunKeysTheLedgerByNumberIntegration(t *testing.T) {
 		t.Fatalf("ledger numbers = %v, want [0 5]", got)
 	}
 	// Pruning takes the expired row and not the live one of the same key.
-	if _, err := sqlc.New(pool).PruneExpiredIdempotency(ctx); err != nil {
+	if _, err := sqlc.New(pool).PruneExpiredIdempotency(ctx, 5); err != nil {
 		t.Fatal(err)
 	}
 	if got := numbers(); !slices.Equal(got, []int32{0}) {

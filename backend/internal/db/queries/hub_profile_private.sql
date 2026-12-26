@@ -442,6 +442,7 @@ WITH expired AS (
         delete_requested_at = now(),
         next_attempt_at = now() + interval '1 minute'
     WHERE state = 'uploading' AND upload_expires_at <= now()
+      AND hub_profile_picture_objects.country_shard_id = sqlc.arg(country_shard_id)
     RETURNING object_id, hub_user_did
 ), audit AS (
     INSERT INTO vetchium.audit_events (
@@ -462,6 +463,7 @@ WITH candidate AS (
     WHERE state = 'pending_delete'
       AND next_attempt_at <= now()
       AND (leased_until IS NULL OR leased_until <= now())
+      AND hub_profile_picture_objects.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY next_attempt_at, created_at, object_id
     LIMIT 1
     FOR UPDATE SKIP LOCKED
@@ -535,3 +537,15 @@ WITH deleted AS (
     FROM deleted
 )
 SELECT object_id FROM deleted;
+
+-- name: ListExpiredHubProfilePictureUploadShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_profile_picture_objects
+WHERE state = 'uploading' AND upload_expires_at <= now();
+
+-- name: ListDueHubProfilePictureDeletionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_profile_picture_objects
+WHERE state = 'pending_delete'
+  AND next_attempt_at <= now()
+  AND (leased_until IS NULL OR leased_until <= now());

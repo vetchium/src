@@ -16,6 +16,7 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/email"
 	"backend/internal/handlerauth"
+	"backend/internal/shardtx"
 )
 
 const maxHubApplicationNoticeBatchSize = 100
@@ -37,31 +38,33 @@ var applicationNoticeKinds = map[federationspec.ApplicationNotice]email.Kind{
 // workers hold the outbox key. Each notice commits on its own: the email and
 // the notice's removal succeed or fail together.
 func (w *Worker) queueHubApplicationEmails(ctx context.Context) error {
-	for range maxHubApplicationNoticeBatchSize {
-		queued, err := queueHubApplicationEmail(
-			ctx, w.applicationDB, w.hubEmailDelivery, w.tenantID)
-		if err != nil {
-			return fmt.Errorf("queue Hub application email: %w", err)
-		}
-		if !queued {
-			return nil
-		}
+	numbers, err := sqlc.New(w.applicationDB).ListHubApplicationNoticeShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards with application notices: %w", err)
 	}
-	return nil
+	return eachCountryShard(ctx, numbers, maxHubApplicationNoticeBatchSize,
+		func(number int32) (bool, error) {
+			queued, err := queueHubApplicationEmail(
+				ctx, w.applicationDB, w.hubEmailDelivery, w.tenantID, number)
+			if err != nil {
+				return false, fmt.Errorf("queue Hub application email: %w", err)
+			}
+			return queued, nil
+		})
 }
 
 // queueHubApplicationEmail reports false once the queue is empty.
 func queueHubApplicationEmail(
 	ctx context.Context, db *pgxpool.Pool, delivery *HubEmailDelivery,
-	tenantID string,
+	tenantID string, number int32,
 ) (bool, error) {
-	tx, err := db.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, db, number)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
-	row, err := q.ClaimHubApplicationNotice(ctx)
+	row, err := q.ClaimHubApplicationNotice(ctx, number)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

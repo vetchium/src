@@ -68,6 +68,7 @@ WITH pruned AS (
         SELECT s.hub_user_did, s.created_on
         FROM vetchium.hub_chat_request_creations AS s
         WHERE s.created_on < (now() AT TIME ZONE 'UTC')::date - 1
+          AND s.country_shard_id = sqlc.arg(country_shard_id)
         ORDER BY s.created_on, s.hub_user_did
         LIMIT sqlc.arg(batch_size)
     )
@@ -86,3 +87,8 @@ WITH pruned AS (
 )
 SELECT pruned.hub_user_did, (SELECT count(*) FROM audit) AS audit_rows
 FROM pruned;
+
+-- name: ListPrunableHubChatRequestCreationsShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_chat_request_creations
+WHERE created_on < (now() AT TIME ZONE 'UTC')::date - 1;

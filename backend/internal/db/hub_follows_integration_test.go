@@ -76,7 +76,8 @@ func TestSetHubFollowerIgnoresLowerSequenceAndCounts(t *testing.T) {
 	if row := set(3); row.UpdatedRows != 1 || row.BecameFollower {
 		t.Fatalf("higher repeat = %+v", row)
 	}
-	if _, err := h.q.ApplyHubUserCountDeltas(h.ctx, 1000); err != nil {
+	if _, err := h.q.ApplyHubUserCountDeltas(h.ctx,
+		sqlc.ApplyHubUserCountDeltasParams{CountryShardID: 1, Batch: 1000}); err != nil {
 		t.Fatal(err)
 	}
 	count, err := h.q.GetHubFollowerCount(h.ctx, a)
@@ -97,7 +98,8 @@ func TestSetHubFollowerIgnoresLowerSequenceAndCounts(t *testing.T) {
 		HubUserDid: a, Delta: -1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.q.ApplyHubUserCountDeltas(h.ctx, 1000); err != nil {
+	if _, err := h.q.ApplyHubUserCountDeltas(h.ctx,
+		sqlc.ApplyHubUserCountDeltasParams{CountryShardID: 1, Batch: 1000}); err != nil {
 		t.Fatal(err)
 	}
 	if count, err = h.q.GetHubFollowerCount(h.ctx, a); err != nil || count != 0 {

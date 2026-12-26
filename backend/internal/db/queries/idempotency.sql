@@ -54,6 +54,7 @@ WITH candidates AS MATERIALIZED (
     SELECT operation, binding_id, idempotency_key, country_shard_id
     FROM vetchium.idempotency_ledger AS candidate
     WHERE expires_at <= now()
+      AND candidate.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY expires_at
     FOR UPDATE SKIP LOCKED
     LIMIT 1000
@@ -76,3 +77,8 @@ SELECT EXISTS (
       AND idempotency_key = $3
       AND expires_at > now()
 )::boolean AS recorded;
+
+-- name: ListExpiredIdempotencyShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.idempotency_ledger
+WHERE expires_at <= now();

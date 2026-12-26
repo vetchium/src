@@ -3,9 +3,11 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"backend/internal/db/sqlc"
+	"backend/internal/shardtx"
 )
 
 // retentionBatch bounds the rows one commit deletes (D8).
@@ -31,11 +33,15 @@ func (w *Worker) retainedPartitions() []retainedTable {
 // DDL, so the database function drops them and audits each drop.
 func (w *Worker) dropExpiredPartitions(ctx context.Context) error {
 	for _, retained := range w.retainedPartitions() {
-		dropped, err := w.queries.DropExpiredPartitions(ctx,
-			sqlc.DropExpiredPartitionsParams{
-				Parent: retained.table, RetentionSeconds: retained.keep,
-				TenantID: w.tenantID,
-			})
+		var dropped int32
+		err := w.write(ctx, noAccountShard, func(q sqlc.Querier) (err error) {
+			dropped, err = q.DropExpiredPartitions(ctx,
+				sqlc.DropExpiredPartitionsParams{
+					Parent: retained.table, RetentionSeconds: retained.keep,
+					TenantID: w.tenantID,
+				})
+			return err
+		})
 		if err != nil {
 			return fmt.Errorf("drop expired partitions of %s: %w", retained.table, err)
 		}
@@ -55,66 +61,88 @@ func (w *Worker) dropExpiredPartitions(ctx context.Context) error {
 // rows of one table and writes one audit event.
 func (w *Worker) pruneFederationHistory(ctx context.Context) error {
 	keep := w.retention.FederationHistory.Seconds()
+	read := sqlc.New(w.retentionDB)
 	steps := []trimStep{
 		{table: "federation_inbox",
-			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
+			shards: func(ctx context.Context) ([]int32, error) {
+				return read.ListExpiredFederationInboxShards(ctx, keep)
+			},
+			run: func(ctx context.Context, q *sqlc.Queries, number int32) (int64, error) {
 				return q.DeleteExpiredFederationInbox(ctx,
 					sqlc.DeleteExpiredFederationInboxParams{
-						RetentionSeconds: keep, Batch: retentionBatch,
+						CountryShardID: number, RetentionSeconds: keep,
+						Batch: retentionBatch,
 					})
 			}},
 		{table: "federation_event_watermarks",
-			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
+			shards: func(ctx context.Context) ([]int32, error) {
+				return read.ListStaleFederationEventWatermarkShards(ctx, keep)
+			},
+			run: func(ctx context.Context, q *sqlc.Queries, number int32) (int64, error) {
 				return q.DeleteStaleFederationEventWatermarks(ctx,
 					sqlc.DeleteStaleFederationEventWatermarksParams{
-						RetentionSeconds: keep, Batch: retentionBatch,
+						CountryShardID: number, RetentionSeconds: keep,
+						Batch: retentionBatch,
 					})
 			}},
 		{table: "federation_tenant_event_watermarks",
-			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
+			shards: func(ctx context.Context) ([]int32, error) {
+				return read.ListStaleFederationTenantEventWatermarkShards(ctx, keep)
+			},
+			run: func(ctx context.Context, q *sqlc.Queries, number int32) (int64, error) {
 				return q.DeleteStaleFederationTenantEventWatermarks(ctx,
 					sqlc.DeleteStaleFederationTenantEventWatermarksParams{
-						RetentionSeconds: keep, Batch: retentionBatch,
+						CountryShardID: number, RetentionSeconds: keep,
+						Batch: retentionBatch,
 					})
 			}},
 		{table: "federation_outbox",
-			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
+			shards: func(ctx context.Context) ([]int32, error) {
+				return read.ListExpiredFederationOutboxShards(ctx, keep)
+			},
+			run: func(ctx context.Context, q *sqlc.Queries, number int32) (int64, error) {
 				return q.DeleteExpiredFederationOutbox(ctx,
 					sqlc.DeleteExpiredFederationOutboxParams{
-						RetentionSeconds: keep, Batch: retentionBatch,
+						CountryShardID: number, RetentionSeconds: keep,
+						Batch: retentionBatch,
 					})
 			}},
 		{table: "federation_operations",
-			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
-				return q.PruneExpiredFederationOperations(ctx, retentionBatch)
+			shards: read.ListExpiredFederationOperationShards,
+			run: func(ctx context.Context, q *sqlc.Queries, number int32) (int64, error) {
+				return q.PruneExpiredFederationOperations(ctx,
+					sqlc.PruneExpiredFederationOperationsParams{
+						CountryShardID: number, Batch: retentionBatch,
+					})
 			}},
 	}
+	var failures []error
 	for _, step := range steps {
-		for {
-			count, err := w.pruneBatch(ctx, step, keep)
-			if err != nil {
-				return fmt.Errorf("prune %s: %w", step.table, err)
-			}
-			if count < retentionBatch {
-				break
-			}
+		numbers, err := step.shards(ctx)
+		if err == nil {
+			err = eachCountryShard(ctx, numbers, maxDrainBatches,
+				func(number int32) (bool, error) {
+					count, err := w.pruneBatch(ctx, step, number, keep)
+					return count >= retentionBatch, err
+				})
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("prune %s: %w", step.table, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
-// pruneBatch runs one batch of step and its audit event in one transaction. A
-// batch that deletes nothing commits nothing.
 func (w *Worker) pruneBatch(
-	ctx context.Context, step trimStep, keepSeconds float64,
+	ctx context.Context, step trimStep, number int32, keepSeconds float64,
 ) (int64, error) {
-	tx, err := w.retentionDB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, w.retentionDB, number)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
-	count, err := step.run(ctx, q)
+	count, err := step.run(ctx, q, number)
 	if err != nil {
 		return 0, err
 	}

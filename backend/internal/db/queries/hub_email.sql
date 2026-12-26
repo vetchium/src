@@ -6,6 +6,7 @@ WITH candidate AS (
       AND failed_at IS NULL
       AND next_attempt_at <= now()
       AND (leased_until IS NULL OR leased_until <= now())
+      AND hub_email_outbox.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY created_at, hub_email_outbox_id
     LIMIT 1
     FOR UPDATE SKIP LOCKED
@@ -133,3 +134,11 @@ WITH updated AS (
     RETURNING audit_event_id
 )
 SELECT EXISTS (SELECT 1 FROM audit) AS marked;
+
+-- name: ListDueHubEmailShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_email_outbox
+WHERE sent_at IS NULL
+  AND failed_at IS NULL
+  AND next_attempt_at <= now()
+  AND (leased_until IS NULL OR leased_until <= now());

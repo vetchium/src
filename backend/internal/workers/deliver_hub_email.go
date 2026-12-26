@@ -20,6 +20,7 @@ import (
 const maxHubEmailBatchSize = 100
 
 type hubEmailQueries interface {
+	ListDueHubEmailShards(context.Context) ([]int32, error)
 	ClaimHubEmail(context.Context, sqlc.ClaimHubEmailParams) (
 		sqlc.ClaimHubEmailRow, error,
 	)
@@ -72,32 +73,35 @@ type hubEmailPayload struct {
 }
 
 func (w *Worker) deliverHubEmail(ctx context.Context) error {
-	for range maxHubEmailBatchSize {
-		delivered, err := w.deliverNextHubEmail(ctx)
-		if err != nil {
-			return err
-		}
-		if !delivered {
-			return nil
-		}
+	numbers, err := w.hubEmailQueries.ListDueHubEmailShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards with due Hub email: %w", err)
 	}
-	return nil
+	return eachCountryShard(ctx, numbers, maxHubEmailBatchSize,
+		func(number int32) (bool, error) {
+			return w.deliverNextHubEmail(ctx, number)
+		})
 }
 
-func (w *Worker) deliverNextHubEmail(ctx context.Context) (bool, error) {
+func (w *Worker) deliverNextHubEmail(
+	ctx context.Context, number int32,
+) (bool, error) {
 	delivery := w.hubEmailDelivery
 	leaseToken, err := dbvalue.NewUUID()
 	if err != nil {
 		return false, err
 	}
 	now := delivery.currentTime()
-	row, err := w.hubEmailQueries.ClaimHubEmail(
-		ctx, sqlc.ClaimHubEmailParams{
-			LeaseToken:  leaseToken,
-			LeasedUntil: dbvalue.Timestamp(now.Add(delivery.LeaseTTL)),
-			TenantID:    delivery.TenantID,
-		},
-	)
+	var row sqlc.ClaimHubEmailRow
+	err = w.hubEmailWrite(ctx, number, func(q hubEmailQueries) (err error) {
+		row, err = q.ClaimHubEmail(ctx, sqlc.ClaimHubEmailParams{
+			CountryShardID: number,
+			LeaseToken:     leaseToken,
+			LeasedUntil:    dbvalue.Timestamp(now.Add(delivery.LeaseTTL)),
+			TenantID:       delivery.TenantID,
+		})
+		return err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -114,19 +118,21 @@ func (w *Worker) deliverNextHubEmail(ctx context.Context) (bool, error) {
 			"error", err,
 		)
 		if markErr := w.recordHubEmailFailure(
-			ctx, row, leaseToken, now,
+			ctx, number, row, leaseToken, now,
 		); markErr != nil {
 			return true, errors.Join(err, markErr)
 		}
 		return true, nil
 	}
-	marked, err := w.hubEmailQueries.MarkHubEmailSent(
-		ctx, sqlc.MarkHubEmailSentParams{
+	var marked bool
+	err = w.hubEmailWrite(ctx, number, func(q hubEmailQueries) (err error) {
+		marked, err = q.MarkHubEmailSent(ctx, sqlc.MarkHubEmailSentParams{
 			HubEmailOutboxID: row.HubEmailOutboxID,
 			LeaseToken:       leaseToken,
 			TenantID:         delivery.TenantID,
-		},
-	)
+		})
+		return err
+	})
 	if err != nil {
 		return true, fmt.Errorf("mark Hub email sent: %w", err)
 	}
@@ -178,19 +184,23 @@ func (w *Worker) sendClaimedHubEmail(
 
 func (w *Worker) recordHubEmailFailure(
 	ctx context.Context,
+	number int32,
 	row sqlc.ClaimHubEmailRow,
 	leaseToken pgtype.UUID,
 	now time.Time,
 ) error {
 	delivery := w.hubEmailDelivery
 	if int(row.AttemptCount) >= delivery.MaxAttempts {
-		marked, err := w.hubEmailQueries.MarkHubEmailFailed(
-			ctx, sqlc.MarkHubEmailFailedParams{
-				HubEmailOutboxID: row.HubEmailOutboxID,
-				LeaseToken:       leaseToken,
-				TenantID:         delivery.TenantID,
-			},
-		)
+		var marked bool
+		err := w.hubEmailWrite(ctx, number, func(q hubEmailQueries) (err error) {
+			marked, err = q.MarkHubEmailFailed(ctx,
+				sqlc.MarkHubEmailFailedParams{
+					HubEmailOutboxID: row.HubEmailOutboxID,
+					LeaseToken:       leaseToken,
+					TenantID:         delivery.TenantID,
+				})
+			return err
+		})
 		if err != nil {
 			return fmt.Errorf("mark Hub email failed: %w", err)
 		}
@@ -200,14 +210,17 @@ func (w *Worker) recordHubEmailFailure(
 		return nil
 	}
 	retryDelay := time.Minute << min(row.AttemptCount-1, 10)
-	marked, err := w.hubEmailQueries.ScheduleHubEmailRetry(
-		ctx, sqlc.ScheduleHubEmailRetryParams{
-			NextAttemptAt:    dbvalue.Timestamp(now.Add(retryDelay)),
-			HubEmailOutboxID: row.HubEmailOutboxID,
-			LeaseToken:       leaseToken,
-			TenantID:         delivery.TenantID,
-		},
-	)
+	var marked bool
+	err := w.hubEmailWrite(ctx, number, func(q hubEmailQueries) (err error) {
+		marked, err = q.ScheduleHubEmailRetry(ctx,
+			sqlc.ScheduleHubEmailRetryParams{
+				NextAttemptAt:    dbvalue.Timestamp(now.Add(retryDelay)),
+				HubEmailOutboxID: row.HubEmailOutboxID,
+				LeaseToken:       leaseToken,
+				TenantID:         delivery.TenantID,
+			})
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("schedule Hub email retry: %w", err)
 	}

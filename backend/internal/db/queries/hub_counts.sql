@@ -19,6 +19,7 @@ SELECT pg_try_advisory_xact_lock(
 WITH picked AS MATERIALIZED (
     SELECT t.delta_id
     FROM vetchium.hub_post_count_deltas AS t
+    WHERE t.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY t.delta_id
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
@@ -87,6 +88,7 @@ SELECT (SELECT count(*) FROM taken)::bigint AS delta_rows,
 WITH picked AS MATERIALIZED (
     SELECT t.delta_id
     FROM vetchium.hub_user_count_deltas AS t
+    WHERE t.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY t.delta_id
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
@@ -122,3 +124,8 @@ WITH picked AS MATERIALIZED (
 SELECT (SELECT count(*) FROM taken)::bigint AS delta_rows,
     ((SELECT count(*) FROM existing) + (SELECT count(*) FROM fresh))::bigint
         AS user_rows;
+
+-- name: ListHubCountDeltaShards :many
+SELECT country_shard_id FROM vetchium.hub_post_count_deltas
+UNION
+SELECT country_shard_id FROM vetchium.hub_user_count_deltas;

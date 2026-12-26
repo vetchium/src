@@ -8,6 +8,7 @@ WITH sessions AS (
         SELECT candidate.org_session_id
         FROM vetchium.org_sessions AS candidate
         WHERE candidate.expires_at <= now()
+          AND candidate.country_shard_id = sqlc.arg(country_shard_id)
         ORDER BY candidate.expires_at
         LIMIT 1000
     )
@@ -17,9 +18,10 @@ WITH sessions AS (
     WHERE c.org_login_challenge_id IN (
         SELECT candidate.org_login_challenge_id
         FROM vetchium.org_login_challenges AS candidate
-        WHERE candidate.expires_at <= now()
-           OR candidate.consumed_at IS NOT NULL
-           OR NOT candidate.active
+        WHERE (candidate.expires_at <= now()
+               OR candidate.consumed_at IS NOT NULL
+               OR NOT candidate.active)
+          AND candidate.country_shard_id = sqlc.arg(country_shard_id)
         ORDER BY candidate.created_at
         LIMIT 1000
     )
@@ -29,9 +31,10 @@ WITH sessions AS (
     WHERE e.org_totp_enrollment_id IN (
         SELECT candidate.org_totp_enrollment_id
         FROM vetchium.org_totp_enrollments AS candidate
-        WHERE candidate.expires_at <= now()
-           OR candidate.consumed_at IS NOT NULL
-           OR NOT candidate.active
+        WHERE (candidate.expires_at <= now()
+               OR candidate.consumed_at IS NOT NULL
+               OR NOT candidate.active)
+          AND candidate.country_shard_id = sqlc.arg(country_shard_id)
         ORDER BY candidate.created_at
         LIMIT 1000
     )
@@ -41,9 +44,10 @@ WITH sessions AS (
     WHERE r.org_password_reset_token_id IN (
         SELECT candidate.org_password_reset_token_id
         FROM vetchium.org_password_reset_tokens AS candidate
-        WHERE candidate.expires_at <= now()
-           OR candidate.consumed_at IS NOT NULL
-           OR NOT candidate.active
+        WHERE (candidate.expires_at <= now()
+               OR candidate.consumed_at IS NOT NULL
+               OR NOT candidate.active)
+          AND candidate.country_shard_id = sqlc.arg(country_shard_id)
         ORDER BY candidate.created_at
         LIMIT 1000
     )
@@ -53,8 +57,9 @@ WITH sessions AS (
     WHERE s.org_signup_request_id IN (
         SELECT candidate.org_signup_request_id
         FROM vetchium.org_signup_requests AS candidate
-        WHERE candidate.expires_at <= now()
-           OR NOT candidate.active
+        WHERE (candidate.expires_at <= now()
+               OR NOT candidate.active)
+          AND candidate.country_shard_id = sqlc.arg(country_shard_id)
         ORDER BY candidate.created_at
         LIMIT 1000
     )
@@ -66,8 +71,9 @@ WITH sessions AS (
     WHERE i.org_invitation_id IN (
         SELECT candidate.org_invitation_id
         FROM vetchium.org_user_invitations AS candidate
-        WHERE candidate.expires_at <= now() - interval '30 days'
-           OR NOT candidate.active
+        WHERE (candidate.expires_at <= now() - interval '30 days'
+               OR NOT candidate.active)
+          AND candidate.country_shard_id = sqlc.arg(country_shard_id)
         ORDER BY candidate.created_at
         LIMIT 1000
     )
@@ -82,6 +88,7 @@ outbox AS (
         FROM vetchium.org_email_outbox AS candidate
         WHERE (candidate.sent_at IS NOT NULL OR candidate.failed_at IS NOT NULL)
           AND candidate.created_at <= now() - interval '1 day'
+          AND candidate.country_shard_id = sqlc.arg(country_shard_id)
         ORDER BY candidate.created_at
         LIMIT 1000
     )
@@ -116,3 +123,26 @@ SELECT
     (sessions + challenges + enrollments + resets + signups + invitations + outbox)::bigint
         AS deleted_count
 FROM summary;
+
+-- name: ListPrunableOrgEphemeralShards :many
+SELECT country_shard_id FROM vetchium.org_sessions
+WHERE expires_at <= now()
+UNION
+SELECT country_shard_id FROM vetchium.org_login_challenges
+WHERE expires_at <= now() OR consumed_at IS NOT NULL OR NOT active
+UNION
+SELECT country_shard_id FROM vetchium.org_totp_enrollments
+WHERE expires_at <= now() OR consumed_at IS NOT NULL OR NOT active
+UNION
+SELECT country_shard_id FROM vetchium.org_password_reset_tokens
+WHERE expires_at <= now() OR consumed_at IS NOT NULL OR NOT active
+UNION
+SELECT country_shard_id FROM vetchium.org_signup_requests
+WHERE expires_at <= now() OR NOT active
+UNION
+SELECT country_shard_id FROM vetchium.org_user_invitations
+WHERE expires_at <= now() - interval '30 days' OR NOT active
+UNION
+SELECT country_shard_id FROM vetchium.org_email_outbox
+WHERE (sent_at IS NOT NULL OR failed_at IS NOT NULL)
+  AND created_at <= now() - interval '1 day';

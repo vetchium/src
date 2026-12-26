@@ -462,9 +462,10 @@ FROM deleted;
 -- with the Contact and is deleted with it. The worker re-checks the guard in
 -- RetainOrgContact, so a stale list only costs a no-op.
 -- name: ListOrgContactsDueForRetention :many
-SELECT c.org_did, c.hub_user_did
+SELECT c.org_did, c.hub_user_did, c.country_shard_id
 FROM vetchium.org_contacts AS c
 WHERE c.last_activity_at <= now() - interval '730 days'
+  AND c.country_shard_id = sqlc.arg(country_shard_id)
   AND c.agency_requests_blocked_until IS NULL
   AND c.hub_requests_blocked_until IS NULL
   AND NOT EXISTS (
@@ -522,6 +523,7 @@ WITH pruned AS (
         SELECT s.org_did, s.created_on
         FROM vetchium.org_contact_creations AS s
         WHERE s.created_on < (now() AT TIME ZONE 'UTC')::date - 1
+          AND s.country_shard_id = sqlc.arg(country_shard_id)
         ORDER BY s.created_on, s.org_did
         LIMIT sqlc.arg(batch_size)
     )
@@ -908,6 +910,7 @@ VALUES (
 WITH candidate AS (
     SELECT notice_id
     FROM vetchium.hub_message_notices
+    WHERE hub_message_notices.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY created_at, notice_id
     LIMIT 1
     FOR UPDATE SKIP LOCKED
@@ -994,3 +997,17 @@ SELECT c.hub_user_did, c.display_name, c.handle
 FROM vetchium.org_contacts AS c
 WHERE c.org_did = sqlc.arg(org_did)
   AND c.hub_user_did = ANY(sqlc.arg(hub_user_dids)::uuid[]);
+
+-- name: ListPrunableOrgContactCreationsShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_contact_creations
+WHERE created_on < (now() AT TIME ZONE 'UTC')::date - 1;
+
+-- name: ListHubMessageNoticeShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_message_notices;
+
+-- name: ListOrgContactRetentionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_contacts
+WHERE last_activity_at <= now() - interval '730 days';

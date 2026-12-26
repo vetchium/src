@@ -26,12 +26,18 @@ type aliasReleaseQueriesStub struct {
 }
 
 func (s *aliasReleaseQueriesStub) ListRecoverableHubAliasReleases(
-	_ context.Context, batchSize int32,
+	_ context.Context, arg sqlc.ListRecoverableHubAliasReleasesParams,
 ) ([]sqlc.VetchiumFederationOperation, error) {
-	if batchSize != maxAliasReleaseBatchSize {
+	if arg.BatchSize != maxAliasReleaseBatchSize || arg.CountryShardID != testShard {
 		return nil, errors.New("incorrect alias release batch size")
 	}
 	return s.operations, nil
+}
+
+func (s *aliasReleaseQueriesStub) ListRecoverableHubAliasReleaseShards(
+	context.Context,
+) ([]int32, error) {
+	return []int32{testShard}, nil
 }
 
 func (s *aliasReleaseQueriesStub) RecordFederationOperationRetry(
@@ -132,7 +138,8 @@ func TestDowngradeAliasReleaseRecovery(t *testing.T) {
 			directory := &aliasReleaseDirectoryStub{outcome: test.outcome, err: test.err}
 			worker := &Worker{
 				aliasReleaseQueries: queries, aliasReleaseDirectory: directory,
-				tenantID: "sgp", log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+				aliasReleaseWrite: directWrite[aliasReleaseQueries](queries),
+				tenantID:          "sgp", log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 			}
 			if err := worker.releaseDowngradedHubAliases(context.Background()); err != nil {
 				t.Fatal(err)
@@ -156,7 +163,8 @@ func TestDowngradeAliasReleaseRejectsTamperedPayload(t *testing.T) {
 	directory := &aliasReleaseDirectoryStub{}
 	worker := &Worker{
 		aliasReleaseQueries: queries, aliasReleaseDirectory: directory,
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		aliasReleaseWrite: directWrite[aliasReleaseQueries](queries),
+		log:               slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	if err := worker.releaseDowngradedHubAliases(context.Background()); err == nil ||
 		directory.called != 0 {

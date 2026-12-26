@@ -44,7 +44,9 @@ type FederationEventDelivery interface {
 // Worker owns the dependencies and periodic jobs for the worker process.
 type Worker struct {
 	queries                           sqlc.Querier
+	write                             shardWrite[sqlc.Querier]
 	hubEmailQueries                   hubEmailQueries
+	hubEmailWrite                     shardWrite[hubEmailQueries]
 	hubEmailDelivery                  *HubEmailDelivery
 	hubSignupRecovery                 HubSignupRecovery
 	hubEmailChangeRecovery            HubEmailChangeRecovery
@@ -58,23 +60,30 @@ type Worker struct {
 	retention                         appconfig.Retention
 	retentionDB                       *pgxpool.Pool
 	pictureQueries                    pictureDeletionQueries
+	pictureWrite                      shardWrite[pictureDeletionQueries]
 	pictureStore                      PictureStore
 	logoStore                         LogoStore
 	logoQueries                       logoDeletionQueries
+	logoWrite                         shardWrite[logoDeletionQueries]
 	offerLetterStore                  OfferLetterStore
 	offerLetterQueries                offerLetterDeletionQueries
+	offerLetterWrite                  shardWrite[offerLetterDeletionQueries]
 	offerExpiryDB                     *pgxpool.Pool
 	applicationDB                     *pgxpool.Pool
 	pictureDeletionInterval           time.Duration
 	aliasReleaseQueries               aliasReleaseQueries
+	aliasReleaseWrite                 shardWrite[aliasReleaseQueries]
 	aliasReleaseDirectory             AliasReleaseDirectory
 	aliasReleaseInterval              time.Duration
 	aliasChangeDB                     *pgxpool.Pool
 	aliasChangeQueries                aliasChangeQueries
+	aliasChangeWrite                  shardWrite[aliasChangeQueries]
 	subscriptionTransactions          subscriptionTransactions
 	hubSubscriptionNow                func() time.Time
 	subscriptionExpiryQueries         subscriptionExpiryQueries
+	subscriptionExpiryWrite           shardWrite[subscriptionExpiryQueries]
 	openingExpiryQueries              openingExpiryQueries
+	openingExpiryWrite                shardWrite[openingExpiryQueries]
 	engagementExpiryDB                *pgxpool.Pool
 	contactRetentionDB                *pgxpool.Pool
 	chatRequestExpiryDB               *pgxpool.Pool
@@ -82,6 +91,7 @@ type Worker struct {
 	fanOutBudget                      time.Duration
 	countBudget                       time.Duration
 	orgQueries                        orgEmailQueries
+	orgWrite                          shardWrite[orgEmailQueries]
 	orgs                              *orgJobs
 	orgAI                             *orgAIJobs
 	hubSubscriptionExpiryNow          func() time.Time
@@ -106,7 +116,9 @@ func New(
 	queries := sqlc.New(db)
 	w := &Worker{
 		queries:                           queries,
+		write:                             poolWrite[sqlc.Querier](db),
 		hubEmailQueries:                   queries,
+		hubEmailWrite:                     poolWrite[hubEmailQueries](db),
 		log:                               log,
 		tenantID:                          tenantID,
 		retryBackoffLimit:                 config.RetryBackoffLimit,
@@ -122,17 +134,24 @@ func New(
 		retention:                         retention,
 		retentionDB:                       db,
 		pictureQueries:                    queries,
+		pictureWrite:                      poolWrite[pictureDeletionQueries](db),
 		logoQueries:                       queries,
+		logoWrite:                         poolWrite[logoDeletionQueries](db),
 		offerLetterQueries:                queries,
+		offerLetterWrite:                  poolWrite[offerLetterDeletionQueries](db),
 		offerExpiryDB:                     db,
 		applicationDB:                     db,
 		pictureDeletionInterval:           config.PruneEphemeralDataTimer,
 		aliasReleaseQueries:               queries,
+		aliasReleaseWrite:                 poolWrite[aliasReleaseQueries](db),
 		aliasReleaseInterval:              config.ReconcileHubSignupTimer,
 		aliasChangeDB:                     db,
 		aliasChangeQueries:                queries,
+		aliasChangeWrite:                  poolWrite[aliasChangeQueries](db),
 		subscriptionExpiryQueries:         queries,
+		subscriptionExpiryWrite:           poolWrite[subscriptionExpiryQueries](db),
 		openingExpiryQueries:              queries,
+		openingExpiryWrite:                poolWrite[openingExpiryQueries](db),
 		engagementExpiryDB:                db,
 		contactRetentionDB:                db,
 		chatRequestExpiryDB:               db,
@@ -140,6 +159,7 @@ func New(
 		fanOutBudget:                      fanOutBudget(config.FanOutHubPostsTimer),
 		countBudget:                       fanOutBudget(config.ApplyHubCountsTimer),
 		orgQueries:                        queries,
+		orgWrite:                          poolWrite[orgEmailQueries](db),
 	}
 	w.jobs = []periodicJob{
 		{

@@ -11,6 +11,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/hubapplications"
+	"backend/internal/shardtx"
 )
 
 const maxOfferExpiryBatches = 10
@@ -20,31 +21,33 @@ const maxOfferExpiryBatches = 10
 // batch commits once: the lock, the guarded statement with history and
 // audit, and the applicants' projection events.
 func (w *Worker) expireApplicationOffers(ctx context.Context) error {
-	for range maxOfferExpiryBatches {
-		expired, err := expireOfferBatch(ctx, w.offerExpiryDB, w.tenantID)
-		if err != nil {
-			return fmt.Errorf("expire application offers: %w", err)
-		}
-		if expired > 0 {
-			w.log.Info("application offers expired", "count", expired)
-		}
-		if expired == 0 {
-			return nil
-		}
+	numbers, err := sqlc.New(w.offerExpiryDB).ListDueOrgApplicationOfferShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards with due offers: %w", err)
 	}
-	return nil
+	return eachCountryShard(ctx, numbers, maxOfferExpiryBatches,
+		func(number int32) (bool, error) {
+			expired, err := expireOfferBatch(ctx, w.offerExpiryDB, w.tenantID, number)
+			if err != nil {
+				return false, fmt.Errorf("expire application offers: %w", err)
+			}
+			if expired > 0 {
+				w.log.Info("application offers expired", "count", expired)
+			}
+			return expired > 0, nil
+		})
 }
 
 func expireOfferBatch(
-	ctx context.Context, db *pgxpool.Pool, tenantID string,
+	ctx context.Context, db *pgxpool.Pool, tenantID string, number int32,
 ) (int, error) {
-	tx, err := db.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, db, number)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
-	due, err := q.LockDueOrgApplicationOffers(ctx)
+	due, err := q.LockDueOrgApplicationOffers(ctx, number)
 	if err != nil || len(due) == 0 {
 		return 0, err
 	}

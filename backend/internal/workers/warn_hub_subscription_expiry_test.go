@@ -30,6 +30,12 @@ type subscriptionExpiryQueryStub struct {
 	results  []bool
 }
 
+func (s *subscriptionExpiryQueryStub) ListEndingHubSubscriptionShards(
+	context.Context, pgtype.Timestamptz,
+) ([]int32, error) {
+	return []int32{testShard}, nil
+}
+
 func (s *subscriptionExpiryQueryStub) ListHubUsersWithEndingSubscriptions(
 	_ context.Context, arg sqlc.ListHubUsersWithEndingSubscriptionsParams,
 ) ([]sqlc.ListHubUsersWithEndingSubscriptionsRow, error) {
@@ -84,6 +90,7 @@ func warnWorker(
 		log:                       slog.New(slog.NewTextHandler(&logs, nil)),
 		tenantID:                  "sgp",
 		subscriptionExpiryQueries: stub,
+		subscriptionExpiryWrite:   directWrite[subscriptionExpiryQueries](stub),
 		hubSubscriptionExpiryNow:  func() time.Time { return now },
 		hubEmailDelivery:          &HubEmailDelivery{OutboxKey: outboxKey},
 	}

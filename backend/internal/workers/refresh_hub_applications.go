@@ -2,6 +2,7 @@ package workers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -11,6 +12,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/hubapplications"
+	"backend/internal/shardtx"
 )
 
 const maxHubRefreshBatches = 10
@@ -20,26 +22,35 @@ const maxHubRefreshBatches = 10
 // interview that started (HP-HUB-007), and an offer about to expire, which
 // also asks for the expiring email (HP-GEN-006).
 func (w *Worker) refreshHubApplications(ctx context.Context) error {
-	for range maxHubRefreshBatches {
-		n, err := refreshBatch(ctx, w.applicationDB, w.tenantID, "")
-		if err != nil {
-			return fmt.Errorf("refresh Hub applications: %w", err)
-		}
-		if n == 0 {
-			break
-		}
+	return errors.Join(
+		w.refreshDueApplications(ctx, ""),
+		w.refreshDueApplications(ctx, federationspec.NoticeOfferExpiring),
+	)
+}
+
+// refreshDueApplications refreshes the projections due for a refresh, or with
+// a notice, those whose offers are about to expire.
+func (w *Worker) refreshDueApplications(
+	ctx context.Context, notice federationspec.ApplicationNotice,
+) error {
+	read := sqlc.New(w.applicationDB)
+	list := read.ListHubRefreshDueShards
+	if notice != "" {
+		list = read.ListExpiringOfferShards
 	}
-	for range maxHubRefreshBatches {
-		n, err := refreshBatch(ctx, w.applicationDB, w.tenantID,
-			federationspec.NoticeOfferExpiring)
-		if err != nil {
-			return fmt.Errorf("notify expiring offers: %w", err)
-		}
-		if n == 0 {
-			break
-		}
+	numbers, err := list(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards to refresh: %w", err)
 	}
-	return nil
+	return eachCountryShard(ctx, numbers, maxHubRefreshBatches,
+		func(number int32) (bool, error) {
+			n, err := refreshBatch(
+				ctx, w.applicationDB, w.tenantID, number, notice)
+			if err != nil {
+				return false, fmt.Errorf("refresh Hub applications: %w", err)
+			}
+			return n > 0, nil
+		})
 }
 
 // refreshBatch locks a batch, bumps its versions, and enqueues the events in
@@ -47,9 +58,9 @@ func (w *Worker) refreshHubApplications(ctx context.Context) error {
 // the stale-projection batch.
 func refreshBatch(
 	ctx context.Context, db *pgxpool.Pool, tenantID string,
-	notice federationspec.ApplicationNotice,
+	number int32, notice federationspec.ApplicationNotice,
 ) (int, error) {
-	tx, err := db.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, db, number)
 	if err != nil {
 		return 0, err
 	}
@@ -57,9 +68,9 @@ func refreshBatch(
 	q := sqlc.New(tx)
 	var ids []pgtype.UUID
 	if notice == "" {
-		ids, err = q.LockOrgApplicationsDueForHubRefresh(ctx)
+		ids, err = q.LockOrgApplicationsDueForHubRefresh(ctx, number)
 	} else {
-		ids, err = q.LockOrgApplicationsWithExpiringOffers(ctx)
+		ids, err = q.LockOrgApplicationsWithExpiringOffers(ctx, number)
 	}
 	if err != nil || len(ids) == 0 {
 		return 0, err

@@ -25,10 +25,14 @@ const partitionMonthsAhead = 3
 // the database function skips the month they belong to.
 func (w *Worker) ensurePartitions(ctx context.Context) error {
 	for _, table := range monthlyPartitioned {
-		created, err := w.queries.EnsureMonthlyPartitions(ctx,
-			sqlc.EnsureMonthlyPartitionsParams{
-				Parent: table, MonthsAhead: partitionMonthsAhead,
-			})
+		var created int32
+		err := w.write(ctx, noAccountShard, func(q sqlc.Querier) (err error) {
+			created, err = q.EnsureMonthlyPartitions(ctx,
+				sqlc.EnsureMonthlyPartitionsParams{
+					Parent: table, MonthsAhead: partitionMonthsAhead,
+				})
+			return err
+		})
 		if err != nil {
 			return fmt.Errorf("ensure partitions of %s: %w", table, err)
 		}

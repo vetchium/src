@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -30,24 +32,24 @@ func (w *Worker) applyHubCounts(ctx context.Context) error {
 		budget = hubCountDefaultBudget
 	}
 	deadline := time.Now().Add(budget)
-	for {
-		full, err := w.applyHubCountsBatch(ctx)
-		if err != nil {
-			return fmt.Errorf("apply Hub counts: %w", err)
-		}
-		if !full || !time.Now().Before(deadline) {
-			return nil
-		}
+	numbers, err := sqlc.New(w.hubPostDB).ListHubCountDeltaShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards with count deltas: %w", err)
 	}
+	return eachCountryShard(ctx, numbers, math.MaxInt32,
+		func(number int32) (bool, error) {
+			full, err := w.applyHubCountsBatch(ctx, number)
+			if err != nil {
+				return false, fmt.Errorf("apply Hub counts: %w", err)
+			}
+			return full && time.Now().Before(deadline), nil
+		})
 }
 
-// applyHubCountsBatch takes one bounded batch of each delta table, applies
-// the sums, and audits the whole batch with one event, in one transaction. It
-// reports whether either batch was full. A fixed transaction advisory lock
-// admits one worker at a time. A rolled-back commit leaves the
-// deltas in place, so each delta applies exactly once.
-func (w *Worker) applyHubCountsBatch(ctx context.Context) (bool, error) {
-	tx, err := w.hubPostDB.Begin(ctx)
+func (w *Worker) applyHubCountsBatch(
+	ctx context.Context, number int32,
+) (bool, error) {
+	tx, err := shardtx.Begin(ctx, w.hubPostDB, number)
 	if err != nil {
 		return false, err
 	}
@@ -59,11 +61,15 @@ func (w *Worker) applyHubCountsBatch(ctx context.Context) (bool, error) {
 	if err != nil || !locked {
 		return false, err
 	}
-	posts, err := q.ApplyHubPostCountDeltas(ctx, hubCountDeltasPerCommit)
+	posts, err := q.ApplyHubPostCountDeltas(ctx, sqlc.ApplyHubPostCountDeltasParams{
+		CountryShardID: number, Batch: hubCountDeltasPerCommit,
+	})
 	if err != nil {
 		return false, err
 	}
-	users, err := q.ApplyHubUserCountDeltas(ctx, hubCountDeltasPerCommit)
+	users, err := q.ApplyHubUserCountDeltas(ctx, sqlc.ApplyHubUserCountDeltasParams{
+		CountryShardID: number, Batch: hubCountDeltasPerCommit,
+	})
 	if err != nil {
 		return false, err
 	}

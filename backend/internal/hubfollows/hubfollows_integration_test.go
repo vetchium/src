@@ -151,11 +151,23 @@ func (f *fixture) applyCounts() {
 	q := sqlc.New(f.owner)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if _, err := q.ApplyHubPostCountDeltas(f.ctx, 1000); err != nil {
+		numbers, err := q.ListHubCountDeltaShards(f.ctx)
+		if err != nil {
 			f.t.Fatal(err)
 		}
-		if _, err := q.ApplyHubUserCountDeltas(f.ctx, 1000); err != nil {
-			f.t.Fatal(err)
+		for _, number := range numbers {
+			if _, err := q.ApplyHubPostCountDeltas(f.ctx,
+				sqlc.ApplyHubPostCountDeltasParams{
+					CountryShardID: number, Batch: 1000,
+				}); err != nil {
+				f.t.Fatal(err)
+			}
+			if _, err := q.ApplyHubUserCountDeltas(f.ctx,
+				sqlc.ApplyHubUserCountDeltasParams{
+					CountryShardID: number, Batch: 1000,
+				}); err != nil {
+				f.t.Fatal(err)
+			}
 		}
 		if f.scalar(`SELECT ((SELECT count(*) FROM vetchium.hub_post_count_deltas
             WHERE post_id = ANY($1)) + (SELECT count(*)
@@ -863,7 +875,8 @@ func TestScrubClearsTheRowAnEndedEventCreatedBeforeItsCommandIntegration(t *test
 		t.Fatalf("unfollow event = %s", got)
 	}
 	f.age("hub_relationships", followee.DID, follower.DID)
-	if _, err := sqlc.New(f.owner).ScrubIdleHubRelationships(f.ctx, 1000); err != nil {
+	if _, err := sqlc.New(f.owner).ScrubIdleHubRelationships(f.ctx,
+		sqlc.ScrubIdleHubRelationshipsParams{CountryShardID: shardtest.Number, Batch: 1000}); err != nil {
 		t.Fatal(err)
 	}
 	got := f.scalar(`SELECT remote_handle || '|' || remote_tenant_id
@@ -1752,10 +1765,12 @@ func (f *fixture) reap(follower, followee User) {
 	f.age("hub_relationship_copies", follower.DID, followee.DID)
 	// The owner role is exempt from the audit trigger; the worker audits.
 	q := sqlc.New(f.owner)
-	if _, err := q.ScrubIdleHubRelationships(f.ctx, 1000); err != nil {
+	if _, err := q.ScrubIdleHubRelationships(f.ctx,
+		sqlc.ScrubIdleHubRelationshipsParams{CountryShardID: shardtest.Number, Batch: 1000}); err != nil {
 		f.t.Fatal(err)
 	}
-	if _, err := q.DeleteIdleHubRelationshipCopies(f.ctx, 1000); err != nil {
+	if _, err := q.DeleteIdleHubRelationshipCopies(f.ctx,
+		sqlc.DeleteIdleHubRelationshipCopiesParams{CountryShardID: shardtest.Number, Batch: 1000}); err != nil {
 		f.t.Fatal(err)
 	}
 }

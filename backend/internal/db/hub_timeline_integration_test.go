@@ -192,7 +192,7 @@ func TestHubTimelineOldRowDeletesStopAtTheLimit(t *testing.T) {
 	}
 	fresh := h.timelineEntry(reader, author, time.Now().UTC())
 	cutoff := pgtype.Timestamptz{Time: time.Now().UTC().Add(-90 * 24 * time.Hour), Valid: true}
-	deleted, err := h.q.DeleteOldHubTimelineEntries(h.ctx, sqlc.DeleteOldHubTimelineEntriesParams{Before: cutoff, Batch: 3})
+	deleted, err := h.q.DeleteOldHubTimelineEntries(h.ctx, sqlc.DeleteOldHubTimelineEntriesParams{CountryShardID: 1, Before: cutoff, Batch: 3})
 	if err != nil || deleted != 3 {
 		t.Fatalf("first batch deleted %d, %v", deleted, err)
 	}
@@ -201,7 +201,7 @@ func TestHubTimelineOldRowDeletesStopAtTheLimit(t *testing.T) {
 		t.Fatalf("count = %d", n)
 	}
 	for i := 0; i < 5; i++ {
-		if _, err := h.q.DeleteOldHubTimelineEntries(h.ctx, sqlc.DeleteOldHubTimelineEntriesParams{Before: cutoff, Batch: 1000}); err != nil {
+		if _, err := h.q.DeleteOldHubTimelineEntries(h.ctx, sqlc.DeleteOldHubTimelineEntriesParams{CountryShardID: 1, Before: cutoff, Batch: 1000}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -226,11 +226,11 @@ func TestHubFollowLogOldRowDeletesStopAtTheLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	cutoff := pgtype.Timestamptz{Time: time.Now().UTC().Add(-24 * time.Hour), Valid: true}
-	if deleted, err := h.q.DeleteOldHubFollowLog(h.ctx, sqlc.DeleteOldHubFollowLogParams{Before: cutoff, Batch: 2}); err != nil || deleted > 2 {
+	if deleted, err := h.q.DeleteOldHubFollowLog(h.ctx, sqlc.DeleteOldHubFollowLogParams{CountryShardID: 1, Before: cutoff, Batch: 2}); err != nil || deleted > 2 {
 		t.Fatalf("first batch deleted %d, %v", deleted, err)
 	}
 	for i := 0; i < 5; i++ {
-		if _, err := h.q.DeleteOldHubFollowLog(h.ctx, sqlc.DeleteOldHubFollowLogParams{Before: cutoff, Batch: 1000}); err != nil {
+		if _, err := h.q.DeleteOldHubFollowLog(h.ctx, sqlc.DeleteOldHubFollowLogParams{CountryShardID: 1, Before: cutoff, Batch: 1000}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -252,7 +252,7 @@ func TestHubPostFanOutQueues(t *testing.T) {
 
 	mine := func() []sqlc.ListHubPostsToFanOutRow {
 		rows, err := h.q.ListHubPostsToFanOut(h.ctx,
-			sqlc.ListHubPostsToFanOutParams{OldestLimit: 1000, NewestLimit: 1000})
+			sqlc.ListHubPostsToFanOutParams{CountryShardID: 1, OldestLimit: 1000, NewestLimit: 1000})
 		if err != nil {
 			t.Fatal(err)
 		}

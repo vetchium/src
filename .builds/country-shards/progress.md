@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T17
+current: T18
 phase: implement
 
 ## Tasks
@@ -30,7 +30,7 @@ T13 done Backend: Name the country_shard of every write in hub-api
 T14 done Backend: Open tenant transactions by country_shard in orgs-api and admin-api
 T15 done Federation: Open tenant transactions by country_shard
 T16 done Backend: Name the country_shard in the shared domain packages
-T17 todo Workers: Use one transaction for each country_shard
+T17 done Workers: Use one transaction for each country_shard
 T18 todo Signup: Carry the data country from the first request
 T19 todo Signup: Name the country and location in links and emails
 T20 todo Playwright: Use two countries in each tenant

@@ -84,6 +84,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
 FROM vetchium.federation_operations
 WHERE kind = 'hub-alias-release'
   AND state = 'pending' AND next_attempt_at <= now()
+  AND country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY next_attempt_at, created_at, operation_id
 LIMIT sqlc.arg(batch_size);
 
@@ -172,12 +173,14 @@ WITH doomed AS MATERIALIZED (
     SELECT o.operation_id
     FROM vetchium.federation_operations AS o
     WHERE o.state IN ('succeeded', 'failed') AND o.expires_at <= now()
+    AND o.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY o.expires_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
 )
 DELETE FROM vetchium.federation_operations
-WHERE operation_id IN (SELECT operation_id FROM doomed);
+WHERE operation_id IN (SELECT operation_id FROM doomed)
+  AND federation_operations.country_shard_id = sqlc.arg(country_shard_id);
 
 -- A command for the home tenant of an authority principal. next_attempt_at
 -- starts in the future so recovery does not race the sender's first attempt.
@@ -656,5 +659,23 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
 FROM vetchium.federation_operations
 WHERE kind = 'hub-alias-change'
   AND state = 'pending' AND next_attempt_at <= now()
+  AND country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY next_attempt_at, created_at, operation_id
 LIMIT sqlc.arg(batch_size);
+
+-- name: ListExpiredFederationOperationShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.federation_operations
+WHERE state IN ('succeeded', 'failed') AND expires_at <= now();
+
+-- name: ListRecoverableHubAliasChangeShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.federation_operations
+WHERE kind = 'hub-alias-change'
+  AND state = 'pending' AND next_attempt_at <= now();
+
+-- name: ListRecoverableHubAliasReleaseShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.federation_operations
+WHERE kind = 'hub-alias-release'
+  AND state = 'pending' AND next_attempt_at <= now();

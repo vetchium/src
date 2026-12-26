@@ -37,6 +37,9 @@ var subscriptionExpiryLeads = []struct {
 }
 
 type subscriptionExpiryQueries interface {
+	ListEndingHubSubscriptionShards(
+		context.Context, pgtype.Timestamptz,
+	) ([]int32, error)
 	ListHubUsersWithEndingSubscriptions(
 		context.Context, sqlc.ListHubUsersWithEndingSubscriptionsParams,
 	) ([]sqlc.ListHubUsersWithEndingSubscriptionsRow, error)
@@ -65,28 +68,32 @@ func (w *Worker) warnHubSubscriptionExpiry(ctx context.Context) error {
 	// exclusion list is what keeps a later batch from re-selecting one this
 	// run already decided.
 	skipped := make([]pgtype.UUID, 0)
-	for range maxSubscriptionExpiryBatches {
-		rows, err := w.subscriptionExpiryQueries.ListHubUsersWithEndingSubscriptions(
-			ctx, sqlc.ListHubUsersWithEndingSubscriptionsParams{
-				At:                 dbvalue.Timestamp(at),
-				SkippedHubUserDids: skipped,
-				BatchSize:          subscriptionExpiryBatchSize,
-			},
-		)
-		if err != nil {
-			return fmt.Errorf("list ending Hub subscriptions: %w", err)
-		}
-		for _, row := range rows {
-			skipped = append(skipped, row.HubUserDid)
-			if err := w.warnOneHubSubscription(ctx, row, at); err != nil {
-				return err
-			}
-		}
-		if len(rows) < subscriptionExpiryBatchSize {
-			break
-		}
+	numbers, err := w.subscriptionExpiryQueries.ListEndingHubSubscriptionShards(
+		ctx, dbvalue.Timestamp(at))
+	if err != nil {
+		return fmt.Errorf("list country shards with ending subscriptions: %w", err)
 	}
-	return nil
+	return eachCountryShard(ctx, numbers, maxSubscriptionExpiryBatches,
+		func(number int32) (bool, error) {
+			rows, err := w.subscriptionExpiryQueries.ListHubUsersWithEndingSubscriptions(
+				ctx, sqlc.ListHubUsersWithEndingSubscriptionsParams{
+					CountryShardID:     number,
+					At:                 dbvalue.Timestamp(at),
+					SkippedHubUserDids: skipped,
+					BatchSize:          subscriptionExpiryBatchSize,
+				},
+			)
+			if err != nil {
+				return false, fmt.Errorf("list ending Hub subscriptions: %w", err)
+			}
+			for _, row := range rows {
+				skipped = append(skipped, row.HubUserDid)
+				if err := w.warnOneHubSubscription(ctx, row, at); err != nil {
+					return false, err
+				}
+			}
+			return len(rows) >= subscriptionExpiryBatchSize, nil
+		})
 }
 
 func (w *Worker) warnOneHubSubscription(
@@ -131,18 +138,21 @@ func (w *Worker) warnOneHubSubscription(
 	if err != nil {
 		return err
 	}
-	if _, err := w.subscriptionExpiryQueries.RecordHubSubscriptionExpiryNotice(
-		ctx, sqlc.RecordHubSubscriptionExpiryNoticeParams{
-			HubUserDid:            row.HubUserDid,
-			PeriodEnd:             row.SubscriptionPeriodEnd,
-			LeadTime:              lead,
-			RecipientEmailAddress: row.EmailAddress,
-			PreferredLanguage:     row.PreferredLanguage,
-			PayloadCiphertext:     ciphertext,
-			TenantID:              w.tenantID,
-			ScheduledHubPlanOid:   row.ScheduledHubPlanOid.String,
-		},
-	); err != nil {
+	if err := w.subscriptionExpiryWrite(ctx, row.CountryShardID,
+		func(q subscriptionExpiryQueries) error {
+			_, err := q.RecordHubSubscriptionExpiryNotice(ctx,
+				sqlc.RecordHubSubscriptionExpiryNoticeParams{
+					HubUserDid:            row.HubUserDid,
+					PeriodEnd:             row.SubscriptionPeriodEnd,
+					LeadTime:              lead,
+					RecipientEmailAddress: row.EmailAddress,
+					PreferredLanguage:     row.PreferredLanguage,
+					PayloadCiphertext:     ciphertext,
+					TenantID:              w.tenantID,
+					ScheduledHubPlanOid:   row.ScheduledHubPlanOid.String,
+				})
+			return err
+		}); err != nil {
 		return fmt.Errorf("record Hub subscription expiry notice: %w", err)
 	}
 	return nil

@@ -180,6 +180,7 @@ SELECT (SELECT count(*) FROM changed) AS changed_rows,
 SELECT engagement_id
 FROM vetchium.org_engagements
 WHERE engagement_state = 'proposed' AND expires_at <= now()
+    AND country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY expires_at, engagement_id
 LIMIT sqlc.arg(batch_size)
 FOR UPDATE SKIP LOCKED;
@@ -253,3 +254,8 @@ WHERE p.provider_org_did = sqlc.arg(provider_org_did)
   AND p.consumer_domain = sqlc.arg(consumer_domain)
   AND p.capability_oid = 'sourcing'
   AND p.engagement_state = 'active';
+
+-- name: ListDueOrgEngagementShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_engagements
+WHERE engagement_state = 'proposed' AND expires_at <= now();

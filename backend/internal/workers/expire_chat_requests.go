@@ -2,6 +2,7 @@ package workers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 
 	"backend/internal/agencycontacts"
 	"backend/internal/db/sqlc"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -32,15 +34,22 @@ type contactChange struct {
 // batch commits once with its audit events and pointer events.
 func (w *Worker) expireChatRequests(ctx context.Context) error {
 	cutoff := time.Now().UTC().Add(-chatRequestLifetime)
+	var failures []error
 	for _, step := range []struct {
 		name string
-		run  func(*sqlc.Queries) ([]contactChange, error)
+		list func(*sqlc.Queries) ([]int32, error)
+		run  func(*sqlc.Queries, int32) ([]contactChange, error)
 	}{
-		{"expire chat requests", func(q *sqlc.Queries) ([]contactChange, error) {
-			rows, err := q.ExpirePendingChatRequests(ctx, sqlc.ExpirePendingChatRequestsParams{
-				CutoffSentAt: pgtype.Timestamptz{Time: cutoff, Valid: true},
-				BatchSize:    chatRequestExpiryBatchSize, TenantID: w.tenantID,
-			})
+		{"expire chat requests", func(q *sqlc.Queries) ([]int32, error) {
+			return q.ListExpirableChatRequestShards(ctx,
+				pgtype.Timestamptz{Time: cutoff, Valid: true})
+		}, func(q *sqlc.Queries, number int32) ([]contactChange, error) {
+			rows, err := q.ExpirePendingChatRequests(ctx,
+				sqlc.ExpirePendingChatRequestsParams{
+					CountryShardID: number,
+					CutoffSentAt:   pgtype.Timestamptz{Time: cutoff, Valid: true},
+					BatchSize:      chatRequestExpiryBatchSize, TenantID: w.tenantID,
+				})
 			if err != nil {
 				return nil, err
 			}
@@ -53,10 +62,14 @@ func (w *Worker) expireChatRequests(ctx context.Context) error {
 			}
 			return changes, nil
 		}},
-		{"lift chat request blocks", func(q *sqlc.Queries) ([]contactChange, error) {
-			rows, err := q.LiftChatRequestSenderBlocks(ctx, sqlc.LiftChatRequestSenderBlocksParams{
-				BatchSize: chatRequestExpiryBatchSize, TenantID: w.tenantID,
-			})
+		{"lift chat request blocks", func(q *sqlc.Queries) ([]int32, error) {
+			return q.ListLiftedChatRequestBlockShards(ctx)
+		}, func(q *sqlc.Queries, number int32) ([]contactChange, error) {
+			rows, err := q.LiftChatRequestSenderBlocks(ctx,
+				sqlc.LiftChatRequestSenderBlocksParams{
+					CountryShardID: number,
+					BatchSize:      chatRequestExpiryBatchSize, TenantID: w.tenantID,
+				})
 			if err != nil {
 				return nil, err
 			}
@@ -71,63 +84,91 @@ func (w *Worker) expireChatRequests(ctx context.Context) error {
 		}},
 	} {
 		total := 0
-		for range maxChatRequestExpiryBatches {
-			changed, err := chatRequestBatch(ctx, w.chatRequestExpiryDB, step.run)
-			if err != nil {
-				return fmt.Errorf("%s: %w", step.name, err)
-			}
-			total += changed
-			if changed < chatRequestExpiryBatchSize {
-				break
-			}
+		numbers, err := step.list(sqlc.New(w.chatRequestExpiryDB))
+		if err != nil {
+			return fmt.Errorf("%s: list country shards: %w", step.name, err)
+		}
+		if err := eachCountryShard(ctx, numbers, maxChatRequestExpiryBatches,
+			func(number int32) (bool, error) {
+				changed, err := chatRequestBatch(
+					ctx, w.chatRequestExpiryDB, number, step.run)
+				total += changed
+				return changed >= chatRequestExpiryBatchSize, err
+			}); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", step.name, err))
 		}
 		if total > 0 {
 			w.log.Info("chat requests housekept", "event", "chat_requests_housekept",
 				"step", step.name, "count", total)
 		}
 	}
-
-	for range maxChatRequestExpiryBatches {
-		pruned, err := w.queries.PruneOrgChatRequestCreations(ctx,
-			sqlc.PruneOrgChatRequestCreationsParams{
-				BatchSize: chatRequestExpiryBatchSize, TenantID: w.tenantID,
-			})
-		if err != nil {
-			return fmt.Errorf("prune agency chat request creations: %w", err)
-		}
-		if len(pruned) < chatRequestExpiryBatchSize {
-			break
-		}
-	}
-	for range maxChatRequestExpiryBatches {
-		pruned, err := w.queries.PruneHubChatRequestCreations(ctx,
-			sqlc.PruneHubChatRequestCreationsParams{
-				BatchSize: chatRequestExpiryBatchSize, TenantID: w.tenantID,
-			})
-		if err != nil {
-			return fmt.Errorf("prune Hub chat request creations: %w", err)
-		}
-		if len(pruned) < chatRequestExpiryBatchSize {
-			break
-		}
-	}
-	return nil
+	failures = append(failures,
+		w.pruneAgencyChatRequestCreations(ctx),
+		w.pruneHubChatRequestCreations(ctx))
+	return errors.Join(failures...)
 }
 
-// chatRequestBatch runs one bounded change and syncs the pointer of every
-// Contact it touched in the same transaction. It returns how many rows
-// changed.
+func (w *Worker) pruneAgencyChatRequestCreations(ctx context.Context) error {
+	numbers, err := w.queries.ListPrunableOrgChatRequestCreationsShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards with agency creations: %w", err)
+	}
+	return eachCountryShard(ctx, numbers, maxChatRequestExpiryBatches,
+		func(number int32) (bool, error) {
+			var count int
+			err := w.write(ctx, number, func(q sqlc.Querier) error {
+				pruned, err := q.PruneOrgChatRequestCreations(ctx,
+					sqlc.PruneOrgChatRequestCreationsParams{
+						CountryShardID: number,
+						BatchSize:      chatRequestExpiryBatchSize,
+						TenantID:       w.tenantID,
+					})
+				count = len(pruned)
+				return err
+			})
+			if err != nil {
+				return false, fmt.Errorf("prune agency chat request creations: %w", err)
+			}
+			return count >= chatRequestExpiryBatchSize, nil
+		})
+}
+
+func (w *Worker) pruneHubChatRequestCreations(ctx context.Context) error {
+	numbers, err := w.queries.ListPrunableHubChatRequestCreationsShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards with Hub creations: %w", err)
+	}
+	return eachCountryShard(ctx, numbers, maxChatRequestExpiryBatches,
+		func(number int32) (bool, error) {
+			var count int
+			err := w.write(ctx, number, func(q sqlc.Querier) error {
+				pruned, err := q.PruneHubChatRequestCreations(ctx,
+					sqlc.PruneHubChatRequestCreationsParams{
+						CountryShardID: number,
+						BatchSize:      chatRequestExpiryBatchSize,
+						TenantID:       w.tenantID,
+					})
+				count = len(pruned)
+				return err
+			})
+			if err != nil {
+				return false, fmt.Errorf("prune Hub chat request creations: %w", err)
+			}
+			return count >= chatRequestExpiryBatchSize, nil
+		})
+}
+
 func chatRequestBatch(
-	ctx context.Context, db *pgxpool.Pool,
-	run func(*sqlc.Queries) ([]contactChange, error),
+	ctx context.Context, db *pgxpool.Pool, number int32,
+	run func(*sqlc.Queries, int32) ([]contactChange, error),
 ) (int, error) {
-	tx, err := db.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, db, number)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
-	changes, err := run(q)
+	changes, err := run(q, number)
 	if err != nil || len(changes) == 0 {
 		return 0, err
 	}

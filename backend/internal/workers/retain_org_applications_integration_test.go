@@ -16,6 +16,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtest"
 )
 
 // integrationPools opens the table owner, which seeds and inspects, and the
@@ -28,11 +29,7 @@ func integrationPools(t *testing.T) (owner, app *pgxpool.Pool) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner = shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -291,12 +288,15 @@ func TestRetainApplicationsSelectionAndBoundaries(t *testing.T) {
 	}
 	ctx := context.Background()
 	due := map[pgtype.UUID]bool{}
-	list, err := sqlc.New(app).ListOrgApplicationsDueForRetention(ctx, 100)
+	list, err := sqlc.New(app).ListOrgApplicationsDueForRetention(ctx,
+		sqlc.ListOrgApplicationsDueForRetentionParams{
+			CountryShardID: shardtest.Number, BatchSize: 100,
+		})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range list {
-		due[id] = true
+	for _, row := range list {
+		due[row.OrgApplicationID] = true
 	}
 	for _, f := range fixtures {
 		if due[ids[f.name]] != f.removed {
@@ -305,7 +305,7 @@ func TestRetainApplicationsSelectionAndBoundaries(t *testing.T) {
 		}
 	}
 	for _, f := range fixtures {
-		done, err := retainApplication(ctx, app, "sgp", ids[f.name])
+		done, err := retainApplication(ctx, app, "sgp", shardtest.Number, ids[f.name])
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)
 		}
@@ -324,7 +324,7 @@ func TestRetainApplicationDeletesPersonalDataAndKeepsFacts(t *testing.T) {
 	letterID := w.scalar(t, `SELECT letter_object_id::text
         FROM vetchium.org_application_offers WHERE org_application_id = $1`, id)
 
-	done, err := retainApplication(ctx, app, "sgp", id)
+	done, err := retainApplication(ctx, app, "sgp", shardtest.Number, id)
 	if err != nil || !done {
 		t.Fatalf("retainApplication = %v, %v", done, err)
 	}
@@ -427,7 +427,7 @@ func TestRetainApplicationDeletesPersonalDataAndKeepsFacts(t *testing.T) {
 	}
 
 	// A second run finds nothing to do and changes nothing.
-	done, err = retainApplication(ctx, app, "sgp", id)
+	done, err = retainApplication(ctx, app, "sgp", shardtest.Number, id)
 	if err != nil || done {
 		t.Fatalf("second run = %v, %v", done, err)
 	}

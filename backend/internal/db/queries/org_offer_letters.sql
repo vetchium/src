@@ -123,6 +123,7 @@ WITH expired AS (
         delete_requested_at = now(),
         next_attempt_at = now() + interval '1 minute'
     WHERE state IN ('uploading', 'uploaded') AND upload_expires_at <= now()
+      AND org_offer_letter_objects.country_shard_id = sqlc.arg(country_shard_id)
     RETURNING object_id, org_did
 ), audit AS (
     INSERT INTO vetchium.audit_events (
@@ -143,6 +144,7 @@ WITH candidate AS (
     WHERE state = 'pending_delete'
       AND next_attempt_at <= now()
       AND (leased_until IS NULL OR leased_until <= now())
+      AND org_offer_letter_objects.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY next_attempt_at, created_at, object_id
     LIMIT 1
     FOR UPDATE SKIP LOCKED
@@ -211,3 +213,15 @@ WITH deleted AS (
     FROM deleted
 )
 SELECT object_id FROM deleted;
+
+-- name: ListExpiredOrgOfferLetterShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_offer_letter_objects
+WHERE state IN ('uploading', 'uploaded') AND upload_expires_at <= now();
+
+-- name: ListDueOrgOfferLetterDeletionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_offer_letter_objects
+WHERE state = 'pending_delete'
+  AND next_attempt_at <= now()
+  AND (leased_until IS NULL OR leased_until <= now());

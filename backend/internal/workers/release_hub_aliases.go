@@ -27,7 +27,10 @@ type AliasReleaseDirectory interface {
 }
 
 type aliasReleaseQueries interface {
-	ListRecoverableHubAliasReleases(context.Context, int32) (
+	ListRecoverableHubAliasReleaseShards(context.Context) ([]int32, error)
+	ListRecoverableHubAliasReleases(
+		context.Context, sqlc.ListRecoverableHubAliasReleasesParams,
+	) (
 		[]sqlc.VetchiumFederationOperation, error,
 	)
 	RecordFederationOperationRetry(context.Context,
@@ -37,18 +40,27 @@ type aliasReleaseQueries interface {
 }
 
 func (w *Worker) releaseDowngradedHubAliases(ctx context.Context) error {
-	operations, err := w.aliasReleaseQueries.ListRecoverableHubAliasReleases(
-		ctx, maxAliasReleaseBatchSize,
-	)
+	numbers, err := w.aliasReleaseQueries.ListRecoverableHubAliasReleaseShards(ctx)
 	if err != nil {
-		return fmt.Errorf("list downgraded Hub aliases: %w", err)
+		return fmt.Errorf("list country shards with downgraded Hub aliases: %w", err)
 	}
-	for _, operation := range operations {
-		if err := w.releaseDowngradedHubAlias(ctx, operation); err != nil {
-			return err
-		}
-	}
-	return nil
+	// One batch for each number: a command stays listed until it resolves.
+	return eachCountryShard(ctx, numbers, len(numbers),
+		func(number int32) (bool, error) {
+			operations, err := w.aliasReleaseQueries.ListRecoverableHubAliasReleases(ctx,
+				sqlc.ListRecoverableHubAliasReleasesParams{
+					CountryShardID: number, BatchSize: maxAliasReleaseBatchSize,
+				})
+			if err != nil {
+				return false, fmt.Errorf("list downgraded Hub aliases: %w", err)
+			}
+			for _, operation := range operations {
+				if err := w.releaseDowngradedHubAlias(ctx, operation); err != nil {
+					return false, err
+				}
+			}
+			return false, nil
+		})
 }
 
 func (w *Worker) releaseDowngradedHubAlias(
@@ -72,12 +84,12 @@ func (w *Worker) releaseDowngradedHubAlias(
 	}
 	outcome, err := w.aliasReleaseDirectory.SetHubAlias(ctx, request)
 	if err != nil {
-		return w.retryAliasRelease(ctx, operation.OperationID,
+		return w.retryAliasRelease(ctx, operation,
 			"directory command outcome unknown")
 	}
 	if outcome.Status >= http.StatusInternalServerError ||
 		outcome.Status == http.StatusTooManyRequests {
-		return w.retryAliasRelease(ctx, operation.OperationID,
+		return w.retryAliasRelease(ctx, operation,
 			"directory temporarily unavailable")
 	}
 	state := sqlc.VetchiumFederationOperationStateFailed
@@ -85,18 +97,22 @@ func (w *Worker) releaseDowngradedHubAlias(
 		if outcome.Principal == nil ||
 			outcome.Principal.HubUserDID != hubspec.HubUserDID(operation.AggregateID) ||
 			outcome.Principal.HomeTenantID != directoryspec.TenantID(w.tenantID) {
-			return w.retryAliasRelease(ctx, operation.OperationID,
+			return w.retryAliasRelease(ctx, operation,
 				"directory returned an inconsistent principal")
 		}
 		state = sqlc.VetchiumFederationOperationStateSucceeded
 	}
-	if _, err := w.aliasReleaseQueries.ResolveFederationOperation(ctx,
-		sqlc.ResolveFederationOperationParams{
-			OperationID: operation.OperationID, State: state,
-			ResponseStatus:     pgtype.Int4{Int32: int32(outcome.Status), Valid: true},
-			ResponseCiphertext: []byte{},
-			TenantID:           w.tenantID, ActorType: "worker",
-			ActorID: aliasReleaseActor, Source: "workers",
+	if err := w.aliasReleaseWrite(ctx, operation.CountryShardID,
+		func(q aliasReleaseQueries) error {
+			_, err := q.ResolveFederationOperation(ctx,
+				sqlc.ResolveFederationOperationParams{
+					OperationID: operation.OperationID, State: state,
+					ResponseStatus:     pgtype.Int4{Int32: int32(outcome.Status), Valid: true},
+					ResponseCiphertext: []byte{},
+					TenantID:           w.tenantID, ActorType: "worker",
+					ActorID: aliasReleaseActor, Source: "workers",
+				})
+			return err
 		}); err != nil {
 		return fmt.Errorf("resolve Hub alias release: %w", err)
 	}
@@ -110,13 +126,20 @@ func (w *Worker) releaseDowngradedHubAlias(
 }
 
 func (w *Worker) retryAliasRelease(
-	ctx context.Context, operationID pgtype.UUID, reason string,
+	ctx context.Context, operation sqlc.VetchiumFederationOperation,
+	reason string,
 ) error {
-	updated, err := w.aliasReleaseQueries.RecordFederationOperationRetry(ctx,
-		sqlc.RecordFederationOperationRetryParams{
-			OperationID: operationID, LastError: reason,
-			TenantID: w.tenantID, ActorType: "worker",
-			ActorID: aliasReleaseActor, Source: "workers",
+	operationID := operation.OperationID
+	var updated int64
+	err := w.aliasReleaseWrite(ctx, operation.CountryShardID,
+		func(q aliasReleaseQueries) (err error) {
+			updated, err = q.RecordFederationOperationRetry(ctx,
+				sqlc.RecordFederationOperationRetryParams{
+					OperationID: operationID, LastError: reason,
+					TenantID: w.tenantID, ActorType: "worker",
+					ActorID: aliasReleaseActor, Source: "workers",
+				})
+			return err
 		})
 	if err != nil {
 		return fmt.Errorf("retry Hub alias release: %w", err)

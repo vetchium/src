@@ -16,12 +16,6 @@ var exempt = []string{
 	"backend/internal/globaldirectory",
 }
 
-// unconverted lists the packages that still write without naming a number.
-// The task beside each entry removes it; the list is empty after T17.
-var unconverted = []string{
-	"backend/internal/workers", // T17
-}
-
 var Analyzer = singlecommit.NamedShard(func(path string) bool {
-	return slices.Contains(exempt, path) || slices.Contains(unconverted, path)
+	return slices.Contains(exempt, path)
 })

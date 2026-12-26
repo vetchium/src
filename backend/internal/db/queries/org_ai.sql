@@ -396,6 +396,7 @@ WITH plans AS (
     JOIN plans AS p ON p.plan_oid = o.org_plan_oid
     CROSS JOIN this_month AS m
     WHERE o.org_state = 'active'
+    AND o.country_shard_id = sqlc.arg(country_shard_id)
       AND p.credits > 0
       AND NOT EXISTS (
           SELECT 1 FROM vetchium.org_ai_credit_lots AS l
@@ -440,6 +441,7 @@ WITH stale AS (
     FROM vetchium.org_ai_usage
     WHERE usage_state = 'reserved'
       AND created_at < sqlc.arg(reserved_before)::timestamptz
+      AND org_ai_usage.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY created_at, usage_id
     LIMIT 100
     FOR UPDATE SKIP LOCKED
@@ -471,6 +473,7 @@ WITH expired AS (
     SELECT usage_id
     FROM vetchium.org_ai_usage_texts
     WHERE expires_at <= now()
+    AND org_ai_usage_texts.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY expires_at, usage_id
     LIMIT 1000
     FOR UPDATE SKIP LOCKED
@@ -526,3 +529,26 @@ SELECT
     f.request_messages, f.response_text, f.expires_at,
     (SELECT count(*) FROM audit)::integer AS audit_count
 FROM found AS f;
+
+-- name: ListOrgAICreditGrantShards :many
+SELECT DISTINCT o.country_shard_id
+FROM vetchium.orgs AS o
+WHERE o.org_state = 'active'
+  AND o.org_plan_oid = ANY (sqlc.arg(plan_oids)::text[])
+  AND NOT EXISTS (
+      SELECT 1 FROM vetchium.org_ai_credit_lots AS l
+      WHERE l.org_did = o.org_did
+        AND l.grant_month
+            = date_trunc('month', now() AT TIME ZONE 'UTC')::date
+  );
+
+-- name: ListStaleOrgAIReservationShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_ai_usage
+WHERE usage_state = 'reserved'
+  AND created_at < sqlc.arg(reserved_before)::timestamptz;
+
+-- name: ListExpiredOrgAIUsageTextShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_ai_usage_texts
+WHERE expires_at <= now();

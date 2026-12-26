@@ -3,9 +3,11 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"backend/internal/db/sqlc"
+	"backend/internal/shardtx"
 )
 
 // hubRelationshipReapBatch bounds the rows one commit changes (PST-REL-015).
@@ -19,42 +21,54 @@ const hubRelationshipReapBatch = 1000
 // follower_seq, which the other tenant's event watermarks outlive. Each commit
 // changes at most 1,000 rows of one table and writes one audit event.
 func (w *Worker) reapHubRelationships(ctx context.Context) error {
+	read := sqlc.New(w.hubPostDB)
 	steps := []trimStep{
 		{table: "hub_relationship_copies",
-			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
-				return q.DeleteIdleHubRelationshipCopies(ctx, hubRelationshipReapBatch)
+			shards: read.ListIdleHubRelationshipCopyShards,
+			run: func(ctx context.Context, q *sqlc.Queries, number int32) (int64, error) {
+				return q.DeleteIdleHubRelationshipCopies(ctx,
+					sqlc.DeleteIdleHubRelationshipCopiesParams{
+						CountryShardID: number, Batch: hubRelationshipReapBatch,
+					})
 			}},
 		{table: "hub_relationships:scrub",
-			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
-				return q.ScrubIdleHubRelationships(ctx, hubRelationshipReapBatch)
+			shards: read.ListIdleHubRelationshipShards,
+			run: func(ctx context.Context, q *sqlc.Queries, number int32) (int64, error) {
+				return q.ScrubIdleHubRelationships(ctx,
+					sqlc.ScrubIdleHubRelationshipsParams{
+						CountryShardID: number, Batch: hubRelationshipReapBatch,
+					})
 			}},
 	}
+	var failures []error
 	for _, step := range steps {
-		for {
-			count, err := w.reapHubRelationshipBatch(ctx, step)
-			if err != nil {
-				return fmt.Errorf("reap %s: %w", step.table, err)
-			}
-			if count < hubRelationshipReapBatch {
-				break
-			}
+		numbers, err := step.shards(ctx)
+		if err == nil {
+			err = eachCountryShard(ctx, numbers, maxDrainBatches,
+				func(number int32) (bool, error) {
+					count, err := w.reapHubRelationshipBatch(ctx, step, number)
+					return count >= hubRelationshipReapBatch, err
+				})
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("reap %s: %w", step.table, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // reapHubRelationshipBatch runs one batch of step and its audit event in one
 // transaction. A batch that changes nothing commits nothing.
 func (w *Worker) reapHubRelationshipBatch(
-	ctx context.Context, step trimStep,
+	ctx context.Context, step trimStep, number int32,
 ) (int64, error) {
-	tx, err := w.hubPostDB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, w.hubPostDB, number)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
-	count, err := step.run(ctx, q)
+	count, err := step.run(ctx, q, number)
 	if err != nil {
 		return 0, err
 	}

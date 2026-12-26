@@ -44,3 +44,7 @@ name a number. `drop_expired_partitions` already writes 0, and the move of a
 delivered event to `federation_outbox_history` already copies the number.
 From T12: the Hub and Org signup requests name
 `handlerauth.SignupCountryShard` (`TEMPORARY(T18)`, value 1).
+From T17: the workers name every number; fixtures that write through the
+application role without one now fail, such as the direct query calls in
+`backend/internal/db/*_integration_test.go`. A sqlc params literal without
+`CountryShardID` compiles and filters on 0, so it matches nothing.
