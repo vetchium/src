@@ -13,77 +13,92 @@ decision and a summary of the reasons.
 
 ## Data sovereignty
 
-Each Hub user and each Org selects a home region at signup. Vetchium stores
-their data in that region. Other regions read the data only to show it to a
-signed-in viewer.
+Each Hub user and each Org selects a **data country** at signup. Vetchium maps
+that country to a **tenant**. A tenant is one separate installation of Vetchium
+in one place. Vetchium stores the data of the account in that tenant. Other
+tenants read the data only to show it to a signed-in viewer.
 
 Reasons:
 
 - Users and Orgs must know which laws apply to their data.
 - One global database is one point of failure and one target for attacks.
 
+Not built yet: signup and sign-in still ask for a tenant, and the data of each
+country has no number of its own. The technical design is in
+[`shard-design/README.md`](shard-design/README.md).
+
 ```mermaid
 flowchart TB
   portals["Hub and Orgs portals: one global static website"]
-  subgraph regions["Regions: one stack each"]
+  subgraph tenants["Tenants: one stack each"]
     sgp["Singapore (sgp)<br/>PostgreSQL database<br/>Private file storage<br/>APIs and workers<br/>Admin portal"]
     usa1["USA (usa1)<br/>PostgreSQL database<br/>Private file storage<br/>APIs and workers<br/>Admin portal"]
     deu["Germany (deu)<br/>PostgreSQL database<br/>Private file storage<br/>APIs and workers<br/>Admin portal"]
     ind1["India (ind1)<br/>PostgreSQL database<br/>Private file storage<br/>APIs and workers<br/>Admin portal"]
   end
-  directory["Global directory<br/>Account ID, handle, alias, home region, email hash<br/>No passwords, profiles, or hiring data"]
-  portals -->|"The browser calls only the home region"| sgp
-  sgp & usa1 & deu & ind1 ---|"Private mesh: each call proves its region"| directory
+  directory["Global directory<br/>Account ID, handle, alias, Org domains, email hash<br/>Which tenant holds the account<br/>No passwords, profiles, or hiring data"]
+  portals -->|"The browser calls only the user's tenant"| tenants
+  tenants ---|"Encrypted mesh: each call proves its tenant"| directory
 ```
 
-The portals keep no user data. Each region has its own stack. The directory
+The portals keep no user data. Each tenant has its own stack. The directory
 keeps only the data that routing needs.
 
 ### Rules
 
-- Each region has its own database, file storage, APIs, workers, and Admin
-  portal. Regions do not share databases, buckets, keys, or networks.
-- Signup recommends a region from the user's country of residence. The user
-  can select a different eligible region.
+- Each tenant has its own database, file storage, APIs, workers, and Admin
+  portal. Tenants do not share databases, buckets, or networks.
+- Tenants share one key. It makes the hash of the account email, so that one
+  email address gives the same hash in every tenant.
+- A user selects only the data country. If that country has several tenants, the
+  user also selects the location.
+- One tenant can hold several countries. For example, data of France is stored
+  in Germany today. The signup page shows where the data is stored.
+- The data of each country in a tenant will have its own number, so that it can
+  be found and moved separately.
+- Vetchium can later decide to move a country to a different tenant. An example
+  is a country that requires its data inside its borders. The admins of both
+  tenants do this together. The procedure is not designed yet.
+- The backups of a tenant stay in the country where the tenant is.
 - The browser sends signup data only after the user submits the form. It sends
-  the data only to the selected region.
-- The browser connects only to the user's home region.
-- The global directory keeps the account ID, the handle, the alias, the home
-  region, and the Org domains. It also keeps a keyed hash of the account
-  email. Nobody can get the address back from this hash.
+  the data only to the user's tenant.
+- The browser connects only to the user's home tenant.
+- The global directory keeps the account ID, the handle, the alias, the Org
+  domains, and the tenant that holds the account. It also keeps a keyed hash of
+  the account email. The hash does not show the address.
 - The global directory does not keep passwords, email addresses, profiles,
   subscriptions, or hiring data.
-- Regions connect through a private network. Each region shows a certificate
-  on each call.
-- Before a region sends data to another region, it makes sure that the other
-  region is the viewer's home region. It sends only the fields that the viewer
-  can see.
-- The author's home region keeps posts, replies, comments, and quotes. Other
-  regions show them and keep no copies.
-- No CDN keeps post text. A removal has an effect immediately.
-- The home region keeps pictures and documents in private storage. A viewer
+- Tenants connect over the internet with encrypted connections. Each side shows
+  a certificate on each call.
+- Before a tenant sends a profile or a post to another tenant, it makes sure
+  that the other tenant is the viewer's home tenant. It sends only the fields
+  that the viewer can see.
+- The author's home tenant keeps posts, replies, and quotes. Exception: the
+  tenant of the post owner keeps a copy of each reply, so that the conversation
+  loads fast. An edit or a removal of the reply also changes the copy.
+- No CDN keeps post text. A removed post has no text in any tenant.
+- The home tenant keeps pictures and documents in private storage. A viewer
   gets a signed link for one file. The link expires after a short time.
-- Each record has one owner region. That region applies the rules for the
+- Each record has one owner tenant. That tenant applies the rules for the
   record.
-- An application goes to the home region of the hiring Org, because the Org
-  runs the hiring process. If that region is not the applicant's home region,
-  the application leaves the applicant's home region. The Org's region also
-  keeps the interviews and the offers.
-- A user can move to a different region. The system copies the data, verifies
-  the copy, and then changes the routing in one step.
-- The Admins of the author's region do takedowns of content.
+- An application goes to the home tenant of the hiring Org, because the Org runs
+  the hiring process. If that is a different tenant, the application leaves the
+  applicant's home tenant. The Org's tenant also keeps the interviews and the
+  offers.
+- The admins of the author's tenant do takedowns of content.
 
 ### Where each type of data is
 
 | Data | Stored in |
 | --- | --- |
-| Profile, settings, sign-in details | The user's home region |
-| Posts, replies, comments, quotes | The author's home region |
-| The list of replies on a post (no text) | The post owner's home region |
-| Org account, Org users, Openings | The Org's home region |
-| Applications, interviews, offers | The hiring Org's home region, which can be different from the applicant's home region |
-| Pictures, logos, offer letters | Private storage in the owner's home region |
-| Account ID, handle, home region, email hash | The global directory |
+| Profile, settings, sign-in details | The user's home tenant |
+| Posts and quotes | The author's home tenant |
+| Replies | The author's home tenant, with a copy in the post owner's home tenant |
+| The order of the replies on a post | The post owner's home tenant |
+| Org account, Org users, Openings | The Org's home tenant |
+| Applications, interviews, offers | The hiring Org's home tenant, which can be different from the applicant's home tenant |
+| Pictures, logos, offer letters | Private storage in the owner's home tenant |
+| Account ID, handle, alias, Org domains, tenant of the account, email hash | The global directory |
 
 ## Replies
 
@@ -115,7 +130,7 @@ write replies to grow their audience.
    that user. The quoted author can limit quotes and can detach the post from
    a quote.
 6. Each reply has its own link. The Replies tab on the author's profile shows
-   the reply. The author's home region keeps the reply text.
+   the reply. The author's home tenant keeps the reply text.
 7. Tools and integrations cannot reply to a post. Exception: the post author
    mentions the tool. Rate limits apply from launch.
 
@@ -124,5 +139,5 @@ write replies to grow their audience.
 We examined replies as separate posts. That design has these problems:
 
 - Feeds show replies. This causes the problems above.
-- One conversation goes across many regions.
+- One conversation goes across many tenants.
 - The post author cannot control replies below other replies.

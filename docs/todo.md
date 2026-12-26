@@ -24,14 +24,21 @@ Each item: what is not done, and what must be decided first.
 - `orgs-ui` `PlanOptions`: the `mcp` comparison row falls through to the
   ticket-support entitlement, and a label ternary is a no-op.
   `users.state.disabledManual` is unused in every locale.
-- Federation retention: `PruneExpiredFederationOperations` has no caller, so
-  expired operations and delivered or failed `federation_outbox` rows are
-  never pruned. The retention decision and plan are D8 and C9 in
-  `docs/database-throughput.md`.
 - `public_org_openings.sql` hides the Org logo with a hard-coded
   `org_plan_oid <> 'org-free-tier'`, a second authority beside
   `subscriptions.AllowsLogo`. Rely on the downgrade removing the logo, or pass
   the entitlement in from Go.
+
+## Data country
+
+- `country_shard`: the user selects only a data country, and each tenant keeps
+  one numbered `country_shard` for each country. The design, its open
+  decisions, and the build order are in `docs/shard-design/README.md`. Build it
+  before launch, while all data is disposable.
+- Migration of a country between two tenants: the procedure for the admins of
+  both tenants, and its tools. Section 9 of that design lists what it needs.
+- The directory holds handles and email hashes of every country. Decide who
+  operates it, and in which country.
 
 ## Test coverage
 
@@ -76,7 +83,7 @@ Each item: what is not done, and what must be decided first.
   signal; add admin detection and blocking.
 - Profile domain moderation: employer and institution entries accept any valid
   domain. Add an admin policy to block domains and remove existing entries in
-  every region. Decide exact vs registrable-domain matching, scope,
+  every tenant. Decide exact vs registrable-domain matching, scope,
   propagation, appeals, audit, and whether unblocking restores content.
 
 - Not built for profiles: Org access to professional-email domain evidence
@@ -89,34 +96,54 @@ Each item: what is not done, and what must be decided first.
 - `looking_for_job` is stored but nothing reads it (PROF-JOB-004). Agency
   outreach, matching, or any other use needs its own privacy review first,
   as does sending any Hub-user attribute besides the ideal-job text with a
-  cross-region search (OPN-SRCH-014).
+  search in another tenant (OPN-SRCH-014).
 - hub-ui has no unsaved-changes leave guard: `useUnsavedChangesGuard` is in
   `orgs-ui` only and needs a React Router data router, while hub-ui mounts
   `BrowserRouter`. The Preferences ideal-job editor shows "Unsaved changes"
   but does not block leaving. Decide whether hub-ui moves to a data router or
   the guard moves to `portal-ui`.
-- Database throughput: the connection pool, the serial deliverer, counters on
-  hot rows, audit volume, and retention. The decisions and the build order are
-  in `docs/database-throughput.md`.
 - Query lock waits: password hashing under a row lock, `FOR UPDATE` on `orgs`
   and `hub_users`, and the Org lock on Contacts. The inventory and the
   undecided candidates are in `docs/query-locking.md`.
-- Timeline fan-out sends one event for each post and tenant. For very large
-  accounts, a gRPC stream or a shared firehose stays an option (PST-TL-009).
-- Timeline posts, not built: communities, votes, moderators, and rank;
-  reactions, media in posts, mentions, and notifications; Admin takedown,
-  reports, and appeals (the schema keeps `taken_down`); direct messages, Org
-  timeline posts, and public post pages; reading old post revisions; replies
-  in the Timeline.
+- Timeline fan-out inserts one Timeline row for each follower, and sends one
+  event for each post and tenant (PST-TL-009). Options at scale, each only after
+  a profiling run shows the need:
+  - for an account above a follower limit, insert no rows and merge its newest
+    posts into the page at read time;
+  - for a reader who has been away for some days, insert no rows and build the
+    Timeline at the next visit;
+  - for very large accounts, a gRPC stream or a shared event stream.
+- Timeline posts, not built: reactions, mentions, and notifications; Org
+  timeline posts; reading old post revisions; replies in the Timeline.
+- Author control of a post, decided in `docs/thoughts-behind-vetchium.md` and
+  not built: lock a post, limit who can quote it, and detach it from a quote.
+  Decide also a setting that lets only people the author follows reply or
+  quote.
+- Communities: posts with a title and tags, comments, votes, moderators, and
+  rank. Decide the tag catalog (the Opening tags or a new one), the most tags
+  on a post (proposal: 3), who moderates and in which tenants, the depth of
+  comments, and which tenant keeps a vote (proposal: the post owner's). Decide
+  the rank formula, and what a reader sees when votes change the order between
+  two pages.
+- Direct messages between Hub users: reuse the Conversation design. Decide
+  whether one tenant keeps both parties' words, as agency conversations do, or
+  each party's tenant keeps its own.
+- Admin takedown of posts and replies, reports, and appeals: the schema keeps
+  `taken_down`. The admins of the author's tenant act. Decide whether the admins
+  of other tenants see a hint that a post was taken down or hidden elsewhere.
+- Media in posts: decide the plan rules and limits. Decide also whether
+  SeaweedFS moves files older than some days to cheaper disks.
+- Public post pages: they conflict with PROF-GEN-002, which shows profiles only
+  to signed-in users. Decide which data a public page shows.
 - Repeats, not built: a list of who repeated a post, Repeat notifications,
   Repeats of Openings, and view-based "seen" for Timeline items.
-- Hub user search covers one region at a time: the Following page asks the
-  user to pick a region (PST-SRC-001). Build search across all regions at
+- Hub user search covers one tenant at a time: the Following page asks the
+  user to pick a tenant (PST-SRC-001). Build search across all tenants at
   once. The global directory keeps only handles and aliases, not display
-  names, so this needs a global name index or a fan-out to every region
+  names, so this needs a global name index or a fan-out to every tenant
   with a merged keyset (as MKT-DIR-002 does). Follow suggestions are also
   deferred.
-- Hub user search reads every `hub_users` row of a region, because a
+- Hub user search reads every `hub_users` row of a tenant, because a
   substring match cannot use a btree index (PST-SRC-004). Profile it, then
   add a `pg_trgm` index on display name, handle, and alias if needed.
 - Follows: no follow notifications, follow requests, private accounts, or
@@ -135,15 +162,27 @@ Each item: what is not done, and what must be decided first.
     `hub-relationship-changed`;
   - the scrubbed relationship rows that the reaper keeps for `follower_seq`
     and `version`.
+  With `country_shard`, each tenant also stores the number of the account
+  (`docs/shard-design/README.md`, section 7), and must delete it. A receiver
+  that uses this stored number does not ask the directory, so it does not see
+  that an account is being deleted.
   Delete the watermarks, receipts, and scrubbed rows only after the DID is
   retired, because a late event or command for a live DID needs them.
+  Proposal: the directory keeps the account in a `deleting` state while the
+  cleanup events go out, and only those events accept it. Decide how long.
 - Tags on posts have no tag pages and no Timeline or post filters by tag;
   tags come only from the catalog.
+
+## Retention
+
+- `retention.auditEvents` and `retention.federationHistory` are 365 days in
+  every tenant. Check whether the law of a tenant's country needs a longer time
+  before launch.
 
 ## Orgs
 
 - Production DNS verification uses `1.1.1.1:53`. Confirm it, or run a
-  validating resolver per region, before launch.
+  validating resolver per tenant, before launch.
 - Org check-now is meant to be rate-limited at ingress, but no Traefik rate
   limit exists for it (or anything else).
 - Org password, TOTP, and login contracts declare no
@@ -151,7 +190,7 @@ Each item: what is not done, and what must be decided first.
   Decide whether every credential operation must declare them.
 - Not built: admin management of blocked signup domains and of Orgs; extra
   domains, primary-domain change, and domain transfer; remembered Org
-  sessions; Org migration between regions.
+  sessions; Org migration between tenants.
 - The Org terms page (`orgs-ui` `terms.*` strings, every locale) holds
   placeholder text. Replace it and `OrgTermsVersion` before launch; decide
   whether existing Orgs must accept a later version, and how.
@@ -165,7 +204,7 @@ Each item: what is not done, and what must be decided first.
 - Org payments: launch is blocked on a real provider integration. The provider
   should own renewals, retries, payment methods, and invoices; Vetchium keeps
   entitlements and a webhook-fed projection, never card data. Decide provider
-  (per region if needed), proration, when paid entitlements start, tax,
+  (per tenant if needed), proration, when paid entitlements start, tax,
   refunds, billing contacts, and nonpayment consequences.
 - Org user management at scale: groups, custom roles beyond the catalog, SCIM
   provisioning (the expected next step for large SSO Orgs), invite links,
@@ -195,8 +234,8 @@ Each item: what is not done, and what must be decided first.
   notifications for requests and decisions (decide recipients, batching, and
   opt-out); cost centers; multi-step or per-Org approval chains; extending
   expiry without a new quota slot.
-- Opening search covers one region per request (OPN-SRCH-001). Searching
-  several regions at once needs a choice between a mesh fan-out and a
+- Opening search covers one tenant per request (OPN-SRCH-001). Searching
+  several tenants at once needs a choice between a mesh fan-out and a
   rebuildable per-tenant projection fed by the outbox, and how ranking and
   pagination work across tenants. Also decide entry points to
   `/org/<domain>`, such as profile employer domains.
@@ -260,7 +299,7 @@ Deferred:
   once and keep agency conversations and Contacts read-only with the reason
   (MKT-DAT-012, MKT-CNV-011, MKT-CON-004) until retention deletes them.
   Review `marketplace.deletedPartyConversationRetention` (365 days) and the
-  730-day Contact retention against erasure law per region before launch.
+  730-day Contact retention against erasure law per tenant before launch.
 - Sourcing exclusivity per Opening, and a provider brief separate from the
   Opening's internal notes.
 - Pushing activity statements into a provider's own accounting tool, where
@@ -294,7 +333,7 @@ Not built:
   Org payments integration: refunds, tax, invoices, and unused purchased
   credits.
 - Production hosting: no `deploy/production/` tenant has an `ai` block. Decide
-  GPU sizing per region, model versions (DEU: DeepSeek and Mistral; USA1, SGP,
+  GPU sizing per tenant, model versions (DEU: DeepSeek and Mistral; USA1, SGP,
   IND1: Gemma, whose licence is not open source), data processing agreements,
   and credit prices.
 - AI terms: placeholder text in every `orgs-ui` locale. Replace it before
@@ -304,8 +343,8 @@ Not built:
 - Decision models (typed-answer classifiers such as Laya): a second model kind
   with its own server and per-decision rates, added with the first operation
   that needs typed decisions.
-- Frontier third-party models through in-region enterprise endpoints: the
-  catalog allows another host, none is offered.
+- Frontier third-party models through enterprise endpoints in the tenant's
+  country: the catalog allows another host, none is offered.
 - Admin reading of kept text needs only `admin:view_ai_usage`; decide whether
   it also needs step-up.
 - AI drafting of application questions or feedback criteria; drafting
@@ -317,9 +356,9 @@ Not built:
 ## Global portals
 
 - Not built: anonymous Org pages and Openings, anonymous profile viewing,
-  search indexing (needs server-side rendering in the home region, never at
+  search indexing (needs server-side rendering in the home tenant, never at
   the static host's edge).
-- The Vite dev servers cannot call regional APIs (CORS allows only the
+- The Vite dev servers cannot call tenant APIs (CORS allows only the
   `*.vetchium.localhost` portal origins). Use `make dev` or Tilt, or decide a
   dev-server origin.
 - Signing out skips the unsaved-changes guard: the protected route
@@ -328,7 +367,7 @@ Not built:
   asks first; an expired session must still leave.
 - Production TLS issuance and the static-host deploy have not been exercised.
 - Release order for Hub signup: `get-signup-details` must be live in every
-  region's `hub-api` before this `hub-ui` ships, or emailed signup links
+  tenant's `hub-api` before this `hub-ui` ships, or emailed signup links
   cannot be completed. Neither is deployed; remove this item once both are.
 - German and Tamil portal copy has had no native-speaker review, including
   Hub signup and Home, field errors, and the Opening editor's save messages.
@@ -351,6 +390,15 @@ Not built:
   needs TLS to measure its cost, and how the hosts get certificates.
 - `pprof` endpoints: serve Go profiles on the metrics listener, then decide how
   Grafana or a script collects them during a run.
+- Query text: `postgres-exporter` stores query IDs without the query text, so a
+  run cannot name its slowest statement. Check the flag of v0.17.1, then turn it
+  on.
+- Plans at scale: run with `HUB_USERS=100000`. The Org-side full scans
+  (`org_opening_stages`, `org_openings`, `org_users`) are the correct plan for
+  the small seed. Decide on indexes from that run.
+- `audit_required` trigger: it adds about 2 % to a transaction that inserts
+  1,000 Timeline rows (`TestAuditTriggerCost`, one laptop). Decide whether
+  production keeps it.
 - Verification at a cloud provider: every target, `LOAD_HOSTS` included, ran
   on three virtual machines on the control host's private network. Run them
   once on remote hosts behind a provider firewall, with `PROFILING_SSH_OPTS`,

@@ -177,7 +177,7 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   `global_audit_events` stays unpartitioned and unpruned: the coordinator is a
   separate database with its own config, and it audits only directory
   commands, which grow with sign-ups and aliases, not with content.
-- Retention (D8) is configured in `retention.auditEvents` and
+- Retention is configured in `retention.auditEvents` and
   `retention.federationHistory`, both `8760h` (365 days) in every shipped
   config, and each is at least `2160h` (90 days): the config loader refuses a
   smaller value and `drop_expired_partitions` refuses a cutoff inside 90 days,

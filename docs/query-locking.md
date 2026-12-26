@@ -7,8 +7,11 @@ in section 3 are proposals. The developer has not decided them.
 The inventory covers commit `538a40cf`: every query in
 `backend/internal/db/queries/` (688, tenant) and
 `backend/internal/globaldb/queries/` (34, coordinator). It leaves out the
-profiling seeder. [`database-throughput.md`](database-throughput.md) holds the
-decisions already made about connection pools, counters, and fan-out.
+profiling seeder.
+
+[`shard-design/README.md`](shard-design/README.md) adds `country_shard_id` to
+primary keys and foreign keys. It changes no lock mode, so the candidates stay
+valid. The inventory needs a new count after that change.
 
 Not verified:
 
@@ -76,7 +79,7 @@ has a foreign key to its reader's `hub_users` row:
 ## 3. Candidates
 
 The order is by expected gain for the effort. Measure before and after each
-one (section 5).
+one (section 5). Do Q2 before Q4, because Q4 can deadlock without it.
 
 | # | Change | Removes | Effort |
 | --- | --- | --- | --- |
@@ -156,11 +159,17 @@ Org. Two callers take it when no cap applies:
 | [`write.go:77`](../backend/handlers/orgs/contacts/write.go), add a note | Locks the Org for every note, also on an existing Contact | Lock the Contact first. Take the Org lock and read again only when no Contact exists |
 | [`requests.go:51`](../backend/internal/agencyconversations/requests.go), a Hub user's chat request | Locks the Org. This path counts toward no cap (MKT-CON-005) | Create the Contact with `ON CONFLICT DO NOTHING`, then lock the Contact. Its refusals (MKT-REQ-003) concern one agency and one Hub user |
 
-- Keep one lock order, Org before Contact, or two requests can deadlock.
+- Never take the Org lock while the transaction holds a Contact lock, or two
+  requests can deadlock.
+- Do Q2 first. A note inserts rows with a foreign key to `orgs` while it holds
+  the Contact. With `FOR UPDATE` on the Org, that insert waits for a transaction
+  that can be waiting for the same Contact.
+- `CreateOrgContact` needs `ON CONFLICT` handling. A chat request that creates
+  the Contact without the Org lock can otherwise cause a unique violation there.
 - The agency's own chat request
   ([`requests.go:111`](../backend/handlers/orgs/contacts/requests.go)) needs the
-  Org lock while its caps are exact. Decision D1 made the posting caps
-  approximate. The same choice here is a product decision (MKT-DAT-013,
+  Org lock while its caps are exact. The posting caps are approximate
+  (PST-POS-003). The same choice here is a product decision (MKT-DAT-013,
   MKT-REQ-006, MKT-CON-005).
 
 ### Q5. Applications to one Opening
