@@ -310,7 +310,7 @@ WITH targets AS (
     FROM targets AS t
     CROSS JOIN unnest(sqlc.arg(permissions)::text[]) AS requested(permission)
     WHERE (SELECT ok FROM keeps_superadmin)
-    ON CONFLICT (org_user_id, permission) DO NOTHING
+    ON CONFLICT (org_user_id, permission, country_shard_id) DO NOTHING
     RETURNING org_user_id
 ), touched AS (
     UPDATE vetchium.org_users AS u

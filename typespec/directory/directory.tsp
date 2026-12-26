@@ -1,5 +1,6 @@
 import "@typespec/http";
 import "../common/idempotency.tsp";
+import "../common/localization.tsp";
 import "../hub/types.tsp";
 import "../orgs/types.tsp";
 import "../problem/common.tsp";
@@ -26,6 +27,24 @@ enum ProfileSlugKind {
   Alias: "alias",
 }
 
+/** The permanent number of all accounts of one data country in one tenant. */
+@minValue(101)
+scalar CountryShardID extends int32;
+
+model CountryShard {
+  country_shard_id: CountryShardID;
+  data_country: Vetchium.CountryCode;
+  tenant_id: TenantID;
+  version: int64;
+}
+
+model ListCountryShardsRequest {}
+
+/** The full table, ordered by country_shard_id. */
+model ListCountryShardsResponse {
+  country_shards: CountryShard[];
+}
+
 model ResolveProfileSlugRequest {
   slug: string;
 }
@@ -34,8 +53,8 @@ model ResolveProfileSlugResponse {
   hub_user_did: Vetchium.Hub.HubUserDID;
   slug: string;
   kind: ProfileSlugKind;
-  home_tenant_id: TenantID;
-  routing_version: int64;
+  country_shard_id: CountryShardID;
+  country_shard_version: int64;
 }
 
 @pattern("^[0-9a-f]{64}$")
@@ -48,7 +67,7 @@ model ReserveHubPrincipalRequest {
   command_id: CommandID;
   hub_user_did: Vetchium.Hub.HubUserDID;
   handle: Vetchium.Hub.HubHandle;
-  home_tenant_id: TenantID;
+  country_shard_id: CountryShardID;
   provisioning_expires_at: utcDateTime;
   account_email_digest: EmailDigest;
   digest_key_id: DigestKeyID;
@@ -76,8 +95,8 @@ model PrincipalCommandResponse {
   hub_user_did: Vetchium.Hub.HubUserDID;
   handle: Vetchium.Hub.HubHandle;
   profile_alias: HubAlias | null;
-  home_tenant_id: TenantID;
-  routing_version: int64;
+  country_shard_id: CountryShardID;
+  country_shard_version: int64;
   state: "provisioning" | "active";
 }
 
@@ -88,8 +107,8 @@ model ResolveOrgDomainRequest {
 model ResolveOrgDomainResponse {
   org_did: Vetchium.Orgs.OrgDID;
   domain: Vetchium.Orgs.OrgDomain;
-  home_tenant_id: TenantID;
-  routing_version: int64;
+  country_shard_id: CountryShardID;
+  country_shard_version: int64;
 }
 
 /** Reserves a provisioning Org and its first domain in one step. The domain
@@ -99,7 +118,7 @@ model ReserveOrgPrincipalRequest {
   command_id: CommandID;
   org_did: Vetchium.Orgs.OrgDID;
   domain: Vetchium.Orgs.OrgDomain;
-  home_tenant_id: TenantID;
+  country_shard_id: CountryShardID;
   provisioning_expires_at: utcDateTime;
 }
 
@@ -128,8 +147,8 @@ model ClaimOrgDomainRequest {
 model OrgPrincipalCommandResponse {
   org_did: Vetchium.Orgs.OrgDID;
   domain: Vetchium.Orgs.OrgDomain | null;
-  home_tenant_id: TenantID;
-  routing_version: int64;
+  country_shard_id: CountryShardID;
+  country_shard_version: int64;
   state: "provisioning" | "active";
 }
 
@@ -152,8 +171,8 @@ model ResolvePrincipalRequest {
 model ResolvePrincipalResponse {
   principal_type: PrincipalType;
   principal_did: PrincipalDID;
-  home_tenant_id: TenantID;
-  routing_version: int64;
+  country_shard_id: CountryShardID;
+  country_shard_version: int64;
 }
 
 model ResolveHubAccountEmailRequest {
@@ -163,7 +182,8 @@ model ResolveHubAccountEmailRequest {
 
 /** Never reveals the DID (GU-DIR-001). */
 model ResolveHubAccountEmailResponse {
-  home_tenant_id: TenantID;
+  country_shard_id: CountryShardID;
+  country_shard_version: int64;
 }
 
 model ReserveHubAccountEmailChangeRequest {
@@ -307,6 +327,16 @@ alias PrincipalReadResponse =
   | Vetchium.Problem.InternalServerErrorResponse
   | Vetchium.Problem.DirectoryAuthenticationRequiredErrorResponse;
 
+alias ListCountryShardsReadResponse =
+  | {
+      @statusCode status_code: 200;
+      @header("Cache-Control") cache_control: "no-store";
+      @body body: ListCountryShardsResponse;
+    }
+  | Vetchium.Problem.InvalidJSONErrorResponse
+  | Vetchium.Problem.InternalServerErrorResponse
+  | Vetchium.Problem.DirectoryAuthenticationRequiredErrorResponse;
+
 alias ReadResponse =
   | ReadResponseBase
   | Vetchium.Problem.DirectoryAuthenticationRequiredErrorResponse;
@@ -330,6 +360,16 @@ alias OrgCommandResponse =
 alias OrgClaimCommandResponse =
   | OrgClaimCommandResponseBase
   | Vetchium.Problem.DirectoryAuthenticationRequiredErrorResponse;
+
+alias MeshListCountryShardsResponse =
+  | {
+      @statusCode status_code: 200;
+      @header("Cache-Control") cache_control: "no-store";
+      @body body: ListCountryShardsResponse;
+    }
+  | Vetchium.Problem.InvalidJSONErrorResponse
+  | Vetchium.Problem.InternalServerErrorResponse
+  | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse;
 
 alias MeshPrincipalReadResponse =
   | {
@@ -399,6 +439,12 @@ alias MeshEmailChangeCommandResult =
 @tag("Global directory")
 @useAuth(Vetchium.Authentication.MutualTLSAuth)
 interface Operations {
+  @route("/list-country-shards")
+  @post
+  listCountryShards(
+    @body request: ListCountryShardsRequest,
+  ): ListCountryShardsReadResponse;
+
   @route("/resolve-profile-slug")
   @post
   resolveProfileSlug(@body request: ResolveProfileSlugRequest): ReadResponse;
@@ -523,6 +569,13 @@ interface MeshOperations {
   resolveOrgDomain(@body request: ResolveOrgDomainRequest): MeshOrgReadResponse;
 
   /** The DID and home tenant of a handle or alias, so an API finds a user. */
+  /** The number and tenant of every country_shard. */
+  @route("/list-country-shards")
+  @post
+  listCountryShards(
+    @body request: ListCountryShardsRequest,
+  ): MeshListCountryShardsResponse;
+
   @route("/resolve-profile-slug")
   @post
   resolveProfileSlug(

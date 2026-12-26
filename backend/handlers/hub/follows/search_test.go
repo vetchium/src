@@ -18,11 +18,11 @@ import (
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
 	"backend/internal/apiserver"
+	"backend/internal/countrytable"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	hubruntime "backend/internal/hub"
 	"backend/internal/profileclient"
-	"backend/internal/regions"
 )
 
 const (
@@ -49,9 +49,9 @@ func searchServer(relay string, queries sqlc.Querier) *hubruntime.Server {
 	return &hubruntime.Server{
 		Runtime:  apiserver.New(nil, slog.New(slog.NewTextHandler(io.Discard, nil))),
 		TenantID: "sgp",
-		Regions: &regions.Catalog{
+		Countries: &countrytable.Table{
 			DefaultTenant: "sgp",
-			Regions: []regions.Region{
+			Tenants: []countrytable.Tenant{
 				{TenantID: "sgp", HostingCountry: "SG"},
 				{TenantID: "usa1", HostingCountry: "US"},
 			},

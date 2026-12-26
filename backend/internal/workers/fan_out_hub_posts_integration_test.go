@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"backend/internal/postid"
+	"backend/internal/shardtest"
 )
 
 func (f *postsFixture) clearFanOutAudit() {
@@ -191,7 +192,7 @@ func TestFanOutHubPostsBacklogDoesNotStarveNewerPostsIntegration(t *testing.T) {
 		f.exec(`DELETE FROM vetchium.federation_outbox WHERE aggregate_id = ANY($1)`, posts)
 	})
 
-	if found, err := f.worker().fanOutHubPostPage(f.ctx); err != nil || !found {
+	if found, err := f.worker().fanOutHubPostPage(f.ctx, shardtest.Number); err != nil || !found {
 		t.Fatalf("commit = %v, %v", found, err)
 	}
 	if got := f.fanOutEvents(newer); got != "1" {

@@ -1,8 +1,8 @@
 {
   "name": "vetchium",
   "configs": {
-    "signup_regions": {
-      "file": "./config/ci/signup-regions.json"
+    "country_table": {
+      "file": "./config/ci/country-table.json"
     },
     "global_coordinator_config": {
       "file": "./config/ci/global-coordinator.json"
@@ -19,8 +19,8 @@
     "app_config_usa1": {
       "file": "./config/ci/usa1.json"
     },
-    "orgs_unavailable_regions": {
-      "file": "./config/ci/fixtures/orgs-unavailable-regions.json"
+    "orgs_unavailable_country_table": {
+      "file": "./config/ci/fixtures/orgs-unavailable-country-table.json"
     },
     "orgs_unavailable_config": {
       "file": "./config/ci/fixtures/orgs-unavailable.json"
@@ -913,6 +913,40 @@
         }
       ]
     },
+    "country-shards-copy-ind1": {
+      "command": [
+        "sh",
+        "-ec",
+        "PGPASSWORD=\"$$GLOBAL_PGPASSWORD\" psql -h global-db -U \"$$GLOBAL_PGUSER\" -d \"$$GLOBAL_PGDATABASE\" -v ON_ERROR_STOP=1 -c 'COPY (SELECT country_shard_id, data_country, tenant_id, version FROM vetchium.country_shards) TO STDOUT' > /tmp/shards\npsql -h db-ind1 -v ON_ERROR_STOP=1 -1 -c 'CREATE TEMP TABLE incoming (LIKE vetchium.country_shards) ON COMMIT DROP' -c '\\copy incoming FROM /tmp/shards' -c 'INSERT INTO vetchium.country_shards SELECT * FROM incoming ON CONFLICT (country_shard_id) DO UPDATE SET tenant_id = excluded.tenant_id, version = excluded.version'"
+      ],
+      "depends_on": {
+        "global-country-shards-apply": {
+          "condition": "service_completed_successfully",
+          "required": true
+        },
+        "db-seed-ind1": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      },
+      "environment": {
+        "GLOBAL_PGDATABASE": "${GLOBAL_POSTGRES_DB:-global_db}",
+        "GLOBAL_PGUSER": "${GLOBAL_POSTGRES_USER:-global_pguser}",
+        "GLOBAL_PGPASSWORD": "${GLOBAL_POSTGRES_PASSWORD:-global_pgpassword}",
+        "PGDATABASE": "${POSTGRES_DB:-tenant_db}",
+        "PGPASSWORD": "${POSTGRES_PASSWORD:-pgpassword}",
+        "PGUSER": "${POSTGRES_USER:-pguser}"
+      },
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
+      "networks": {
+        "global_backend": null,
+        "ind1_backend": null
+      },
+      "read_only": true,
+      "tmpfs": ["/tmp"],
+      "restart": "no",
+      "security_opt": ["no-new-privileges:true"]
+    },
     "db-seed-ind1": {
       "command": [
         "psql",
@@ -1362,6 +1396,100 @@
         }
       ]
     },
+    "global-country-shards-apply": {
+      "build": {
+        "context": ".",
+        "dockerfile": "backend/Dockerfile",
+        "target": "global-coordinator"
+      },
+      "command": [
+        "country-shards",
+        "apply",
+        "-table",
+        "/etc/vetchium/country-table.json"
+      ],
+      "configs": [
+        {
+          "source": "global_coordinator_config",
+          "target": "/etc/vetchium/global-coordinator.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
+        }
+      ],
+      "depends_on": {
+        "global-migrate": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      },
+      "environment": {
+        "PGDATABASE": "${GLOBAL_POSTGRES_DB:-global_db}",
+        "PGSSLMODE": "${PGSSLMODE:-disable}"
+      },
+      "networks": {
+        "global_backend": null
+      },
+      "read_only": true,
+      "restart": "no",
+      "secrets": [
+        "global_app_postgres_password",
+        "mesh_ca_certificate",
+        "global_coordinator_tls_certificate",
+        "global_coordinator_tls_key",
+        "global_coordinator_health_certificate",
+        "global_coordinator_health_key"
+      ],
+      "security_opt": ["no-new-privileges:true"]
+    },
+    "global-country-shards-check": {
+      "build": {
+        "context": ".",
+        "dockerfile": "backend/Dockerfile",
+        "target": "global-coordinator"
+      },
+      "command": [
+        "country-shards",
+        "check",
+        "-table",
+        "/etc/vetchium/country-table.json"
+      ],
+      "configs": [
+        {
+          "source": "global_coordinator_config",
+          "target": "/etc/vetchium/global-coordinator.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
+        }
+      ],
+      "depends_on": {
+        "global-country-shards-apply": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      },
+      "environment": {
+        "PGDATABASE": "${GLOBAL_POSTGRES_DB:-global_db}",
+        "PGSSLMODE": "${PGSSLMODE:-disable}"
+      },
+      "networks": {
+        "global_backend": null
+      },
+      "read_only": true,
+      "restart": "no",
+      "secrets": [
+        "global_app_postgres_password",
+        "mesh_ca_certificate",
+        "global_coordinator_tls_certificate",
+        "global_coordinator_tls_key",
+        "global_coordinator_health_certificate",
+        "global_coordinator_health_key"
+      ],
+      "security_opt": ["no-new-privileges:true"]
+    },
     "global-coordinator": {
       "build": {
         "context": ".",
@@ -1375,7 +1503,7 @@
         }
       ],
       "depends_on": {
-        "global-migrate": {
+        "global-country-shards-check": {
           "condition": "service_completed_successfully",
           "required": true
         }
@@ -1502,8 +1630,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_deu",
@@ -1566,12 +1694,16 @@
         "db-seed-ind1": {
           "condition": "service_completed_successfully",
           "required": true
+        },
+        "country-shards-copy-ind1": {
+          "condition": "service_completed_successfully",
+          "required": true
         }
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_ind1",
@@ -1638,8 +1770,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_sgp",
@@ -1706,8 +1838,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_usa1",
@@ -2084,6 +2216,10 @@
         "db-seed-ind1": {
           "condition": "service_completed_successfully",
           "required": true
+        },
+        "country-shards-copy-ind1": {
+          "condition": "service_completed_successfully",
+          "required": true
         }
       },
       "environment": {
@@ -2441,8 +2577,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_deu",
@@ -2509,12 +2645,16 @@
         "db-seed-ind1": {
           "condition": "service_completed_successfully",
           "required": true
+        },
+        "country-shards-copy-ind1": {
+          "condition": "service_completed_successfully",
+          "required": true
         }
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_ind1",
@@ -2585,8 +2725,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_sgp",
@@ -2657,8 +2797,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_usa1",
@@ -3283,6 +3423,10 @@
         "db-seed-ind1": {
           "condition": "service_completed_successfully",
           "required": true
+        },
+        "country-shards-copy-ind1": {
+          "condition": "service_completed_successfully",
+          "required": true
         }
       },
       "configs": [
@@ -3487,8 +3631,8 @@
       },
       "configs": [
         {
-          "source": "orgs_unavailable_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "orgs_unavailable_country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "orgs_unavailable_config",

@@ -128,7 +128,7 @@ WITH actor AS (
     JOIN vetchium.org_opening_contents AS c
       ON c.org_opening_id = changed.org_opening_id AND c.slot = 'working'
     WHERE changed.can_approve AND sqlc.arg(kind)::text IN ('publish', 'revise')
-    ON CONFLICT (org_opening_id, slot) DO UPDATE SET
+    ON CONFLICT (org_opening_id, slot, country_shard_id) DO UPDATE SET
         title = EXCLUDED.title,
         description = EXCLUDED.description,
         language = EXCLUDED.language,
@@ -339,7 +339,7 @@ WITH pending AS (
       ON c.org_opening_id = changed.org_opening_id AND c.slot = 'working'
     WHERE sqlc.arg(decision)::text = 'approve'
       AND changed.request_kind IN ('publish', 'revise')
-    ON CONFLICT (org_opening_id, slot) DO UPDATE SET
+    ON CONFLICT (org_opening_id, slot, country_shard_id) DO UPDATE SET
         title = EXCLUDED.title,
         description = EXCLUDED.description,
         language = EXCLUDED.language,

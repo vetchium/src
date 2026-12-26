@@ -32,6 +32,7 @@ import {
   cleanupHubIdempotency,
   cleanupHubSignupDomain,
   cleanupHubUser,
+  countryShardID,
   seedActiveHubUser,
   seedGlobalHubPrincipal,
   seedHubSignupDomain,
@@ -92,7 +93,7 @@ function freshReservation(
     command_id: randomUUID(),
     hub_user_did: randomHubUserDID(),
     handle: randomHubHandle(),
-    home_tenant_id: homeTenantID,
+    country_shard_id: countryShardID(homeTenantID),
     provisioning_expires_at: new Date(Date.now() + 60_000).toISOString(),
     account_email_digest: randomEmailDigest(),
     digest_key_id: DIGEST_KEY_ID,
@@ -385,7 +386,8 @@ test("resolve-profile-slug answers the directory entry of a handle and 404 for a
       hub_user_did: principal.hubUserDID,
       slug: principal.handle,
       kind: "handle",
-      home_tenant_id: "sgp",
+      country_shard_id: countryShardID("sgp"),
+      country_shard_version: 1,
     });
 
     const missing = meshRelayRequest(
@@ -481,8 +483,8 @@ test("reserve-hub-principal deduplicates a repeated command and rejects a change
     hub_user_did: reservation.hub_user_did,
     handle: reservation.handle,
     profile_alias: null,
-    home_tenant_id: "sgp",
-    routing_version: 1,
+    country_shard_id: countryShardID("sgp"),
+    country_shard_version: 1,
     state: "provisioning",
   } satisfies PrincipalCommandResponse);
 
@@ -519,7 +521,11 @@ test("reserve-hub-principal rejects a caller reserving another tenant's principa
   // handle: the identical identity reserves cleanly once the tenant matches.
   const corrected = reserveHubPrincipal(
     "sgp",
-    { ...reservation, command_id: randomUUID(), home_tenant_id: "sgp" },
+    {
+      ...reservation,
+      command_id: randomUUID(),
+      country_shard_id: countryShardID("sgp"),
+    },
     apiCoverage,
   );
   expect(corrected.status, JSON.stringify(corrected.body)).toBe(200);
@@ -611,8 +617,8 @@ test("activate-hub-principal activates a reserved principal over the mesh relay"
     hub_user_did: reservation.hub_user_did,
     handle: reservation.handle,
     profile_alias: null,
-    home_tenant_id: "sgp",
-    routing_version: 1,
+    country_shard_id: countryShardID("sgp"),
+    country_shard_version: 1,
     state: "active",
   } satisfies PrincipalCommandResponse);
 });
@@ -858,7 +864,8 @@ test("resolve-hub-account-email names only the home tenant of a held address ove
   const resolved = resolveHubAccountEmail("sgp", request, apiCoverage);
   expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
   expect(resolved.body).toEqual({
-    home_tenant_id: "sgp",
+    country_shard_id: countryShardID("sgp"),
+    country_shard_version: 1,
   } satisfies ResolveHubAccountEmailResponse);
 
   expectDirectoryProblem(

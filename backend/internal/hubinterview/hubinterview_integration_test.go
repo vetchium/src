@@ -9,6 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -52,11 +56,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -137,15 +137,17 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	home := directoryspec.TenantID("sgp")
 	if string(request.PrincipalDID) == dbvalue.FormatUUID(f.elsewhere) {
 		home = "deu"
 	}
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID, HomeTenantID: home,
-		RoutingVersion: 1,
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType: request.PrincipalType,
+			PrincipalDID:  request.PrincipalDID,
+		},
+		HomeTenantID: home,
 	}, nil, nil
 }
 

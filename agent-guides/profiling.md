@@ -103,7 +103,8 @@ code, targets, or text: it can be any Linux or macOS machine.
   configuration and the bind-mounted scripts and SQL, is mode 0644, so the
   control host's umask never reaches a host. `.env` is mode 0600.
 - **PRF-DEP-005** The `migrate` and `global-migrate` images run before the
-  application services start. A failed migration stops the target.
+  application services start, then `country-shards apply` and `check` on the
+  global host (CS-TAB-003). A failure of any of them stops the target.
 - **PRF-DEP-006** After migration, each tenant gets `admin@<tenant>.test` with
   every Admin permission, as staging's `admin.sql` does. The password is in
   `deploy/profiling/.secrets/admin_password`.

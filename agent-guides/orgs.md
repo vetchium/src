@@ -12,7 +12,7 @@ invariant).
   backend and private mesh. Browser APIs identify an Org by its domain.
 - The home tenant holds the Org's authoritative rows, its Org users, and their
   credentials.
-- The global directory owns Org routing (DID to home tenant, versioned) and
+- The global directory owns Org routing (DID to country_shard) and
   domain ownership (domain to DID). Never store Org names, Org user data,
   credentials, or verification tokens there.
 - A domain belongs to at most one Org across all tenants. A tenant may refuse
@@ -34,7 +34,8 @@ invariant).
 - The Orgs portal is one global site; signup lists eligible regions on the
   same page as the domain and email fields. Require a region selection before
   entering the domain and email ([`ui.md`](ui.md)).
-- Org signup ignores `allowedCountries` (Hub residency policy).
+- A tenant accepts an Org only for a country that the country table gives it;
+  it checks this at completion (`org-signup-unavailable`).
 - The region table's `orgSignupEnabled` is advisory. The destination tenant's
   `orgsAPIServer.signup.enabled` is authoritative; check it at request and at
   completion (`org-signup-unavailable`).

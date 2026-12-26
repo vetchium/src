@@ -12,6 +12,7 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/blocksclient"
 	"backend/internal/conversationclient"
+	"backend/internal/countrytable"
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/directoryclient"
@@ -27,7 +28,6 @@ import (
 	"backend/internal/profilepicture"
 	"backend/internal/publicopeningclient"
 	"backend/internal/publicopenings"
-	"backend/internal/regions"
 )
 
 type PictureStorage interface {
@@ -52,7 +52,7 @@ type OfferLetterSigner interface {
 
 type Server struct {
 	*apiserver.Runtime
-	Regions        *regions.Catalog
+	Countries      *countrytable.Table
 	Directory      *directoryclient.Client
 	Profiles       *profileclient.Client
 	Blocks         *blocksclient.Client
@@ -72,7 +72,7 @@ type Server struct {
 	EmailChange      *emailchange.Service
 	// Commands sends durable commands to other tenants' aggregates.
 	Commands *commands.Sender
-	Signup   regions.Admission
+	Signup   countrytable.Admission
 	Queries  sqlc.Querier
 	// DigestKey computes the keyed digests the global directory holds claims
 	// for (GU-CFG-002); it never leaves hub-api and workers.

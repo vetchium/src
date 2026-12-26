@@ -29,7 +29,7 @@ holds test data only.
 | `compose.json` | project `vetchium-staging`: coordinator, portals, Mailpit, cloudflared |
 | `region.json` | the template of each project `vetchium-staging-<region>` |
 | `<region>/` | that region's `config.json` and `traefik.json` |
-| `global-coordinator.json`, `signup-regions.json` | the coordinator configuration and the region catalog |
+| `global-coordinator.json`, `country-table.json` | the coordinator configuration and the country table |
 | `cloudflared.yml` | the tunnel's hostnames and their services |
 | `admin.sql` | the statement that seeds each region's administrator |
 | `.secrets/`, `.state/`, `.env` | generated secrets, derived files, and local settings; not in git |
@@ -135,6 +135,6 @@ password is, and short notes on mail, signup, administrators, and data;
   no generated credential.
 - Connect to a region's database with
   `docker compose --project-name vetchium-staging-<region> exec db psql -U vetchium_owner tenant_db`.
-- `staging/<region>/config.json`, `staging/signup-regions.json`, and the
+- `staging/<region>/config.json`, `staging/country-table.json`, and the
   staging region tables in `portal-ui`, `hub-ui`, and `orgs-ui` must agree;
   `TestPortalRegionTablesMatchCheckedInConfiguration` checks them.

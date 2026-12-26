@@ -26,26 +26,30 @@ func TestBlockViewerMustBeHomedByCertificateTenant(t *testing.T) {
 		BlockerHubUserDID: blockBlocker, BlockedHubUserDID: blockViewer,
 		ViewerHandle: viewerHandle,
 	}
-	resolved := directoryspec.ResolveProfileSlugResponse{
-		HubUserDID: blockViewer, Slug: viewerHandle,
-		Kind: directoryspec.ProfileSlugKindHandle, HomeTenantID: "sgp",
+	resolved := directoryclient.ProfileSlugRoute{
+		ResolveProfileSlugResponse: directoryspec.ResolveProfileSlugResponse{
+			HubUserDID: blockViewer,
+			Slug:       viewerHandle,
+			Kind:       directoryspec.ProfileSlugKindHandle,
+		},
+		HomeTenantID: "sgp",
 	}
 	if !blockViewerBelongsToCaller(resolved, request, "sgp") {
 		t.Fatal("the viewer's home tenant was refused")
 	}
 	for name, change := range map[string]func(
-		*directoryspec.ResolveProfileSlugResponse, *blocksspec.CheckBlockRequest,
+		*directoryclient.ProfileSlugRoute, *blocksspec.CheckBlockRequest,
 		*directoryspec.TenantID,
 	){
-		"other tenant": func(_ *directoryspec.ResolveProfileSlugResponse,
+		"other tenant": func(_ *directoryclient.ProfileSlugRoute,
 			_ *blocksspec.CheckBlockRequest, caller *directoryspec.TenantID) {
 			*caller = "usa1"
 		},
-		"other user": func(r *directoryspec.ResolveProfileSlugResponse,
+		"other user": func(r *directoryclient.ProfileSlugRoute,
 			_ *blocksspec.CheckBlockRequest, _ *directoryspec.TenantID) {
 			r.HubUserDID = blockBlocker
 		},
-		"alias": func(r *directoryspec.ResolveProfileSlugResponse,
+		"alias": func(r *directoryclient.ProfileSlugRoute,
 			_ *blocksspec.CheckBlockRequest, _ *directoryspec.TenantID) {
 			r.Kind = directoryspec.ProfileSlugKindAlias
 		},

@@ -5,7 +5,8 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
 ## Ownership
 
 - Reach PostgreSQL only through sqlc queries; no ad hoc SQL in handlers or
-  middleware (except a fixed connection probe).
+  middleware (except a fixed connection probe, and the begin statement of
+  `backend/internal/shardtx`, which names the transaction's `country_shard`).
 - `backend/internal/db/queries/` is the source; `backend/internal/db/sqlc/` is
   generated and never edited, not even to wrap a line. `backend/sqlc.yaml`
   holds generator settings.
@@ -46,6 +47,10 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   other's rows. Never let two of them write the same key: to replace a set,
   delete only the rows that go and insert only the new ones
   (`ON CONFLICT DO NOTHING`), never delete-all and reinsert.
+- Lock a parent row that only guards non-key changes or counts
+  `FOR NO KEY UPDATE`: an insert of a child row runs, and a second holder
+  waits. `FOR UPDATE` is for a delete or a change of a column with a unique
+  key, and the query comment says which.
 - A statement that waits on `FOR UPDATE` re-reads only the locked rows;
   whatever else it joins stays as it was before the wait. When a decision
   reads other tables, lock in one statement and read in the next.
@@ -56,6 +61,12 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   `MATERIALIZED` CTE and join the write to it. Inside `IN (...)` or an
   inlined CTE the plan may rescan the subquery, and each rescan skips the
   rows it just locked, so one statement takes more than the limit.
+- Open every write transaction of the tenant database with
+  `backend/internal/shardtx` (CS-WRT-001 in
+  [`country-shards.md`](country-shards.md)). `go tool namedshard`, run by
+  `make test-go-static`, reports a `Begin` on a pool and a write query on
+  pool-bound Queries. A function that begins a transaction on the global
+  database outside the coordinator carries `//vetchium:global-database`.
 - A handler commits once per request. Two commits only where an external call
   must sit between them (an object-store upload, an identity-provider
   exchange), and then never hold a transaction open across that call.
@@ -95,7 +106,8 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   data writes at least one audit event in the same transaction, whatever the
   caller (portal API, mesh, worker). Exempt: the audit table itself,
   migrations, the replay ledgers (`idempotency_ledger`,
-  `federation_command_ledger`, `global_command_ledger`), and the outbox
+  `federation_command_ledger`, `global_command_ledger`), the cache of directory
+  answers `account_country_shards`, and the outbox
   ledgers: `federation_outbox` needs the mark only to insert, and its claim,
   retry, failure, and completion write no audit event of their own (a
   failure writes `federation.event.delivery-failed`);
@@ -105,7 +117,8 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   deferred `audit_required` constraint trigger on every other table refuses
   the commit when the application role changed rows without the mark. The
   table owner (migrations, `db-seed`, Playwright fixtures) is exempt; the
-  replay ledgers are named in `vetchium.require_audit()`. Every table needs
+  replay ledgers and `account_country_shards` are named in
+  `vetchium.require_audit()`. Every table needs
   the trigger: the loop at the end of each `00001_init.sql` adds it to the
   tables above it, and `make migration-check` fails on a table without it,
   except the outbox history and a partition, which takes its parent's. The

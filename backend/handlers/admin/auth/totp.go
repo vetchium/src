@@ -92,7 +92,7 @@ func VerifyTFA(s *adminruntime.Server) http.HandlerFunc {
 		binding := base64.RawURLEncoding.EncodeToString(challengeHash)
 		now := s.CurrentTime()
 		handlerauth.RunIdempotent(
-			s, w, r, "admin:login-tfa", binding, key, request,
+			s, w, r, 0, "admin:login-tfa", binding, key, request,
 			handlerauth.LoginReplayExpiresAt(s.SessionDurations, now),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[adminauth.AuthenticatedSessionResponse],
@@ -127,7 +127,7 @@ func VerifyRecoveryCode(s *adminruntime.Server) http.HandlerFunc {
 		binding := base64.RawURLEncoding.EncodeToString(challengeHash)
 		now := s.CurrentTime()
 		handlerauth.RunIdempotent(
-			s, w, r, "admin:login-recovery-code", binding, key, request,
+			s, w, r, 0, "admin:login-recovery-code", binding, key, request,
 			handlerauth.LoginReplayExpiresAt(s.SessionDurations, now),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[adminauth.VerifyRecoveryCodeResponse],
@@ -155,7 +155,7 @@ func StartTOTPEnrollment(s *adminruntime.Server) http.HandlerFunc {
 		binding := dbvalue.FormatUUID(identity.UserID)
 		now := s.CurrentTime()
 		handlerauth.RunIdempotent(
-			s, w, r, "admin:start-totp-enrollment", binding, key,
+			s, w, r, 0, "admin:start-totp-enrollment", binding, key,
 			struct{}{}, now.Add(handlerauth.TOTPEnrollmentTTL),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[adminauth.StartTOTPEnrollmentResponse],
@@ -199,7 +199,7 @@ func ConfirmTOTPEnrollment(s *adminruntime.Server) http.HandlerFunc {
 			base64.RawURLEncoding.EncodeToString(enrollmentHash)
 		now := s.CurrentTime()
 		handlerauth.RunIdempotent(
-			s, w, r, "admin:confirm-totp-enrollment", binding, key,
+			s, w, r, 0, "admin:confirm-totp-enrollment", binding, key,
 			request, now.Add(handlerauth.TOTPEnrollmentTTL),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[adminauth.ConfirmTOTPEnrollmentResponse],
@@ -233,7 +233,7 @@ func DisableTOTP(s *adminruntime.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		identity, _ := middleware.AdminIdentityFromContext(r.Context())
 		disabled, err := handlerauth.WithCredentialLock(
-			s, r, adminCredentialLocker(adminCredentialLock{
+			s, r, 0, adminCredentialLocker(adminCredentialLock{
 				userID: identity.UserID,
 			}),
 			func(q sqlc.Querier) (bool, error) {
@@ -271,7 +271,7 @@ func RegenerateTOTPRecoveryCodes(s *adminruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.AdminIdentityFromContext(r.Context())
 		binding := dbvalue.FormatUUID(identity.UserID)
 		handlerauth.RunIdempotent(
-			s, w, r, "admin:regenerate-totp-recovery-codes", binding,
+			s, w, r, 0, "admin:regenerate-totp-recovery-codes", binding,
 			key, struct{}{},
 			s.CurrentTime().Add(handlerauth.RecoveryCodeReplayWindow),
 			func(q *sqlc.Queries) (

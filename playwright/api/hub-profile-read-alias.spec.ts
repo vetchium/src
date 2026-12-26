@@ -106,7 +106,7 @@ test("a Hub session reads local and remote profiles without private email eviden
   const domain = `e2e-${randomUUID()}.example.test`;
   const sgp = new HubAPI(request, "sgp");
   // usa1 is the remote home tenant: deu keeps signup closed for the
-  // regional-admission cases in signup-regions.spec.ts.
+  // regional-admission cases in country-table.spec.ts.
   const usa1 = new HubAPI(request, "usa1");
   let owner: ProfileUser | undefined;
   let viewer: ProfileUser | undefined;
@@ -452,7 +452,7 @@ test("reading a profile whose home tenant cannot be reached over the mesh is una
     );
 
     // config/ci/ind1.json deliberately points ind1's mesh-api at an
-    // unreachable coordinator (see signup-regions.spec.ts). Seeding a
+    // unreachable coordinator (see country-table.spec.ts). Seeding a
     // directory entry that homes an address at ind1, then reading it from
     // sgp, drives the peer relay into that broken resolution without
     // stopping any container.

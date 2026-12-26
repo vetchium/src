@@ -80,6 +80,12 @@ func (f *fakeService) ResolveOrgDomain(
 	return f.orgResolve, f.resolveErr
 }
 
+func (f *fakeService) ListCountryShards(
+	context.Context,
+) (directoryspec.ListCountryShardsResponse, error) {
+	return directoryspec.ListCountryShardsResponse{}, nil
+}
+
 func (f *fakeService) ResolvePrincipal(
 	context.Context, directoryspec.ResolvePrincipalRequest,
 ) (directoryspec.ResolvePrincipalResponse, error) {
@@ -152,8 +158,8 @@ func TestResolveProfileSlugHandler(t *testing.T) {
 	t.Parallel()
 	response := directoryspec.ResolveProfileSlugResponse{
 		HubUserDID: testDID, Slug: testHandle,
-		Kind:         directoryspec.ProfileSlugKindHandle,
-		HomeTenantID: "ind1", RoutingVersion: 1,
+		Kind:           directoryspec.ProfileSlugKindHandle,
+		CountryShardID: 101, CountryShardVersion: 1,
 	}
 	for _, test := range []struct {
 		name       string
@@ -214,8 +220,7 @@ func TestCommandHandlers(t *testing.T) {
 	t.Parallel()
 	principal := directoryspec.PrincipalCommandResponse{
 		HubUserDID: hub.HubUserDID(testDID),
-		Handle:     hub.HubHandle(testHandle), HomeTenantID: "ind1",
-		RoutingVersion: 1, State: directoryspec.PrincipalActive,
+		Handle:     hub.HubHandle(testHandle), CountryShardID: 101, CountryShardVersion: 1, State: directoryspec.PrincipalActive,
 	}
 	alias := directoryspec.HubAlias("mary-jane")
 	for _, test := range []struct {
@@ -227,7 +232,7 @@ func TestCommandHandlers(t *testing.T) {
 			body: `{"command_id":"` + testCommandID + `",` +
 				`"hub_user_did":"` + testDID + `",` +
 				`"handle":"` + testHandle + `",` +
-				`"home_tenant_id":"ind1",` +
+				`"country_shard_id":104,` +
 				`"provisioning_expires_at":"2030-01-01T00:00:00Z",` +
 				`"account_email_digest":"` + testEmailDigest + `",` +
 				`"digest_key_id":"` + testDigestKeyID + `"}`,
@@ -342,7 +347,7 @@ func TestResolveOrgDomainHandler(t *testing.T) {
 			service := &fakeService{
 				orgResolve: directoryspec.ResolveOrgDomainResponse{
 					OrgDID: testDID, Domain: "example.com",
-					HomeTenantID: "ind1", RoutingVersion: 1,
+					CountryShardID: 101, CountryShardVersion: 1,
 				},
 				resolveErr: test.err,
 			}
@@ -388,9 +393,9 @@ func TestResolvePrincipalHandler(t *testing.T) {
 			t.Parallel()
 			service := &fakeService{
 				principalResolve: directoryspec.ResolvePrincipalResponse{
-					PrincipalType: directoryspec.PrincipalOrg,
-					PrincipalDID:  directoryspec.PrincipalDID(testDID),
-					HomeTenantID:  "ind1", RoutingVersion: 1,
+					PrincipalType:  directoryspec.PrincipalOrg,
+					PrincipalDID:   directoryspec.PrincipalDID(testDID),
+					CountryShardID: 101, CountryShardVersion: 1,
 				},
 				resolveErr: test.err,
 			}
@@ -402,7 +407,7 @@ func TestResolvePrincipalHandler(t *testing.T) {
 				t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
 			}
 			if test.status == 200 && (recorder.Header().Get("Cache-Control") !=
-				"no-store" || !strings.Contains(recorder.Body.String(), `"home_tenant_id":"ind1"`)) {
+				"no-store" || !strings.Contains(recorder.Body.String(), `"country_shard_id":101`)) {
 				t.Fatalf("success = %v %s", recorder.Header(), recorder.Body)
 			}
 		})
@@ -413,8 +418,7 @@ func TestOrgCommandHandlers(t *testing.T) {
 	t.Parallel()
 	domain := orgs.OrgDomain("example.com")
 	response := directoryspec.OrgPrincipalCommandResponse{
-		OrgDID: testDID, Domain: &domain, HomeTenantID: "ind1",
-		RoutingVersion: 1, State: directoryspec.PrincipalActive,
+		OrgDID: testDID, Domain: &domain, CountryShardID: 101, CountryShardVersion: 1, State: directoryspec.PrincipalActive,
 	}
 	identity := `"command_id":"` + testCommandID + `","org_did":"` + testDID + `"`
 	for _, test := range []struct {
@@ -424,7 +428,7 @@ func TestOrgCommandHandlers(t *testing.T) {
 		{
 			name: "reserve", wantCommand: "reserve-org",
 			body: `{` + identity + `,"domain":"example.com",` +
-				`"home_tenant_id":"ind1",` +
+				`"country_shard_id":104,` +
 				`"provisioning_expires_at":"2030-01-01T00:00:00Z"}`,
 			handler: ReserveOrgPrincipal,
 		},
@@ -503,7 +507,7 @@ func TestResolveHubAccountEmailHandler(t *testing.T) {
 			t.Parallel()
 			service := &fakeService{
 				resolveEmailResponse: directoryspec.ResolveHubAccountEmailResponse{
-					HomeTenantID: "ind1",
+					CountryShardID: 101, CountryShardVersion: 1,
 				},
 				resolveEmailProblem: test.problem, resolveErr: test.err,
 			}

@@ -17,6 +17,7 @@ import (
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
 	"backend/internal/apiserver"
+	"backend/internal/countrytable"
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
@@ -24,7 +25,6 @@ import (
 	hubruntime "backend/internal/hub"
 	hubauthn "backend/internal/hub/auth"
 	"backend/internal/hub/signupcompletion"
-	"backend/internal/regions"
 )
 
 const signupTTL = 24 * time.Hour
@@ -79,7 +79,7 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 		}
 		var elsewhereCiphertext []byte
 		if registeredElsewhereTenantID != "" {
-			if _, ok := s.Regions.Region(registeredElsewhereTenantID); ok {
+			if _, ok := s.Countries.Tenant(registeredElsewhereTenantID); ok {
 				elsewhereCiphertext, err = encryptElsewherePayload(
 					s, string(request.DisplayName),
 					registeredElsewhereTenantID,
@@ -93,7 +93,7 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 				}
 			} else {
 				s.WarnContext(
-					r.Context(), "Hub account home tenant missing from region catalog",
+					r.Context(), "Hub account home tenant missing from country table",
 					"event", "hub_account_home_tenant_unknown",
 					"tenantID", registeredElsewhereTenantID,
 				)
@@ -102,12 +102,12 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 		}
 
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:request-signup", emailAddress, key, request,
+			s, w, r, handlerauth.SignupCountryShard, "hub:request-signup", emailAddress, key, request,
 			now.Add(signupTTL),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,
 			) {
-				if !s.Signup.Enabled || !s.Regions.Allows(s.TenantID, request.ResidentCountry) {
+				if !s.Signup.Enabled || !s.Countries.AllowsHubSignup(s.TenantID, request.ResidentCountry) {
 					return handlerauth.Failure[struct{}](hubproblem.SignupUnavailableError)
 				}
 				token, tokenHash, err := credentials.NewToken()
@@ -234,7 +234,7 @@ func CompleteSignup(s *hubruntime.Server) http.HandlerFunc {
 		result, err := s.SignupCompletion.Start(
 			r.Context(), request, key,
 			func(country common.CountryCode) bool {
-				return s.Regions.Allows(s.TenantID, country)
+				return s.Countries.AllowsHubSignup(s.TenantID, country)
 			},
 		)
 		var elsewhere *signupcompletion.ErrRegisteredElsewhere
@@ -247,13 +247,13 @@ func CompleteSignup(s *hubruntime.Server) http.HandlerFunc {
 			)
 		case errors.As(err, &elsewhere):
 			// The home tenant is unknown only when the coordinator lookup at
-			// completion time itself failed or named a tenant this catalog
-			// does not have; either way there is no region to offer
+			// completion time itself failed or named a tenant the country
+			// table does not have; either way there is no region to offer
 			// (GU-SIG-005).
-			var home regions.Region
+			var home countrytable.Tenant
 			var ok bool
 			if elsewhere.HomeTenantID != "" {
-				home, ok = s.Regions.Region(elsewhere.HomeTenantID)
+				home, ok = s.Countries.Tenant(elsewhere.HomeTenantID)
 			}
 			if !ok {
 				s.AuthenticationProblem(

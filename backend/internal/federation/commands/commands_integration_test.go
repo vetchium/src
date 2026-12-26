@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -65,6 +67,12 @@ func integrationPools(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 // operations, command results, and audit events afterwards.
 func seedHubUser(t *testing.T, owner *pgxpool.Pool) Principal {
 	t.Helper()
+	return seedHubUserIn(t, owner, 1)
+}
+
+// seedHubUserIn is seedHubUser for a user of the country_shard number.
+func seedHubUserIn(t *testing.T, owner *pgxpool.Pool, number int32) Principal {
+	t.Helper()
 	ctx := context.Background()
 	did, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
@@ -74,10 +82,10 @@ func seedHubUser(t *testing.T, owner *pgxpool.Pool) Principal {
 	raw := hex.EncodeToString(did.Bytes[10:])
 	_, err = owner.Exec(ctx, `INSERT INTO vetchium.hub_users
         (hub_user_did, handle, email_address, email_digest, display_name,
-         password_hash, resident_country, hub_plan_oid)
+         password_hash, resident_country, hub_plan_oid, country_shard_id)
         VALUES ($1, $2, $3, sha256(convert_to($3, 'UTF8')), 'Before',
-                'test-hash', 'SG', 'hub-free-tier')`,
-		did, raw[:8]+"-"+raw[:11], "commands-"+text+"@example.com")
+                'test-hash', 'SG', 'hub-free-tier', $4)`,
+		did, raw[:8]+"-"+raw[:11], "commands-"+text+"@example.com", number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,30 +166,35 @@ type fixedDirectory struct {
 
 func (d fixedDirectory) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	if d.calls != nil {
 		d.calls.Add(1)
 	}
 	if d.err != nil {
-		return directoryspec.ResolvePrincipalResponse{}, nil, d.err
+		return directoryclient.PrincipalRoute{}, nil, d.err
 	}
 	if d.notFound {
 		details := coordinatorproblem.DirectoryEntryNotFoundError
-		return directoryspec.ResolvePrincipalResponse{}, &details, nil
+		return directoryclient.PrincipalRoute{}, &details, nil
 	}
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID,
-		HomeTenantID:  d.home, RoutingVersion: 1,
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType: request.PrincipalType,
+			PrincipalDID:  request.PrincipalDID,
+		},
+		HomeTenantID: d.home,
 	}, nil, nil
 }
 
 type fixedLocator bool
 
-func (l fixedLocator) IsLocal(
+func (l fixedLocator) CountryShard(
 	context.Context, *sqlc.Queries, Principal,
-) (bool, error) {
-	return bool(l), nil
+) (int32, error) {
+	if l {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 // scriptedRelay answers with responses in order, then with fallback.
@@ -231,7 +244,8 @@ func renameRequest(principal Principal, name, key string) Request {
 		Kind: testKind, Authority: principal,
 		AggregateID: dbvalue.FormatUUID(principal.DID),
 		Owner: Owner{
-			Type: OwnerHubUser, ID: dbvalue.FormatUUID(principal.DID),
+			CountryShardID: 1,
+			Type:           OwnerHubUser, ID: dbvalue.FormatUUID(principal.DID),
 		},
 		IdempotencyKey: common.IdempotencyKey(key),
 		RequestDigest:  digest[:],
@@ -766,5 +780,62 @@ func TestExecutorRefusesInitiatorsNotHomedAtTheSource(t *testing.T) {
 	}
 	if name := displayName(t, owner, principal); name != "Before" {
 		t.Fatalf("display name = %q", name)
+	}
+}
+
+// rowNumbers lists the distinct numbers of the rows that query selects.
+func rowNumbers(t *testing.T, owner *pgxpool.Pool, query string, args ...any) string {
+	t.Helper()
+	var numbers string
+	if err := owner.QueryRow(context.Background(),
+		`SELECT COALESCE(string_agg(DISTINCT country_shard_id::text, ','), '')
+        FROM (`+query+`) AS selected`, args...).Scan(&numbers); err != nil {
+		t.Fatal(err)
+	}
+	return numbers
+}
+
+// A local command writes the rows of both accounts in one transaction, each
+// with the number of the account that owns it.
+func TestLocalCommandBetweenTwoNumbers(t *testing.T) {
+	owner, app := integrationPools(t)
+	initiator := seedHubUserIn(t, owner, 2)
+	authority := seedHubUserIn(t, owner, 3)
+	var calls atomic.Int32
+	registry := NewRegistry()
+	registry.Register(testKind, renameHandler(&calls),
+		func(Command) (Principal, bool) { return initiator, true })
+	sender := newTestSender(app, NewExecutor(ExecutorConfig{
+		Pool: app, TenantID: "sgp", Registry: registry,
+	}), &scriptedRelay{})
+	request := renameRequest(authority, "After", "local-command-two-numbers-key-1")
+	request.Owner = Owner{
+		Type: OwnerHubUser, ID: dbvalue.FormatUUID(initiator.DID),
+		CountryShardID: 2,
+	}
+	outcome, err := sender.Send(context.Background(), request)
+	if err != nil || outcome.State != StateSucceeded {
+		t.Fatalf("outcome = %+v, err = %v", outcome, err)
+	}
+	operation := operationRow(t, owner, outcome.OperationID)
+	operationID := dbvalue.FormatUUID(outcome.OperationID)
+	for name, check := range map[string]struct{ want, query, argument string }{
+		"operation": {"2", `SELECT country_shard_id
+            FROM vetchium.federation_operations
+            WHERE operation_id::text = $1`, operationID},
+		"operation audit": {"2", `SELECT country_shard_id
+            FROM vetchium.audit_events WHERE entity_id = $1`, operationID},
+		"command ledger": {"3", `SELECT country_shard_id
+            FROM vetchium.federation_command_ledger
+            WHERE command_id::text = $1`,
+			dbvalue.FormatUUID(operation.CommandID)},
+		"handler audit": {"3", `SELECT country_shard_id
+            FROM vetchium.audit_events
+            WHERE action = 'test.hub-user.renamed' AND entity_id = $1`,
+			dbvalue.FormatUUID(authority.DID)},
+	} {
+		if got := rowNumbers(t, owner, check.query, check.argument); got != check.want {
+			t.Errorf("%s has number %q, want %s", name, got, check.want)
+		}
 	}
 }

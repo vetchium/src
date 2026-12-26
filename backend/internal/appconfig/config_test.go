@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"backend/internal/regions"
+	"backend/internal/countrytable"
 	subscriptionspec "github.com/vetchium/src/typespec/hub/subscriptions"
 )
 
@@ -407,7 +407,7 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
 	passwordFile := filepath.Join(t.TempDir(), "password")
 	path := filepath.Join(t.TempDir(), "config.json")
 	contents := fmt.Sprintf(`{
-  "signupRegionsFile": "/etc/vetchium/signup-regions.json",
+  "countryTableFile": "/etc/vetchium/country-table.json",
   "tenantId": "sgp",
   "env": "dev",
   "database": {
@@ -418,6 +418,9 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "passwordFile": %q,
     "sslMode": "disable",
     "maxConnections": {"adminAPI": 5, "hubAPI": 20, "orgsAPI": 10, "meshAPI": 10, "mcpServer": 5, "workers": 10}
+  },
+  "countryShards": {
+    "refreshTimer": "5m"
   },
   "workers": {
     "retryBackoffLimit": "0s",
@@ -1052,7 +1055,7 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.json")
 	contents := fmt.Sprintf(`{
-  "signupRegionsFile": "/etc/vetchium/signup-regions.json",
+  "countryTableFile": "/etc/vetchium/country-table.json",
   "tenantId": "sgp",
   "env": "dev",
   "database": {
@@ -1063,6 +1066,9 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "passwordFile": %q,
     "sslMode": "verify-full",
     "maxConnections": {"adminAPI": 5, "hubAPI": 20, "orgsAPI": 10, "meshAPI": 10, "mcpServer": 5, "workers": 10}
+  },
+  "countryShards": {
+    "refreshTimer": "5m"
   },
   "workers": {
     "retryBackoffLimit": "5m",
@@ -1193,7 +1199,7 @@ func TestOrgUnavailableFixtureConfiguration(t *testing.T) {
 	if cfg.Env != EnvironmentCI || cfg.TenantID != "sgp" || cfg.OrgsAPIServer.Signup.Enabled {
 		t.Fatal("Org unavailable fixture must be a CI sgp instance with signup unavailable")
 	}
-	catalog, err := regions.Load(filepath.Join("..", "..", "..", "config", "ci", "fixtures", "orgs-unavailable-regions.json"))
+	catalog, err := countrytable.Load(filepath.Join("..", "..", "..", "config", "ci", "fixtures", "orgs-unavailable-country-table.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

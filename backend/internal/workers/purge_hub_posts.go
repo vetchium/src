@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -10,6 +11,7 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/hubquotes"
 	"backend/internal/hubrepeats"
+	"backend/internal/shardtx"
 )
 
 // hubPostPurgeBatch bounds the rows one commit changes (PST-RET-001).
@@ -20,7 +22,11 @@ const hubPostPurgeBatch = 1000
 type purgeStep struct {
 	table  string
 	action string
-	run    func(context.Context, *sqlc.Queries, pgtype.Timestamptz) (int64, error)
+	// shards lists the country_shards that may have rows for run.
+	shards func(context.Context, pgtype.Timestamptz) ([]int32, error)
+	run    func(
+		context.Context, *sqlc.Queries, int32, pgtype.Timestamptz,
+	) (int64, error)
 }
 
 // purgeHubPosts removes posts, revisions, and reply texts older than five
@@ -33,55 +39,77 @@ func (w *Worker) purgeHubPosts(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the post cutoff: %w", err)
 	}
+	read := sqlc.New(w.hubPostDB)
 	steps := []purgeStep{
 		{table: "hub_post_revisions", action: "hub.posts.purged",
-			run: func(ctx context.Context, q *sqlc.Queries, c pgtype.Timestamptz) (int64, error) {
-				return q.PurgeHubPostRevisions(ctx, sqlc.PurgeHubPostRevisionsParams{
-					Cutoff: c, Batch: hubPostPurgeBatch,
-				})
+			shards: read.ListPurgeableHubPostRevisionShards,
+			run: func(
+				ctx context.Context, q *sqlc.Queries, number int32,
+				c pgtype.Timestamptz,
+			) (int64, error) {
+				return q.PurgeHubPostRevisions(ctx,
+					sqlc.PurgeHubPostRevisionsParams{
+						CountryShardID: number, Cutoff: c, Batch: hubPostPurgeBatch,
+					})
 			}},
-		{table: "hub_posts", action: "hub.posts.retired", run: retireHubPosts},
+		{table: "hub_posts", action: "hub.posts.retired",
+			shards: read.ListRetirableHubPostShards, run: retireHubPosts},
 		{table: "hub_posts", action: "hub.posts.purged",
-			run: func(ctx context.Context, q *sqlc.Queries, c pgtype.Timestamptz) (int64, error) {
+			shards: read.ListPurgeableHubPostShards,
+			run: func(
+				ctx context.Context, q *sqlc.Queries, number int32,
+				c pgtype.Timestamptz,
+			) (int64, error) {
 				return q.PurgeHubPosts(ctx, sqlc.PurgeHubPostsParams{
-					Cutoff: c, Batch: hubPostPurgeBatch,
+					CountryShardID: number, Cutoff: c, Batch: hubPostPurgeBatch,
 				})
 			}},
 		{table: "hub_reply_revisions", action: "hub.posts.purged",
-			run: func(ctx context.Context, q *sqlc.Queries, c pgtype.Timestamptz) (int64, error) {
-				return q.PurgeHubReplyRevisions(ctx, sqlc.PurgeHubReplyRevisionsParams{
-					Cutoff: c, Batch: hubPostPurgeBatch,
-				})
+			shards: read.ListPurgeableHubReplyRevisionShards,
+			run: func(
+				ctx context.Context, q *sqlc.Queries, number int32,
+				c pgtype.Timestamptz,
+			) (int64, error) {
+				return q.PurgeHubReplyRevisions(ctx,
+					sqlc.PurgeHubReplyRevisionsParams{
+						CountryShardID: number, Cutoff: c, Batch: hubPostPurgeBatch,
+					})
 			}},
 		{table: "hub_reply_texts", action: "hub.posts.purged",
-			run: func(ctx context.Context, q *sqlc.Queries, c pgtype.Timestamptz) (int64, error) {
-				return q.PurgeHubReplyTexts(ctx, sqlc.PurgeHubReplyTextsParams{
-					Cutoff: c, Batch: hubPostPurgeBatch,
-				})
+			shards: read.ListPurgeableHubReplyTextShards,
+			run: func(
+				ctx context.Context, q *sqlc.Queries, number int32,
+				c pgtype.Timestamptz,
+			) (int64, error) {
+				return q.PurgeHubReplyTexts(ctx,
+					sqlc.PurgeHubReplyTextsParams{
+						CountryShardID: number, Cutoff: c, Batch: hubPostPurgeBatch,
+					})
 			}},
 	}
+	var failures []error
 	for _, step := range steps {
-		for {
-			count, err := w.purgeHubPostBatch(ctx, step, cutoff)
-			if err != nil {
-				return fmt.Errorf("purge %s: %w", step.table, err)
-			}
-			if count < hubPostPurgeBatch {
-				break
-			}
+		numbers, err := step.shards(ctx, cutoff)
+		if err == nil {
+			err = eachCountryShard(ctx, numbers, maxDrainBatches,
+				func(number int32) (bool, error) {
+					count, err := w.purgeHubPostBatch(ctx, step, number, cutoff)
+					return count >= hubPostPurgeBatch, err
+				})
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("purge %s: %w", step.table, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
-// retireHubPosts removes one batch of old live posts and enqueues
-// hub-post-unquoted for each quote of a timeline post (PST-QTE-006) and
-// hub-post-unrepeated for each Repeat (PST-RET-001).
 func retireHubPosts(
-	ctx context.Context, q *sqlc.Queries, cutoff pgtype.Timestamptz,
+	ctx context.Context, q *sqlc.Queries, number int32,
+	cutoff pgtype.Timestamptz,
 ) (int64, error) {
 	retired, err := q.RetireHubPosts(ctx, sqlc.RetireHubPostsParams{
-		Cutoff: cutoff, Batch: hubPostPurgeBatch,
+		CountryShardID: number, Cutoff: cutoff, Batch: hubPostPurgeBatch,
 	})
 	if err != nil {
 		return 0, err
@@ -117,15 +145,16 @@ func retireHubPosts(
 // purgeHubPostBatch runs one batch of step and its audit event in one
 // transaction. A batch that changes nothing commits nothing.
 func (w *Worker) purgeHubPostBatch(
-	ctx context.Context, step purgeStep, cutoff pgtype.Timestamptz,
+	ctx context.Context, step purgeStep, number int32,
+	cutoff pgtype.Timestamptz,
 ) (int64, error) {
-	tx, err := w.hubPostDB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, w.hubPostDB, number)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
-	count, err := step.run(ctx, q, cutoff)
+	count, err := step.run(ctx, q, number, cutoff)
 	if err != nil {
 		return 0, err
 	}

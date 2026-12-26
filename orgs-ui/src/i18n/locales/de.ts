@@ -324,6 +324,12 @@ export const de = {
     name: "Name",
     value: "Wert",
   },
+  location: {
+    germany: "Deutschland",
+    india: "Indien",
+    singapore: "Singapur",
+    "us-east": "USA Ost",
+  },
   region: {
     label: "Region",
     help: "Das Konto Ihrer Organisation befindet sich in genau einer Region. Wählen Sie die Region, in der sie sich registriert hat.",

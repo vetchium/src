@@ -43,6 +43,7 @@ SELECT
     scheduled_billing_interval
 FROM vetchium.hub_users
 WHERE subscription_period_end <= sqlc.arg(at)
+    AND country_shard_id = sqlc.arg(country_shard_id)
   AND hub_user_did <> ALL (
       COALESCE(sqlc.arg(skipped_hub_user_dids)::uuid[], '{}')
   )
@@ -50,6 +51,7 @@ ORDER BY subscription_period_end, hub_user_did
 LIMIT sqlc.arg(batch_size)
 FOR NO KEY UPDATE SKIP LOCKED;
 
+-- FOR UPDATE: a downgrade clears profile_alias, which has a unique key.
 -- name: SaveHubSubscriptionStates :one
 -- The single write statement shared by the set-plan handler and the worker.
 -- A jsonb array with explicit `->>`/`->` field extraction lets one statement
@@ -237,13 +239,15 @@ SELECT
     preferred_language,
     hub_plan_oid,
     scheduled_hub_plan_oid,
-    subscription_period_end
+    subscription_period_end,
+    country_shard_id
 FROM vetchium.hub_users
 WHERE hub_user_state = 'active'
   AND hub_plan_oid <> 'hub-free-tier'
   AND scheduled_hub_plan_oid IS NOT NULL
   AND subscription_period_end > sqlc.arg(at)
   AND subscription_period_end <= sqlc.arg(at) + interval '7 days'
+  AND country_shard_id = sqlc.arg(country_shard_id)
   AND hub_user_did <> ALL (
       COALESCE(sqlc.arg(skipped_hub_user_dids)::uuid[], '{}')
   )
@@ -295,3 +299,17 @@ WITH inserted AS (
     RETURNING audit_event_id
 )
 SELECT EXISTS (SELECT 1 FROM audit) AS queued;
+
+-- name: ListDueHubSubscriptionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_users
+WHERE subscription_period_end <= sqlc.arg(at);
+
+-- name: ListEndingHubSubscriptionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_users
+WHERE hub_user_state = 'active'
+  AND hub_plan_oid <> 'hub-free-tier'
+  AND scheduled_hub_plan_oid IS NOT NULL
+  AND subscription_period_end > sqlc.arg(at)
+  AND subscription_period_end <= sqlc.arg(at) + interval '7 days';

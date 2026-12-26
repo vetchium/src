@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
@@ -74,10 +76,12 @@ func TestPeerViewerMustBeHomedByCertificateTenant(t *testing.T) {
 		ViewerHubUserDID: viewer,
 		ViewerHandle:     handle,
 	}
-	resolved := directoryspec.ResolveProfileSlugResponse{
-		HubUserDID:   viewer,
-		Slug:         handle,
-		Kind:         directoryspec.ProfileSlugKindHandle,
+	resolved := directoryclient.ProfileSlugRoute{
+		ResolveProfileSlugResponse: directoryspec.ResolveProfileSlugResponse{
+			HubUserDID: viewer,
+			Slug:       handle,
+			Kind:       directoryspec.ProfileSlugKindHandle,
+		},
 		HomeTenantID: "sgp",
 	}
 	if !viewerBelongsToCaller(resolved, request, "sgp") {
@@ -102,8 +106,11 @@ func TestResolvedAliasMustMatchEffectiveHomeProfile(t *testing.T) {
 	profile := profilespec.PublicProfile{
 		Handle: "abcde000-123456789ab", ProfileAlias: &alias,
 	}
-	resolved := directoryspec.ResolveProfileSlugResponse{
-		Slug: string(alias), Kind: directoryspec.ProfileSlugKindAlias,
+	resolved := directoryclient.ProfileSlugRoute{
+		ResolveProfileSlugResponse: directoryspec.ResolveProfileSlugResponse{
+			Slug: string(alias),
+			Kind: directoryspec.ProfileSlugKindAlias,
+		},
 	}
 	if !profileMatchesResolvedSlug(profile, resolved) {
 		t.Fatal("effective alias was rejected")

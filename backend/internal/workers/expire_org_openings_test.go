@@ -16,10 +16,16 @@ type openingExpiryStub struct {
 	err    error
 }
 
+func (s *openingExpiryStub) ListExpiredOrgOpeningShards(
+	context.Context,
+) ([]int32, error) {
+	return []int32{testShard}, nil
+}
+
 func (s *openingExpiryStub) ExpireOrgOpenings(
-	_ context.Context, tenantID string,
+	_ context.Context, arg sqlc.ExpireOrgOpeningsParams,
 ) (sqlc.ExpireOrgOpeningsRow, error) {
-	if tenantID != "test" {
+	if arg.TenantID != "test" || arg.CountryShardID != testShard {
 		panic("wrong tenant")
 	}
 	s.calls++
@@ -33,6 +39,7 @@ func TestExpireOrgOpeningsDrainsFullBatch(t *testing.T) {
 	stub := &openingExpiryStub{counts: []int32{100, 1}}
 	w := &Worker{
 		openingExpiryQueries: stub,
+		openingExpiryWrite:   directWrite[openingExpiryQueries](stub),
 		tenantID:             "test",
 		log:                  slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -52,6 +59,7 @@ func TestExpireOrgOpeningsBoundsOneRun(t *testing.T) {
 	stub := &openingExpiryStub{counts: counts}
 	w := &Worker{
 		openingExpiryQueries: stub,
+		openingExpiryWrite:   directWrite[openingExpiryQueries](stub),
 		tenantID:             "test",
 		log:                  slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -65,8 +73,10 @@ func TestExpireOrgOpeningsBoundsOneRun(t *testing.T) {
 
 func TestExpireOrgOpeningsReturnsQueryError(t *testing.T) {
 	want := errors.New("database unavailable")
+	stub := &openingExpiryStub{err: want}
 	w := &Worker{
-		openingExpiryQueries: &openingExpiryStub{err: want},
+		openingExpiryQueries: stub,
+		openingExpiryWrite:   directWrite[openingExpiryQueries](stub),
 		tenantID:             "test",
 		log:                  slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}

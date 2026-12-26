@@ -92,7 +92,7 @@ func SetSubscriptionPlan(s *hubruntime.Server) http.HandlerFunc {
 			TenantID: s.TenantID, Offers: s.Offers, Now: s.CurrentTime,
 		}
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:set-subscription-plan",
+			s, w, r, identity.CountryShardID, "hub:set-subscription-plan",
 			dbvalue.FormatUUID(identity.UserDID), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (

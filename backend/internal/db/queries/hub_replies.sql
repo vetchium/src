@@ -198,6 +198,7 @@ FROM vetchium.hub_reply_texts AS r
 JOIN vetchium.federation_operations AS o ON o.operation_id = r.operation_id
 WHERE r.state = 'pending'
   AND o.expires_at < now()
+  AND r.country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY o.expires_at, r.reply_id
 LIMIT sqlc.arg(page_limit);
 
@@ -247,7 +248,7 @@ WHERE p.post_id = sqlc.arg(post_id)
 SELECT r.post_id, r.reply_id, r.parent_reply_id, r.reply_to_reply_id,
     r.reply_to_handle, r.author_hub_user_did,
     r.author_handle, r.author_tenant_id, r.body, r.revision, r.state,
-    r.child_count, r.child_row_count, r.created_at
+    r.child_count, r.child_row_count, r.created_at, r.country_shard_id
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
   AND r.reply_id = sqlc.arg(reply_id)
@@ -281,7 +282,7 @@ WITH post AS (
     WHERE EXISTS (SELECT 1 FROM post)
       AND (sqlc.narg(parent_reply_id)::text IS NULL
            OR EXISTS (SELECT 1 FROM parent))
-    ON CONFLICT (post_id, reply_id) DO NOTHING
+    ON CONFLICT (post_id, reply_id, country_shard_id) DO NOTHING
     RETURNING 1
 )
 SELECT EXISTS (SELECT 1 FROM post) AS post_live,
@@ -498,11 +499,13 @@ WHERE r.post_id = sqlc.arg(post_id)
 -- receivers insert only while the post is live, in the one statement that
 -- inserts, so that statement has committed or aborted by then (PST-RPL-013).
 -- name: ListRemovedHubPostsForCleanup :many
-SELECT p.post_id, p.author_hub_user_did, p.version, p.cleanup_author_cursor
+SELECT p.post_id, p.author_hub_user_did, p.version, p.cleanup_author_cursor,
+    p.country_shard_id
 FROM vetchium.hub_posts AS p
 WHERE p.state <> 'live'
   AND p.cleanup_done_at IS NULL
   AND (p.removed_at IS NULL OR p.removed_at < now() - interval '1 minute')
+  AND p.country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY p.removed_at NULLS LAST, p.post_id
 LIMIT sqlc.arg(page_limit);
 
@@ -567,3 +570,17 @@ SET cleanup_done_at = now()
 WHERE p.post_id = sqlc.arg(post_id)
   AND p.state <> 'live'
   AND p.cleanup_done_at IS NULL;
+
+-- name: ListExpiredPendingHubReplyShards :many
+SELECT DISTINCT r.country_shard_id
+FROM vetchium.hub_reply_texts AS r
+JOIN vetchium.federation_operations AS o ON o.operation_id = r.operation_id
+WHERE r.state = 'pending'
+  AND o.expires_at < now();
+
+-- name: ListRemovedHubPostShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_posts
+WHERE state <> 'live'
+  AND cleanup_done_at IS NULL
+  AND (removed_at IS NULL OR removed_at < now() - interval '1 minute');

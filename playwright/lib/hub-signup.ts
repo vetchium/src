@@ -13,6 +13,14 @@ export interface SignedUpHubUser {
   password: string;
 }
 
+/** A data country that each CI tenant holds. */
+export const DEFAULT_COUNTRY: Record<TestTenant, string> = {
+  deu: "DE",
+  ind1: "IN",
+  sgp: "SG",
+  usa1: "US",
+};
+
 /**
  * Signs up a new Hub user in a tenant, following the email
  * verification link through Mailpit, and returns the identifiers and
@@ -52,7 +60,7 @@ export async function signup(
 ): Promise<SignedUpHubUser> {
   const displayName = options.displayName ?? "Independent User";
   const language = options.language ?? "en-US";
-  const residentCountry = options.residentCountry ?? "FR";
+  const residentCountry = options.residentCountry ?? DEFAULT_COUNTRY[tenant];
   const signupKey = hubIdempotencyKey();
   const completeKey = hubIdempotencyKey();
   keys.push(signupKey, completeKey);

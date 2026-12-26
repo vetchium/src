@@ -6,6 +6,9 @@ import (
 	"errors"
 	"testing"
 
+	"backend/internal/shardtest"
+	"backend/internal/shardtx"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	federationspec "github.com/vetchium/src/typespec/federation"
@@ -70,7 +73,7 @@ func (f *fixture) answerAsAgency(
 ) (sqlc.VetchiumOrgChatRequest, error) {
 	t.Helper()
 	ctx := context.Background()
-	tx, err := f.app.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
@@ -24,6 +26,7 @@ func TestOrgDirectoryCommandsIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
+	seedShards(t, pool)
 	reset := func() {
 		t.Helper()
 		_, err := pool.Exec(ctx, `TRUNCATE
@@ -48,7 +51,7 @@ func TestOrgDirectoryCommandsIntegration(t *testing.T) {
 	const secondDID orgs.OrgDID = "018f7e32-7b5a-7d31-8fd0-f7e2a852f145"
 	reserve := directoryspec.ReserveOrgPrincipalRequest{
 		CommandID: "4569b853-4778-4e67-a635-5f41b06585f5",
-		OrgDID:    firstDID, Domain: "example.com", HomeTenantID: "deu",
+		OrgDID:    firstDID, Domain: "example.com", CountryShardID: directorytest.ShardOf("deu"),
 		ProvisioningExpiresAt: time.Now().UTC().Add(time.Hour),
 	}
 	reserved, err := service.ReserveOrgPrincipal(ctx, "deu", reserve)
@@ -64,7 +67,7 @@ func TestOrgDirectoryCommandsIntegration(t *testing.T) {
 	// the first reservation is still only provisioning.
 	rival := directoryspec.ReserveOrgPrincipalRequest{
 		CommandID: "905c6bd6-6b12-4192-a16c-76f0bf00403e",
-		OrgDID:    secondDID, Domain: "example.com", HomeTenantID: "sgp",
+		OrgDID:    secondDID, Domain: "example.com", CountryShardID: directorytest.ShardOf("sgp"),
 		ProvisioningExpiresAt: time.Now().UTC().Add(time.Hour),
 	}
 	lost, err := service.ReserveOrgPrincipal(ctx, "sgp", rival)
@@ -85,7 +88,7 @@ func TestOrgDirectoryCommandsIntegration(t *testing.T) {
 	activated, err := service.ActivateOrgPrincipal(ctx, "deu", activate)
 	assertOrgSuccess(t, activated, err, directoryspec.PrincipalActive, "example.com")
 	resolved, err := service.ResolveOrgDomain(ctx, "example.com")
-	if err != nil || resolved.OrgDID != firstDID || resolved.HomeTenantID != "deu" {
+	if err != nil || resolved.OrgDID != firstDID || resolved.CountryShardID != directorytest.ShardOf("deu") {
 		t.Fatalf("resolved = %+v, err = %v", resolved, err)
 	}
 
@@ -161,7 +164,7 @@ func TestOrgDirectoryCommandsIntegration(t *testing.T) {
 	expired := directoryspec.ReserveOrgPrincipalRequest{
 		CommandID: "c1a9a3f2-5a0e-4a8b-9d4e-2f6b7c8d9e01",
 		OrgDID:    "018f7e32-7b5a-7d31-8fd0-f7e2a852f146",
-		Domain:    "expired.example.com", HomeTenantID: "ind1",
+		Domain:    "expired.example.com", CountryShardID: directorytest.ShardOf("ind1"),
 		ProvisioningExpiresAt: time.Now().UTC().Add(time.Hour),
 	}
 	if _, err := service.ReserveOrgPrincipal(ctx, "ind1", expired); err != nil {

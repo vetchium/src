@@ -130,7 +130,7 @@ func AssignOpeningProvider(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[marketplace.OpeningProviders]
-		handlerauth.RunIdempotent(s, w, r, "orgs:assign-opening-provider",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:assign-opening-provider",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				fail := func(details problem.Body) (result, *handlerauth.Problem, error) {
@@ -233,7 +233,7 @@ func UnassignOpeningProvider(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[marketplace.OpeningProviders]
-		handlerauth.RunIdempotent(s, w, r, "orgs:unassign-opening-provider",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:unassign-opening-provider",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				ctx := r.Context()

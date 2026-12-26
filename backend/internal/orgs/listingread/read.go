@@ -20,6 +20,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/directoryclient"
 	"backend/internal/listingclient"
 )
 
@@ -27,10 +28,10 @@ import (
 type Directory interface {
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
-	) (directoryspec.ResolveOrgDomainResponse, *problem.Details, error)
+	) (directoryclient.OrgDomainRoute, *problem.Details, error)
 	ResolvePrincipal(
 		context.Context, directoryspec.ResolvePrincipalRequest,
-	) (directoryspec.ResolvePrincipalResponse, *problem.Details, error)
+	) (directoryclient.PrincipalRoute, *problem.Details, error)
 }
 
 // LocalOrgs finds an Org this tenant homes.

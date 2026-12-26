@@ -11,8 +11,10 @@ import (
 	"github.com/vetchium/src/typespec/problem"
 
 	"backend/internal/apiserver"
+	"backend/internal/countrytable"
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
+	"backend/internal/directoryclient"
 	"backend/internal/federation/commands"
 	"backend/internal/imagesanitize"
 	orgai "backend/internal/orgs/ai"
@@ -24,7 +26,6 @@ import (
 	"backend/internal/orgs/workfanout"
 	"backend/internal/profileclient"
 	"backend/internal/publicopeningclient"
-	"backend/internal/regions"
 	"backend/internal/workclient"
 )
 
@@ -33,14 +34,14 @@ import (
 type Directory interface {
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
-	) (directoryspec.ResolveOrgDomainResponse, *problem.Details, error)
+	) (directoryclient.OrgDomainRoute, *problem.Details, error)
 }
 
 type Server struct {
 	*apiserver.Runtime
 	Queries          sqlc.Querier
 	Directory        Directory
-	Regions          *regions.Catalog
+	Countries        *countrytable.Table
 	SignupCompletion *signupcompletion.Service
 	Domains          *domainverification.Service
 	// Commands sends durable commands to other tenants' aggregates.
@@ -59,7 +60,7 @@ type Server struct {
 	Profiles *profileclient.Client
 	// Openings reads public Openings across tenants (MKT-SRC-004).
 	Openings *publicopeningclient.Client
-	Signup   regions.Admission
+	Signup   countrytable.Admission
 	// AllowSpecialUseDomains admits signups for names such as acme.test.
 	AllowSpecialUseDomains bool
 

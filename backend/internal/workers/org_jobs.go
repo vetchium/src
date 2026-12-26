@@ -31,7 +31,11 @@ type orgEmailQueries interface {
 	ScheduleOrgEmailRetry(
 		context.Context, sqlc.ScheduleOrgEmailRetryParams,
 	) (bool, error)
-	PruneOrgEphemeralData(context.Context, string) (int64, error)
+	ListDueOrgEmailShards(context.Context) ([]int32, error)
+	ListPrunableOrgEphemeralShards(context.Context) ([]int32, error)
+	PruneOrgEphemeralData(
+		context.Context, sqlc.PruneOrgEphemeralDataParams,
+	) (int64, error)
 }
 
 type OrgSignupRecovery interface {
@@ -61,12 +65,15 @@ type OrgWork struct {
 
 type orgJobs struct {
 	queries  orgEmailQueries
+	write    shardWrite[orgEmailQueries]
 	work     OrgWork
 	tenantID string
 }
 
 func (w *Worker) EnableOrgs(config appconfig.Workers, work OrgWork) {
-	jobs := &orgJobs{queries: w.orgQueries, work: work, tenantID: w.tenantID}
+	jobs := &orgJobs{
+		queries: w.orgQueries, write: w.orgWrite, work: work, tenantID: w.tenantID,
+	}
 	w.orgs = jobs
 	w.jobs = append(w.jobs,
 		periodicJob{
@@ -100,37 +107,60 @@ func (w *Worker) EnableOrgs(config appconfig.Workers, work OrgWork) {
 }
 
 func (w *Worker) pruneOrgEphemeralData(ctx context.Context) error {
-	deleted, err := w.orgs.queries.PruneOrgEphemeralData(ctx, w.tenantID)
+	numbers, err := w.orgs.queries.ListPrunableOrgEphemeralShards(ctx)
 	if err != nil {
-		return fmt.Errorf("prune Org ephemeral data: %w", err)
+		return fmt.Errorf("list country shards with Org ephemeral data: %w", err)
 	}
-	if deleted > 0 {
-		w.log.Info("Org ephemeral data pruned", "count", deleted)
-	}
-	return nil
+	// One batch for each number; a backlog completes over later runs.
+	return eachCountryShard(ctx, numbers, len(numbers),
+		func(number int32) (bool, error) {
+			var deleted int64
+			if err := w.orgs.write(ctx, number,
+				func(q orgEmailQueries) (err error) {
+					deleted, err = q.PruneOrgEphemeralData(ctx,
+						sqlc.PruneOrgEphemeralDataParams{
+							CountryShardID: number, TenantID: w.tenantID,
+						})
+					return err
+				}); err != nil {
+				return false, fmt.Errorf("prune Org ephemeral data: %w", err)
+			}
+			if deleted > 0 {
+				w.log.Info("Org ephemeral data pruned", "count", deleted)
+			}
+			return false, nil
+		})
 }
 
 func (w *Worker) deliverOrgEmail(ctx context.Context) error {
-	for range maxOrgEmailBatchSize {
-		delivered, err := w.deliverNextOrgEmail(ctx)
-		if err != nil || !delivered {
-			return err
-		}
+	numbers, err := w.orgs.queries.ListDueOrgEmailShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards with due Org email: %w", err)
 	}
-	return nil
+	return eachCountryShard(ctx, numbers, maxOrgEmailBatchSize,
+		func(number int32) (bool, error) {
+			return w.deliverNextOrgEmail(ctx, number)
+		})
 }
 
-func (w *Worker) deliverNextOrgEmail(ctx context.Context) (bool, error) {
+func (w *Worker) deliverNextOrgEmail(
+	ctx context.Context, number int32,
+) (bool, error) {
 	delivery := w.orgs.work.Email
 	leaseToken, err := dbvalue.NewUUID()
 	if err != nil {
 		return false, err
 	}
 	now := delivery.currentTime()
-	row, err := w.orgs.queries.ClaimOrgEmail(ctx, sqlc.ClaimOrgEmailParams{
-		LeaseToken:  leaseToken,
-		LeasedUntil: dbvalue.Timestamp(now.Add(delivery.LeaseTTL)),
-		TenantID:    w.tenantID,
+	var row sqlc.ClaimOrgEmailRow
+	err = w.orgs.write(ctx, number, func(q orgEmailQueries) (err error) {
+		row, err = q.ClaimOrgEmail(ctx, sqlc.ClaimOrgEmailParams{
+			CountryShardID: number,
+			LeaseToken:     leaseToken,
+			LeasedUntil:    dbvalue.Timestamp(now.Add(delivery.LeaseTTL)),
+			TenantID:       w.tenantID,
+		})
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -147,19 +177,21 @@ func (w *Worker) deliverNextOrgEmail(ctx context.Context) (bool, error) {
 			"error", err,
 		)
 		if markErr := w.recordOrgEmailFailure(
-			ctx, row, leaseToken, now,
+			ctx, number, row, leaseToken, now,
 		); markErr != nil {
 			return true, errors.Join(err, markErr)
 		}
 		return true, nil
 	}
-	marked, err := w.orgs.queries.MarkOrgEmailSent(
-		ctx, sqlc.MarkOrgEmailSentParams{
+	var marked bool
+	err = w.orgs.write(ctx, number, func(q orgEmailQueries) (err error) {
+		marked, err = q.MarkOrgEmailSent(ctx, sqlc.MarkOrgEmailSentParams{
 			OrgEmailOutboxID: row.OrgEmailOutboxID,
 			LeaseToken:       leaseToken,
 			TenantID:         w.tenantID,
-		},
-	)
+		})
+		return err
+	})
 	if err != nil {
 		return true, fmt.Errorf("mark Org email sent: %w", err)
 	}
@@ -201,18 +233,21 @@ func (w *Worker) sendClaimedOrgEmail(
 }
 
 func (w *Worker) recordOrgEmailFailure(
-	ctx context.Context, row sqlc.ClaimOrgEmailRow, leaseToken pgtype.UUID,
-	now time.Time,
+	ctx context.Context, number int32, row sqlc.ClaimOrgEmailRow,
+	leaseToken pgtype.UUID, now time.Time,
 ) error {
 	delivery := w.orgs.work.Email
 	if int(row.AttemptCount) >= delivery.MaxAttempts {
-		marked, err := w.orgs.queries.MarkOrgEmailFailed(
-			ctx, sqlc.MarkOrgEmailFailedParams{
-				OrgEmailOutboxID: row.OrgEmailOutboxID,
-				LeaseToken:       leaseToken,
-				TenantID:         w.tenantID,
-			},
-		)
+		var marked bool
+		err := w.orgs.write(ctx, number, func(q orgEmailQueries) (err error) {
+			marked, err = q.MarkOrgEmailFailed(ctx,
+				sqlc.MarkOrgEmailFailedParams{
+					OrgEmailOutboxID: row.OrgEmailOutboxID,
+					LeaseToken:       leaseToken,
+					TenantID:         w.tenantID,
+				})
+			return err
+		})
 		if err != nil {
 			return fmt.Errorf("mark Org email failed: %w", err)
 		}
@@ -222,14 +257,17 @@ func (w *Worker) recordOrgEmailFailure(
 		return nil
 	}
 	retryDelay := time.Minute << min(row.AttemptCount-1, 10)
-	marked, err := w.orgs.queries.ScheduleOrgEmailRetry(
-		ctx, sqlc.ScheduleOrgEmailRetryParams{
-			NextAttemptAt:    dbvalue.Timestamp(now.Add(retryDelay)),
-			OrgEmailOutboxID: row.OrgEmailOutboxID,
-			LeaseToken:       leaseToken,
-			TenantID:         w.tenantID,
-		},
-	)
+	var marked bool
+	err := w.orgs.write(ctx, number, func(q orgEmailQueries) (err error) {
+		marked, err = q.ScheduleOrgEmailRetry(ctx,
+			sqlc.ScheduleOrgEmailRetryParams{
+				NextAttemptAt:    dbvalue.Timestamp(now.Add(retryDelay)),
+				OrgEmailOutboxID: row.OrgEmailOutboxID,
+				LeaseToken:       leaseToken,
+				TenantID:         w.tenantID,
+			})
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("schedule Org email retry: %w", err)
 	}

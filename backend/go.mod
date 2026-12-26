@@ -56,4 +56,7 @@ require (
 	gopkg.in/ini.v1 v1.67.3 // indirect
 )
 
-tool backend/internal/singlecommit/cmd/singlecommit
+tool (
+	backend/internal/namedshard/cmd/namedshard
+	backend/internal/singlecommit/cmd/singlecommit
+)

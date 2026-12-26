@@ -8,7 +8,7 @@ import { regionTable } from "../app/regions";
 import { useAuth } from "../auth/AuthContext";
 import { SignupRequestForm } from "../features/signup/SignupRequestForm";
 
-const orgSignupRegions = regionTable.regions.filter(
+const orgSignupRegions = regionTable.tenants.filter(
   (region) => region.orgSignupEnabled,
 );
 

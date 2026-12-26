@@ -213,7 +213,7 @@ function OpeningSearch({ sessionRegion }: { sessionRegion: string }) {
               onChange={(value: string) =>
                 change({ org_domain: undefined }, value)
               }
-              options={regionTable.regions.map((entry) => ({
+              options={regionTable.tenants.map((entry) => ({
                 value: entry.tenantId,
                 label: regionLabel(entry.tenantId),
               }))}

@@ -96,7 +96,7 @@ test("Hub user browses a remote Org, filters Openings, and sees safe published a
     page.getByRole("heading", { name: "Playwright Org" }),
   ).toBeVisible();
   await expect(
-    page.getByText(`${remote.domain} · Based in Singapore`),
+    page.getByText(`${remote.domain} · Based in United States`),
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Remote engineer" }),

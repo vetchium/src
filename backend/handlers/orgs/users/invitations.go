@@ -1,6 +1,7 @@
 package users
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -79,7 +80,7 @@ func InviteUsers(s *orgsruntime.Server) http.HandlerFunc {
 		expiresAt := now.Add(s.InvitationTTL)
 		type result = handlerauth.Result[users.InviteUsersResponse]
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:invite-users",
+			s, w, r, identity.CountryShardID, "orgs:invite-users",
 			dbvalue.FormatUUID(identity.UserID), key, request,
 			now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
@@ -268,7 +269,7 @@ func ResendInvitation(s *orgsruntime.Server) http.HandlerFunc {
 		expiresAt := now.Add(s.InvitationTTL)
 		type result = handlerauth.Result[users.ResendInvitationResponse]
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:resend-invitation",
+			s, w, r, identity.CountryShardID, "orgs:resend-invitation",
 			dbvalue.FormatUUID(identity.UserID), key, request,
 			now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
@@ -336,15 +337,16 @@ func CancelInvitations(s *orgsruntime.Server) http.HandlerFunc {
 		for index, address := range request.EmailAddresses {
 			addresses[index] = string(address)
 		}
-		allFound, err := s.Queries.CancelOrgInvitations(
-			r.Context(), sqlc.CancelOrgInvitationsParams{
-				OrgDid:         identity.OrgDID,
-				EmailAddresses: addresses,
-				TenantID:       s.TenantID,
-				ActorOrgUserID: dbvalue.FormatUUID(identity.UserID),
-				IdempotencyKey: pgtype.Text{},
-			},
-		)
+		allFound, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (bool, error) {
+				return q.CancelOrgInvitations(r.Context(), sqlc.CancelOrgInvitationsParams{
+					OrgDid:         identity.OrgDID,
+					EmailAddresses: addresses,
+					TenantID:       s.TenantID,
+					ActorOrgUserID: dbvalue.FormatUUID(identity.UserID),
+					IdempotencyKey: pgtype.Text{},
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "cancel Org invitations", err)
 			return
@@ -399,66 +401,110 @@ func AcceptInvitation(s *orgsruntime.Server) http.HandlerFunc {
 		}
 		tokenHash := credentials.TokenHash(string(request.InvitationToken))
 		type result = handlerauth.Result[users.AcceptInvitationResponse]
+		number, err := handlerauth.ShardOrZero(
+			s.Queries.GetOrgInvitationShard(r.Context(), tokenHash),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Org invitation", err)
+			return
+		}
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:accept-invitation",
+			s, w, r, number, "orgs:accept-invitation",
 			base64.RawURLEncoding.EncodeToString(tokenHash), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
-				invalid := func() (result, *handlerauth.Problem, error) {
-					return handlerauth.AuthenticationFailure[users.AcceptInvitationResponse](
-						orgsproblem.InvitationInvalidError,
-						orgsauthn.InvitationChallenge,
-					)
-				}
-				org, err := q.LockOrgForInvitation(r.Context(), tokenHash)
-				if errors.Is(err, pgx.ErrNoRows) {
-					return invalid()
-				}
-				if err != nil {
-					return result{}, nil, err
-				}
-				limit := seatLimit(org.OrgPlanOid)
-				passwordHash, err := credentials.HashPassword(string(request.Password))
-				if err != nil {
-					return result{}, nil, err
-				}
-				userID, err := dbvalue.NewUUID()
-				if err != nil {
-					return result{}, nil, err
-				}
-				row, err := q.AcceptOrgInvitation(
-					r.Context(), sqlc.AcceptOrgInvitationParams{
-						OrgDid:            org.OrgDid,
-						TokenHash:         tokenHash,
-						SeatLimit:         limit,
-						NewOrgUserID:      userID,
-						PreferredLanguage: string(request.PreferredLanguage),
-						PasswordHash:      passwordHash,
-						TenantID:          s.TenantID,
-						IdempotencyKey:    dbvalue.Text(string(key)),
-					},
-				)
-				if err != nil {
-					return result{}, nil, err
-				}
-				switch row.Result {
-				case "invalid-token":
-					return invalid()
-				case "user-exists":
-					return handlerauth.Failure[users.AcceptInvitationResponse](
-						orgsproblem.UserAlreadyExistsError,
-					)
-				case "limit-reached":
-					return result{}, userLimitReached(limit), nil
-				}
-				return result{
-					Status: http.StatusCreated,
-					Body: users.AcceptInvitationResponse{
-						Domain:       orgs.OrgDomain(row.Domain),
-						EmailAddress: common.EmailAddress(row.EmailAddress),
-					},
-				}, nil, nil
+				return invitationAcceptance{
+					TokenHash:         tokenHash,
+					Password:          string(request.Password),
+					PreferredLanguage: string(request.PreferredLanguage),
+					TenantID:          s.TenantID,
+					IdempotencyKey:    string(key),
+					Hash:              credentials.HashPassword,
+				}.run(r.Context(), q)
 			},
 		)
 	}
+}
+
+type invitationAcceptanceStore interface {
+	CheckOrgInvitationToken(context.Context, []byte) (pgtype.UUID, error)
+	LockOrgForInvitation(context.Context, []byte) (sqlc.LockOrgForInvitationRow, error)
+	AcceptOrgInvitation(context.Context, sqlc.AcceptOrgInvitationParams) (
+		sqlc.AcceptOrgInvitationRow, error,
+	)
+}
+
+type invitationAcceptance struct {
+	TokenHash         []byte
+	Password          string
+	PreferredLanguage string
+	TenantID          string
+	IdempotencyKey    string
+	Hash              func(string) (string, error)
+}
+
+// run hashes the password between a check of the token and the Org lock: the
+// hash is slow and every seat change of the Org waits for that lock. An unknown
+// token costs no hash, and the lock checks the token again.
+func (a invitationAcceptance) run(
+	ctx context.Context, q invitationAcceptanceStore,
+) (handlerauth.Result[users.AcceptInvitationResponse], *handlerauth.Problem, error) {
+	type result = handlerauth.Result[users.AcceptInvitationResponse]
+	invalid := func() (result, *handlerauth.Problem, error) {
+		return handlerauth.AuthenticationFailure[users.AcceptInvitationResponse](
+			orgsproblem.InvitationInvalidError,
+			orgsauthn.InvitationChallenge,
+		)
+	}
+	if _, err := q.CheckOrgInvitationToken(ctx, a.TokenHash); errors.Is(err, pgx.ErrNoRows) {
+		return invalid()
+	} else if err != nil {
+		return result{}, nil, err
+	}
+	passwordHash, err := a.Hash(a.Password)
+	if err != nil {
+		return result{}, nil, err
+	}
+	userID, err := dbvalue.NewUUID()
+	if err != nil {
+		return result{}, nil, err
+	}
+	org, err := q.LockOrgForInvitation(ctx, a.TokenHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return invalid()
+	}
+	if err != nil {
+		return result{}, nil, err
+	}
+	limit := seatLimit(org.OrgPlanOid)
+	row, err := q.AcceptOrgInvitation(ctx, sqlc.AcceptOrgInvitationParams{
+		OrgDid:            org.OrgDid,
+		TokenHash:         a.TokenHash,
+		SeatLimit:         limit,
+		NewOrgUserID:      userID,
+		PreferredLanguage: a.PreferredLanguage,
+		PasswordHash:      passwordHash,
+		TenantID:          a.TenantID,
+		IdempotencyKey:    dbvalue.Text(a.IdempotencyKey),
+	})
+	if err != nil {
+		return result{}, nil, err
+	}
+	switch row.Result {
+	case "invalid-token":
+		return invalid()
+	case "user-exists":
+		return handlerauth.Failure[users.AcceptInvitationResponse](
+			orgsproblem.UserAlreadyExistsError,
+		)
+	case "limit-reached":
+		return result{}, userLimitReached(limit), nil
+	}
+	return result{
+		Status: http.StatusCreated,
+		Body: users.AcceptInvitationResponse{
+			Domain:       orgs.OrgDomain(row.Domain),
+			EmailAddress: common.EmailAddress(row.EmailAddress),
+		},
+	}, nil, nil
 }

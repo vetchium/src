@@ -27,6 +27,12 @@ type hubEmailQueryStub struct {
 	retryTime time.Time
 }
 
+func (s *hubEmailQueryStub) ListDueHubEmailShards(
+	context.Context,
+) ([]int32, error) {
+	return []int32{testShard}, nil
+}
+
 func (s *hubEmailQueryStub) ClaimHubEmail(
 	context.Context, sqlc.ClaimHubEmailParams,
 ) (sqlc.ClaimHubEmailRow, error) {
@@ -223,7 +229,8 @@ func testEmailWorker(
 	}
 	worker := &Worker{
 		hubEmailQueries: queries, hubEmailDelivery: delivery,
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		hubEmailWrite: directWrite[hubEmailQueries](queries),
+		log:           slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	return worker, queries, sender
 }

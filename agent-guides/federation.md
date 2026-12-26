@@ -44,10 +44,11 @@ are in [`hub-signup.md`](hub-signup.md).
 
 - One global PostgreSQL database owns principal routing and global uniqueness.
   For a Hub user it stores only the DID, permanent handle, optional paid alias,
-  home tenant, routing version, lifecycle state, account-email digest claims,
-  and the timestamps those invariants need. For an Org it stores only the DID,
-  home tenant, routing version, lifecycle state, and owned domains
-  ([`orgs.md`](orgs.md)).
+  country_shard number, lifecycle state, account-email digest claims, and the
+  timestamps those invariants need. For an Org it stores only the DID,
+  country_shard number, lifecycle state, and owned domains
+  ([`orgs.md`](orgs.md)). The number's tenant is in `country_shards`
+  ([`country-shards.md`](country-shards.md)).
 - Never store credentials, raw email addresses, profile fields, work-email
   evidence, subscription state, hiring data, or other tenant-owned business
   data there.
@@ -67,12 +68,14 @@ are in [`hub-signup.md`](hub-signup.md).
   `global_audit_events`, and `global_outbox_events` in the same transaction.
   Only the reaper and prune jobs write outside a command, and they audit in the
   same statement.
-- Every command checks the caller tenant against the principal's
-  `home_tenant_id` (`directory-caller-tenant-mismatch`) and requires an active
-  principal, unless its rule says otherwise.
+- Every command checks that the caller's tenant holds the principal's
+  country_shard (`directory-caller-tenant-mismatch`), before the command
+  ledger, and requires an active principal, unless its rule says otherwise.
 - `resolve-principal` (`{principal_type, principal_did}`, `hub_user` or
-  `org`) returns the home tenant and routing version of an active principal,
+  `org`) returns the country_shard number and version of an active principal,
   else `directory-entry-not-found`. It routes durable commands.
+- `list-country-shards` (`{}`) returns every country_shard with its data
+  country, tenant, and version, to any tenant.
 
 ## Identity digest key
 
@@ -145,8 +148,8 @@ are in [`hub-signup.md`](hub-signup.md).
 | `directory-reservation-cancelled` | 409 | Reserve for an abandoned change id; no side effects |
 
 - **GU-DIR-001** `resolve-hub-account-email` takes `{email_digest,
-  digest_key_id}` and returns only `home_tenant_id` for a `provisioning` or
-  `active` claim, else 404. Never return the DID.
+  digest_key_id}` and returns only the country_shard number and version for a
+  `provisioning` or `active` claim, else 404. Never return the DID.
 - **GU-DIR-002** `reserve-hub-principal` carries `account_email_digest` and
   `digest_key_id` and inserts a `provisioning` claim in the same statement as
   the principal and handle. Insert the claim before the handle so an email
@@ -243,6 +246,9 @@ command-result ledger at the authority; no per-feature reliability protocol.
   `backend/internal/federation/commandkinds`, which hub-api, orgs-api,
   mesh-api, and workers all use, and initiate with `Sender.Send` after
   authorizing the caller's own user.
+  - `Request.Owner.CountryShardID` is the initiator's number
+    ([`country-shards.md`](country-shards.md)): the operation's rows carry it,
+    and the executor's rows carry the authority's.
   - `Request.AggregateID`, kind, and idempotency key identify the operation;
     `RequestDigest` covers the caller's request, not ids minted into the
     payload.
@@ -334,7 +340,9 @@ command-result ledger at the authority; no per-feature reliability protocol.
     `federation.event.received` audit event covers them. An error rolls back
     and the event is redelivered.
   - The workers' `deliver-federation-events` jobs claim up to 100 due events
-    in one statement (`FOR UPDATE SKIP LOCKED`, one lease for the batch).
+    (`FOR UPDATE SKIP LOCKED`, one lease for the batch), one statement for
+    each sender country_shard, the longest waiting first. Completion, retry,
+    and failure also use one transaction for each sender number.
     `workers.deliverFederationEventsConcurrency` (1 to 16, 4 in the shipped
     configs) loops run at once; each repeats without a pause while its batch
     is full. A local destination is applied in process, each event in a
@@ -384,7 +392,8 @@ command-result ledger at the authority; no per-feature reliability protocol.
     metrics. A permanent failure writes `federation.event.delivery-failed`;
     the receiver's `federation.event.received` stays.
   - A delivered row leaves `federation_outbox` for
-    `federation_outbox_history` in one statement per batch, so the outbox
+    `federation_outbox_history` in one statement per batch and sender number,
+    so the outbox
     holds only pending and failed rows. The history, partitioned by month
     on `delivered_at`, keeps the event id, kind, destination principal,
     aggregate type, id, and version, attempt count, enqueue and delivery

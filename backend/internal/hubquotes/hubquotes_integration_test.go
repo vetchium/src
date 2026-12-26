@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -39,11 +41,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -111,11 +109,23 @@ func (f *fixture) applyCounts() {
 	q := sqlc.New(f.owner)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if _, err := q.ApplyHubPostCountDeltas(f.ctx, 1000); err != nil {
+		numbers, err := q.ListHubCountDeltaShards(f.ctx)
+		if err != nil {
 			f.t.Fatal(err)
 		}
-		if _, err := q.ApplyHubUserCountDeltas(f.ctx, 1000); err != nil {
-			f.t.Fatal(err)
+		for _, number := range numbers {
+			if _, err := q.ApplyHubPostCountDeltas(f.ctx,
+				sqlc.ApplyHubPostCountDeltasParams{
+					CountryShardID: number, Batch: 1000,
+				}); err != nil {
+				f.t.Fatal(err)
+			}
+			if _, err := q.ApplyHubUserCountDeltas(f.ctx,
+				sqlc.ApplyHubUserCountDeltasParams{
+					CountryShardID: number, Batch: 1000,
+				}); err != nil {
+				f.t.Fatal(err)
+			}
 		}
 		if f.scalar(`SELECT ((SELECT count(*) FROM vetchium.hub_post_count_deltas
             WHERE post_id = ANY($1)) + (SELECT count(*)

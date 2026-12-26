@@ -72,7 +72,7 @@ func SendMessage(s *orgsruntime.Server) http.HandlerFunc {
 		message := outgoing{text: request.Text, suggestion: request.Suggestion}
 		now := s.CurrentTime()
 		type result = handlerauth.Result[contacts.ConversationMessage]
-		handlerauth.RunIdempotent(s, w, r, "orgs:send-message",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:send-message",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(replayWindow),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				ctx := r.Context()
@@ -321,7 +321,7 @@ func DeleteMessage(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[contacts.ConversationMessage]
-		handlerauth.RunIdempotent(s, w, r, "orgs:delete-message",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:delete-message",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(replayWindow),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				ctx := r.Context()
@@ -393,10 +393,13 @@ func MarkConversationRead(s *orgsruntime.Server) http.HandlerFunc {
 			s.Problem(r.Context(), w, orgsproblem.ConversationNotFoundError)
 			return
 		}
-		if _, err := s.Queries.MarkOrgConversationRead(r.Context(), sqlc.MarkOrgConversationReadParams{
-			OrgDid: identity.OrgDID, HubUserDid: contact.HubUserDid,
-			TenantID: s.TenantID, ActorID: identity.UserID,
-		}); err != nil && !isNoRows(err) {
+		if _, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (int64, error) {
+				return q.MarkOrgConversationRead(r.Context(), sqlc.MarkOrgConversationReadParams{
+					OrgDid: identity.OrgDID, HubUserDid: contact.HubUserDid,
+					TenantID: s.TenantID, ActorID: identity.UserID,
+				})
+			}); err != nil && !isNoRows(err) {
 			s.InternalError(r.Context(), w, "mark conversation read", err)
 			return
 		}

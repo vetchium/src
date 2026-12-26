@@ -34,7 +34,7 @@ func AddProfessionalEmail(s *hubruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:profile:add-professional-email",
+			s, w, r, identity.CountryShardID, "hub:profile:add-professional-email",
 			dbvalue.FormatUUID(identity.UserDID), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (
@@ -88,7 +88,7 @@ func DeleteProfessionalEmail(s *hubruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:profile:delete-professional-email",
+			s, w, r, identity.CountryShardID, "hub:profile:delete-professional-email",
 			dbvalue.FormatUUID(identity.UserDID), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (

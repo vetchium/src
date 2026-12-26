@@ -37,7 +37,7 @@ export const regionTable = parseRegionTable(tables.regions, environment);
 
 const orgSettings = parseOrgRegionSettings(
   tables.org,
-  regionTable.regions.map((region) => region.tenantId),
+  regionTable.tenants.map((region) => region.tenantId),
 );
 
 export const dnsOverHTTPS = parseDNSOverHTTPS(tables.org);

@@ -41,7 +41,7 @@ export const regionStore = createRegionStore({
 
 const hubSettings = parseHubRegionSettings(
   tables.hub,
-  regionTable.regions.map((region) => region.tenantId),
+  regionTable.tenants.map((region) => region.tenantId),
 );
 
 export function hubRegionSettings(tenantId: string): HubRegionSettings {

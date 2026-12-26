@@ -6,6 +6,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/hubfollows"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -18,37 +19,44 @@ const (
 // copy commits on its own with its audit event and hub-follow-ended event.
 func (w *Worker) reapHubPendingFollows(ctx context.Context) error {
 	total := 0
-	for range maxHubPendingFollowBatches {
-		expired, err := w.queries.ListExpiredPendingHubFollows(ctx, hubPendingFollowBatchSize)
-		if err != nil {
-			return fmt.Errorf("list pending Hub follows: %w", err)
-		}
-		for _, row := range expired {
-			reaped, err := w.reapHubPendingFollow(ctx, hubfollows.PendingFollow{
-				Follower: row.LocalHubUserDid, Followee: row.RemoteHubUserDid,
-			})
-			if err != nil {
-				return fmt.Errorf("reap pending Hub follow: %w", err)
-			}
-			if reaped {
-				total++
-			}
-		}
-		if len(expired) < hubPendingFollowBatchSize {
-			break
-		}
+	numbers, err := w.queries.ListExpiredPendingHubFollowShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards with pending follows: %w", err)
 	}
+	err = eachCountryShard(ctx, numbers, maxHubPendingFollowBatches,
+		func(number int32) (bool, error) {
+			expired, err := w.queries.ListExpiredPendingHubFollows(ctx,
+				sqlc.ListExpiredPendingHubFollowsParams{
+					CountryShardID: number, PageLimit: hubPendingFollowBatchSize,
+				})
+			if err != nil {
+				return false, fmt.Errorf("list pending Hub follows: %w", err)
+			}
+			for _, row := range expired {
+				reaped, err := w.reapHubPendingFollow(ctx, number,
+					hubfollows.PendingFollow{
+						Follower: row.LocalHubUserDid, Followee: row.RemoteHubUserDid,
+					})
+				if err != nil {
+					return false, fmt.Errorf("reap pending Hub follow: %w", err)
+				}
+				if reaped {
+					total++
+				}
+			}
+			return len(expired) >= hubPendingFollowBatchSize, nil
+		})
 	if total > 0 {
 		w.log.Info("pending Hub follows reaped",
 			"event", "hub_pending_follows_reaped", "count", total)
 	}
-	return nil
+	return err
 }
 
 func (w *Worker) reapHubPendingFollow(
-	ctx context.Context, pending hubfollows.PendingFollow,
+	ctx context.Context, number int32, pending hubfollows.PendingFollow,
 ) (bool, error) {
-	tx, err := w.hubPostDB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, w.hubPostDB, number)
 	if err != nil {
 		return false, err
 	}

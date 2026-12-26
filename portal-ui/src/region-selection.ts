@@ -1,11 +1,15 @@
-import type { PortalRegion, RegionTable } from "./regions.ts";
+import {
+  countryTenants,
+  type PortalRegion,
+  type RegionTable,
+} from "./regions.ts";
 import { createRememberedSessionStorage } from "./session.ts";
 
 export function findRegion(
   table: RegionTable,
   tenantId: unknown,
 ): PortalRegion | undefined {
-  return table.regions.find((region) => region.tenantId === tenantId);
+  return table.tenants.find((region) => region.tenantId === tenantId);
 }
 
 /**
@@ -31,9 +35,7 @@ export function initialRegion(
       continue;
     }
     if (country === undefined) continue;
-    const recommended =
-      table.recommendations[country as keyof RegionTable["recommendations"]];
-    return recommended ?? table.defaultTenant;
+    return countryTenants(table, country)[0] ?? table.defaultTenant;
   }
   return table.defaultTenant;
 }

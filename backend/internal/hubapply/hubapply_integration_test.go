@@ -10,6 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -30,18 +34,14 @@ import (
 // integrationPools returns the owner pool for fixtures and cleanup, and a
 // pool acting as the application role so the audit_required trigger applies
 // to everything the handler commits.
-func integrationPools(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
+func integrationPools(t testing.TB) (*pgxpool.Pool, *pgxpool.Pool) {
 	t.Helper()
 	databaseURL := os.Getenv("TENANT_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +50,8 @@ func integrationPools(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 		_, err := conn.Exec(ctx, "SET ROLE vetchium_app")
 		return err
 	}
+	// Enough for the benchmark's most parallel applicants.
+	config.MaxConns = 32
 	app, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +60,7 @@ func integrationPools(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 	return owner, app
 }
 
-func newDID(t *testing.T) pgtype.UUID {
+func newDID(t testing.TB) pgtype.UUID {
 	t.Helper()
 	did, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
@@ -76,7 +78,7 @@ type fixture struct {
 
 // newFixture seeds an active Org with opening 1 published, and removes the
 // Org, its audit events, and the command results afterwards.
-func newFixture(t *testing.T) *fixture {
+func newFixture(t testing.TB) *fixture {
 	t.Helper()
 	owner, app := integrationPools(t)
 	ctx := context.Background()
@@ -145,15 +147,17 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	home := directoryspec.TenantID("sgp")
 	if string(request.PrincipalDID) == dbvalue.FormatUUID(f.elsewhere) {
 		home = "deu"
 	}
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID, HomeTenantID: home,
-		RoutingVersion: 1,
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType: request.PrincipalType,
+			PrincipalDID:  request.PrincipalDID,
+		},
+		HomeTenantID: home,
 	}, nil, nil
 }
 

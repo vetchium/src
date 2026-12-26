@@ -1,0 +1,99 @@
+// Package shardtest checks, in database tests, which country_shard the rows of
+// a transaction carry (agent-guides/country-shards.md, CS-WRT-001).
+package shardtest
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Name makes every row that config's connections insert without a
+// transaction's own number default to number. Use it for the pool that seeds
+// the accounts of a test.
+func Name(config *pgxpool.Config, number int32) {
+	config.ConnConfig.RuntimeParams["vetchium.country_shard_id"] =
+		strconv.Itoa(int(number))
+}
+
+// RequireWritten finds the transaction that wrote the row xmin selects (a
+// query of one xmin::text) and fails unless every row that transaction
+// inserted or updated, in any table, has number, and each table of tables has
+// one. A savepoint is a transaction of its own here: select a row that the code
+// under test wrote, not one written outside its savepoint. Deleted rows are
+// not seen.
+func RequireWritten(
+	t testing.TB, owner *pgxpool.Pool, number int32, tables []string,
+	xmin string, args ...any,
+) {
+	t.Helper()
+	ctx := context.Background()
+	var transaction string
+	if err := owner.QueryRow(ctx, xmin, args...).Scan(&transaction); err != nil {
+		t.Fatalf("find the transaction: %v", err)
+	}
+	rows, err := owner.Query(ctx, `SELECT c.relname
+        FROM pg_catalog.pg_class AS c
+        JOIN pg_catalog.pg_attribute AS a ON a.attrelid = c.oid
+        WHERE c.relnamespace = 'vetchium'::regnamespace
+          AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+          AND a.attname = 'country_shard_id' AND NOT a.attisdropped
+        ORDER BY c.relname`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var written []string
+	for _, table := range all {
+		found, err := owner.Query(ctx, `SELECT DISTINCT country_shard_id FROM `+
+			pgx.Identifier{"vetchium", table}.Sanitize()+
+			` WHERE xmin::text = $1`, transaction)
+		if err != nil {
+			t.Fatal(err)
+		}
+		numbers, err := pgx.CollectRows(found, pgx.RowTo[int32])
+		if err != nil {
+			t.Fatalf("%s: %v", table, err)
+		}
+		if len(numbers) == 0 {
+			continue
+		}
+		written = append(written, table)
+		if !slices.Equal(numbers, []int32{number}) {
+			t.Errorf("%s has numbers %v, want %d", table, numbers, number)
+		}
+	}
+	for _, table := range tables {
+		if !slices.Contains(written, table) {
+			t.Errorf("the transaction wrote %v, without %s", written, table)
+		}
+	}
+}
+
+// Number is the number that tests give their accounts where any number other
+// than the column default's 1 would show a write that names none.
+const Number int32 = 2
+
+// OwnerPool is a pool of the schema owner, closed with t, whose rows default
+// to Number.
+func OwnerPool(t testing.TB, databaseURL string) *pgxpool.Pool {
+	t.Helper()
+	config, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	Name(config, Number)
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}

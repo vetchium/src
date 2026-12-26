@@ -26,6 +26,7 @@ import (
 	"backend/cmd/profiling-seed/internal/tenantdb"
 	"backend/internal/credentials"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtx"
 )
 
 // batchSize is the number of rows of one transaction (PRF-SEED-004).
@@ -225,9 +226,21 @@ type regionSeeder struct {
 	global       *pgxpool.Pool
 	log          *slog.Logger
 	have         existing
+	countryShard int32
 }
 
 func (s regionSeeder) seed(ctx context.Context) (*regionAccounts, error) {
+	shardID, err := globaldb.New(s.global).FindCountryShard(
+		ctx, globaldb.FindCountryShardParams{
+			DataCountry: s.region.country, TenantID: s.region.id,
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"country_shard for %s in %s: %w", s.region.country, s.region.id, err,
+		)
+	}
+	s.countryShard = shardID
 	result := &regionAccounts{BaseURL: s.region.baseURL}
 	if err := s.seedOrgs(ctx, result); err != nil {
 		return nil, fmt.Errorf("seed Orgs: %w", err)
@@ -248,7 +261,8 @@ func (s regionSeeder) token(kind string, account, user int) (string, []byte) {
 	return sessionToken(s.cfg.sessionKey, s.region.id, kind, account, user)
 }
 
-func inTransaction(
+//vetchium:global-database
+func inGlobalTransaction(
 	ctx context.Context, pool *pgxpool.Pool, work func(pgx.Tx) error,
 ) error {
 	tx, err := pool.Begin(ctx)
@@ -291,7 +305,7 @@ func (s regionSeeder) seedHubUsers(
 		}
 		sessions := tenantdb.InsertHubSessionsParams{TenantID: s.region.id}
 		principals := globaldb.InsertHubPrincipalsParams{
-			HomeTenantID: s.region.id,
+			CountryShardID: s.countryShard, TenantID: s.region.id,
 		}
 		batch := make([]hubAccount, 0, rows)
 		for number := start; number < end; number++ {
@@ -337,7 +351,7 @@ func (s regionSeeder) seedHubUsers(
 			principals.ActivatedPayloads = append(principals.ActivatedPayloads, activated)
 			batch = append(batch, hubAccount{Handle: handle, Token: token})
 		}
-		if err := inTransaction(ctx, s.tenant, func(tx pgx.Tx) error {
+		if err := shardtx.Run(ctx, s.tenant, s.countryShard, func(tx pgx.Tx) error {
 			queries := tenantdb.New(tx)
 			if err := queries.InsertHubUsers(ctx, users); err != nil {
 				return err
@@ -346,7 +360,7 @@ func (s regionSeeder) seedHubUsers(
 		}); err != nil {
 			return fmt.Errorf("tenant database: %w", err)
 		}
-		if err := inTransaction(ctx, s.global, func(tx pgx.Tx) error {
+		if err := inGlobalTransaction(ctx, s.global, func(tx pgx.Tx) error {
 			return globaldb.New(tx).InsertHubPrincipals(ctx, principals)
 		}); err != nil {
 			return fmt.Errorf("global database: %w", err)
@@ -360,9 +374,10 @@ func (s regionSeeder) hubPayload(
 	did pgtype.UUID, handle string, state directoryspec.PrincipalState,
 ) (string, error) {
 	return auditPayload(directoryspec.PrincipalCommandResponse{
-		HubUserDID: hub.HubUserDID(dbvalue.FormatUUID(did)),
-		Handle:     hub.HubHandle(handle), HomeTenantID: directoryspec.TenantID(s.region.id),
-		RoutingVersion: 1, State: state,
+		HubUserDID:          hub.HubUserDID(dbvalue.FormatUUID(did)),
+		Handle:              hub.HubHandle(handle),
+		CountryShardID:      directoryspec.CountryShardID(s.countryShard),
+		CountryShardVersion: 1, State: state,
 	})
 }
 
@@ -409,7 +424,7 @@ func (s regionSeeder) seedOrgs(
 			TenantID:     s.region.id,
 		}
 		principals := globaldb.InsertOrgPrincipalsParams{
-			HomeTenantID: s.region.id,
+			CountryShardID: s.countryShard, TenantID: s.region.id,
 		}
 		batch := make([]orgAccount, 0, end-start)
 		for number := start; number < end; number++ {
@@ -471,7 +486,7 @@ func (s regionSeeder) seedOrgs(
 			}
 			batch = append(batch, account)
 		}
-		if err := inTransaction(ctx, s.tenant, func(tx pgx.Tx) error {
+		if err := shardtx.Run(ctx, s.tenant, s.countryShard, func(tx pgx.Tx) error {
 			queries := tenantdb.New(tx)
 			if err := queries.InsertOrgs(ctx, orgRows); err != nil {
 				return err
@@ -480,7 +495,7 @@ func (s regionSeeder) seedOrgs(
 		}); err != nil {
 			return fmt.Errorf("tenant database: %w", err)
 		}
-		if err := inTransaction(ctx, s.global, func(tx pgx.Tx) error {
+		if err := inGlobalTransaction(ctx, s.global, func(tx pgx.Tx) error {
 			return globaldb.New(tx).InsertOrgPrincipals(ctx, principals)
 		}); err != nil {
 			return fmt.Errorf("global database: %w", err)
@@ -496,7 +511,8 @@ func (s regionSeeder) orgPayload(
 	orgDomain := orgs.OrgDomain(domain)
 	return auditPayload(directoryspec.OrgPrincipalCommandResponse{
 		OrgDID: orgs.OrgDID(dbvalue.FormatUUID(did)), Domain: &orgDomain,
-		HomeTenantID: directoryspec.TenantID(s.region.id), RoutingVersion: 1,
-		State: state,
+		CountryShardID:      directoryspec.CountryShardID(s.countryShard),
+		CountryShardVersion: 1,
+		State:               state,
 	})
 }

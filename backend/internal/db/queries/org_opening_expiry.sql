@@ -4,6 +4,7 @@ WITH due AS (
     FROM vetchium.org_openings
     WHERE opening_state IN ('published', 'paused')
       AND expires_at <= now()
+      AND org_openings.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY expires_at, org_opening_id
     LIMIT 100
     FOR UPDATE SKIP LOCKED
@@ -79,3 +80,9 @@ SELECT (SELECT count(*) FROM expired)::integer AS expired_count,
     (SELECT count(*) FROM cancelled_history)::integer AS cancelled_history_count,
     (SELECT count(*) FROM expired_audit)::integer AS expired_audit_count,
     (SELECT count(*) FROM cancelled_audit)::integer AS cancelled_audit_count;
+
+-- name: ListExpiredOrgOpeningShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_openings
+WHERE opening_state IN ('published', 'paused')
+  AND expires_at <= now();

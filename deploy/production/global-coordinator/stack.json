@@ -63,6 +63,10 @@
         {
           "source": "global_coordinator_config",
           "target": "/etc/vetchium/global-coordinator.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -133,6 +137,10 @@
     "global_coordinator_config": {
       "file": "./config.json",
       "name": "global-coordinator-${GLOBAL_COORDINATOR_CONFIG_HASH:?run via make}"
+    },
+    "country_table": {
+      "file": "../country-table.json",
+      "name": "global-coordinator-country-table-${COUNTRY_TABLE_HASH:?run via make}"
     }
   },
   "networks": {

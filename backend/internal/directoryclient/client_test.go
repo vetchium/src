@@ -8,13 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	"github.com/vetchium/src/typespec/hub"
 )
 
 func TestCommandUsesBearerCredentialAndDecodesSuccess(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(directorytest.Handler(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/directory/reserve-hub-principal" ||
 			r.Header.Get("Authorization") != "Bearer secret" {
 			t.Fatalf("request = %s, authorization = %q", r.URL.Path, r.Header.Get("Authorization"))
@@ -24,8 +26,8 @@ func TestCommandUsesBearerCredentialAndDecodesSuccess(t *testing.T) {
             "hub_user_did":"018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
             "handle":"abcde000-0123456789a",
             "profile_alias":null,
-            "home_tenant_id":"ind1",
-            "routing_version":1,
+            "country_shard_id":104,
+            "country_shard_version":1,
             "state":"provisioning"
         }`))
 	}))
@@ -36,19 +38,20 @@ func TestCommandUsesBearerCredentialAndDecodesSuccess(t *testing.T) {
 		context.Background(), directoryspec.ReserveHubPrincipalRequest{
 			CommandID:  "4569b853-4778-4e67-a635-5f41b06585f5",
 			HubUserDID: "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
-			Handle:     "abcde000-0123456789a", HomeTenantID: "ind1",
+			Handle:     "abcde000-0123456789a", CountryShardID: directorytest.ShardOf("ind1"),
 			ProvisioningExpiresAt: time.Now().Add(time.Hour),
 		},
 	)
 	if err != nil || outcome.Principal == nil ||
-		outcome.Principal.State != directoryspec.PrincipalProvisioning {
+		outcome.Principal.State != directoryspec.PrincipalProvisioning ||
+		outcome.Principal.HomeTenantID != "ind1" {
 		t.Fatalf("outcome = %+v, err = %v", outcome, err)
 	}
 }
 
 func TestCommandPreservesProblemDetails(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(directorytest.Handler(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(http.StatusConflict)
 		_, _ = w.Write([]byte(`{
@@ -73,7 +76,7 @@ func TestCommandPreservesProblemDetails(t *testing.T) {
 
 func TestCommandRejectsOversizedResponse(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(directorytest.Handler(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(make([]byte, maxResponseBytes+1))
 	}))
@@ -96,25 +99,25 @@ func TestOrgCommandDecodesAndValidatesResponse(t *testing.T) {
 		{
 			name: "released domain", valid: true,
 			body: `{"org_did":"018f7e32-7b5a-7d31-8fd0-f7e2a852f144",` +
-				`"domain":null,"home_tenant_id":"ind1",` +
-				`"routing_version":1,"state":"active"}`,
+				`"domain":null,"country_shard_id":104,` +
+				`"country_shard_version":1,"state":"active"}`,
 		},
 		{
 			name: "non-normalized domain",
 			body: `{"org_did":"018f7e32-7b5a-7d31-8fd0-f7e2a852f144",` +
-				`"domain":"Example.com","home_tenant_id":"ind1",` +
-				`"routing_version":1,"state":"active"}`,
+				`"domain":"Example.com","country_shard_id":104,` +
+				`"country_shard_version":1,"state":"active"}`,
 		},
 		{
 			name: "unknown field",
 			body: `{"org_did":"018f7e32-7b5a-7d31-8fd0-f7e2a852f144",` +
-				`"domain":null,"home_tenant_id":"ind1",` +
-				`"routing_version":1,"state":"active","extra":1}`,
+				`"domain":null,"country_shard_id":104,` +
+				`"country_shard_version":1,"state":"active","extra":1}`,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			server := httptest.NewServer(http.HandlerFunc(
+			server := httptest.NewServer(directorytest.Handler(
 				func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path != "/directory/release-org-domain" {
 						t.Errorf("path = %s", r.URL.Path)
@@ -141,7 +144,7 @@ func TestOrgCommandDecodesAndValidatesResponse(t *testing.T) {
 
 func TestResolveOrgDomainPreservesNotFound(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(
+	server := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusNotFound)
@@ -164,13 +167,13 @@ func TestResolveOrgDomainPreservesNotFound(t *testing.T) {
 
 func TestResolveHubAccountEmailDecodesResponse(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(
+	server := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/directory/resolve-hub-account-email" {
 				t.Errorf("path = %s", r.URL.Path)
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"home_tenant_id":"sgp"}`))
+			_, _ = w.Write([]byte(`{"country_shard_id":101,"country_shard_version":1}`))
 		},
 	))
 	defer server.Close()
@@ -188,7 +191,7 @@ func TestResolveHubAccountEmailDecodesResponse(t *testing.T) {
 
 func TestReserveHubAccountEmailChangeDecodesAndValidates(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(
+	server := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"state":"reserved"}`))
@@ -215,15 +218,15 @@ func TestResolvePrincipalValidatesTheAnswerMatchesTheQuestion(t *testing.T) {
 		valid bool
 	}{
 		{"matching", `{"principal_type":"org","principal_did":"` + did +
-			`","home_tenant_id":"usa1","routing_version":1}`, true},
+			`","country_shard_id":102,"country_shard_version":1}`, true},
 		{"other principal", `{"principal_type":"hub_user","principal_did":"` +
-			did + `","home_tenant_id":"usa1","routing_version":1}`, false},
-		{"bad tenant", `{"principal_type":"org","principal_did":"` + did +
-			`","home_tenant_id":"US","routing_version":1}`, false},
+			did + `","country_shard_id":102,"country_shard_version":1}`, false},
+		{"bad country_shard", `{"principal_type":"org","principal_did":"` + did +
+			`","country_shard_id":7,"country_shard_version":1}`, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			server := httptest.NewServer(http.HandlerFunc(
+			server := httptest.NewServer(directorytest.Handler(
 				func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path != "/directory/resolve-principal" {
 						t.Errorf("path = %s", r.URL.Path)

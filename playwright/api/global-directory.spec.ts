@@ -1,10 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { APIRequestContext } from "@playwright/test";
 import type {
   AbandonHubAccountEmailChangeRequest,
   ActivateHubPrincipalRequest,
   FinalizeHubAccountEmailChangeRequest,
   HubAccountEmailChangeReservationResponse,
+  ListCountryShardsResponse,
   PrincipalCommandResponse,
   ReserveHubAccountEmailChangeRequest,
   ReserveHubPrincipalRequest,
@@ -16,9 +19,11 @@ import type {
   ResolveProfileSlugResponse,
   SetHubAliasRequest,
 } from "typespec/directory/directory";
-import { cleanupHubAliasClaim } from "../lib/admin-db.ts";
+import { cleanupHubAliasClaim, countryShardID } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { coordinator, coordinatorContext } from "../lib/coordinator.ts";
+import { meshRelayRequest } from "../lib/mesh.ts";
+import { apiOrigin } from "../lib/portals.ts";
 
 const DIRECTORY = "/api/global-coordinator/directory";
 
@@ -87,7 +92,7 @@ function freshReservation(
     command_id: randomUUID(),
     hub_user_did: randomHubUserDID(),
     handle: randomHubHandle(),
-    home_tenant_id: homeTenantID,
+    country_shard_id: countryShardID(homeTenantID),
     provisioning_expires_at: new Date(Date.now() + 60_000).toISOString(),
     account_email_digest: randomEmailDigest(),
     digest_key_id: DIGEST_KEY_ID,
@@ -449,8 +454,8 @@ test("resolve-principal returns the home tenant of an active Hub user or Org", a
     expect((await hub.json()) as ResolvePrincipalResponse).toEqual({
       principal_type: "hub_user",
       principal_did: hubUserDID,
-      home_tenant_id: "usa1",
-      routing_version: 1,
+      country_shard_id: countryShardID("usa1"),
+      country_shard_version: 1,
     });
 
     const orgDID = randomHubUserDID();
@@ -462,7 +467,7 @@ test("resolve-principal returns the home tenant of an active Hub user or Org", a
           command_id: randomUUID(),
           org_did: orgDID,
           domain,
-          home_tenant_id: "usa1",
+          country_shard_id: countryShardID("usa1"),
           provisioning_expires_at: new Date(Date.now() + 60_000).toISOString(),
         },
       },
@@ -487,7 +492,8 @@ test("resolve-principal returns the home tenant of an active Hub user or Org", a
     expect((await org.json()) as ResolvePrincipalResponse).toMatchObject({
       principal_type: "org",
       principal_did: orgDID,
-      home_tenant_id: "usa1",
+      country_shard_id: countryShardID("usa1"),
+      country_shard_version: 1,
     });
 
     // The type selects the namespace: a Hub user DID is no Org.
@@ -526,8 +532,8 @@ test("resolve-profile-slug resolves an active principal's handle", async ({
       hub_user_did: hubUserDID,
       slug: handle,
       kind: "handle",
-      home_tenant_id: "sgp",
-      routing_version: 1,
+      country_shard_id: countryShardID("sgp"),
+      country_shard_version: 1,
     });
   } finally {
     await context.dispose();
@@ -584,8 +590,8 @@ test("reserve-hub-principal deduplicates a repeated command and rejects a change
       hub_user_did: reservation.hub_user_did,
       handle: reservation.handle,
       profile_alias: null,
-      home_tenant_id: "sgp",
-      routing_version: 1,
+      country_shard_id: countryShardID("sgp"),
+      country_shard_version: 1,
       state: "provisioning",
     });
 
@@ -633,7 +639,7 @@ test("reserve-hub-principal rejects a caller reserving another tenant's principa
     const corrected = await reserveHubPrincipal(context, {
       ...reservation,
       command_id: randomUUID(),
-      home_tenant_id: "sgp",
+      country_shard_id: countryShardID("sgp"),
     });
     expect(corrected.status(), await corrected.text()).toBe(200);
   } finally {
@@ -760,8 +766,8 @@ test("activate-hub-principal activates a reserved principal and makes it resolva
       hub_user_did: reservation.hub_user_did,
       handle: reservation.handle,
       profile_alias: null,
-      home_tenant_id: "sgp",
-      routing_version: 1,
+      country_shard_id: countryShardID("sgp"),
+      country_shard_version: 1,
       state: "active",
     });
 
@@ -1079,7 +1085,8 @@ test("resolve-hub-account-email names only the home tenant of a held address", a
     expect(resolved.status(), await resolved.text()).toBe(200);
     expect(resolved.headers()["cache-control"]).toBe("no-store");
     expect(await resolved.json()).toEqual({
-      home_tenant_id: "sgp",
+      country_shard_id: countryShardID("sgp"),
+      country_shard_version: 1,
     } satisfies ResolveHubAccountEmailResponse);
 
     await expectDirectoryProblem(
@@ -1395,5 +1402,116 @@ test("finalize and abandon act only on the caller's own reservation", async ({
   } finally {
     await sgp.dispose();
     await ind1.dispose();
+  }
+});
+
+/** The (country, tenant) pairs of the CI stack's country table. */
+function tablePairs(): string[] {
+  const table = JSON.parse(
+    readFileSync(resolve("../config/ci/country-table.json"), "utf8"),
+  ) as { countries: { country: string; tenants: string[] }[] };
+  return table.countries.flatMap(({ country, tenants }) =>
+    tenants.map((tenant) => `${country} ${tenant}`),
+  );
+}
+
+test("list-country-shards gives every tenant the full table", async ({
+  apiCoverage,
+  playwright,
+}) => {
+  const context = await coordinatorContext(
+    playwright.request,
+    "sgp",
+    apiCoverage,
+  );
+  try {
+    const response = await context.post(
+      `${coordinator}${DIRECTORY}/list-country-shards`,
+      { data: {} },
+    );
+    expect(response.status(), await response.text()).toBe(200);
+    expect(response.headers()["cache-control"]).toBe("no-store");
+    const listed = (await response.json()) as ListCountryShardsResponse;
+    const shards = listed.country_shards;
+    expect(
+      shards.map((shard) => `${shard.data_country} ${shard.tenant_id}`).sort(),
+    ).toEqual(tablePairs().sort());
+    expect(new Set(shards.map((shard) => shard.country_shard_id)).size).toBe(
+      shards.length,
+    );
+    for (const shard of shards) {
+      expect(shard.country_shard_id).toBeGreaterThanOrEqual(101);
+      expect(shard.version).toBe(1);
+    }
+
+    // ind1's mesh-api points at an unreachable coordinator in CI.
+    for (const tenant of ["sgp", "usa1", "deu"] as const) {
+      const relayed = meshRelayRequest(
+        tenant,
+        "/mesh/directory/list-country-shards",
+        {},
+        apiCoverage,
+      );
+      expect(relayed.status).toBe(200);
+      expect(relayed.body).toEqual(listed);
+    }
+
+    const unknownField = await context.post(
+      `${coordinator}${DIRECTORY}/list-country-shards`,
+      { data: { unexpected_field: true } },
+    );
+    expect(unknownField.status()).toBe(400);
+    const relayedUnknownField = meshRelayRequest(
+      "sgp",
+      "/mesh/directory/list-country-shards",
+      { unexpected_field: true },
+      apiCoverage,
+    );
+    expect(relayedUnknownField.status).toBe(400);
+  } finally {
+    await context.dispose();
+  }
+});
+
+test("list-country-shards is reachable only with mesh credentials", async ({
+  apiCoverage,
+  playwright,
+}) => {
+  const health = await coordinatorContext(
+    playwright.request,
+    "health",
+    apiCoverage,
+  );
+  try {
+    const refused = await health.post(
+      `${coordinator}${DIRECTORY}/list-country-shards`,
+      { data: {} },
+    );
+    expect(refused.status()).toBe(401);
+  } finally {
+    await health.dispose();
+  }
+
+  for (const credential of [null, "wrong-credential"]) {
+    const relayed = meshRelayRequest(
+      "sgp",
+      "/mesh/directory/list-country-shards",
+      {},
+      apiCoverage,
+      { authorization: credential },
+    );
+    expect(relayed.status).toBe(401);
+  }
+
+  for (const path of [
+    "/mesh/directory/list-country-shards",
+    `${DIRECTORY}/list-country-shards`,
+  ]) {
+    // Not a contract response, so it stays out of the API coverage.
+    const response = await fetch(`${apiOrigin("sgp")}${path}`, {
+      method: "POST",
+      body: "{}",
+    });
+    expect(response.status, path).toBe(404);
   }
 });

@@ -4,7 +4,7 @@
 SELECT o.org_did, o.org_plan_oid
 FROM vetchium.orgs AS o
 WHERE o.org_did = sqlc.arg(org_did) AND o.org_state = 'active'
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: ListOrgListings :many
 SELECT l.capability_oid, l.listing_state, l.version, l.headline, l.description,

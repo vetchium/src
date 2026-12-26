@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
@@ -32,6 +34,7 @@ func newHubEmailTestPool(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	seedShards(t, pool)
 	resetHubEmailTables(t, pool)
 	t.Cleanup(func() { resetHubEmailTables(t, pool) })
 	return pool
@@ -105,7 +108,7 @@ func activateTestPrincipal(
 	handle := hub.HubHandle(handleFor(label))
 	reserve := directoryspec.ReserveHubPrincipalRequest{
 		CommandID:  directoryspec.CommandID(uuidFor("reserve-" + label)),
-		HubUserDID: did, Handle: handle, HomeTenantID: tenant,
+		HubUserDID: did, Handle: handle, CountryShardID: directorytest.ShardOf(tenant),
 		ProvisioningExpiresAt: time.Now().UTC().Add(time.Hour),
 		AccountEmailDigest:    digestFor("account-" + label),
 		DigestKeyID:           testDigestKeyID,
@@ -136,7 +139,7 @@ func TestResolveHubAccountEmail(t *testing.T) {
 			EmailDigest: digestFor("account-resolve"), DigestKeyID: testDigestKeyID,
 		},
 	)
-	if err != nil || problemDetails != nil || response.HomeTenantID != "sgp" {
+	if err != nil || problemDetails != nil || response.CountryShardID != directorytest.ShardOf("sgp") {
 		t.Fatalf("response=%+v problem=%+v err=%v", response, problemDetails, err)
 	}
 	_ = did
@@ -173,7 +176,7 @@ func TestReserveHubPrincipalEmailConflictDistinctFromHandleConflict(t *testing.T
 		CommandID:             directoryspec.CommandID(uuidFor("reserve-conflict-email")),
 		HubUserDID:            hub.HubUserDID(uuidFor("did-conflict-email")),
 		Handle:                hub.HubHandle("zzzzzzzz-0123456789z"),
-		HomeTenantID:          "sgp",
+		CountryShardID:        directorytest.ShardOf("sgp"),
 		ProvisioningExpiresAt: time.Now().UTC().Add(time.Hour),
 		AccountEmailDigest:    digestFor("account-owner"),
 		DigestKeyID:           testDigestKeyID,
@@ -201,7 +204,7 @@ func TestReserveHubPrincipalEmailConflictDistinctFromHandleConflict(t *testing.T
 		CommandID:             directoryspec.CommandID(uuidFor("reserve-handle-victim")),
 		HubUserDID:            hub.HubUserDID(uuidFor("did-handle-victim")),
 		Handle:                victimHandle,
-		HomeTenantID:          "sgp",
+		CountryShardID:        directorytest.ShardOf("sgp"),
 		ProvisioningExpiresAt: time.Now().UTC().Add(time.Hour),
 		AccountEmailDigest:    digestFor("account-handle-victim"),
 		DigestKeyID:           testDigestKeyID,
@@ -213,7 +216,7 @@ func TestReserveHubPrincipalEmailConflictDistinctFromHandleConflict(t *testing.T
 		CommandID:             directoryspec.CommandID(uuidFor("reserve-conflict-handle")),
 		HubUserDID:            hub.HubUserDID(uuidFor("did-conflict-handle")),
 		Handle:                victimHandle,
-		HomeTenantID:          "sgp",
+		CountryShardID:        directorytest.ShardOf("sgp"),
 		ProvisioningExpiresAt: time.Now().UTC().Add(time.Hour),
 		AccountEmailDigest:    digestFor("account-conflict-handle"),
 		DigestKeyID:           testDigestKeyID,
@@ -857,7 +860,7 @@ func TestReapExpiredHubPrincipalReleasesEmailClaim(t *testing.T) {
 	reserve := directoryspec.ReserveHubPrincipalRequest{
 		CommandID:  directoryspec.CommandID(uuidFor("reserve-reap")),
 		HubUserDID: did, Handle: hub.HubHandle(handleFor("reap")),
-		HomeTenantID:          "usa1",
+		CountryShardID:        directorytest.ShardOf("usa1"),
 		ProvisioningExpiresAt: time.Now().UTC().Add(time.Hour),
 		AccountEmailDigest:    digestFor("account-reap"),
 		DigestKeyID:           testDigestKeyID,

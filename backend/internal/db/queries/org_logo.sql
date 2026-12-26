@@ -5,7 +5,7 @@ WITH owner AS (
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.org_state = 'active'
       AND o.org_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[])
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), inserted AS (
     INSERT INTO vetchium.org_logo_objects (
         object_id, org_did, format, byte_size, width, height,
@@ -40,7 +40,7 @@ SELECT object_id FROM inserted;
 SELECT 1
 FROM vetchium.orgs
 WHERE org_did = sqlc.arg(org_did)
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: GetOrgLogoUpload :one
 WITH owner AS MATERIALIZED (
@@ -48,7 +48,7 @@ WITH owner AS MATERIALIZED (
     FROM vetchium.orgs AS o
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.org_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 )
 SELECT l.state, l.content_sha256, l.upload_expires_at, owner.org_plan_oid
 FROM vetchium.org_logo_objects AS l
@@ -66,7 +66,7 @@ WITH owner AS (
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.org_state = 'active'
       AND o.org_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[])
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), retired AS (
     UPDATE vetchium.org_logo_objects AS l
     SET state = 'pending_delete', upload_expires_at = NULL,
@@ -100,7 +100,7 @@ WITH owner AS (
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.org_state = 'active'
       AND o.org_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[])
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), candidate AS (
     SELECT l.object_id, l.org_did
     FROM vetchium.org_logo_objects AS l
@@ -123,7 +123,7 @@ WITH owner AS (
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.org_state = 'active'
       AND o.org_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[])
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), candidate AS (
     SELECT l.object_id, l.org_did
     FROM vetchium.org_logo_objects AS l
@@ -159,7 +159,7 @@ WITH owner AS (
     FROM vetchium.orgs AS o
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.org_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), removed AS (
     UPDATE vetchium.org_logo_objects AS l
     SET state = 'pending_delete', delete_requested_at = now(),
@@ -193,6 +193,7 @@ WITH expired AS (
         delete_requested_at = now(),
         next_attempt_at = now() + interval '1 minute'
     WHERE state = 'uploading' AND upload_expires_at <= now()
+      AND org_logo_objects.country_shard_id = sqlc.arg(country_shard_id)
     RETURNING object_id, org_did
 ), audit AS (
     INSERT INTO vetchium.audit_events (
@@ -213,6 +214,7 @@ WITH candidate AS (
     WHERE state = 'pending_delete'
       AND next_attempt_at <= now()
       AND (leased_until IS NULL OR leased_until <= now())
+      AND org_logo_objects.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY next_attempt_at, created_at, object_id
     LIMIT 1
     FOR UPDATE SKIP LOCKED
@@ -279,3 +281,15 @@ WITH deleted AS (
     FROM deleted
 )
 SELECT object_id FROM deleted;
+
+-- name: ListExpiredOrgLogoUploadShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_logo_objects
+WHERE state = 'uploading' AND upload_expires_at <= now();
+
+-- name: ListDueOrgLogoDeletionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_logo_objects
+WHERE state = 'pending_delete'
+  AND next_attempt_at <= now()
+  AND (leased_until IS NULL OR leased_until <= now());

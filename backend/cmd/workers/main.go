@@ -78,6 +78,8 @@ func run(log *slog.Logger) error {
 		cfg.MeshAPIServer.BaseURL, directoryclient.MeshPrefix,
 		meshCredential, cfg.MeshAPIServer.RequestTimeout,
 	)
+	shards := directory.UseTenantCopy(pool, cfg.TenantID, "workers", log)
+	shards.Start(ctx, log, cfg.CountryShards.RefreshTimer, shards.Refresh)
 	accessKey, secretKey, err := cfg.ObjectStorage.Credentials()
 	if err != nil {
 		return err
@@ -155,7 +157,8 @@ func run(log *slog.Logger) error {
 			verification.CheckInterval, nil,
 		),
 		Domains: domainverification.New(
-			dbsqlc.New(pool), directory, checker,
+			dbsqlc.New(pool), domainverification.ShardWriter(pool),
+			directory, checker,
 			domainverification.PolicyFrom(verification), cfg.TenantID,
 			orgOutboxKey, log,
 		),

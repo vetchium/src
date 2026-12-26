@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -39,21 +41,26 @@ type originDirectory struct {
 
 func (d *originDirectory) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	d.calls.Add(1)
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID,
-		HomeTenantID:  directoryspec.TenantID(d.home), RoutingVersion: 1,
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType: request.PrincipalType,
+			PrincipalDID:  request.PrincipalDID,
+		},
+		HomeTenantID: directoryspec.TenantID(d.home),
 	}, nil, nil
 }
 
 type eventLocator bool
 
-func (l eventLocator) IsLocal(
+func (l eventLocator) CountryShard(
 	context.Context, *sqlc.Queries, events.Principal,
-) (bool, error) {
-	return bool(l), nil
+) (int32, error) {
+	if l {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 // eventPeerHandlerStub delivers to a destination's real peer handler as the
@@ -161,16 +168,17 @@ func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
 	}
 	var lookups atomic.Int32
 	home := "usa1"
-	coordinator := httptest.NewServer(http.HandlerFunc(
+	coordinator := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {
 			lookups.Add(1)
 			var request directoryspec.ResolvePrincipalRequest
 			_ = json.NewDecoder(r.Body).Decode(&request)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(directoryspec.ResolvePrincipalResponse{
-				PrincipalType: request.PrincipalType,
-				PrincipalDID:  request.PrincipalDID,
-				HomeTenantID:  directoryspec.TenantID(home), RoutingVersion: 1,
+				PrincipalType:       request.PrincipalType,
+				PrincipalDID:        request.PrincipalDID,
+				CountryShardID:      directorytest.ShardOf(directoryspec.TenantID(home)),
+				CountryShardVersion: 1,
 			})
 		},
 	))

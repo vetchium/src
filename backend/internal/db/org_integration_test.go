@@ -362,7 +362,8 @@ func TestOrgSignupCompletionPruneIsAuditedIntegration(t *testing.T) {
 	if _, err := tx.Exec(ctx, `DELETE FROM vetchium.org_signup_completions`); err != nil {
 		t.Fatal(err)
 	}
-	if deleted, err := q.PruneExpiredOrgSignupCompletions(ctx, "sgp"); err != nil || deleted != 0 {
+	if deleted, err := q.PruneExpiredOrgSignupCompletions(ctx,
+		sqlc.PruneExpiredOrgSignupCompletionsParams{TenantID: "sgp", CountryShardID: 1}); err != nil || deleted != 0 {
 		t.Fatalf("empty prune = %d, %v", deleted, err)
 	}
 	did, _ := dbvalue.NewUUIDv7(time.Now())
@@ -380,7 +381,8 @@ func TestOrgSignupCompletionPruneIsAuditedIntegration(t *testing.T) {
             now() - interval '2 days', now() - interval '1 day')`, did); err != nil {
 		t.Fatal(err)
 	}
-	deleted, err := q.PruneExpiredOrgSignupCompletions(ctx, "sgp")
+	deleted, err := q.PruneExpiredOrgSignupCompletions(ctx,
+		sqlc.PruneExpiredOrgSignupCompletionsParams{TenantID: "sgp", CountryShardID: 1})
 	if err != nil || deleted != 1 {
 		t.Fatalf("prune = %d, %v", deleted, err)
 	}

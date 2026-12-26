@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+	"backend/internal/shardtx"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -61,11 +64,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -158,11 +157,23 @@ func (f *fixture) applyCounts() {
 	q := sqlc.New(f.owner)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if _, err := q.ApplyHubPostCountDeltas(f.ctx, 1000); err != nil {
+		numbers, err := q.ListHubCountDeltaShards(f.ctx)
+		if err != nil {
 			f.t.Fatal(err)
 		}
-		if _, err := q.ApplyHubUserCountDeltas(f.ctx, 1000); err != nil {
-			f.t.Fatal(err)
+		for _, number := range numbers {
+			if _, err := q.ApplyHubPostCountDeltas(f.ctx,
+				sqlc.ApplyHubPostCountDeltasParams{
+					CountryShardID: number, Batch: 1000,
+				}); err != nil {
+				f.t.Fatal(err)
+			}
+			if _, err := q.ApplyHubUserCountDeltas(f.ctx,
+				sqlc.ApplyHubUserCountDeltasParams{
+					CountryShardID: number, Batch: 1000,
+				}); err != nil {
+				f.t.Fatal(err)
+			}
 		}
 		if f.scalar(`SELECT ((SELECT count(*) FROM vetchium.hub_post_count_deltas
             WHERE post_id = ANY($1)) + (SELECT count(*)
@@ -478,7 +489,8 @@ func (f *fixture) send(
 		},
 		AggregateID: post,
 		Owner: commands.Owner{
-			Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
+			CountryShardID: shardtest.Number,
+			Type:           commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
 		},
 		IdempotencyKey: common.IdempotencyKey(key), RequestDigest: digest[:],
 		Payload: payload,
@@ -595,7 +607,7 @@ func TestSettleChangesNoRowInAnotherStateIntegration(t *testing.T) {
 		reply, replier, owner, post)
 	payload, _ := json.Marshal(f.payload(post, reply, "", replier))
 	for _, state := range []commands.State{commands.StateSucceeded, commands.StateFailed} {
-		tx, err := f.app.Begin(f.ctx)
+		tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -969,7 +981,8 @@ func TestPrepareStoresTheTargetAuthorIntegration(t *testing.T) {
 		},
 		AggregateID: post,
 		Owner: commands.Owner{
-			Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
+			CountryShardID: shardtest.Number,
+			Type:           commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
 		},
 		IdempotencyKey: common.IdempotencyKey(f.key()), RequestDigest: digest[:],
 		Payload: payload,
@@ -1006,7 +1019,7 @@ func TestRepliesToOnePostDoNotWaitForEachOtherIntegration(t *testing.T) {
 
 	// An open transaction that registered a reply and a sub-reply of the
 	// post and has not committed.
-	held, err := f.app.Begin(f.ctx)
+	held, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1030,7 +1043,7 @@ func TestRepliesToOnePostDoNotWaitForEachOtherIntegration(t *testing.T) {
 	// committed.
 	f.exec(`INSERT INTO vetchium.hub_post_fanouts (post_id, created_at)
         VALUES ($1, now())`, post)
-	claim, err := f.app.Begin(f.ctx)
+	claim, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1094,12 +1107,12 @@ func TestParallelRepliesWithAFanOutCommitDoNotDeadlockIntegration(t *testing.T) 
 	go func() {
 		defer group.Done()
 		for range 10 {
-			tx, err := f.app.Begin(f.ctx)
+			tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 			if err != nil {
 				return
 			}
 			q := sqlc.New(tx)
-			rows, err := q.ListHubPostsToFanOut(f.ctx, sqlc.ListHubPostsToFanOutParams{
+			rows, err := q.ListHubPostsToFanOut(f.ctx, sqlc.ListHubPostsToFanOutParams{CountryShardID: shardtest.Number,
 				OldestLimit: 100, NewestLimit: 100,
 			})
 			if err == nil {
@@ -1139,7 +1152,7 @@ func TestParallelRepliesWithAFanOutCommitDoNotDeadlockIntegration(t *testing.T) 
 func TestInsertReplyAnswersNotFoundWhenThePostRowIsGoneIntegration(t *testing.T) {
 	f := newFixture(t)
 	replier := f.newUser()
-	tx, err := f.app.Begin(f.ctx)
+	tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1182,7 +1195,7 @@ func TestReplyInsertRefusesAPostOrParentRemovedAfterTheReadIntegration(t *testin
 	owner, replier := f.newUser(), f.newUser()
 	post, top, _ := f.thread(owner, replier)
 
-	tx, err := f.app.Begin(f.ctx)
+	tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}

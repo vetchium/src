@@ -17,7 +17,7 @@ WITH created AS (
         request_digest, payload_bytes, state, response_status,
         response_ciphertext, attempt_count, next_attempt_at, last_error,
         created_at, updated_at, completed_at, expires_at,
-        authority_principal_type, authority_principal_did
+        authority_principal_type, authority_principal_did, country_shard_id
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
@@ -35,7 +35,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM created;
 
 -- name: GetFederationOperation :one
@@ -44,7 +44,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM vetchium.federation_operations
 WHERE operation_id = sqlc.arg(operation_id)
   AND expires_at > now();
@@ -55,7 +55,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM vetchium.federation_operations
 WHERE kind = sqlc.arg(kind)
   AND aggregate_id = sqlc.arg(aggregate_id)
@@ -68,7 +68,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM vetchium.federation_operations
 WHERE state = 'pending' AND next_attempt_at <= now()
 ORDER BY next_attempt_at, created_at, operation_id
@@ -80,10 +80,11 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM vetchium.federation_operations
 WHERE kind = 'hub-alias-release'
   AND state = 'pending' AND next_attempt_at <= now()
+  AND country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY next_attempt_at, created_at, operation_id
 LIMIT sqlc.arg(batch_size);
 
@@ -145,7 +146,7 @@ WITH resolved AS (
         request_digest, payload_bytes, state, response_status,
         response_ciphertext, attempt_count, next_attempt_at, last_error,
         created_at, updated_at, completed_at, expires_at,
-        authority_principal_type, authority_principal_did
+        authority_principal_type, authority_principal_did, country_shard_id
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
@@ -163,7 +164,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM resolved;
 
 -- Deletes at most batch resolved operations whose replay window has ended.
@@ -172,12 +173,14 @@ WITH doomed AS MATERIALIZED (
     SELECT o.operation_id
     FROM vetchium.federation_operations AS o
     WHERE o.state IN ('succeeded', 'failed') AND o.expires_at <= now()
+    AND o.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY o.expires_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
 )
 DELETE FROM vetchium.federation_operations
-WHERE operation_id IN (SELECT operation_id FROM doomed);
+WHERE operation_id IN (SELECT operation_id FROM doomed)
+  AND federation_operations.country_shard_id = sqlc.arg(country_shard_id);
 
 -- A command for the home tenant of an authority principal. next_attempt_at
 -- starts in the future so recovery does not race the sender's first attempt.
@@ -203,7 +206,7 @@ WITH created AS (
         request_digest, payload_bytes, state, response_status,
         response_ciphertext, attempt_count, next_attempt_at, last_error,
         created_at, updated_at, completed_at, expires_at,
-        authority_principal_type, authority_principal_did
+        authority_principal_type, authority_principal_did, country_shard_id
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
@@ -226,7 +229,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM created;
 
 -- Every tenant command kind, so no kind needs its own recovery job.
@@ -236,7 +239,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM vetchium.federation_operations
 WHERE state = 'pending' AND target_authority = 'tenant'
   AND next_attempt_at <= now() AND expires_at > now()
@@ -300,6 +303,19 @@ WHERE operation_id = sqlc.arg(operation_id)
   AND owner_principal_id = sqlc.arg(owner_principal_id)
   AND expires_at > now();
 
+-- The number of a principal that this tenant holds, else 0.
+-- name: GetLocalFederationPrincipalShard :one
+SELECT COALESCE(CASE sqlc.arg(principal_type)::text
+    WHEN 'hub_user' THEN (
+        SELECT country_shard_id FROM vetchium.hub_users
+        WHERE hub_user_did = sqlc.arg(principal_did)
+    )
+    WHEN 'org' THEN (
+        SELECT country_shard_id FROM vetchium.orgs
+        WHERE org_did = sqlc.arg(principal_did)
+    )
+END, 0)::integer AS country_shard_id;
+
 -- A principal row in this database means this tenant is its home.
 -- name: IsLocalFederationPrincipal :one
 SELECT CASE sqlc.arg(principal_type)::text
@@ -329,7 +345,7 @@ VALUES (
     sqlc.arg(aggregate_id), sqlc.arg(request_digest),
     sqlc.arg(response_status), sqlc.arg(response_body)
 )
-ON CONFLICT (command_id) DO UPDATE
+ON CONFLICT (command_id, country_shard_id) DO UPDATE
 SET command_id = vetchium.federation_command_ledger.command_id
 WHERE vetchium.federation_command_ledger.source_tenant_id =
         EXCLUDED.source_tenant_id
@@ -378,14 +394,26 @@ SELECT unnest(sqlc.arg(event_ids)::uuid[]),
     unnest(sqlc.arg(aggregate_versions)::bigint[]),
     unnest(sqlc.arg(payloads)::bytea[]);
 
--- Claims up to batch_size due rows under one lease. SKIP LOCKED lets several
+-- The numbers with due rows, the longest waiting first, so that a busy number
+-- does not hold back the others.
+-- name: ListDueFederationOutboxShards :many
+SELECT country_shard_id
+FROM vetchium.federation_outbox
+WHERE failed_at IS NULL
+  AND next_attempt_at <= now()
+  AND (leased_until IS NULL OR leased_until <= now())
+GROUP BY country_shard_id
+ORDER BY min(next_attempt_at), country_shard_id;
+
+-- Claims up to batch_size due rows of one number under one lease. SKIP LOCKED lets several
 -- deliverers claim disjoint rows; an expired lease makes a row due again. A
 -- claim writes no audit event: the attempt count, logs, and metrics keep it.
 -- name: ClaimFederationOutboxEvents :many
 WITH candidate AS MATERIALIZED (
     SELECT event_id
     FROM vetchium.federation_outbox
-    WHERE failed_at IS NULL
+    WHERE country_shard_id = sqlc.arg(country_shard_id)
+      AND failed_at IS NULL
       AND next_attempt_at <= now()
       AND (leased_until IS NULL OR leased_until <= now())
     ORDER BY next_attempt_at, created_at, event_id
@@ -398,10 +426,12 @@ SET lease_token = sqlc.arg(lease_token),
     attempt_count = attempt_count + 1
 FROM candidate
 WHERE event.event_id = candidate.event_id
+  AND event.country_shard_id = sqlc.arg(country_shard_id)
 RETURNING event.event_id, event.kind, event.destination_principal_type,
     event.destination_principal_did, event.destination_tenant_id,
     event.aggregate_type, event.aggregate_id, event.aggregate_version,
-    event.payload_bytes, event.attempt_count, event.created_at;
+    event.payload_bytes, event.attempt_count, event.created_at,
+    event.country_shard_id;
 
 -- Moves delivered rows to the history in one statement. The final INSERT's
 -- row count is the number of rows moved; a row whose lease was lost, or that
@@ -414,22 +444,23 @@ WITH delivered AS (
     DELETE FROM vetchium.federation_outbox AS event
     USING delivered
     WHERE event.event_id = delivered.event_id
+      AND event.country_shard_id = sqlc.arg(country_shard_id)
       AND event.lease_token = sqlc.arg(lease_token)
       AND event.failed_at IS NULL
     RETURNING event.event_id, event.kind, event.destination_principal_type,
         event.destination_principal_did, event.destination_tenant_id,
         event.aggregate_type, event.aggregate_id, event.aggregate_version,
-        event.attempt_count, event.created_at
+        event.attempt_count, event.created_at, event.country_shard_id
 )
 INSERT INTO vetchium.federation_outbox_history (
     event_id, kind, destination_principal_type, destination_principal_did,
     destination_tenant_id, aggregate_type, aggregate_id, aggregate_version,
-    attempt_count, enqueued_at, delivered_at, outcome
+    attempt_count, enqueued_at, delivered_at, outcome, country_shard_id
 )
 SELECT event_id, kind, destination_principal_type, destination_principal_did,
     destination_tenant_id, aggregate_type, aggregate_id, aggregate_version,
     attempt_count,
-    created_at, now(), delivered.outcome
+    created_at, now(), delivered.outcome, country_shard_id
 FROM moved
 JOIN delivered USING (event_id);
 
@@ -448,6 +479,7 @@ FROM (
         unnest(sqlc.arg(reasons)::text[]) AS reason
 ) AS retried
 WHERE event.event_id = retried.event_id
+  AND event.country_shard_id = sqlc.arg(country_shard_id)
   AND event.lease_token = sqlc.arg(lease_token)
   AND event.failed_at IS NULL;
 
@@ -496,7 +528,8 @@ VALUES (
     sqlc.arg(aggregate_type), sqlc.arg(aggregate_id),
     sqlc.arg(aggregate_version)
 )
-ON CONFLICT (kind, destination_principal_did, aggregate_type, aggregate_id)
+ON CONFLICT (kind, destination_principal_did, aggregate_type, aggregate_id,
+    country_shard_id)
 DO UPDATE SET aggregate_version = EXCLUDED.aggregate_version,
     updated_at = now()
 WHERE watermark.aggregate_version < EXCLUDED.aggregate_version
@@ -513,7 +546,8 @@ VALUES (
     sqlc.arg(aggregate_type), sqlc.arg(aggregate_id),
     sqlc.arg(aggregate_version)
 )
-ON CONFLICT (kind, destination_tenant_id, aggregate_type, aggregate_id)
+ON CONFLICT (kind, destination_tenant_id, aggregate_type, aggregate_id,
+    country_shard_id)
 DO UPDATE SET aggregate_version = EXCLUDED.aggregate_version,
     updated_at = now()
 WHERE watermark.aggregate_version < EXCLUDED.aggregate_version
@@ -548,6 +582,7 @@ SELECT sqlc.arg(tenant_id), 'federation.event.received', 'federation_event',
     )
 FROM received;
 
+-- FOR UPDATE: the update changes profile_alias, which has a unique key.
 -- name: ApplyHubProfileAlias :one
 WITH previous AS (
     SELECT u.hub_user_did, u.profile_alias, u.alias_last_changed_at
@@ -603,7 +638,7 @@ WHERE u.hub_user_did = sqlc.arg(hub_user_did)
   AND session.hub_session_id = sqlc.arg(hub_session_id)
   AND session.expires_at > now()
   AND u.hub_user_state = 'active'
-FOR UPDATE OF u;
+FOR NO KEY UPDATE OF u;
 
 -- name: HubAliasOperationPreflight :one
 SELECT EXISTS (
@@ -620,9 +655,27 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM vetchium.federation_operations
 WHERE kind = 'hub-alias-change'
   AND state = 'pending' AND next_attempt_at <= now()
+  AND country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY next_attempt_at, created_at, operation_id
 LIMIT sqlc.arg(batch_size);
+
+-- name: ListExpiredFederationOperationShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.federation_operations
+WHERE state IN ('succeeded', 'failed') AND expires_at <= now();
+
+-- name: ListRecoverableHubAliasChangeShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.federation_operations
+WHERE kind = 'hub-alias-change'
+  AND state = 'pending' AND next_attempt_at <= now();
+
+-- name: ListRecoverableHubAliasReleaseShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.federation_operations
+WHERE kind = 'hub-alias-release'
+  AND state = 'pending' AND next_attempt_at <= now();

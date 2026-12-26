@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/db/sqlc"
+
 	"backend/internal/appconfig"
 	"backend/internal/metrics"
 )
@@ -281,9 +283,16 @@ func TestNextBackoffStartsAtOneSecondAndCapsAtLimit(t *testing.T) {
 }
 
 func newTestWorker(log *slog.Logger) *Worker {
-	return &Worker{
+	worker := &Worker{
 		log: log, tenantID: "test", retryBackoffLimit: time.Millisecond,
 	}
+	// The write follows whatever fake a test puts in queries.
+	worker.write = func(
+		_ context.Context, _ int32, work func(sqlc.Querier) error,
+	) error {
+		return work(worker.queries)
+	}
+	return worker
 }
 
 func TestRunPeriodicJobRecordsRunTimeAndInterval(t *testing.T) {

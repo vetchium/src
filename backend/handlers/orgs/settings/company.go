@@ -8,6 +8,7 @@ import (
 
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
+	"backend/internal/handlerauth"
 	"backend/internal/middleware"
 	orgsruntime "backend/internal/orgs"
 )
@@ -20,16 +21,17 @@ func SetCompanyDetails(s *orgsruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.OrgIdentityFromContext(ctx)
-		state, err := s.Queries.SetOrgCompanyDetails(
-			ctx, sqlc.SetOrgCompanyDetailsParams{
-				OrgDid:          identity.OrgDID,
-				DisplayName:     string(request.DisplayName),
-				Country:         string(request.Country),
-				DefaultLanguage: string(request.DefaultLanguage),
-				TenantID:        s.TenantID,
-				ActorOrgUserID:  identity.UserID,
-			},
-		)
+		state, err := handlerauth.Statement(ctx, s, identity.CountryShardID,
+			func(q sqlc.Querier) (sqlc.VetchiumOrgState, error) {
+				return q.SetOrgCompanyDetails(ctx, sqlc.SetOrgCompanyDetailsParams{
+					OrgDid:          identity.OrgDID,
+					DisplayName:     string(request.DisplayName),
+					Country:         string(request.Country),
+					DefaultLanguage: string(request.DefaultLanguage),
+					TenantID:        s.TenantID,
+					ActorOrgUserID:  identity.UserID,
+				})
+			})
 		if err != nil {
 			s.InternalError(ctx, w, "set company details", err)
 			return

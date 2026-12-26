@@ -113,7 +113,7 @@ WITH previous AS (
     FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), updated AS (
     UPDATE vetchium.hub_users AS u
     SET display_name = sqlc.arg(display_name),
@@ -157,7 +157,7 @@ WITH owner AS (
     FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), inserted AS (
     INSERT INTO vetchium.hub_work_experiences (
         work_experience_id, hub_user_did, employer_domain, job_title,
@@ -208,7 +208,7 @@ WITH owner AS (
     FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), previous AS (
     SELECT w.work_experience_id, w.employer_domain, w.job_title,
         w.start_month, w.end_month, w.location, w.description
@@ -276,7 +276,7 @@ WITH deleted AS (
           SELECT 1 FROM vetchium.hub_users AS u
           WHERE u.hub_user_did = sqlc.arg(hub_user_did)
             AND u.hub_user_state = 'active'
-          FOR UPDATE
+          FOR NO KEY UPDATE
       )
     RETURNING work_experience_id, hub_user_did, employer_domain, job_title,
         start_month, end_month, location, description
@@ -309,7 +309,7 @@ WITH owner AS (
     SELECT u.hub_user_did FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), inserted AS (
     INSERT INTO vetchium.hub_certifications (
         certification_id, hub_user_did, title, credential_url
@@ -353,7 +353,7 @@ WITH owner AS (
     SELECT u.hub_user_did FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), previous AS (
     SELECT c.certification_id, c.title, c.credential_url
     FROM vetchium.hub_certifications AS c
@@ -406,7 +406,7 @@ WITH deleted AS (
           SELECT 1 FROM vetchium.hub_users AS u
           WHERE u.hub_user_did = sqlc.arg(hub_user_did)
             AND u.hub_user_state = 'active'
-          FOR UPDATE
+          FOR NO KEY UPDATE
       )
     RETURNING certification_id, hub_user_did, title, credential_url
 ), versioned AS (
@@ -439,7 +439,7 @@ WITH owner AS (
     SELECT u.hub_user_did FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), inserted AS (
     INSERT INTO vetchium.hub_websites (website_id, hub_user_did, website_url)
     SELECT sqlc.arg(website_id), owner.hub_user_did, sqlc.arg(website_url)
@@ -479,7 +479,7 @@ WITH owner AS (
     SELECT u.hub_user_did FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), previous AS (
     SELECT s.website_id, s.website_url
     FROM vetchium.hub_websites AS s
@@ -535,7 +535,7 @@ WITH deleted AS (
           SELECT 1 FROM vetchium.hub_users AS u
           WHERE u.hub_user_did = sqlc.arg(hub_user_did)
             AND u.hub_user_state = 'active'
-          FOR UPDATE
+          FOR NO KEY UPDATE
       )
     RETURNING website_id, hub_user_did, website_url
 ), versioned AS (
@@ -568,7 +568,7 @@ WITH owner AS (
     SELECT u.hub_user_did FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), inserted AS (
     INSERT INTO vetchium.hub_language_abilities (
         hub_user_did, ability, language_tag
@@ -615,7 +615,7 @@ WITH deleted AS (
           SELECT 1 FROM vetchium.hub_users AS u
           WHERE u.hub_user_did = sqlc.arg(hub_user_did)
             AND u.hub_user_state = 'active'
-          FOR UPDATE
+          FOR NO KEY UPDATE
       )
     RETURNING hub_user_did, ability, language_tag
 ), versioned AS (
@@ -647,7 +647,7 @@ WITH owner AS (
     SELECT u.hub_user_did FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), inserted AS (
     INSERT INTO vetchium.hub_educational_qualifications (
         educational_qualification_id, hub_user_did, institution_domain,
@@ -700,7 +700,7 @@ WITH owner AS (
     SELECT u.hub_user_did FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), previous AS (
     SELECT e.educational_qualification_id, e.institution_domain, e.degree,
         e.title, e.supporting_text, e.start_month, e.end_month
@@ -771,7 +771,7 @@ WITH deleted AS (
           SELECT 1 FROM vetchium.hub_users AS u
           WHERE u.hub_user_did = sqlc.arg(hub_user_did)
             AND u.hub_user_state = 'active'
-          FOR UPDATE
+          FOR NO KEY UPDATE
       )
     RETURNING educational_qualification_id, hub_user_did,
         institution_domain, degree, title, supporting_text, start_month,

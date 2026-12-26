@@ -10,6 +10,7 @@ import (
 	federationspec "github.com/vetchium/src/typespec/federation"
 
 	"backend/internal/dbvalue"
+	"backend/internal/shardtest"
 )
 
 // An interview that started while unanswered leaves the applicant's pending
@@ -34,7 +35,7 @@ func TestRefreshHubApplicationsDropsPassedInterviewResponse(t *testing.T) {
 	updatedBefore := w.scalar(t, `SELECT updated_at::text
         FROM vetchium.org_applications WHERE org_application_id = $1`, id)
 
-	n, err := refreshBatch(ctx, app, "sgp", "")
+	n, err := refreshBatch(ctx, app, "sgp", shardtest.Number, "")
 	if err != nil || n < 1 {
 		t.Fatalf("refreshBatch = %d, %v", n, err)
 	}
@@ -60,7 +61,7 @@ func TestRefreshHubApplicationsDropsPassedInterviewResponse(t *testing.T) {
 		t.Fatalf("audit events = %s", got)
 	}
 	// Nothing is due any more.
-	if n, err := refreshBatch(ctx, app, "sgp", ""); err != nil || n != 0 {
+	if n, err := refreshBatch(ctx, app, "sgp", shardtest.Number, ""); err != nil || n != 0 {
 		t.Fatalf("second refresh = %d, %v", n, err)
 	}
 }
@@ -108,7 +109,7 @@ func TestRefreshHubApplicationsAnnouncesExpiringOffersOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n, err := refreshBatch(ctx, app, "sgp",
+	if n, err := refreshBatch(ctx, app, "sgp", shardtest.Number,
 		federationspec.NoticeOfferExpiring); err != nil || n < 1 {
 		t.Fatalf("refreshBatch = %d, %v", n, err)
 	}
@@ -128,7 +129,7 @@ func TestRefreshHubApplicationsAnnouncesExpiringOffersOnce(t *testing.T) {
 		t.Fatalf("expiring events = %s", got)
 	}
 	// A second run announces nothing again.
-	if n, err := refreshBatch(ctx, app, "sgp",
+	if n, err := refreshBatch(ctx, app, "sgp", shardtest.Number,
 		federationspec.NoticeOfferExpiring); err != nil || n != 0 {
 		t.Fatalf("second run = %d, %v", n, err)
 	}

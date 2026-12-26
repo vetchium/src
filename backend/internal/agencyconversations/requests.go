@@ -48,29 +48,33 @@ func handleChatRequest(ctx context.Context, tx pgx.Tx, command commands.Command)
 		return commands.Result{}, fmt.Errorf("find sourcing engagement: %w", err)
 	}
 
-	if _, err := q.LockOrgForContacts(ctx, orgDID); err != nil {
-		return commands.Result{}, fmt.Errorf("lock Org: %w", err)
+	if active, err := q.OrgIsActive(ctx, orgDID); err != nil {
+		return commands.Result{}, fmt.Errorf("check Org: %w", err)
+	} else if !active {
+		return commands.Result{}, fmt.Errorf("agency Org is not active")
 	}
 	name, handle := string(payload.HubUserDisplayName), string(payload.HubUserHandle)
 	now := time.Now()
 	idempotencyKey := dbvalue.Text(dbvalue.FormatUUID(command.CommandID))
-	_, err = q.LockOrgContact(ctx, sqlc.LockOrgContactParams{OrgDid: orgDID, HubUserDid: hubDID})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		created, err := q.CreateOrgContactForHubRequest(ctx, sqlc.CreateOrgContactForHubRequestParams{
-			OrgDid: orgDID, HubUserDid: hubDID, DisplayName: name, Handle: handle,
-			RequestsOff: payload.RequestsOff, TenantID: command.TenantID,
-			Source: "federation-command", IdempotencyKey: idempotencyKey,
-		})
-		if err != nil {
-			return commands.Result{}, fmt.Errorf("create Contact: %w", err)
-		}
-		if created.CreatedRows != 1 || created.AuditRows != 1 {
-			return commands.Result{}, fmt.Errorf("incomplete Contact creation")
-		}
-	case err != nil:
+	// No Org lock: this request counts toward no cap, and its refusals concern
+	// one Contact (MKT-CON-005, MKT-REQ-003).
+	created, err := q.CreateOrgContactForHubRequest(ctx, sqlc.CreateOrgContactForHubRequestParams{
+		OrgDid: orgDID, HubUserDid: hubDID, DisplayName: name, Handle: handle,
+		RequestsOff: payload.RequestsOff, TenantID: command.TenantID,
+		Source: "federation-command", IdempotencyKey: idempotencyKey,
+	})
+	if err != nil {
+		return commands.Result{}, fmt.Errorf("create Contact: %w", err)
+	}
+	if created.AuditRows != created.CreatedRows {
+		return commands.Result{}, fmt.Errorf("incomplete Contact creation")
+	}
+	if _, err := q.LockOrgContact(ctx, sqlc.LockOrgContactParams{
+		OrgDid: orgDID, HubUserDid: hubDID,
+	}); err != nil {
 		return commands.Result{}, fmt.Errorf("lock Contact: %w", err)
-	default:
+	}
+	if created.CreatedRows == 0 {
 		if _, err := q.RefreshOrgContactNamesFromHubUser(ctx,
 			sqlc.RefreshOrgContactNamesFromHubUserParams{
 				OrgDid: orgDID, HubUserDid: hubDID, DisplayName: name,
@@ -94,7 +98,7 @@ func handleChatRequest(ctx context.Context, tx pgx.Tx, command commands.Command)
 		note = dbvalue.Text(string(*payload.Note))
 	}
 	year, month, day := now.UTC().Date()
-	created, err := q.CreateOrgChatRequest(ctx, sqlc.CreateOrgChatRequestParams{
+	sent, err := q.CreateOrgChatRequest(ctx, sqlc.CreateOrgChatRequestParams{
 		OrgDid: orgDID, HubUserDid: hubDID, Direction: string(contacts.ToAgency),
 		ConsumerDomain: string(payload.ConsumerDomain),
 		OpeningNumber:  int32(payload.OpeningNumber),
@@ -110,14 +114,14 @@ func handleChatRequest(ctx context.Context, tx pgx.Tx, command commands.Command)
 	if err != nil {
 		return commands.Result{}, fmt.Errorf("create chat request: %w", err)
 	}
-	if created.CountedRows != 0 || created.AuditRows != 1 {
+	if sent.CountedRows != 0 || sent.AuditRows != 1 {
 		return commands.Result{}, fmt.Errorf("incomplete chat request")
 	}
 	if err := agencycontacts.SyncPointer(ctx, q, orgDID, hubDID, agencycontacts.NoNotice); err != nil {
 		return commands.Result{}, err
 	}
 	row, err := q.GetOrgChatRequest(ctx, sqlc.GetOrgChatRequestParams{
-		OrgDid: orgDID, HubUserDid: hubDID, RequestNumber: created.RequestNumber,
+		OrgDid: orgDID, HubUserDid: hubDID, RequestNumber: sent.RequestNumber,
 	})
 	if err != nil {
 		return commands.Result{}, fmt.Errorf("read chat request: %w", err)

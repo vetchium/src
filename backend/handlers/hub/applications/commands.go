@@ -105,9 +105,11 @@ type commandRequest struct {
 	orgDID    pgtype.UUID
 	opening   openings.OpeningNumber
 	applicant pgtype.UUID
-	key       common.IdempotencyKey
-	digest    []byte
-	payload   any
+	// countryShardID is the applicant's number.
+	countryShardID int32
+	key            common.IdempotencyKey
+	digest         []byte
+	payload        any
 }
 
 // sendCommand sends a Hub user's command about their own application to the
@@ -126,6 +128,7 @@ func sendCommand(
 		AggregateID: strconv.Itoa(int(request.opening)),
 		Owner: commands.Owner{
 			Type: commands.OwnerHubUser, ID: applicant,
+			CountryShardID: request.countryShardID,
 		},
 		IdempotencyKey: request.key,
 		RequestDigest:  request.digest,

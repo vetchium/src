@@ -149,7 +149,7 @@ func CreatePipelineTemplate(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[hiring.PipelineTemplate]
-		handlerauth.RunIdempotent(s, w, r, "orgs:create-pipeline-template",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:create-pipeline-template",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				if _, err := q.LockOrgForPipelineTemplates(r.Context(), identity.OrgDID); errors.Is(err, pgx.ErrNoRows) {
@@ -214,7 +214,7 @@ func UpdatePipelineTemplate(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[hiring.PipelineTemplate]
-		handlerauth.RunIdempotent(s, w, r, "orgs:update-pipeline-template",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:update-pipeline-template",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				id, err := dbvalue.ParseUUID(string(request.TemplateID))
@@ -288,7 +288,7 @@ func DeletePipelineTemplate(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[struct{}]
-		handlerauth.RunIdempotent(s, w, r, "orgs:delete-pipeline-template",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:delete-pipeline-template",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				id, err := dbvalue.ParseUUID(string(request.TemplateID))

@@ -68,7 +68,7 @@ func Search(s *hubruntime.Server) http.HandlerFunc {
 			}
 			result = local
 		} else {
-			if _, ok := s.Regions.Region(string(*request.Region)); !ok {
+			if _, ok := s.Countries.Tenant(string(*request.Region)); !ok {
 				s.Problem(r.Context(), w, hubproblem.RegionUnavailableError)
 				return
 			}
@@ -106,7 +106,7 @@ func SuggestOrgs(s *hubruntime.Server) http.HandlerFunc {
 			}
 			result = local
 		} else {
-			if _, ok := s.Regions.Region(string(*request.Region)); !ok {
+			if _, ok := s.Countries.Tenant(string(*request.Region)); !ok {
 				s.Problem(r.Context(), w, hubproblem.RegionUnavailableError)
 				return
 			}

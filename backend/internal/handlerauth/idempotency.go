@@ -2,8 +2,11 @@ package handlerauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/vetchium/src/typespec/common"
 	"github.com/vetchium/src/typespec/problem"
@@ -51,6 +54,21 @@ func CommittedFailure[T any](details problem.Body) Result[T] {
 	return Result[T]{CommittedProblem: &Problem{Details: details}}
 }
 
+// SignupCountryShard is the number of the rows of a signup, which the column
+// default gives them today. TEMPORARY(T18): a signup names the number of its
+// data country.
+const SignupCountryShard int32 = 1
+
+// ShardOrZero reads the number of the account that a request without a session
+// is about, from the result of a lookup by address or token. A request that
+// matches no account uses 0 (CS-WRT-002).
+func ShardOrZero(number int32, err error) (int32, error) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return number, err
+}
+
 // Recorded tells, without a lock, whether a committed answer exists for key.
 // A handler reads another tenant before RunIdempotent only when it is false,
 // so a replay never depends on that tenant. RunIdempotent still decides.
@@ -65,9 +83,10 @@ func Recorded(
 		})
 }
 
+// RunIdempotent commits work once, in a transaction that names countryShardID.
 func RunIdempotent[T any](
 	s IdempotencyServer, w http.ResponseWriter, r *http.Request,
-	operation, bindingID string, key common.IdempotencyKey,
+	countryShardID int32, operation, bindingID string, key common.IdempotencyKey,
 	request any, expiresAt time.Time,
 	work func(*sqlc.Queries) (Result[T], *Problem, error),
 ) {
@@ -76,6 +95,7 @@ func RunIdempotent[T any](
 		idempotency.Request{
 			Operation: operation, BindingID: bindingID, Key: key,
 			Payload: request, ExpiresAt: expiresAt,
+			CountryShardID: countryShardID,
 		},
 		idempotency.Cipher{
 			Encrypt: s.EncryptIdempotency,

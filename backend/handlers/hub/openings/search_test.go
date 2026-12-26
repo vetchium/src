@@ -23,12 +23,12 @@ import (
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
 	"backend/internal/apiserver"
+	"backend/internal/countrytable"
 	"backend/internal/db/sqlc"
 	hubruntime "backend/internal/hub"
 	"backend/internal/middleware"
 	"backend/internal/openingsearch"
 	"backend/internal/publicopeningclient"
-	"backend/internal/regions"
 )
 
 type searchQueries struct {
@@ -106,8 +106,8 @@ func callHandler(
 	queries *searchQueries, relay *relay, body string, logs io.Writer,
 ) *httptest.ResponseRecorder {
 	t.Helper()
-	catalog, err := regions.Load(filepath.Join(
-		"..", "..", "..", "..", "config", "ci", "signup-regions.json"))
+	countries, err := countrytable.Load(filepath.Join(
+		"..", "..", "..", "..", "config", "ci", "country-table.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func callHandler(
 		Runtime: apiserver.New(nil, slog.New(slog.NewJSONHandler(logs,
 			&slog.HandlerOptions{Level: slog.LevelDebug}))),
 		Queries:       queries,
-		Regions:       catalog,
+		Countries:     countries,
 		TenantID:      "sgp",
 		OpeningSearch: openingsearch.Reader{Queries: queries, TenantID: "sgp"},
 		Openings:      publicopeningclient.NewRelay(relay.server.URL, "relay-secret", time.Second),

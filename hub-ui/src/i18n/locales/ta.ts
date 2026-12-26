@@ -62,6 +62,12 @@ export const ta = {
     twoFactor: "இரு-காரணி அங்கீகாரம்",
     recoveryCodes: "மீதமுள்ள மீட்புக் குறியீடுகள்",
   },
+  location: {
+    germany: "ஜெர்மனி",
+    india: "இந்தியா",
+    singapore: "சிங்கப்பூர்",
+    "us-east": "அமெரிக்கா கிழக்கு",
+  },
   region: {
     label: "பகுதி",
     help: "நீங்கள் பதிவு செய்த பகுதி.",

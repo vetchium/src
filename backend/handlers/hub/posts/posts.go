@@ -36,6 +36,7 @@ import (
 	"backend/internal/middleware"
 	"backend/internal/postid"
 	"backend/internal/postread"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -253,7 +254,7 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:posts:create", dbvalue.FormatUUID(identity.UserDID),
+			s, w, r, identity.CountryShardID, "hub:posts:create", dbvalue.FormatUUID(identity.UserDID),
 			key, request, s.CurrentTime().Add(replayWindow),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[postsspec.Post], *handlerauth.Problem, error,
@@ -345,12 +346,15 @@ func Edit(s *hubruntime.Server) http.HandlerFunc {
 			s.Problem(ctx, w, refusal)
 			return
 		}
-		row, err := s.Queries.EditHubPost(ctx, sqlc.EditHubPostParams{
-			PostID: string(request.PostID), AuthorHubUserDid: identity.UserDID,
-			Revision: request.Revision, EntitledPlanOids: entitledPlans(),
-			Body: dbvalue.Text(request.Body), TagOids: tagOIDs(request.Tags),
-			TenantID: s.TenantID,
-		})
+		row, err := handlerauth.Statement(ctx, s, identity.CountryShardID,
+			func(q sqlc.Querier) (sqlc.EditHubPostRow, error) {
+				return q.EditHubPost(ctx, sqlc.EditHubPostParams{
+					PostID: string(request.PostID), AuthorHubUserDid: identity.UserDID,
+					Revision: request.Revision, EntitledPlanOids: entitledPlans(),
+					Body: dbvalue.Text(request.Body), TagOids: tagOIDs(request.Tags),
+					TenantID: s.TenantID,
+				})
+			})
 		if err != nil {
 			s.InternalError(ctx, w, "edit post", err)
 			return
@@ -386,7 +390,7 @@ func Remove(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		tx, err := s.DB.Begin(ctx)
+		tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 		if err != nil {
 			s.InternalError(ctx, w, "begin post removal", err)
 			return
@@ -447,13 +451,14 @@ func SetReplies(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		row, err := s.Queries.SetHubPostAllowReplies(
-			ctx, sqlc.SetHubPostAllowRepliesParams{
-				AllowReplies:     request.AllowReplies,
-				PostID:           string(request.PostID),
-				AuthorHubUserDid: identity.UserDID, TenantID: s.TenantID,
-			},
-		)
+		row, err := handlerauth.Statement(ctx, s, identity.CountryShardID,
+			func(q sqlc.Querier) (sqlc.SetHubPostAllowRepliesRow, error) {
+				return q.SetHubPostAllowReplies(ctx, sqlc.SetHubPostAllowRepliesParams{
+					AllowReplies:     request.AllowReplies,
+					PostID:           string(request.PostID),
+					AuthorHubUserDid: identity.UserDID, TenantID: s.TenantID,
+				})
+			})
 		if err != nil {
 			s.InternalError(ctx, w, "set post replies", err)
 			return

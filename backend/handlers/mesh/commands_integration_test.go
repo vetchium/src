@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,10 +36,13 @@ import (
 
 type fixedLocator bool
 
-func (l fixedLocator) IsLocal(
+func (l fixedLocator) CountryShard(
 	context.Context, *sqlc.Queries, commands.Principal,
-) (bool, error) {
-	return bool(l), nil
+) (int32, error) {
+	if l {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 // peerHandlerStub delivers to an authority's real peer handler as the
@@ -48,11 +53,13 @@ type initiatorHomedAt directoryspec.TenantID
 
 func (home initiatorHomedAt) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID,
-		HomeTenantID:  directoryspec.TenantID(home), RoutingVersion: 1,
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType: request.PrincipalType,
+			PrincipalDID:  request.PrincipalDID,
+		},
+		HomeTenantID: directoryspec.TenantID(home),
 	}, nil, nil
 }
 
@@ -171,15 +178,16 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 		Pool: app, TenantID: "sgp", Registry: registry,
 		Locator: fixedLocator(false),
 	})
-	coordinator := httptest.NewServer(http.HandlerFunc(
+	coordinator := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {
 			var request directoryspec.ResolvePrincipalRequest
 			_ = json.NewDecoder(r.Body).Decode(&request)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(directoryspec.ResolvePrincipalResponse{
-				PrincipalType: request.PrincipalType,
-				PrincipalDID:  request.PrincipalDID,
-				HomeTenantID:  "usa1", RoutingVersion: 1,
+				PrincipalType:       request.PrincipalType,
+				PrincipalDID:        request.PrincipalDID,
+				CountryShardID:      directorytest.ShardOf("usa1"),
+				CountryShardVersion: 1,
 			})
 		},
 	))
@@ -215,7 +223,8 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 		},
 		AggregateID: text,
 		Owner: commands.Owner{
-			Type: commands.OwnerOrgUser, ID: hex.EncodeToString(digest[:8]),
+			CountryShardID: 1,
+			Type:           commands.OwnerOrgUser, ID: hex.EncodeToString(digest[:8]),
 		},
 		IdempotencyKey: "mesh-command-idempotency-key-1",
 		RequestDigest:  digest[:],

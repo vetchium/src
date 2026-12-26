@@ -19,6 +19,7 @@ SELECT pg_try_advisory_xact_lock(
 WITH picked AS MATERIALIZED (
     SELECT t.delta_id
     FROM vetchium.hub_post_count_deltas AS t
+    WHERE t.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY t.delta_id
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
@@ -56,7 +57,7 @@ WITH picked AS MATERIALIZED (
         SELECT 1 FROM vetchium.hub_post_counters AS e
         WHERE e.post_id = pp.post_id
     )
-    ON CONFLICT (post_id) DO UPDATE
+    ON CONFLICT (post_id, country_shard_id) DO UPDATE
     SET reply_count = GREATEST(c.reply_count + EXCLUDED.reply_count, 0),
         quote_count = GREATEST(c.quote_count + EXCLUDED.quote_count, 0),
         repeat_count = GREATEST(c.repeat_count + EXCLUDED.repeat_count, 0)
@@ -87,6 +88,7 @@ SELECT (SELECT count(*) FROM taken)::bigint AS delta_rows,
 WITH picked AS MATERIALIZED (
     SELECT t.delta_id
     FROM vetchium.hub_user_count_deltas AS t
+    WHERE t.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY t.delta_id
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
@@ -115,10 +117,15 @@ WITH picked AS MATERIALIZED (
         SELECT 1 FROM vetchium.hub_user_counters AS e
         WHERE e.hub_user_did = pu.hub_user_did
     )
-    ON CONFLICT (hub_user_did) DO UPDATE
+    ON CONFLICT (hub_user_did, country_shard_id) DO UPDATE
     SET follower_count = GREATEST(c.follower_count + EXCLUDED.follower_count, 0)
     RETURNING c.hub_user_did
 )
 SELECT (SELECT count(*) FROM taken)::bigint AS delta_rows,
     ((SELECT count(*) FROM existing) + (SELECT count(*) FROM fresh))::bigint
         AS user_rows;
+
+-- name: ListHubCountDeltaShards :many
+SELECT country_shard_id FROM vetchium.hub_post_count_deltas
+UNION
+SELECT country_shard_id FROM vetchium.hub_user_count_deltas;

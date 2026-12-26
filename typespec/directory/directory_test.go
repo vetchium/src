@@ -52,7 +52,7 @@ func TestOrgCommandValidation(t *testing.T) {
 		CommandID:             "f4847331-5a4f-4eae-a5f4-cc131b0cd270",
 		OrgDID:                "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
 		Domain:                "eu.example.com",
-		HomeTenantID:          "deu",
+		CountryShardID:        101,
 		ProvisioningExpiresAt: time.Now(),
 	}
 	if fields := valid.Validate(); len(fields) != 0 {
@@ -64,7 +64,7 @@ func TestOrgCommandValidation(t *testing.T) {
 		Domain:    "Example.com",
 	}
 	want := []string{
-		"command_id", "org_did", "domain", "home_tenant_id",
+		"command_id", "org_did", "domain", "country_shard_id",
 		"provisioning_expires_at",
 	}
 	if fields := invalid.Validate(); !slices.Equal(fields, want) {
@@ -125,7 +125,7 @@ func TestReserveHubPrincipalRequestValidatesEmailFields(t *testing.T) {
 		CommandID:             "f4847331-5a4f-4eae-a5f4-cc131b0cd270",
 		HubUserDID:            "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
 		Handle:                "abcde000-0123456789a",
-		HomeTenantID:          "sgp",
+		CountryShardID:        101,
 		ProvisioningExpiresAt: time.Now(),
 		AccountEmailDigest:    digest,
 		DigestKeyID:           "909577e87ebd5395",

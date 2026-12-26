@@ -23,6 +23,7 @@ import (
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/handlerauth"
 	"backend/internal/middleware"
 )
 
@@ -132,20 +133,21 @@ func CreateHubSignupDomain(s *adminruntime.Server) http.HandlerFunc {
 			s.InternalError(r.Context(), w, "create Hub signup domain ID", err)
 			return
 		}
-		row, err := s.Queries.CreateHubSignupDomain(
-			r.Context(), sqlc.CreateHubSignupDomainParams{
-				HubSignupDomainID: domainID,
-				Domain:            string(request.Domain),
-				State: sqlc.VetchiumHubSignupDomainState(
-					request.EffectiveState(),
-				),
-				DisabledComment: hubSignupDomainCommentParam(
-					request.DisabledComment,
-				),
-				TenantID:         s.TenantID,
-				ActorAdminUserID: identity.UserID,
-			},
-		)
+		row, err := handlerauth.Statement(r.Context(), s, 0,
+			func(q sqlc.Querier) (sqlc.CreateHubSignupDomainRow, error) {
+				return q.CreateHubSignupDomain(r.Context(), sqlc.CreateHubSignupDomainParams{
+					HubSignupDomainID: domainID,
+					Domain:            string(request.Domain),
+					State: sqlc.VetchiumHubSignupDomainState(
+						request.EffectiveState(),
+					),
+					DisabledComment: hubSignupDomainCommentParam(
+						request.DisabledComment,
+					),
+					TenantID:         s.TenantID,
+					ActorAdminUserID: identity.UserID,
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "create Hub signup domain", err)
 			return
@@ -184,20 +186,21 @@ func UpdateHubSignupDomain(s *adminruntime.Server) http.HandlerFunc {
 			return
 		}
 		domainID, _ := dbvalue.ParseUUID(string(request.HubSignupDomainID))
-		row, err := s.Queries.UpdateHubSignupDomain(
-			r.Context(), sqlc.UpdateHubSignupDomainParams{
-				TargetDomainID: domainID,
-				TargetDomain:   string(request.Domain),
-				State: sqlc.VetchiumHubSignupDomainState(
-					request.State,
-				),
-				DisabledComment: hubSignupDomainCommentParam(
-					request.DisabledComment,
-				),
-				TenantID:         s.TenantID,
-				ActorAdminUserID: identity.UserID,
-			},
-		)
+		row, err := handlerauth.Statement(r.Context(), s, 0,
+			func(q sqlc.Querier) (sqlc.UpdateHubSignupDomainRow, error) {
+				return q.UpdateHubSignupDomain(r.Context(), sqlc.UpdateHubSignupDomainParams{
+					TargetDomainID: domainID,
+					TargetDomain:   string(request.Domain),
+					State: sqlc.VetchiumHubSignupDomainState(
+						request.State,
+					),
+					DisabledComment: hubSignupDomainCommentParam(
+						request.DisabledComment,
+					),
+					TenantID:         s.TenantID,
+					ActorAdminUserID: identity.UserID,
+				})
+			})
 		if err != nil {
 			if isHubSignupDomainConflict(err) {
 				s.Problem(

@@ -285,7 +285,8 @@ func TestHubPostReplyCountRuleAndCopy(t *testing.T) {
 		t.Fatalf("repeat hide = %+v, %v", again, err)
 	}
 	adjust(-1, -1, -1)
-	if _, err := h.q.ApplyHubPostCountDeltas(h.ctx, 1000); err != nil {
+	if _, err := h.q.ApplyHubPostCountDeltas(h.ctx,
+		sqlc.ApplyHubPostCountDeltasParams{CountryShardID: 1, Batch: 1000}); err != nil {
 		t.Fatal(err)
 	}
 	var postCount, child, rows int32
@@ -395,7 +396,8 @@ func TestHubReplyReaperDeletesExpiredPending(t *testing.T) {
                 'hub_user', $5)`, op, cmd, id, dbvalue.FormatUUID(author), owner); err != nil {
 		t.Fatal(err)
 	}
-	expired, err := h.q.ListExpiredPendingHubReplyTexts(h.ctx, 10)
+	expired, err := h.q.ListExpiredPendingHubReplyTexts(h.ctx,
+		sqlc.ListExpiredPendingHubReplyTextsParams{CountryShardID: 1, PageLimit: 10})
 	if err != nil || len(expired) != 1 || expired[0].ReplyID != id {
 		t.Fatalf("expired = %+v, %v", expired, err)
 	}
@@ -435,7 +437,8 @@ func TestHubPostCleanupAuthorKeyset(t *testing.T) {
 	h.copyRow(postID, mid, top, chainAuthor, time.Now())
 	h.copyRow(postID, h.newID(), mid, chainAuthor, time.Now())
 
-	if got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx, 10); err != nil || len(got) != 0 {
+	if got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx,
+		sqlc.ListRemovedHubPostsForCleanupParams{CountryShardID: 1, PageLimit: 10}); err != nil || len(got) != 0 {
 		t.Fatalf("cleanup list before removal = %d, %v", len(got), err)
 	}
 	if _, err := h.tx.Exec(h.ctx,
@@ -444,7 +447,8 @@ func TestHubPostCleanupAuthorKeyset(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Cleanup waits longer than the statement timeout (PST-RPL-013).
-	if got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx, 10); err != nil || len(got) != 0 {
+	if got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx,
+		sqlc.ListRemovedHubPostsForCleanupParams{CountryShardID: 1, PageLimit: 10}); err != nil || len(got) != 0 {
 		t.Fatalf("cleanup list right after removal = %d, %v", len(got), err)
 	}
 	if _, err := h.tx.Exec(h.ctx,
@@ -452,7 +456,8 @@ func TestHubPostCleanupAuthorKeyset(t *testing.T) {
 		postID); err != nil {
 		t.Fatal(err)
 	}
-	got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx, 10)
+	got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx,
+		sqlc.ListRemovedHubPostsForCleanupParams{CountryShardID: 1, PageLimit: 10})
 	if err != nil || len(got) != 1 || got[0].PostID != postID {
 		t.Fatalf("cleanup list = %+v, %v", got, err)
 	}
@@ -509,7 +514,8 @@ func TestHubPostCleanupAuthorKeyset(t *testing.T) {
 	if n, err := h.q.MarkHubPostCleanupDone(h.ctx, postID); err != nil || n != 1 {
 		t.Fatalf("mark done = %d, %v", n, err)
 	}
-	if got, _ := h.q.ListRemovedHubPostsForCleanup(h.ctx, 10); len(got) != 0 {
+	if got, _ := h.q.ListRemovedHubPostsForCleanup(h.ctx,
+		sqlc.ListRemovedHubPostsForCleanupParams{CountryShardID: 1, PageLimit: 10}); len(got) != 0 {
 		t.Fatalf("cleanup list after done = %d", len(got))
 	}
 }

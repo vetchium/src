@@ -89,8 +89,15 @@ func VerifyTFA(s *hubruntime.Server) http.HandlerFunc {
 		)
 		binding := base64.RawURLEncoding.EncodeToString(challengeHash)
 		now := s.CurrentTime()
+		number, err := handlerauth.ShardOrZero(
+			s.Queries.GetHubLoginChallengeShard(r.Context(), challengeHash),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Hub login challenge", err)
+			return
+		}
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:login-tfa", binding, key, request,
+			s, w, r, number, "hub:login-tfa", binding, key, request,
 			handlerauth.LoginReplayExpiresAt(s.SessionDurations, now),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[hubauth.AuthenticatedSessionResponse],
@@ -124,8 +131,15 @@ func VerifyRecoveryCode(s *hubruntime.Server) http.HandlerFunc {
 		)
 		binding := base64.RawURLEncoding.EncodeToString(challengeHash)
 		now := s.CurrentTime()
+		number, err := handlerauth.ShardOrZero(
+			s.Queries.GetHubLoginChallengeShard(r.Context(), challengeHash),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Hub login challenge", err)
+			return
+		}
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:login-recovery-code", binding, key, request,
+			s, w, r, number, "hub:login-recovery-code", binding, key, request,
 			handlerauth.LoginReplayExpiresAt(s.SessionDurations, now),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[hubauth.VerifyRecoveryCodeResponse],
@@ -153,7 +167,7 @@ func StartTOTPEnrollment(s *hubruntime.Server) http.HandlerFunc {
 		binding := dbvalue.FormatUUID(identity.UserDID)
 		now := s.CurrentTime()
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:start-totp-enrollment", binding, key,
+			s, w, r, identity.CountryShardID, "hub:start-totp-enrollment", binding, key,
 			struct{}{}, now.Add(handlerauth.TOTPEnrollmentTTL),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[hubauth.StartTOTPEnrollmentResponse],
@@ -197,7 +211,7 @@ func ConfirmTOTPEnrollment(s *hubruntime.Server) http.HandlerFunc {
 			base64.RawURLEncoding.EncodeToString(enrollmentHash)
 		now := s.CurrentTime()
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:confirm-totp-enrollment", binding, key,
+			s, w, r, identity.CountryShardID, "hub:confirm-totp-enrollment", binding, key,
 			request, now.Add(handlerauth.TOTPEnrollmentTTL),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[hubauth.ConfirmTOTPEnrollmentResponse],
@@ -231,7 +245,7 @@ func DisableTOTP(s *hubruntime.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		disabled, err := handlerauth.WithCredentialLock(
-			s, r, hubCredentialLocker(hubCredentialLock{
+			s, r, identity.CountryShardID, hubCredentialLocker(hubCredentialLock{
 				userDID: identity.UserDID,
 			}),
 			func(q sqlc.Querier) (bool, error) {
@@ -268,7 +282,7 @@ func RegenerateTOTPRecoveryCodes(s *hubruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		binding := dbvalue.FormatUUID(identity.UserDID)
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:regenerate-totp-recovery-codes", binding,
+			s, w, r, identity.CountryShardID, "hub:regenerate-totp-recovery-codes", binding,
 			key, struct{}{},
 			s.CurrentTime().Add(handlerauth.RecoveryCodeReplayWindow),
 			func(q *sqlc.Queries) (

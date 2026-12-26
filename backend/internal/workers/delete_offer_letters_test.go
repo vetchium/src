@@ -21,10 +21,22 @@ type offerLetterQueriesStub struct {
 }
 
 func (s *offerLetterQueriesStub) QueueExpiredOrgOfferLetters(
-	_ context.Context, tenantID string,
+	_ context.Context, arg sqlc.QueueExpiredOrgOfferLettersParams,
 ) (int32, error) {
-	s.queuedFor = append(s.queuedFor, tenantID)
+	s.queuedFor = append(s.queuedFor, arg.TenantID)
 	return 1, nil
+}
+
+func (s *offerLetterQueriesStub) ListExpiredOrgOfferLetterShards(
+	context.Context,
+) ([]int32, error) {
+	return []int32{testShard}, nil
+}
+
+func (s *offerLetterQueriesStub) ListDueOrgOfferLetterDeletionShards(
+	context.Context,
+) ([]int32, error) {
+	return []int32{testShard}, nil
 }
 
 func (s *offerLetterQueriesStub) ClaimOrgOfferLetterDeletion(
@@ -76,7 +88,8 @@ func TestDeleteOfferLettersRemovesUnclaimedStagedLetters(t *testing.T) {
 	store := &offerLetterStoreStub{}
 	worker := &Worker{
 		offerLetterQueries: queries, offerLetterStore: store, tenantID: "sgp",
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		offerLetterWrite: directWrite[offerLetterDeletionQueries](queries),
+		log:              slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	if err := worker.deleteOfferLetters(context.Background()); err != nil {
 		t.Fatal(err)
@@ -100,7 +113,8 @@ func TestDeleteOfferLettersRetriesWithoutLeakingTheStoreError(t *testing.T) {
 	store := &offerLetterStoreStub{err: errors.New("s3 down at 10.0.0.7")}
 	worker := &Worker{
 		offerLetterQueries: queries, offerLetterStore: store, tenantID: "sgp",
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		offerLetterWrite: directWrite[offerLetterDeletionQueries](queries),
+		log:              slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	if err := worker.deleteOfferLetters(context.Background()); err != nil {
 		t.Fatal(err)

@@ -60,6 +60,12 @@ export const en = {
     twoFactor: "Two-factor authentication",
     recoveryCodes: "Recovery codes remaining",
   },
+  location: {
+    germany: "Germany",
+    india: "India",
+    singapore: "Singapore",
+    "us-east": "US East",
+  },
   region: {
     label: "Region",
     help: "The region you signed up in.",

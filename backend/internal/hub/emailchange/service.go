@@ -32,6 +32,7 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/directoryclient"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -142,7 +143,7 @@ func (s *Service) CodeHash(challengeID pgtype.UUID, code string) []byte {
 //
 //vetchium:multiple-commits commits each step of the change around its global-coordinator call
 func (s *Service) Start(
-	ctx context.Context, hubUserDID, sessionID pgtype.UUID,
+	ctx context.Context, hubUserDID, sessionID pgtype.UUID, countryShardID int32,
 	request hubauth.ConfirmEmailChangeRequest, key common.IdempotencyKey,
 ) (Result, error) {
 	aggregateID := dbvalue.FormatUUID(hubUserDID)
@@ -222,23 +223,25 @@ func (s *Service) Start(
 		return Result{}, err
 	}
 
-	accepted, err := s.queries.AcceptHubEmailChange(
-		ctx, sqlc.AcceptHubEmailChangeParams{
-			ChallengeID: challengeID, HubUserDid: hubUserDID,
-			HubSessionID: sessionID, CodeHash: s.CodeHash(
-				challengeID, request.Code,
-			),
-			OperationID: operationID, CommandID: commandID,
-			IdempotencyKey: string(key), RequestDigest: digest,
-			PayloadBytes:       payloadBytes,
-			OperationExpiresAt: dbvalue.Timestamp(now.Add(operationTTL)),
-			NewEmailDigest:     s.digestKey.HubAccountEmail(newAddress),
-			ReserveCommandID:   reserveID, FinalizeCommandID: finalizeID,
-			AbandonCommandID: abandonID,
-			NotAfter:         dbvalue.Timestamp(now.Add(reservationTTL)),
-			TenantID:         s.tenantID,
-		},
-	)
+	accept := sqlc.AcceptHubEmailChangeParams{
+		ChallengeID: challengeID, HubUserDid: hubUserDID,
+		HubSessionID: sessionID, CodeHash: s.CodeHash(
+			challengeID, request.Code,
+		),
+		OperationID: operationID, CommandID: commandID,
+		IdempotencyKey: string(key), RequestDigest: digest,
+		PayloadBytes:       payloadBytes,
+		OperationExpiresAt: dbvalue.Timestamp(now.Add(operationTTL)),
+		NewEmailDigest:     s.digestKey.HubAccountEmail(newAddress),
+		ReserveCommandID:   reserveID, FinalizeCommandID: finalizeID,
+		AbandonCommandID: abandonID,
+		NotAfter:         dbvalue.Timestamp(now.Add(reservationTTL)),
+		TenantID:         s.tenantID,
+	}
+	accepted, err := shardtx.Statement(ctx, s.pool, countryShardID,
+		func(q *sqlc.Queries) (sqlc.AcceptHubEmailChangeRow, error) {
+			return q.AcceptHubEmailChange(ctx, accept)
+		})
 	if isEmailChangeInProgress(err) {
 		return Result{}, ErrInProgress
 	}
@@ -429,15 +432,18 @@ func (s *Service) Recover(ctx context.Context) (int, error) {
 	completed := 0
 	var failures []error
 	for _, row := range rows {
-		scheduled, err := s.queries.RecordFederationOperationRetry(
-			ctx, sqlc.RecordFederationOperationRetryParams{
-				OperationID: row.OperationID,
-				LastError:   "email change step outcome unknown",
-				TenantID:    s.tenantID, ActorType: "hub_user",
-				ActorID: dbvalue.Text(dbvalue.FormatUUID(row.HubUserDid)),
-				Source:  "workers",
-			},
-		)
+		scheduled, err := shardtx.Statement(ctx, s.pool, row.CountryShardID,
+			func(q *sqlc.Queries) (int64, error) {
+				return q.RecordFederationOperationRetry(
+					ctx, sqlc.RecordFederationOperationRetryParams{
+						OperationID: row.OperationID,
+						LastError:   "email change step outcome unknown",
+						TenantID:    s.tenantID, ActorType: "hub_user",
+						ActorID: dbvalue.Text(dbvalue.FormatUUID(row.HubUserDid)),
+						Source:  "workers",
+					},
+				)
+			})
 		if err != nil {
 			failures = append(failures, fmt.Errorf(
 				"schedule Hub account email change retry: %w", err,
@@ -522,7 +528,7 @@ func (s *Service) failDirectly(
 	ctx context.Context, change Change, reason, source string,
 ) (Change, error) {
 	status := failureStatus(reason)
-	tx, err := s.pool.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.pool, change.CountryShardID)
 	if err != nil {
 		return change, err
 	}
@@ -596,13 +602,16 @@ func (s *Service) apply(ctx context.Context, change Change, source string) (Chan
 	if err != nil {
 		return change, err
 	}
-	_, err = s.queries.ApplyHubAccountEmailChange(
-		ctx, sqlc.ApplyHubAccountEmailChangeParams{
-			OperationID: change.OperationID, NoticePayloadCiphertext: notice,
-			TenantID: s.tenantID, Source: source,
-			IdempotencyKey: dbvalue.Text(dbvalue.FormatUUID(change.OperationID)),
-		},
-	)
+	_, err = shardtx.Statement(ctx, s.pool, change.CountryShardID,
+		func(q *sqlc.Queries) (pgtype.UUID, error) {
+			return q.ApplyHubAccountEmailChange(
+				ctx, sqlc.ApplyHubAccountEmailChangeParams{
+					OperationID: change.OperationID, NoticePayloadCiphertext: notice,
+					TenantID: s.tenantID, Source: source,
+					IdempotencyKey: dbvalue.Text(dbvalue.FormatUUID(change.OperationID)),
+				},
+			)
+		})
 	if isAccountEmailTaken(err) {
 		return s.cancel(ctx, change, "address_unavailable", source)
 	}
@@ -618,7 +627,7 @@ func (s *Service) apply(ctx context.Context, change Change, source string) (Chan
 func (s *Service) succeed(
 	ctx context.Context, change Change, source string,
 ) error {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.pool, change.CountryShardID)
 	if err != nil {
 		return err
 	}
@@ -659,7 +668,7 @@ func (s *Service) succeed(
 
 func (s *Service) fail(ctx context.Context, change Change, source string) error {
 	status := failureStatus(change.FailureReason.String)
-	tx, err := s.pool.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.pool, change.CountryShardID)
 	if err != nil {
 		return err
 	}
@@ -708,11 +717,11 @@ func (s *Service) fail(ctx context.Context, change Change, source string) error 
 func (s *Service) reload(
 	ctx context.Context, change Change, transition func(*sqlc.Queries) (int64, error),
 ) (Change, error) {
-	rows, err := transition(s.queries)
-	if err != nil {
+	if _, err := shardtx.Statement(
+		ctx, s.pool, change.CountryShardID, transition,
+	); err != nil {
 		return change, err
 	}
-	_ = rows
 	return s.reget(ctx, change)
 }
 

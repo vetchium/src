@@ -21,6 +21,7 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/metrics"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -128,20 +129,10 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 	if err != nil {
 		return batchResult{}, err
 	}
-	rows, err := d.queries.ClaimFederationOutboxEvents(ctx,
-		sqlc.ClaimFederationOutboxEventsParams{
-			LeaseToken: leaseToken,
-			LeasedUntil: dbvalue.Timestamp(
-				d.config.Now().Add(d.config.LeaseTTL),
-			),
-			BatchSize: deliveryBatchSize,
-		})
-	if err != nil {
-		return batchResult{}, fmt.Errorf("claim federation events: %w", err)
-	}
+	rows, claimErr := d.claim(ctx, leaseToken)
 	result := batchResult{claimed: len(rows)}
 	if len(rows) == 0 {
-		return result, nil
+		return result, claimErr
 	}
 	metrics.ObserveFederationBatch(len(rows))
 	// Oldest first, so events of one aggregate usually arrive in version
@@ -215,7 +206,55 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 		"event", "federation_events_delivered", "claimed", result.claimed,
 		"count", result.delivered, "retried", result.retried,
 		"failed", result.failed)
-	return result, nil
+	return result, claimErr
+}
+
+// claim leases up to one batch of due events, in one transaction for each
+// sender number. A number that fails does not stop the others.
+//
+//vetchium:multiple-commits commits the claim of each sender number
+func (d *Deliverer) claim(
+	ctx context.Context, leaseToken pgtype.UUID,
+) ([]sqlc.ClaimFederationOutboxEventsRow, error) {
+	numbers, err := d.queries.ListDueFederationOutboxShards(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list due federation events: %w", err)
+	}
+	var rows []sqlc.ClaimFederationOutboxEventsRow
+	var failures []error
+	for _, number := range numbers {
+		if len(rows) >= deliveryBatchSize {
+			break
+		}
+		claimed, err := shardtx.Statement(ctx, d.config.Pool, number,
+			func(q *sqlc.Queries) ([]sqlc.ClaimFederationOutboxEventsRow, error) {
+				return q.ClaimFederationOutboxEvents(ctx,
+					sqlc.ClaimFederationOutboxEventsParams{
+						CountryShardID: number, LeaseToken: leaseToken,
+						LeasedUntil: dbvalue.Timestamp(
+							d.config.Now().Add(d.config.LeaseTTL),
+						),
+						BatchSize: int32(deliveryBatchSize - len(rows)),
+					})
+			})
+		if err != nil {
+			failures = append(failures, fmt.Errorf(
+				"claim federation events: %w", err))
+			continue
+		}
+		rows = append(rows, claimed...)
+	}
+	return rows, errors.Join(failures...)
+}
+
+// byNumber groups the claims at indexes by the sender number of their rows.
+func byNumber(claims []claimedEvent, indexes []int) map[int32][]int {
+	groups := map[int32][]int{}
+	for _, i := range indexes {
+		number := claims[i].row.CountryShardID
+		groups[number] = append(groups[number], i)
+	}
+	return groups
 }
 
 // deliverLocally applies each event this tenant homes in a transaction of its
@@ -231,28 +270,29 @@ func (d *Deliverer) deliverLocally(
 		principal Principal
 		tenantID  string
 	}
-	local := map[destination]bool{}
+	// The destination's number, or 0 for one that another tenant homes.
+	local := map[destination]int32{}
 	var remote []int
 	for i, claim := range claims {
 		if settled[i].fail {
 			continue
 		}
 		key := destination{claim.event.Destination, claim.event.DestinationTenantID}
-		isLocal, known := local[key]
+		number, known := local[key]
 		if !known {
-			if key.tenantID != "" {
-				isLocal = d.config.Receiver.IsLocalTenant(key.tenantID)
-			} else {
+			if key.tenantID == "" {
 				var err error
-				isLocal, err = d.config.Receiver.IsLocal(ctx, key.principal)
+				number, err = d.config.Receiver.CountryShard(ctx, key.principal)
 				if err != nil {
 					settled[i] = disposition{reason: "locate destination: " + err.Error()}
 					continue
 				}
+			} else if d.config.Receiver.IsLocalTenant(key.tenantID) {
+				number = tenantEventNumber
 			}
-			local[key] = isLocal
+			local[key] = number
 		}
-		if !isLocal {
+		if number == 0 {
 			remote = append(remote, i)
 			continue
 		}
@@ -260,7 +300,7 @@ func (d *Deliverer) deliverLocally(
 			settled[i] = disposition{deferred: true}
 			continue
 		}
-		outcome, err := d.applyLocally(ctx, claim, leaseToken)
+		outcome, err := d.applyLocally(ctx, claim, number, leaseToken)
 		if err != nil {
 			return nil, err
 		}
@@ -273,9 +313,10 @@ func (d *Deliverer) deliverLocally(
 // to the history. A refusal or a handler error is the event's disposition; an
 // error is a database failure.
 func (d *Deliverer) applyLocally(
-	ctx context.Context, claim claimedEvent, leaseToken pgtype.UUID,
+	ctx context.Context, claim claimedEvent, number int32,
+	leaseToken pgtype.UUID,
 ) (disposition, error) {
-	tx, err := d.config.Pool.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, d.config.Pool, number)
 	if err != nil {
 		return disposition{}, fmt.Errorf("begin federation event: %w", err)
 	}
@@ -294,11 +335,16 @@ func (d *Deliverer) applyLocally(
 	case err != nil:
 		return disposition{reason: err.Error()}, nil
 	}
+	// TEMPORARY(T33): the outbox row has the sender's number.
+	if err := shardtx.Use(ctx, tx, claim.row.CountryShardID); err != nil {
+		return disposition{}, err
+	}
 	moved, err := sqlc.New(tx).CompleteFederationOutboxEvents(ctx,
 		sqlc.CompleteFederationOutboxEventsParams{
-			EventIds:   []pgtype.UUID{claim.row.EventID},
-			Outcomes:   []string{string(outcome)},
-			LeaseToken: leaseToken,
+			CountryShardID: claim.row.CountryShardID,
+			EventIds:       []pgtype.UUID{claim.row.EventID},
+			Outcomes:       []string{string(outcome)},
+			LeaseToken:     leaseToken,
 		})
 	if err != nil {
 		return disposition{}, fmt.Errorf("complete federation event: %w", err)
@@ -367,63 +413,81 @@ func answer(delivery Delivery) disposition {
 	}
 }
 
-// completeRemote moves the delivered remote events to the history in one
-// statement.
+// completeRemote moves the delivered remote events to the history, in one
+// statement for each sender number.
+//
+//vetchium:multiple-commits commits the outcomes of each sender number
 func (d *Deliverer) completeRemote(
 	ctx context.Context, claims []claimedEvent, indexes []int,
 	settled []disposition, leaseToken pgtype.UUID,
 ) error {
-	if len(indexes) == 0 {
-		return nil
+	var failures []error
+	for number, group := range byNumber(claims, indexes) {
+		params := sqlc.CompleteFederationOutboxEventsParams{
+			CountryShardID: number, LeaseToken: leaseToken,
+		}
+		for _, i := range group {
+			params.EventIds = append(params.EventIds, claims[i].row.EventID)
+			params.Outcomes = append(params.Outcomes, string(settled[i].outcome))
+		}
+		moved, err := shardtx.Statement(ctx, d.config.Pool, number,
+			func(q *sqlc.Queries) (int64, error) {
+				return q.CompleteFederationOutboxEvents(ctx, params)
+			})
+		if err != nil {
+			failures = append(failures, fmt.Errorf(
+				"complete federation events: %w", err))
+			continue
+		}
+		if moved != int64(len(group)) {
+			d.leaseLost(ctx, len(group)-int(moved))
+		}
 	}
-	params := sqlc.CompleteFederationOutboxEventsParams{LeaseToken: leaseToken}
-	for _, i := range indexes {
-		params.EventIds = append(params.EventIds, claims[i].row.EventID)
-		params.Outcomes = append(params.Outcomes, string(settled[i].outcome))
-	}
-	moved, err := d.queries.CompleteFederationOutboxEvents(ctx, params)
-	if err != nil {
-		return fmt.Errorf("complete federation events: %w", err)
-	}
-	if moved != int64(len(indexes)) {
-		d.leaseLost(ctx, len(indexes)-int(moved))
-	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // retry schedules the next attempt of each event at indexes and logs each
 // attempt; from the stalled attempt on, every failure logs at error.
+//
+//vetchium:multiple-commits commits the retries of each sender number
 func (d *Deliverer) retry(
 	ctx context.Context, claims []claimedEvent, indexes []int,
 	settled []disposition, leaseToken pgtype.UUID,
 ) error {
-	if len(indexes) == 0 {
-		return nil
-	}
-	params := sqlc.RetryFederationOutboxEventsParams{LeaseToken: leaseToken}
-	for _, i := range indexes {
-		row := claims[i].row
-		stalled := row.AttemptCount >= stalledAttempts
-		level := slog.LevelWarn
-		if stalled {
-			level = slog.LevelError
+	var failures []error
+	for number, group := range byNumber(claims, indexes) {
+		params := sqlc.RetryFederationOutboxEventsParams{
+			CountryShardID: number, LeaseToken: leaseToken,
 		}
-		d.config.Log.Log(ctx, level, "federation event delivery attempt failed",
-			"event", "federation_event_delivery_retry",
-			"eventID", dbvalue.FormatUUID(row.EventID),
-			"kind", row.Kind, "attempt", row.AttemptCount,
-			"stalled", stalled, "error", settled[i].reason)
-		params.EventIds = append(params.EventIds, row.EventID)
-		params.Reasons = append(params.Reasons, settled[i].reason)
+		for _, i := range group {
+			row := claims[i].row
+			stalled := row.AttemptCount >= stalledAttempts
+			level := slog.LevelWarn
+			if stalled {
+				level = slog.LevelError
+			}
+			d.config.Log.Log(ctx, level, "federation event delivery attempt failed",
+				"event", "federation_event_delivery_retry",
+				"eventID", dbvalue.FormatUUID(row.EventID),
+				"kind", row.Kind, "attempt", row.AttemptCount,
+				"stalled", stalled, "error", settled[i].reason)
+			params.EventIds = append(params.EventIds, row.EventID)
+			params.Reasons = append(params.Reasons, settled[i].reason)
+		}
+		rescheduled, err := shardtx.Statement(ctx, d.config.Pool, number,
+			func(q *sqlc.Queries) (int64, error) {
+				return q.RetryFederationOutboxEvents(ctx, params)
+			})
+		if err != nil {
+			failures = append(failures, fmt.Errorf(
+				"schedule federation event retries: %w", err))
+			continue
+		}
+		if rescheduled != int64(len(group)) {
+			d.leaseLost(ctx, len(group)-int(rescheduled))
+		}
 	}
-	rescheduled, err := d.queries.RetryFederationOutboxEvents(ctx, params)
-	if err != nil {
-		return fmt.Errorf("schedule federation event retries: %w", err)
-	}
-	if rescheduled != int64(len(indexes)) {
-		d.leaseLost(ctx, len(indexes)-int(rescheduled))
-	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // fail stops delivering an event that no redelivery can deliver.
@@ -436,10 +500,13 @@ func (d *Deliverer) fail(
 		"eventID", dbvalue.FormatUUID(row.EventID),
 		"kind", row.Kind, "attempt", row.AttemptCount,
 		"error", reason)
-	rows, err := d.queries.FailFederationOutboxEvent(ctx,
-		sqlc.FailFederationOutboxEventParams{
-			LastError: reason, EventID: row.EventID,
-			LeaseToken: leaseToken, TenantID: d.config.TenantID,
+	rows, err := shardtx.Statement(ctx, d.config.Pool, row.CountryShardID,
+		func(q *sqlc.Queries) (int64, error) {
+			return q.FailFederationOutboxEvent(ctx,
+				sqlc.FailFederationOutboxEventParams{
+					LastError: reason, EventID: row.EventID,
+					LeaseToken: leaseToken, TenantID: d.config.TenantID,
+				})
 		})
 	if err != nil {
 		return fmt.Errorf("fail federation event: %w", err)

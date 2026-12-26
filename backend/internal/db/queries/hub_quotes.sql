@@ -70,7 +70,7 @@ WHERE p.post_id = sqlc.arg(post_id)
   AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.kind <> 'repeat'
   AND p.state = 'live'
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- ---------------------------------------------------------------------------
 -- Target owner side
@@ -106,7 +106,7 @@ WHERE EXISTS (
     SELECT 1 FROM vetchium.hub_posts AS p
     WHERE p.post_id = sqlc.arg(target_post_id) AND p.state = 'live'
 )
-ON CONFLICT (target_post_id, quote_post_id) DO NOTHING;
+ON CONFLICT (target_post_id, quote_post_id, country_shard_id) DO NOTHING;
 
 -- Records one change to a post's quote count, applied by the count job
 -- (PST-QTE-006).

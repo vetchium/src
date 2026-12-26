@@ -193,8 +193,8 @@
           "target": "/etc/vetchium/config.json"
         },
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -243,8 +243,8 @@
           "target": "/etc/vetchium/config.json"
         },
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -536,8 +536,8 @@
     "traefik": {
       "file": "./traefik.json"
     },
-    "signup_regions": {
-      "file": "./signup-regions.json"
+    "country_table": {
+      "file": "./country-table.json"
     },
     "seaweedfs_entrypoint": {
       "file": "./seaweedfs-entrypoint.sh"

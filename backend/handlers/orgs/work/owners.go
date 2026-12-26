@@ -92,7 +92,7 @@ func SetJobOwner(s *orgsruntime.Server) http.HandlerFunc {
 		fail := func(details problem.Body) (result, *handlerauth.Problem, error) {
 			return handlerauth.Failure[work.JobOwnership](details)
 		}
-		handlerauth.RunIdempotent(s, w, r, "orgs:set-job-owner",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:set-job-owner",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(ownerReplayWindow),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				ctx := r.Context()

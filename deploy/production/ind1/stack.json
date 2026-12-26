@@ -279,8 +279,8 @@
           "target": "/etc/vetchium/config.json"
         },
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -332,8 +332,8 @@
           "target": "/etc/vetchium/config.json"
         },
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -677,9 +677,9 @@
       "file": "./config.json",
       "name": "ind1-app-${APP_CONFIG_HASH:?run via make}"
     },
-    "signup_regions": {
-      "file": "../signup-regions.json",
-      "name": "ind1-signup-regions-${SIGNUP_REGIONS_HASH:?run via make}"
+    "country_table": {
+      "file": "../country-table.json",
+      "name": "ind1-country-table-${COUNTRY_TABLE_HASH:?run via make}"
     },
     "traefik": {
       "file": "./traefik.json",

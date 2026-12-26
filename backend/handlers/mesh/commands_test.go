@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
 	"github.com/vetchium/src/typespec/problem"
@@ -39,7 +41,7 @@ func testCommandBody(did string) string {
 // fakeCoordinator homes testAuthorityDID at home and knows no other DID.
 func fakeCoordinator(t *testing.T, home string) *httptest.Server {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(
+	server := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {
 			var request directoryspec.ResolvePrincipalRequest
 			if r.URL.Path != "/directory/resolve-principal" ||
@@ -56,9 +58,10 @@ func fakeCoordinator(t *testing.T, home string) *httptest.Server {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(directoryspec.ResolvePrincipalResponse{
-				PrincipalType: request.PrincipalType,
-				PrincipalDID:  request.PrincipalDID,
-				HomeTenantID:  directoryspec.TenantID(home), RoutingVersion: 1,
+				PrincipalType:       request.PrincipalType,
+				PrincipalDID:        request.PrincipalDID,
+				CountryShardID:      directorytest.ShardOf(directoryspec.TenantID(home)),
+				CountryShardVersion: 1,
 			})
 		},
 	))

@@ -31,6 +31,7 @@ import (
 	"backend/internal/middleware"
 	orgsruntime "backend/internal/orgs"
 	orgai "backend/internal/orgs/ai"
+	"backend/internal/shardtx"
 )
 
 const draftOperation = "orgs:draft-opening-with-ai"
@@ -162,7 +163,7 @@ func reserveDraft(
 	ctx context.Context, s *orgsruntime.Server, identity middleware.OrgIdentity,
 	key common.IdempotencyKey, digest [32]byte, request aispec.DraftOpeningRequest,
 ) (reservation, *aispec.DraftOpeningResponse, problem.Body, error) {
-	tx, err := s.DB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 	if err != nil {
 		return reservation{}, nil, nil, err
 	}
@@ -328,7 +329,7 @@ func releaseDraft(
 	if err != nil {
 		return err
 	}
-	tx, err := s.DB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 	if err != nil {
 		return err
 	}
@@ -371,7 +372,7 @@ func settleDraft(
 	if err != nil {
 		return aispec.DraftOpeningResponse{}, nil, err
 	}
-	tx, err := s.DB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 	if err != nil {
 		return aispec.DraftOpeningResponse{}, nil, err
 	}

@@ -36,6 +36,9 @@ type Service interface {
 	ResolveOrgDomain(
 		context.Context, orgs.OrgDomain,
 	) (directoryspec.ResolveOrgDomainResponse, error)
+	ListCountryShards(
+		context.Context,
+	) (directoryspec.ListCountryShardsResponse, error)
 	ResolvePrincipal(
 		context.Context, directoryspec.ResolvePrincipalRequest,
 	) (directoryspec.ResolvePrincipalResponse, error)
@@ -294,6 +297,27 @@ func ResolveOrgDomain(
 		}
 		if err != nil {
 			runtime.InternalError(r.Context(), w, "resolve Org domain", err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		runtime.JSON(r.Context(), w, http.StatusOK, response)
+	}
+}
+
+func ListCountryShards(
+	runtime *apiserver.Runtime, service Service,
+) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := authenticate(runtime, w, r); !ok {
+			return
+		}
+		var request directoryspec.ListCountryShardsRequest
+		if !apiserver.Decode(runtime, w, r, &request) {
+			return
+		}
+		response, err := service.ListCountryShards(r.Context())
+		if err != nil {
+			runtime.InternalError(r.Context(), w, "list country_shards", err)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")

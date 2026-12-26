@@ -27,7 +27,7 @@ export function RegionField({
   return (
     <RegionPicker
       id="region"
-      regions={regionTable.regions}
+      regions={regionTable.tenants}
       value={value}
       onChange={onChange}
       disabled={disabled}

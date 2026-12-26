@@ -2,7 +2,8 @@
 
 This document lists which SQL queries take locks, which rows are shared, and
 which changes remove waits. Use it to pick query optimizations. The candidates
-in section 3 are proposals. The developer has not decided them.
+in section 3 are built, except Q5, which is a measurement. Section 6 predates
+them: its lock modes are those of the commit below.
 
 The inventory covers commit `538a40cf`: every query in
 `backend/internal/db/queries/` (688, tenant) and
@@ -15,9 +16,10 @@ valid. The inventory needs a new count after that change.
 
 Not verified:
 
-- No load test ran. No wait time in this document is measured.
-- No lock test ran, because Docker was not running. The conflicts
-  in section 1 come from the PostgreSQL row-lock rules.
+- No load test ran. Q5 holds the only measurement.
+- Lock tests cover `orgs`, `hub_users`, and `hub_posts`
+  (`backend/internal/db/lock_modes_integration_test.go`). Other conflicts in
+  section 1 come from the PostgreSQL row-lock rules.
 - A script classified the queries from their text. The queries in sections 2
   and 3 were also read together with their Go callers.
 
@@ -55,147 +57,102 @@ The conflict works in both directions: an uncommitted child insert also makes
 
 ## 2. Rows that different people share
 
-32 queries wait on a row or key that different people use at the same time.
-Most other waiting queries touch one user, one login, or one application.
+A parent row that only guards non-key changes or counts is locked `FOR NO KEY
+UPDATE`: an insert of a child row runs beside it, and a second holder waits.
 
-| Shared row | Queries | Who waits |
-| --- | ---: | --- |
-| `orgs`, one row for each Org | 20 | Org users who create Openings or Contacts, invite users, or change the plan, Listings, pipeline templates, or the logo. Hub users who send the agency a chat request |
-| `org_openings`, one row for each Opening | 11 | Every applicant to the Opening, and Org users who edit it |
-| AI credit advisory lock, one for each Org | 1 | Org users who reserve, settle, or buy AI credits |
+| Shared row | Who waits |
+| --- | --- |
+| `orgs`, one row for each Org | Org users who create Openings, count a new Contact, send a chat request, invite users or accept an invitation, or change the plan, Listings, pipeline templates, or the logo |
+| `org_openings`, one row for each Opening | Every applicant to the Opening, and Org users who edit it |
+| `org_contacts`, one row for each agency and person | Agency users and the Hub user who write notes, requests, or messages for that pair |
+| AI credit advisory lock, one for each Org | Org users who reserve, settle, or buy AI credits |
 
-One more wait has a wide reach. `InsertHubTimelineEntriesForReaders` inserts
-one post's entries for every local follower in one statement, and each entry
-has a foreign key to its reader's `hub_users` row:
+`FOR UPDATE` remains on these `hub_users` and `hub_posts` rows:
 
-- One follower whose `hub_users` row is locked `FOR UPDATE` stops the whole
-  statement until that transaction ends.
-- The fan-out transaction makes `FOR UPDATE` on each of those followers wait
-  until it commits. A sign-in with TOTP takes that lock
-  (`LockHubUserCredentialMutation`).
+| Query | Why |
+| --- | --- |
+| `ApplyHubProfileAlias`, `SaveHubSubscriptionStates` | The update changes `profile_alias`, which has a unique key |
+| `PurgeHubPosts` | A delete takes that lock |
 
-`InsertHubTimelineRepeatEntriesForReaders` behaves the same way.
+`InsertHubTimelineEntriesForReaders` and
+`InsertHubTimelineRepeatEntriesForReaders` insert one post's entries for every
+local follower in one statement, and each entry has a foreign key to its
+reader's `hub_users` row. Only the three statements above, and an update of
+`handle` or an email column, make such a statement wait.
 
 ## 3. Candidates
 
-The order is by expected gain for the effort. Measure before and after each
-one (section 5). Do Q2 before Q4, because Q4 can deadlock without it.
-
-| # | Change | Removes | Effort |
-| --- | --- | --- | --- |
-| Q1 | Hash the password before the row lock | About 50 ms of lock time for each accepted invitation and password reset | Small |
-| Q2 | Lock `orgs` with `FOR NO KEY UPDATE` | Inserts that wait on the Org row through a foreign key | Small |
-| Q3 | Lock `hub_users` with `FOR NO KEY UPDATE` | The fan-out waits of section 2 | Medium |
-| Q4 | Take the Org lock only to create a counted Contact | The Org-wide queue for notes and for Hub users' chat requests | Medium |
-| Q5 | Measure hub-apply on one Opening | Nothing yet. It shows whether the application queue needs a change | Small |
-| Q6 | Lock `hub_posts` with `FOR NO KEY UPDATE` | Replies that wait while the author edits or removes the post | Small, after one check |
+| # | Change | Result |
+| --- | --- | --- |
+| Q1 | Hash the password before the row lock | Built, for password reset and Org invitations |
+| Q2 | Lock `orgs` with `FOR NO KEY UPDATE` | Built |
+| Q3 | Lock `hub_users` with `FOR NO KEY UPDATE` | Built |
+| Q4 | Take the Org lock only to create a counted Contact | Built |
+| Q5 | Measure hub-apply on one Opening | Measured, below. No change |
+| Q6 | Lock `hub_posts` with `FOR NO KEY UPDATE` | Built |
 
 ### Q1. Hash the password before the lock
 
-`credentials.HashPassword` runs bcrypt at cost 10. It took 50 ms (mean of 20
-runs) on an Apple M3 Pro.
+`credentials.HashPassword` runs bcrypt at cost 10, about 50 ms on an Apple M3
+Pro. `PasswordReset.Run` hashes after it resolves the token and before it locks
+the user. Invitation acceptance checks the token without a lock, hashes, and
+then locks the Org, which checks the token again. An unknown token costs no
+hash.
 
-| Where | Lock held during the hash |
-| --- | --- |
-| [`invitations.go:421`](../backend/handlers/orgs/users/invitations.go), accept an Org invitation | The `orgs` row, from `LockOrgForInvitation`. Every query in the `orgs` row of section 2 waits |
-| [`password.go:75`](../backend/internal/handlerauth/password.go), `PasswordReset.Run`, all portals | The user's row, from `LockUser`. For Hub, a fan-out to that user waits |
+### Q2. `FOR NO KEY UPDATE` on `orgs`
 
-- In `PasswordReset.Run`, move the hash between `ResolveUser` and `LockUser`.
-  `ResolveUser` rejects an unknown token first, so the endpoint still spends no
-  CPU on one.
-- For the invitation, add a read that checks the token without a lock. Hash
-  after that read, then take the lock. `LockOrgForInvitation` checks the token
-  again.
+Every insert that a lock holder counts takes the same Org lock, so a counted
+limit stays exact while other inserts run. A new counted limit must keep that
+property.
 
-### Q2. Use `FOR NO KEY UPDATE` on `orgs`
+### Q3. `FOR NO KEY UPDATE` on `hub_users`
 
-14 of the 15 queries that lock `orgs` use `FOR UPDATE`. 21 tables have a
-foreign key to `orgs`, so an insert into any of them waits.
-`SetOrgCompanyDetails` already uses `FOR NO KEY UPDATE`.
+A sign-in that races a password change still waits: `CreateHubSession`,
+`CompleteHubTOTPLogin`, and `CompleteHubRecoveryCodeLogin` update the user's
+row. Changing the password now locks the user in a statement of its own first.
+Without it, the statement that deletes the sessions could miss a session that
+a sign-in committed while it waited.
 
-Example: hub-apply holds the Opening lock, then `EnsureOrgApplicant` inserts
-the person's first `org_applicants` row for that Org. If another transaction
-holds the Org lock, that applicant waits, and every applicant behind them on
-the same Opening waits too.
+The Org and Admin password changes (`ChangeOrgPassword`,
+`ChangeAdminPassword`) lock the user in the same way.
 
-The change is safe only if every insert that a lock holder counts takes the
-same Org lock. The callers show that it does:
+### Q4. A narrower Org lock on Contacts
 
-| Counted under the lock | Insert paths, all under the Org lock |
-| --- | --- |
-| Openings in the quota window | `CreateOrgOpening`, `DuplicateOrgOpening` |
-| Seats | `InviteOrgUsers`, `ResendOrgInvitation`, `AcceptOrgInvitation`, `EnableOrgUsers` |
-| Pipeline templates | `CreateOrgPipelineTemplate` |
-| Listings | `CreateOrgListing` |
-| Logo objects | `PrepareOrgLogoUpload` |
-| Contacts and chat requests of the day | `CreateOrgContact`, `CreateOrgChatRequest` |
-
-Update the comment on `vetchium.org_seats_in_use` in
-`db/migrations/00001_init.sql`, which names `FOR UPDATE`.
-
-### Q3. Use `FOR NO KEY UPDATE` on `hub_users`
-
-35 of the 36 queries that lock `hub_users` use `FOR UPDATE`, and so does the
-trigger function `vetchium.enforce_hub_profile_entry_limit`. 28 tables have a
-foreign key to `hub_users`.
-
-- Convert the credential, profile, and picture queries, and the trigger
-  function. The entry limits stay exact: each counted insert fires the trigger,
-  and two holders of `FOR NO KEY UPDATE` still wait for each other.
-- A session insert must still wait for a credential change that deletes
-  sessions. It does: `CreateHubSession`, `CompleteHubTOTPLogin`, and
-  `CompleteHubRecoveryCodeLogin` all update the `hub_users` row. Add a
-  concurrency test for this before the change.
-- A change to `email_address`, `email_digest`, `handle`, or `profile_alias`
-  still takes the stronger lock, because each column has a unique key.
-
-### Q4. Narrow the Org lock on Contacts
-
-`LockOrgForContacts` protects the daily caps, which count rows for the whole
-Org. Two callers take it when no cap applies:
-
-| Caller | Today | Change |
-| --- | --- | --- |
-| [`write.go:77`](../backend/handlers/orgs/contacts/write.go), add a note | Locks the Org for every note, also on an existing Contact | Lock the Contact first. Take the Org lock and read again only when no Contact exists |
-| [`requests.go:51`](../backend/internal/agencyconversations/requests.go), a Hub user's chat request | Locks the Org. This path counts toward no cap (MKT-CON-005) | Create the Contact with `ON CONFLICT DO NOTHING`, then lock the Contact. Its refusals (MKT-REQ-003) concern one agency and one Hub user |
-
-- Never take the Org lock while the transaction holds a Contact lock, or two
-  requests can deadlock.
-- Do Q2 first. A note inserts rows with a foreign key to `orgs` while it holds
-  the Contact. With `FOR UPDATE` on the Org, that insert waits for a transaction
-  that can be waiting for the same Contact.
-- `CreateOrgContact` needs `ON CONFLICT` handling. A chat request that creates
-  the Contact without the Org lock can otherwise cause a unique violation there.
-- The agency's own chat request
-  ([`requests.go:111`](../backend/handlers/orgs/contacts/requests.go)) needs the
-  Org lock while its caps are exact. The posting caps are approximate
-  (PST-POS-003). The same choice here is a product decision (MKT-DAT-013,
-  MKT-REQ-006, MKT-CON-005).
+A note locks the Contact and takes the Org lock only when the person has none.
+A Hub user's chat request takes no Org lock: it creates the Contact with `ON
+CONFLICT DO NOTHING` and locks the Contact. The agency's own chat request keeps
+the Org lock, so its daily caps stay exact. No transaction takes the Org lock
+while it holds a Contact lock.
 
 ### Q5. Applications to one Opening
 
 `LockOrgOpeningForApplication` holds the Opening row until commit, because the
 row holds `next_application_number` (HP-GEN-003). Applications to one Opening
-therefore run one at a time. The highest rate for one Opening is 1 divided by
-the lock time. Applications to different Openings do not wait for each other.
+therefore run one at a time.
 
-- Measure the lock time first. Apply Q2 before measuring, because it removes
-  the wait on the Org row inside this lock.
-- Do not move `EnsureOrgApplicant` before the lock without a new audit event. A
-  rejected application would then commit an `org_applicants` row with no audit
-  event, and the `audit_required` trigger refuses that commit.
-- Keep the live questions read after the lock. It must see a revision that
+`BenchmarkApplyToOneOpening` (`backend/internal/hubapply`) runs 3,000 hub-apply
+commands against one Opening. Median applications each second of three runs, on
+an Apple M3 Pro (12 cores, 36 GB) with PostgreSQL in Docker:
+
+| Parallel applicants | Before Q1 to Q4 and Q6 (`69ee4328`) | After |
+| --- | ---: | ---: |
+| 1 | 162 | 159 |
+| 8 | 284 | 281 |
+| 32 | 212 | 236 |
+
+With 8 applicants the Opening lock is the limit, so one application holds it for
+at most 3.5 ms, the time between two commits. The benchmark takes no Org lock
+beside the applications, so it does not show what Q2 removes. About 280
+applications each second to one Opening is far above the expected load, so the
+application number stays on the Opening row.
+
+A later change to the apply path must keep two things:
+
+- `EnsureOrgApplicant` stays after the lock. Moved before it, a rejected
+  application would commit an `org_applicants` row with no audit event, and the
+  `audit_required` trigger refuses that commit.
+- The live questions are read after the lock, so they include a revision that
   committed during the wait.
-
-### Q6. Use `FOR NO KEY UPDATE` on `hub_posts`
-
-`EditHubPost`, `RemoveHubPost`, `RemoveHubRepeat`, and
-`GetHubPostQuoteRefForRemoval` lock the post `FOR UPDATE`. Replies, quotes, and
-repeats have a foreign key to the post, so their inserts wait.
-
-Check first that the cleanup job finds a reply that commits after the removal.
-`ListRemovedHubPostsForCleanup` waits 1 minute after `removed_at`, which covers
-a reply already in flight at the removal.
 
 ## 4. Leave as they are
 

@@ -32,8 +32,14 @@ type instrumentedTransactions struct {
 	skippedInArgs [][]pgtype.UUID
 }
 
+func (it *instrumentedTransactions) DueNumbers(
+	context.Context, time.Time,
+) ([]int32, error) {
+	return []int32{testShard}, nil
+}
+
 func (it *instrumentedTransactions) InTransaction(
-	ctx context.Context, work func(subscriptionQueries) error,
+	ctx context.Context, _ int32, work func(subscriptionQueries) error,
 ) error {
 	return work(it)
 }

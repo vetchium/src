@@ -44,7 +44,7 @@ WITH account AS (
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND s.hub_session_id = sqlc.arg(hub_session_id)
       AND u.hub_user_state = 'active'
-    FOR UPDATE OF u
+    FOR NO KEY UPDATE OF u
 ), existing_user AS (
     SELECT 1
     FROM vetchium.hub_users AS taken
@@ -141,7 +141,7 @@ WITH candidate AS (
       AND c.superseded_at IS NULL
       AND c.expires_at > now()
       AND c.attempt_count < 5
-    FOR UPDATE OF c, u
+    FOR UPDATE OF c FOR NO KEY UPDATE OF u
 ), attempted AS (
     UPDATE vetchium.hub_email_change_challenges AS c
     SET attempt_count = c.attempt_count + 1,
@@ -219,7 +219,8 @@ FROM attempted AS a;
 SELECT
     operation_id, hub_user_did, new_email_address, new_email_digest,
     old_email_digest, confirming_session_id, state, failure_reason,
-    reserve_command_id, finalize_command_id, abandon_command_id, not_after
+    reserve_command_id, finalize_command_id, abandon_command_id, not_after,
+    country_shard_id
 FROM vetchium.hub_account_email_changes
 WHERE operation_id = sqlc.arg(operation_id)
   AND hub_user_did = sqlc.arg(hub_user_did);
@@ -228,7 +229,8 @@ WHERE operation_id = sqlc.arg(operation_id)
 SELECT
     operation_id, hub_user_did, new_email_address, new_email_digest,
     old_email_digest, confirming_session_id, state, failure_reason,
-    reserve_command_id, finalize_command_id, abandon_command_id, not_after
+    reserve_command_id, finalize_command_id, abandon_command_id, not_after,
+    country_shard_id
 FROM vetchium.hub_account_email_changes
 WHERE operation_id = sqlc.arg(operation_id)
 FOR UPDATE;
@@ -427,7 +429,7 @@ SELECT
     change.new_email_digest, change.old_email_digest,
     change.confirming_session_id, change.state, change.failure_reason,
     change.reserve_command_id, change.finalize_command_id,
-    change.abandon_command_id, change.not_after
+    change.abandon_command_id, change.not_after, change.country_shard_id
 FROM vetchium.hub_account_email_changes AS change
 INNER JOIN vetchium.federation_operations AS operation
     ON operation.operation_id = change.operation_id

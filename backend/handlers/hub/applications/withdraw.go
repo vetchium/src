@@ -48,7 +48,7 @@ func Withdraw(s *hubruntime.Server) http.HandlerFunc {
 		}
 		response, ok := sendCommand(s, w, r, commandRequest{
 			kind: federationspec.HubWithdrawKind, orgDID: orgDID,
-			opening: request.OpeningNumber, applicant: identity.UserDID,
+			opening: request.OpeningNumber, applicant: identity.UserDID, countryShardID: identity.CountryShardID,
 			key: key, digest: digest,
 			payload: federationspec.HubWithdrawPayload{
 				OpeningNumber:     request.OpeningNumber,

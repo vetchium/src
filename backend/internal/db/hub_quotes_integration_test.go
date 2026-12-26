@@ -75,7 +75,8 @@ func (h *quotesHarness) record(target string, quoter pgtype.UUID, quoteID string
 
 func (h *quotesHarness) quoteCount(id string) int32 {
 	h.t.Helper()
-	if _, err := h.q.ApplyHubPostCountDeltas(h.ctx, 1000); err != nil {
+	if _, err := h.q.ApplyHubPostCountDeltas(h.ctx,
+		sqlc.ApplyHubPostCountDeltasParams{CountryShardID: 1, Batch: 1000}); err != nil {
 		h.t.Fatal(err)
 	}
 	var n int32

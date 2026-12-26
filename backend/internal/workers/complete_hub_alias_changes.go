@@ -19,12 +19,16 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/hub/aliaschange"
+	"backend/internal/shardtx"
 )
 
 const maxAliasChangeBatchSize = 100
 
 type aliasChangeQueries interface {
-	ListRecoverableHubAliasChanges(context.Context, int32) (
+	ListRecoverableHubAliasChangeShards(context.Context) ([]int32, error)
+	ListRecoverableHubAliasChanges(
+		context.Context, sqlc.ListRecoverableHubAliasChangesParams,
+	) (
 		[]sqlc.VetchiumFederationOperation, error,
 	)
 	HubAliasOperationPreflight(context.Context,
@@ -42,18 +46,27 @@ var (
 )
 
 func (w *Worker) completeHubAliasChanges(ctx context.Context) error {
-	operations, err := w.aliasChangeQueries.ListRecoverableHubAliasChanges(
-		ctx, maxAliasChangeBatchSize,
-	)
+	numbers, err := w.aliasChangeQueries.ListRecoverableHubAliasChangeShards(ctx)
 	if err != nil {
-		return fmt.Errorf("list Hub alias changes: %w", err)
+		return fmt.Errorf("list country shards with alias changes: %w", err)
 	}
-	for _, operation := range operations {
-		if err := w.completeHubAliasChange(ctx, operation); err != nil {
-			return err
-		}
-	}
-	return nil
+	// One batch for each number: a command stays listed until it resolves.
+	return eachCountryShard(ctx, numbers, len(numbers),
+		func(number int32) (bool, error) {
+			operations, err := w.aliasChangeQueries.ListRecoverableHubAliasChanges(ctx,
+				sqlc.ListRecoverableHubAliasChangesParams{
+					CountryShardID: number, BatchSize: maxAliasChangeBatchSize,
+				})
+			if err != nil {
+				return false, fmt.Errorf("list alias changes: %w", err)
+			}
+			for _, operation := range operations {
+				if err := w.completeHubAliasChange(ctx, operation); err != nil {
+					return false, err
+				}
+			}
+			return false, nil
+		})
 }
 
 func (w *Worker) completeHubAliasChange(
@@ -73,7 +86,7 @@ func (w *Worker) completeHubAliasChange(
 			return fmt.Errorf("preflight Hub alias change: %w", err)
 		}
 		if !mayDispatch {
-			return w.resolveAliasChange(ctx, operation.OperationID,
+			return w.resolveAliasChange(ctx, operation,
 				sqlc.VetchiumFederationOperationStateFailed,
 				http.StatusConflict)
 		}
@@ -81,12 +94,17 @@ func (w *Worker) completeHubAliasChange(
 	// This durable marker precedes the network call. A crash or lost response
 	// after it means recovery must replay the same command, even if the local
 	// entitlement changed in the meantime.
-	updated, err := w.aliasChangeQueries.RecordFederationOperationRetry(ctx,
-		sqlc.RecordFederationOperationRetryParams{
-			OperationID: operation.OperationID,
-			LastError:   "directory command outcome unknown",
-			TenantID:    w.tenantID, ActorType: "worker",
-			ActorID: aliasChangeActor, Source: "workers",
+	var updated int64
+	err = w.aliasChangeWrite(ctx, operation.CountryShardID,
+		func(q aliasChangeQueries) (err error) {
+			updated, err = q.RecordFederationOperationRetry(ctx,
+				sqlc.RecordFederationOperationRetryParams{
+					OperationID: operation.OperationID,
+					LastError:   "directory command outcome unknown",
+					TenantID:    w.tenantID, ActorType: "worker",
+					ActorID: aliasChangeActor, Source: "workers",
+				})
+			return err
 		})
 	if err != nil {
 		return fmt.Errorf("mark Hub alias dispatch: %w", err)
@@ -116,7 +134,7 @@ func (w *Worker) completeHubAliasChange(
 		return w.finalizeAliasChange(ctx, operation, payload, did)
 	}
 	if outcome.Status >= 400 && outcome.Status < 500 {
-		return w.resolveAliasChange(ctx, operation.OperationID,
+		return w.resolveAliasChange(ctx, operation,
 			sqlc.VetchiumFederationOperationStateFailed, outcome.Status)
 	}
 	return fmt.Errorf("unexpected directory status for Hub alias operation: %d",
@@ -149,7 +167,7 @@ func (w *Worker) finalizeAliasChange(
 	ctx context.Context, operation sqlc.VetchiumFederationOperation,
 	payload aliaschange.Payload, did pgtype.UUID,
 ) error {
-	tx, err := w.aliasChangeDB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, w.aliasChangeDB, operation.CountryShardID)
 	if err != nil {
 		return fmt.Errorf("begin Hub alias completion: %w", err)
 	}
@@ -246,16 +264,20 @@ func queueAliasCompensation(
 }
 
 func (w *Worker) resolveAliasChange(
-	ctx context.Context, operationID pgtype.UUID,
+	ctx context.Context, operation sqlc.VetchiumFederationOperation,
 	state sqlc.VetchiumFederationOperationState, status int,
 ) error {
-	_, err := w.aliasChangeQueries.ResolveFederationOperation(ctx,
-		sqlc.ResolveFederationOperationParams{
-			OperationID: operationID, State: state,
-			ResponseStatus:     pgtype.Int4{Int32: int32(status), Valid: true},
-			ResponseCiphertext: []byte{},
-			TenantID:           w.tenantID, ActorType: "worker",
-			ActorID: aliasChangeActor, Source: "workers",
+	err := w.aliasChangeWrite(ctx, operation.CountryShardID,
+		func(q aliasChangeQueries) error {
+			_, err := q.ResolveFederationOperation(ctx,
+				sqlc.ResolveFederationOperationParams{
+					OperationID: operation.OperationID, State: state,
+					ResponseStatus:     pgtype.Int4{Int32: int32(status), Valid: true},
+					ResponseCiphertext: []byte{},
+					TenantID:           w.tenantID, ActorType: "worker",
+					ActorID: aliasChangeActor, Source: "workers",
+				})
+			return err
 		})
 	if err != nil {
 		return fmt.Errorf("resolve Hub alias change: %w", err)

@@ -131,11 +131,17 @@ var (
 	}
 )
 
+func fakeWriter(queries *fakeQueries) Writer {
+	return func(_ context.Context, _ int32, work func(Queries) error) error {
+		return work(queries)
+	}
+}
+
 func testService(
 	queries *fakeQueries, checker Checker, directory Directory,
 ) *Service {
 	service := New(
-		queries, directory, checker, testPolicy, "sgp", [32]byte{1},
+		queries, fakeWriter(queries), directory, checker, testPolicy, "sgp", [32]byte{1},
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	service.now = func() time.Time { return testNow }
@@ -239,8 +245,10 @@ func TestReclaimOutcomes(t *testing.T) {
 	}{
 		{
 			"claimed", fakeDirectory{claim: directoryclient.OrgOutcome{
-				Status: 200, Org: &directoryspec.OrgPrincipalCommandResponse{
-					Domain: &domain,
+				Status: 200, Org: &directoryclient.OrgPrincipal{
+					OrgPrincipalCommandResponse: directoryspec.OrgPrincipalCommandResponse{
+						Domain: &domain,
+					},
 				},
 			}},
 			[]string{"begin-reclaim", "complete-reclaim"},
@@ -300,8 +308,10 @@ func TestPresentDuringReclaimFinishesIt(t *testing.T) {
 	t.Parallel()
 	domain := orgs.OrgDomain("example.com")
 	claimed := fakeDirectory{claim: directoryclient.OrgOutcome{
-		Status: 200, Org: &directoryspec.OrgPrincipalCommandResponse{
-			Domain: &domain,
+		Status: 200, Org: &directoryclient.OrgPrincipal{
+			OrgPrincipalCommandResponse: directoryspec.OrgPrincipalCommandResponse{
+				Domain: &domain,
+			},
 		},
 	}}
 	inFlight := domainRowIn(sqlc.VetchiumOrgDomainStateReclaiming, testNow, 0)

@@ -10,17 +10,23 @@ FROM vetchium.org_domains
 WHERE right(domain, length(sqlc.arg(domain_suffix)::text))
     = sqlc.arg(domain_suffix)::text;
 
+-- name: FindCountryShard :one
+SELECT country_shard_id
+FROM vetchium.country_shards
+WHERE data_country = sqlc.arg(data_country)
+  AND tenant_id = sqlc.arg(tenant_id);
+
 -- A seeded Hub principal is what the reserve and activate commands leave: an
 -- active principal at directory version 2, its handle, its active account
 -- email claim, and one audit event for each command.
 -- name: InsertHubPrincipals :exec
 WITH principal AS (
     INSERT INTO vetchium.hub_principals (
-        hub_user_did, home_tenant_id, state, directory_version,
+        hub_user_did, country_shard_id, state, directory_version,
         provisioning_operation_id, activated_at
     )
     SELECT
-        seed.hub_user_did, sqlc.arg(home_tenant_id)::text, 'active', 2,
+        seed.hub_user_did, sqlc.arg(country_shard_id)::integer, 'active', 2,
         seed.reserve_command_id, now()
     FROM (
         SELECT
@@ -58,7 +64,7 @@ WITH principal AS (
     )
     SELECT
         'global_directory.hub_principal_reserved', 'hub_principal',
-        seed.hub_user_did::text, sqlc.arg(home_tenant_id)::text,
+        seed.hub_user_did::text, sqlc.arg(tenant_id)::text,
         seed.reserve_command_id, seed.reserved_payload::jsonb
     FROM (
         SELECT
@@ -73,7 +79,7 @@ INSERT INTO vetchium.global_audit_events (
 )
 SELECT
     'global_directory.hub_principal_activated', 'hub_principal',
-    seed.hub_user_did::text, sqlc.arg(home_tenant_id)::text,
+    seed.hub_user_did::text, sqlc.arg(tenant_id)::text,
     seed.activate_command_id, seed.activated_payload::jsonb
 FROM (
     SELECT
@@ -89,11 +95,11 @@ WHERE seed.hub_user_did IN (SELECT hub_user_did FROM handle)
 -- name: InsertOrgPrincipals :exec
 WITH principal AS (
     INSERT INTO vetchium.org_principals (
-        org_did, home_tenant_id, state, directory_version,
+        org_did, country_shard_id, state, directory_version,
         provisioning_operation_id, activated_at
     )
     SELECT
-        seed.org_did, sqlc.arg(home_tenant_id)::text, 'active', 2,
+        seed.org_did, sqlc.arg(country_shard_id)::integer, 'active', 2,
         seed.reserve_command_id, now()
     FROM (
         SELECT
@@ -117,7 +123,7 @@ WITH principal AS (
     )
     SELECT
         'global_directory.org_principal_reserved', 'org_principal',
-        seed.org_did::text, sqlc.arg(home_tenant_id)::text,
+        seed.org_did::text, sqlc.arg(tenant_id)::text,
         seed.reserve_command_id, seed.reserved_payload::jsonb
     FROM (
         SELECT
@@ -132,7 +138,7 @@ INSERT INTO vetchium.global_audit_events (
 )
 SELECT
     'global_directory.org_principal_activated', 'org_principal',
-    seed.org_did::text, sqlc.arg(home_tenant_id)::text,
+    seed.org_did::text, sqlc.arg(tenant_id)::text,
     seed.activate_command_id, seed.activated_payload::jsonb
 FROM (
     SELECT

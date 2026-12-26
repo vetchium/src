@@ -90,7 +90,7 @@ func Apply(s *hubruntime.Server) http.HandlerFunc {
 		}
 		response, ok := sendCommand(s, w, r, commandRequest{
 			kind: federationspec.HubApplyKind, orgDID: orgDID,
-			opening: request.OpeningNumber, applicant: identity.UserDID,
+			opening: request.OpeningNumber, applicant: identity.UserDID, countryShardID: identity.CountryShardID,
 			key: key, digest: digest,
 			payload: federationspec.HubApplyPayload{
 				OpeningNumber: request.OpeningNumber,

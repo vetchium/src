@@ -67,7 +67,7 @@ func SetAISettings(s *orgsruntime.Server) http.HandlerFunc {
 		now := s.CurrentTime()
 		type body = aispec.AISettingsResponse
 		type result = handlerauth.Result[body]
-		handlerauth.RunIdempotent(s, w, r, "orgs:set-ai-settings",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:set-ai-settings",
 			dbvalue.FormatUUID(identity.UserID), key, request,
 			now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {

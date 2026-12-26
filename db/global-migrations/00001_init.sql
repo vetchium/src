@@ -30,11 +30,65 @@ CREATE TYPE vetchium.global_profile_slug_kind AS ENUM (
     'alias'
 );
 
+-- All accounts of one data country in one tenant are one country_shard. Its
+-- number is permanent: it is in every row and message of those accounts, so
+-- rows are never deleted and only the tenant may change.
+CREATE TABLE vetchium.country_shards (
+    country_shard_id integer GENERATED ALWAYS AS IDENTITY (START WITH 101)
+        PRIMARY KEY,
+    data_country text NOT NULL,
+    tenant_id text NOT NULL,
+    version bigint NOT NULL DEFAULT 1,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT country_shards_one_per_tenant UNIQUE (data_country, tenant_id),
+    CONSTRAINT country_shards_data_country_check CHECK (
+        data_country ~ '^[A-Z]{2}$'
+    ),
+    CONSTRAINT country_shards_tenant_check CHECK (
+        tenant_id ~ '^[a-z][a-z0-9]{2,15}$'
+    ),
+    CONSTRAINT country_shards_version_check CHECK (version > 0),
+    CONSTRAINT country_shards_timestamps_check CHECK (updated_at >= created_at)
+);
+
+-- +goose StatementBegin
+CREATE FUNCTION vetchium.enforce_country_shard_permanence()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'country_shard rows are permanent';
+    END IF;
+    IF NEW.country_shard_id <> OLD.country_shard_id OR
+       NEW.data_country <> OLD.data_country OR
+       NEW.created_at <> OLD.created_at THEN
+        RAISE EXCEPTION 'immutable country_shard identity changed';
+    END IF;
+    IF NEW.tenant_id <> OLD.tenant_id THEN
+        IF NEW.version <> OLD.version + 1 THEN
+            RAISE EXCEPTION 'a tenant change must increment the country_shard version once';
+        END IF;
+    ELSIF NEW.version <> OLD.version THEN
+        RAISE EXCEPTION 'country_shard version changed without a tenant change';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER country_shards_permanent
+BEFORE UPDATE OR DELETE ON vetchium.country_shards
+FOR EACH ROW EXECUTE FUNCTION vetchium.enforce_country_shard_permanence();
+
+REVOKE DELETE, TRUNCATE ON vetchium.country_shards FROM vetchium_app;
+
 CREATE TABLE vetchium.hub_principals (
     hub_user_did uuid PRIMARY KEY,
-    home_tenant_id text NOT NULL,
+    country_shard_id integer NOT NULL
+        REFERENCES vetchium.country_shards,
     state vetchium.global_principal_state NOT NULL,
-    routing_version bigint NOT NULL DEFAULT 1,
     directory_version bigint NOT NULL DEFAULT 1,
     alias_revision bigint NOT NULL DEFAULT 0 CHECK (alias_revision >= 0),
     provisioning_operation_id uuid NOT NULL UNIQUE,
@@ -45,12 +99,6 @@ CREATE TABLE vetchium.hub_principals (
     updated_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT hub_principals_did_uuidv7_check CHECK (
         substring(hub_user_did::text FROM 15 FOR 1) = '7'
-    ),
-    CONSTRAINT hub_principals_home_tenant_check CHECK (
-        home_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'
-    ),
-    CONSTRAINT hub_principals_routing_version_check CHECK (
-        routing_version > 0
     ),
     CONSTRAINT hub_principals_directory_version_check CHECK (
         directory_version > 0
@@ -134,6 +182,7 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
     IF NEW.hub_user_did <> OLD.hub_user_did OR
+       NEW.country_shard_id <> OLD.country_shard_id OR
        NEW.provisioning_operation_id <> OLD.provisioning_operation_id OR
        NEW.created_at <> OLD.created_at THEN
         RAISE EXCEPTION 'immutable global principal identity changed';
@@ -151,16 +200,7 @@ BEGIN
     IF OLD.state = 'active' AND NEW.state <> 'active' THEN
         RAISE EXCEPTION 'an active global principal cannot return to provisioning';
     END IF;
-    IF NEW.home_tenant_id IS DISTINCT FROM OLD.home_tenant_id THEN
-        IF OLD.state <> 'active' OR NEW.state <> 'active' OR
-           NEW.routing_version <> OLD.routing_version + 1 THEN
-            RAISE EXCEPTION 'tenant handover must increment the active route version once';
-        END IF;
-    ELSIF NEW.routing_version <> OLD.routing_version THEN
-        RAISE EXCEPTION 'route version changed without a tenant handover';
-    END IF;
     IF NEW.state IS DISTINCT FROM OLD.state OR
-       NEW.home_tenant_id IS DISTINCT FROM OLD.home_tenant_id OR
        NEW.alias_changed_at IS DISTINCT FROM OLD.alias_changed_at OR
        NEW.alias_revision IS DISTINCT FROM OLD.alias_revision THEN
         IF NEW.directory_version <> OLD.directory_version + 1 THEN
@@ -180,9 +220,9 @@ FOR EACH ROW EXECUTE FUNCTION vetchium.enforce_principal_transition();
 
 CREATE TABLE vetchium.org_principals (
     org_did uuid PRIMARY KEY,
-    home_tenant_id text NOT NULL,
+    country_shard_id integer NOT NULL
+        REFERENCES vetchium.country_shards,
     state vetchium.global_principal_state NOT NULL,
-    routing_version bigint NOT NULL DEFAULT 1,
     directory_version bigint NOT NULL DEFAULT 1,
     provisioning_operation_id uuid NOT NULL UNIQUE,
     provisioning_expires_at timestamptz,
@@ -191,12 +231,6 @@ CREATE TABLE vetchium.org_principals (
     updated_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT org_principals_did_uuidv7_check CHECK (
         substring(org_did::text FROM 15 FOR 1) = '7'
-    ),
-    CONSTRAINT org_principals_home_tenant_check CHECK (
-        home_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'
-    ),
-    CONSTRAINT org_principals_routing_version_check CHECK (
-        routing_version > 0
     ),
     CONSTRAINT org_principals_directory_version_check CHECK (
         directory_version > 0
@@ -243,20 +277,13 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
     IF NEW.org_did <> OLD.org_did OR
+       NEW.country_shard_id <> OLD.country_shard_id OR
        NEW.provisioning_operation_id <> OLD.provisioning_operation_id OR
        NEW.created_at <> OLD.created_at THEN
         RAISE EXCEPTION 'immutable global Org principal identity changed';
     END IF;
     IF OLD.state = 'active' AND NEW.state <> 'active' THEN
         RAISE EXCEPTION 'an active Org principal cannot return to provisioning';
-    END IF;
-    IF NEW.home_tenant_id IS DISTINCT FROM OLD.home_tenant_id THEN
-        IF OLD.state <> 'active' OR NEW.state <> 'active' OR
-           NEW.routing_version <> OLD.routing_version + 1 THEN
-            RAISE EXCEPTION 'tenant handover must increment the active route version once';
-        END IF;
-    ELSIF NEW.routing_version <> OLD.routing_version THEN
-        RAISE EXCEPTION 'route version changed without a tenant handover';
     END IF;
     IF NEW.directory_version < OLD.directory_version THEN
         RAISE EXCEPTION 'directory version must not decrease';
@@ -419,16 +446,14 @@ CREATE TABLE vetchium.global_audit_events (
 CREATE TABLE vetchium.global_command_ledger (
     command_id uuid PRIMARY KEY,
     operation text NOT NULL,
-    caller_tenant_id text NOT NULL,
+    caller_country_shard_id integer NOT NULL
+        REFERENCES vetchium.country_shards,
     request_digest bytea NOT NULL CHECK (octet_length(request_digest) = 32),
     response_status integer NOT NULL CHECK (response_status BETWEEN 200 AND 499),
     response_body jsonb NOT NULL,
     completed_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT global_command_ledger_operation_check CHECK (
         length(btrim(operation)) > 0
-    ),
-    CONSTRAINT global_command_ledger_tenant_check CHECK (
-        caller_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'
     )
 );
 
@@ -547,6 +572,8 @@ DROP FUNCTION IF EXISTS vetchium.enforce_org_principal_transition();
 DROP FUNCTION IF EXISTS vetchium.protect_permanent_handle();
 DROP TABLE IF EXISTS vetchium.hub_principals;
 DROP FUNCTION IF EXISTS vetchium.enforce_principal_transition();
+DROP TABLE IF EXISTS vetchium.country_shards;
+DROP FUNCTION IF EXISTS vetchium.enforce_country_shard_permanence();
 DROP TYPE IF EXISTS vetchium.global_profile_slug_kind;
 DROP TYPE IF EXISTS vetchium.global_principal_state;
 DROP FUNCTION IF EXISTS vetchium.require_audit();

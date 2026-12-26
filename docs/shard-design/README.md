@@ -368,19 +368,20 @@ When the directory is down:
 
 | Change | Reason |
 | --- | --- |
-| Add `country_shard_id` to 111 of the 131 tables | All rows of a country can be found and copied |
+| Add `country_shard_id` to 111 of the 133 tables | All rows of a country can be found and copied |
 | Put `country_shard_id` last in the primary key, and in foreign keys between these tables | PostgreSQL can filter a live copy only by [replica identity columns](https://www.postgresql.org/docs/19/logical-replication-row-filter.html). A child row always has the number of its parent. |
 | Replace the stored tenant ID of another user with `country_shard_id`, in nine tables | Rows in other tenants stay correct after a migration |
 | In federation tables and message payloads, replace the tenant of the source, of the destination, and of any other account with `country_shard_id` | A message that is sent again after a migration comes from another tenant, but from the same number |
 | Replace three `bigint` identity columns with UUIDv7 | Two tenants can create the same `bigint` |
 
-The 131 tables:
+The 133 tables:
 
 | Tables | Count | `country_shard_id` |
 | --- | ---: | --- |
 | `hub_users`, `orgs`, and the tables that reference them, directly or through another table | 93 | Yes |
 | Shared ledgers, outboxes, signup tables, count deltas, `audit_events`, and `org_conversations` | 18 | Yes |
 | Admin accounts, plans, permissions, tag catalogs, and signup domain lists | 20 | No. They belong to the tenant. |
+| `country_shards` and `account_country_shards` | 2 | No. They copy the directory. |
 
 - The nine tables are `hub_relationships`, `hub_relationship_copies`,
   `hub_timeline_entries`, `hub_user_mutes`, `hub_posts`, `hub_post_quotes`,

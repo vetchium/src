@@ -8,7 +8,8 @@ SELECT
     totp_enabled,
     totp_secret_ciphertext,
     preferred_language,
-    resident_country
+    resident_country,
+    country_shard_id
 FROM vetchium.hub_users
 WHERE email_address = $1;
 
@@ -105,7 +106,7 @@ WITH eligible_user AS (
       AND u.password_hash = sqlc.arg(verified_password_hash)
       AND u.hub_user_state = 'active'
       AND u.totp_enabled
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), challenge AS (
     INSERT INTO vetchium.hub_login_challenges (
         hub_user_did,
@@ -151,6 +152,12 @@ WHERE token_hash = $1
   AND active
   AND consumed_at IS NULL
   AND expires_at > now();
+
+-- name: GetHubLoginChallengeShard :one
+-- Read before the transaction of the second factor, which names this number.
+SELECT country_shard_id
+FROM vetchium.hub_login_challenges
+WHERE token_hash = $1;
 
 -- name: GetHubLoginChallenge :one
 SELECT
@@ -237,12 +244,19 @@ FROM session;
 SELECT
     u.hub_user_did,
     s.hub_session_id,
-    s.authenticated_at
+    s.authenticated_at,
+    u.country_shard_id
 FROM vetchium.hub_sessions AS s
 JOIN vetchium.hub_users AS u USING (hub_user_did)
 WHERE s.session_token_hash = $1
   AND s.expires_at > now()
   AND u.hub_user_state = 'active';
+
+-- name: GetHubSessionShard :one
+-- Signing out names the number of the session that it ends, expired or not.
+SELECT country_shard_id
+FROM vetchium.hub_sessions
+WHERE session_token_hash = $1;
 
 -- name: DeleteHubSessionByTokenHash :exec
 WITH deleted AS (

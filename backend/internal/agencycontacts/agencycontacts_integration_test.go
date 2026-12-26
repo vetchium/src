@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -45,11 +47,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +207,18 @@ func TestAccountDeletionKeepsOnlyConversationsIntegration(t *testing.T) {
 	notesOnly := f.contact(t, other, gone, false)
 	unrelated := f.contact(t, agency, kept, false)
 
+	f.exec(t, `INSERT INTO vetchium.country_shards
+            (country_shard_id, data_country, tenant_id, version)
+        VALUES (900002, 'IN', 'usa1', 1) ON CONFLICT DO NOTHING`)
+	f.exec(t, `INSERT INTO vetchium.account_country_shards
+            (account_did, principal_type, country_shard_id)
+        VALUES ($1, 'hub_user', 900002), ($2, 'hub_user', 900002)`, gone, kept)
 	f.accountDeleted(t, agency, gone)
+	if got := f.scalar(t, `SELECT count(*)::text
+        FROM vetchium.account_country_shards
+        WHERE account_did IN ($1, $2)`, gone, kept); got != "1" {
+		t.Fatalf("stored numbers after a deletion = %s", got)
+	}
 
 	if got := f.scalar(t, `SELECT (SELECT count(*) FROM vetchium.org_contacts
             WHERE org_did = $1 AND hub_user_did = $2)::text || ':' ||

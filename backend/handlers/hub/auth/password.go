@@ -41,8 +41,15 @@ func RequestPasswordReset(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		now := s.CurrentTime()
+		number, err := handlerauth.ShardOrZero(
+			s.Queries.GetHubPasswordResetAccountShard(r.Context(), emailAddress),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Hub account for password reset", err)
+			return
+		}
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:request-password-reset", emailAddress, key,
+			s, w, r, number, "hub:request-password-reset", emailAddress, key,
 			request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,
@@ -98,8 +105,15 @@ func CompletePasswordReset(s *hubruntime.Server) http.HandlerFunc {
 		}
 		resetHash := credentials.TokenHash(string(request.ResetToken))
 		binding := base64.RawURLEncoding.EncodeToString(resetHash)
+		number, err := handlerauth.ShardOrZero(
+			s.Queries.GetHubPasswordResetTokenShard(r.Context(), resetHash),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Hub password reset", err)
+			return
+		}
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:complete-password-reset", binding, key,
+			s, w, r, number, "hub:complete-password-reset", binding, key,
 			request, s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,
@@ -157,13 +171,22 @@ func ChangePassword(s *hubruntime.Server) http.HandlerFunc {
 		handlerauth.ChangePassword(
 			s, w, r, "change Hub password",
 			string(request.NewPassword),
+			// The lock is a statement of its own, so the change sees and
+			// deletes a session that a sign-in committed while it waited.
 			func(ctx context.Context, hash string) (bool, error) {
-				return s.Queries.ChangeHubPassword(
-					ctx, sqlc.ChangeHubPasswordParams{
-						PasswordHash:        hash,
-						HubUserDid:          identity.UserDID,
-						CurrentHubSessionID: identity.SessionID,
-						TenantID:            s.TenantID,
+				return handlerauth.WithCredentialLock(
+					s, r, identity.CountryShardID, hubCredentialLocker(hubCredentialLock{
+						userDID: identity.UserDID,
+					}),
+					func(q sqlc.Querier) (bool, error) {
+						return q.ChangeHubPassword(
+							ctx, sqlc.ChangeHubPasswordParams{
+								PasswordHash:        hash,
+								HubUserDid:          identity.UserDID,
+								CurrentHubSessionID: identity.SessionID,
+								TenantID:            s.TenantID,
+							},
+						)
 					},
 				)
 			},

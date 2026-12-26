@@ -261,6 +261,7 @@ func ReplyToConversation(s *hubruntime.Server) http.HandlerFunc {
 			AggregateID: federationspec.ContactAggregateID(payload.AgencyOrgDID, payload.HubUserDID),
 			Owner: commands.Owner{
 				Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(identity.UserDID),
+				CountryShardID: identity.CountryShardID,
 			},
 			IdempotencyKey: key,
 			RequestDigest:  digest,
@@ -375,6 +376,7 @@ func DeleteMessage(s *hubruntime.Server) http.HandlerFunc {
 			AggregateID: aggregate,
 			Owner: commands.Owner{
 				Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(identity.UserDID),
+				CountryShardID: identity.CountryShardID,
 			},
 			IdempotencyKey: key,
 			RequestDigest:  digest,
@@ -392,15 +394,18 @@ func DeleteMessage(s *hubruntime.Server) http.HandlerFunc {
 		// pending; a rejected one deleted nothing.
 		if deletedText != nil && (outcome.State == commands.StateSucceeded ||
 			outcome.State == commands.StatePending) {
-			rows, err := s.Queries.AuditHubAgencyMessageDeleted(r.Context(),
-				sqlc.AuditHubAgencyMessageDeletedParams{
-					TenantID: s.TenantID, AgencyDomain: pointer.AgencyDomain,
-					ActorType: "hub_user", ActorID: dbvalue.FormatUUID(identity.UserDID),
-					HubUserDid: identity.UserDID, Source: "hub-api",
-					IdempotencyKey: dbvalue.Text(string(key)),
-					MessageNumber:  int32(request.MessageNumber),
-					DeletedBy:      string(contacts.MessageSenderTypeHubUser),
-					DeletedText:    dbvalue.Text(string(*deletedText)),
+			rows, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+				func(q sqlc.Querier) (int64, error) {
+					return q.AuditHubAgencyMessageDeleted(r.Context(),
+						sqlc.AuditHubAgencyMessageDeletedParams{
+							TenantID: s.TenantID, AgencyDomain: pointer.AgencyDomain,
+							ActorType: "hub_user", ActorID: dbvalue.FormatUUID(identity.UserDID),
+							HubUserDid: identity.UserDID, Source: "hub-api",
+							IdempotencyKey: dbvalue.Text(string(key)),
+							MessageNumber:  int32(request.MessageNumber),
+							DeletedBy:      string(contacts.MessageSenderTypeHubUser),
+							DeletedText:    dbvalue.Text(string(*deletedText)),
+						})
 				})
 			if err != nil || rows != 1 {
 				s.InternalError(r.Context(), w, "audit message deletion",
@@ -447,11 +452,14 @@ func MarkConversationRead(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 
-		if _, err := s.Queries.MarkHubAgencyPointerRead(r.Context(), sqlc.MarkHubAgencyPointerReadParams{
-			HubUserDid:   identity.UserDID,
-			AgencyOrgDid: pointer.AgencyOrgDid,
-			TenantID:     s.TenantID,
-		}); err != nil {
+		if _, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (int64, error) {
+				return q.MarkHubAgencyPointerRead(r.Context(), sqlc.MarkHubAgencyPointerReadParams{
+					HubUserDid:   identity.UserDID,
+					AgencyOrgDid: pointer.AgencyOrgDid,
+					TenantID:     s.TenantID,
+				})
+			}); err != nil {
 			s.InternalError(r.Context(), w, "mark pointer read", err)
 			return
 		}

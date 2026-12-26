@@ -58,14 +58,15 @@ func Reauthenticate(s *adminruntime.Server) http.HandlerFunc {
 			s.Problem(ctx, w, adminproblem.IncorrectPasswordError)
 			return
 		}
-		authenticatedAt, err := s.Queries.ReauthenticateAdminSession(
-			ctx, sqlc.ReauthenticateAdminSessionParams{
-				AdminSessionID:       identity.SessionID,
-				AdminUserID:          identity.UserID,
-				VerifiedPasswordHash: passwordHash,
-				TenantID:             s.TenantID,
-			},
-		)
+		authenticatedAt, err := handlerauth.Statement(ctx, s, 0,
+			func(q sqlc.Querier) (pgtype.Timestamptz, error) {
+				return q.ReauthenticateAdminSession(ctx, sqlc.ReauthenticateAdminSessionParams{
+					AdminSessionID:       identity.SessionID,
+					AdminUserID:          identity.UserID,
+					VerifiedPasswordHash: passwordHash,
+					TenantID:             s.TenantID,
+				})
+			})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				s.Problem(ctx, w, adminproblem.IncorrectPasswordError)
@@ -139,15 +140,16 @@ func loginWithoutTOTP(
 		return
 	}
 	expiresAt := s.CurrentTime().Add(s.SessionDuration(false))
-	session, err := s.Queries.CreateAdminSession(
-		r.Context(), sqlc.CreateAdminSessionParams{
-			SessionTokenHash:     tokenHash,
-			AdminUserID:          adminUser.AdminUserID,
-			ExpiresAt:            dbvalue.Timestamp(expiresAt),
-			VerifiedPasswordHash: adminUser.PasswordHash,
-			TenantID:             s.TenantID,
-		},
-	)
+	session, err := handlerauth.Statement(r.Context(), s, 0,
+		func(q sqlc.Querier) (sqlc.CreateAdminSessionRow, error) {
+			return q.CreateAdminSession(r.Context(), sqlc.CreateAdminSessionParams{
+				SessionTokenHash:     tokenHash,
+				AdminUserID:          adminUser.AdminUserID,
+				ExpiresAt:            dbvalue.Timestamp(expiresAt),
+				VerifiedPasswordHash: adminUser.PasswordHash,
+				TenantID:             s.TenantID,
+			})
+		})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.AuthenticationProblem(
@@ -183,7 +185,7 @@ func loginWithTOTP(
 	}
 	expiresAt := s.CurrentTime().Add(loginChallengeTTL)
 	challenge, err := handlerauth.WithCredentialLock(
-		s, r, adminCredentialLocker(adminCredentialLock{
+		s, r, 0, adminCredentialLocker(adminCredentialLock{
 			userID: adminUser.AdminUserID,
 		}),
 		func(q sqlc.Querier) (sqlc.CreateAdminLoginChallengeRow, error) {

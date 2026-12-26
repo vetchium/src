@@ -9,6 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,6 +31,7 @@ import (
 
 type fixture struct {
 	owner    *pgxpool.Pool
+	app      *pgxpool.Pool
 	executor *commands.Executor
 	orgDID   pgtype.UUID
 	userID   pgtype.UUID
@@ -50,11 +55,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +69,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	f := &fixture{owner: owner, orgDID: newID(t), userID: newID(t)}
+	f := &fixture{owner: owner, app: app, orgDID: newID(t), userID: newID(t)}
 	text := dbvalue.FormatUUID(f.orgDID)
 	f.exec(t, `INSERT INTO vetchium.orgs (org_did, display_name, country,
         default_language, org_state, org_plan_oid)
@@ -111,11 +112,13 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID, HomeTenantID: "sgp",
-		RoutingVersion: 1,
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType: request.PrincipalType,
+			PrincipalDID:  request.PrincipalDID,
+		},
+		HomeTenantID: "sgp",
 	}, nil, nil
 }
 

@@ -14,6 +14,7 @@ WITH doomed AS (
     FROM vetchium.hub_post_revisions AS v
     JOIN vetchium.hub_posts AS p ON p.post_id = v.post_id
     WHERE p.created_at < sqlc.arg(cutoff)::timestamptz
+    AND v.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY v.post_id, v.revision
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE OF v SKIP LOCKED
@@ -32,9 +33,10 @@ WITH doomed AS (
     FROM vetchium.hub_posts AS p
     WHERE p.created_at < sqlc.arg(cutoff)::timestamptz
       AND p.state = 'live'
+      AND p.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY p.created_at, p.post_id
     LIMIT sqlc.arg(batch)::int
-    FOR UPDATE SKIP LOCKED
+    FOR NO KEY UPDATE SKIP LOCKED
 )
 UPDATE vetchium.hub_posts AS p
 SET state = 'removed', body = NULL, removed_at = now(),
@@ -46,7 +48,8 @@ RETURNING p.post_id, p.author_hub_user_did, p.kind, p.version,
     p.quote_target_id;
 
 -- Deletes posts past the cutoff whose cleanup finished. Cleanup deleted their
--- structure and quote rows, so nothing cascades.
+-- structure and quote rows, so nothing cascades. FOR UPDATE: the delete takes
+-- that lock anyway.
 -- name: PurgeHubPosts :execrows
 WITH doomed AS (
     SELECT p.post_id
@@ -54,6 +57,7 @@ WITH doomed AS (
     WHERE p.created_at < sqlc.arg(cutoff)::timestamptz
       AND p.state <> 'live'
       AND p.cleanup_done_at IS NOT NULL
+      AND p.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY p.created_at, p.post_id
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
@@ -68,6 +72,7 @@ WITH doomed AS (
     FROM vetchium.hub_reply_revisions AS v
     JOIN vetchium.hub_reply_texts AS t ON t.reply_id = v.reply_id
     WHERE t.created_at < sqlc.arg(cutoff)::timestamptz
+    AND v.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY v.reply_id, v.revision
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE OF v SKIP LOCKED
@@ -84,6 +89,7 @@ WITH doomed AS (
     SELECT t.reply_id
     FROM vetchium.hub_reply_texts AS t
     WHERE t.created_at < sqlc.arg(cutoff)::timestamptz
+    AND t.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY t.created_at, t.reply_id
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
@@ -91,3 +97,32 @@ WITH doomed AS (
 DELETE FROM vetchium.hub_reply_texts AS t
 USING doomed
 WHERE t.reply_id = doomed.reply_id;
+
+-- name: ListPurgeableHubPostRevisionShards :many
+SELECT DISTINCT v.country_shard_id
+FROM vetchium.hub_post_revisions AS v
+JOIN vetchium.hub_posts AS p ON p.post_id = v.post_id
+WHERE p.created_at < sqlc.arg(cutoff)::timestamptz;
+
+-- name: ListRetirableHubPostShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_posts
+WHERE created_at < sqlc.arg(cutoff)::timestamptz
+  AND state = 'live';
+
+-- name: ListPurgeableHubPostShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_posts
+WHERE created_at < sqlc.arg(cutoff)::timestamptz
+  AND state <> 'live' AND cleanup_done_at IS NOT NULL;
+
+-- name: ListPurgeableHubReplyRevisionShards :many
+SELECT DISTINCT v.country_shard_id
+FROM vetchium.hub_reply_revisions AS v
+JOIN vetchium.hub_reply_texts AS t ON t.reply_id = v.reply_id
+WHERE t.created_at < sqlc.arg(cutoff)::timestamptz;
+
+-- name: ListPurgeableHubReplyTextShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_reply_texts
+WHERE created_at < sqlc.arg(cutoff)::timestamptz;

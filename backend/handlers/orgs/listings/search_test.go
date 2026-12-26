@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -130,19 +132,25 @@ type directoryStub struct {
 
 func (d directoryStub) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType, PrincipalDID: request.PrincipalDID,
-		HomeTenantID: d.tenant, RoutingVersion: 1,
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType: request.PrincipalType,
+			PrincipalDID:  request.PrincipalDID,
+		},
+		HomeTenantID: d.tenant,
 	}, d.details, d.err
 }
 
 func (d directoryStub) ResolveOrgDomain(
 	_ context.Context, request directoryspec.ResolveOrgDomainRequest,
-) (directoryspec.ResolveOrgDomainResponse, *problem.Details, error) {
-	return directoryspec.ResolveOrgDomainResponse{
-		OrgDID: "01900000-0000-7000-8000-000000000001",
-		Domain: request.Domain, HomeTenantID: d.tenant,
+) (directoryclient.OrgDomainRoute, *problem.Details, error) {
+	return directoryclient.OrgDomainRoute{
+		ResolveOrgDomainResponse: directoryspec.ResolveOrgDomainResponse{
+			OrgDID: "01900000-0000-7000-8000-000000000001",
+			Domain: request.Domain,
+		},
+		HomeTenantID: d.tenant,
 	}, d.details, d.err
 }
 

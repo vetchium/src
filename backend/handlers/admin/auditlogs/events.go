@@ -43,7 +43,6 @@ func ListAuditEvents(s *adminruntime.Server) http.HandlerFunc {
 		}
 		start, _ := time.Parse(time.RFC3339Nano, request.StartAt)
 		end, _ := time.Parse(time.RFC3339Nano, request.EndAt)
-		params.TenantID = s.TenantID
 		params.StartAt = dbvalue.Timestamp(start)
 		params.EndAt = dbvalue.Timestamp(end)
 		params.HubHandle = optionalText(request.HubHandle)

@@ -20,7 +20,11 @@ import type {
   Listing,
   SearchListingsResponse,
 } from "typespec/orgs/marketplace/listings";
-import { globalSQLScalar, sqlLiteral, type TestTenant } from "./admin-db.ts";
+import {
+  moveGlobalPrincipal,
+  sqlLiteral,
+  type TestTenant,
+} from "./admin-db.ts";
 import { deleteOrgVerificationRecord } from "./dev-dns.ts";
 import type { Applicant } from "./hub-applicant.ts";
 import {
@@ -217,13 +221,7 @@ export function unique(): string {
  * directory refuses a new route version without a handover.
  */
 export function setOrgHome(orgDID: string, tenant: string): void {
-  globalSQLScalar(
-    `UPDATE vetchium.org_principals
-     SET home_tenant_id = ${sqlLiteral(tenant)},
-       routing_version = routing_version + 1
-     WHERE org_did = ${sqlLiteral(orgDID)}::uuid
-       AND home_tenant_id <> ${sqlLiteral(tenant)}`,
-  );
+  moveGlobalPrincipal("org", orgDID, tenant);
 }
 
 export interface Pair {

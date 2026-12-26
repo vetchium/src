@@ -84,7 +84,7 @@ WITH target AS (
       AND p.quote_target_id = sqlc.arg(quote_target_id)::text
       AND p.kind = 'repeat'
       AND p.state = 'live'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), removed AS (
     UPDATE vetchium.hub_posts AS p
     SET state = 'removed', removed_at = now(), version = p.version + 1
@@ -140,7 +140,7 @@ WHERE EXISTS (
     SELECT 1 FROM vetchium.hub_posts AS p
     WHERE p.post_id = sqlc.arg(target_post_id) AND p.state = 'live'
 )
-ON CONFLICT (target_post_id, repeat_post_id) DO NOTHING;
+ON CONFLICT (target_post_id, repeat_post_id, country_shard_id) DO NOTHING;
 
 -- Zero rows means the Repeat was never recorded, so the caller reduces no
 -- count.

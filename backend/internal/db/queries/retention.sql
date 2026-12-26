@@ -9,12 +9,14 @@ WITH doomed AS MATERIALIZED (
     FROM vetchium.federation_inbox AS i
     WHERE i.received_at
         < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8)
+      AND i.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY i.received_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
 )
 DELETE FROM vetchium.federation_inbox
-WHERE event_id IN (SELECT event_id FROM doomed);
+WHERE event_id IN (SELECT event_id FROM doomed)
+  AND federation_inbox.country_shard_id = sqlc.arg(country_shard_id);
 
 -- name: DeleteStaleFederationEventWatermarks :execrows
 WITH stale AS MATERIALIZED (
@@ -22,6 +24,7 @@ WITH stale AS MATERIALIZED (
     FROM vetchium.federation_event_watermarks AS s
     WHERE s.updated_at
         < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8)
+      AND s.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY s.updated_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
@@ -31,7 +34,8 @@ USING stale
 WHERE w.kind = stale.kind
   AND w.destination_principal_did = stale.destination_principal_did
   AND w.aggregate_type = stale.aggregate_type
-  AND w.aggregate_id = stale.aggregate_id;
+  AND w.aggregate_id = stale.aggregate_id
+  AND w.country_shard_id = sqlc.arg(country_shard_id);
 
 -- name: DeleteStaleFederationTenantEventWatermarks :execrows
 WITH stale AS MATERIALIZED (
@@ -39,6 +43,7 @@ WITH stale AS MATERIALIZED (
     FROM vetchium.federation_tenant_event_watermarks AS s
     WHERE s.updated_at
         < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8)
+      AND s.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY s.updated_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
@@ -48,7 +53,8 @@ USING stale
 WHERE w.kind = stale.kind
   AND w.destination_tenant_id = stale.destination_tenant_id
   AND w.aggregate_type = stale.aggregate_type
-  AND w.aggregate_id = stale.aggregate_id;
+  AND w.aggregate_id = stale.aggregate_id
+  AND w.country_shard_id = sqlc.arg(country_shard_id);
 
 -- Failed rows by the time they failed; pending rows that are still undelivered
 -- after the retention (the delivery age limit fails them long before) by
@@ -57,16 +63,42 @@ WHERE w.kind = stale.kind
 WITH doomed AS MATERIALIZED (
     SELECT o.event_id
     FROM vetchium.federation_outbox AS o
-    WHERE (o.failed_at IS NOT NULL
+    WHERE o.country_shard_id = sqlc.arg(country_shard_id)
+      AND ((o.failed_at IS NOT NULL
             AND o.failed_at < now()
                 - make_interval(secs => sqlc.arg(retention_seconds)::float8))
         OR (o.failed_at IS NULL
             AND o.created_at < now()
                 - make_interval(secs => sqlc.arg(retention_seconds)::float8)
-            AND (o.leased_until IS NULL OR o.leased_until <= now()))
+            AND (o.leased_until IS NULL OR o.leased_until <= now())))
     ORDER BY o.created_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
 )
 DELETE FROM vetchium.federation_outbox
-WHERE event_id IN (SELECT event_id FROM doomed);
+WHERE event_id IN (SELECT event_id FROM doomed)
+  AND federation_outbox.country_shard_id = sqlc.arg(country_shard_id);
+
+-- name: ListExpiredFederationInboxShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.federation_inbox
+WHERE received_at < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8);
+
+-- name: ListStaleFederationEventWatermarkShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.federation_event_watermarks
+WHERE updated_at < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8);
+
+-- name: ListStaleFederationTenantEventWatermarkShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.federation_tenant_event_watermarks
+WHERE updated_at < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8);
+
+-- name: ListExpiredFederationOutboxShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.federation_outbox
+WHERE (failed_at IS NOT NULL
+        AND failed_at < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8))
+    OR (failed_at IS NULL
+        AND created_at < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8)
+        AND (leased_until IS NULL OR leased_until <= now()));

@@ -215,7 +215,8 @@ SELECT
     email_address,
     display_name,
     preferred_language,
-    resident_country
+    resident_country,
+    country_shard_id
 FROM vetchium.hub_signup_requests
 WHERE token_hash = sqlc.arg(token_hash)
   AND active
@@ -266,7 +267,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM vetchium.hub_signup_completions
 WHERE token_hash = sqlc.arg(token_hash)
   AND expires_at > now();
@@ -294,7 +296,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM vetchium.hub_signup_completions
 WHERE operation_id = sqlc.arg(operation_id)
   AND expires_at > now();
@@ -433,7 +436,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: MarkHubSignupCompletionReserved :one
@@ -486,7 +490,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: RecordHubSignupCompletionRetry :exec
@@ -620,7 +625,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: CompleteProvisioningHubUser :one
@@ -703,7 +709,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: AbandonExpiredHubSignupCompletion :one
@@ -779,7 +786,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- The reserve-hub-principal directory-email-claim-conflict path (GU-SIG-004):
@@ -854,7 +862,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: ListRecoverableHubSignupCompletions :many
@@ -880,18 +889,26 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM vetchium.hub_signup_completions
 WHERE state NOT IN ('completed', 'failed')
   AND next_attempt_at <= now()
 ORDER BY next_attempt_at, created_at
 LIMIT 25;
 
+-- name: ListExpiredHubSignupCompletionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_signup_completions
+WHERE state IN ('completed', 'failed')
+  AND expires_at <= now();
+
 -- name: PruneExpiredHubSignupCompletions :one
 WITH deleted AS (
-    DELETE FROM vetchium.hub_signup_completions
+    DELETE FROM vetchium.hub_signup_completions AS completion
     WHERE state IN ('completed', 'failed')
       AND expires_at <= now()
+      AND completion.country_shard_id = sqlc.arg(country_shard_id)
     RETURNING operation_id
 ), summary AS (
     SELECT count(*)::bigint AS deleted_count FROM deleted

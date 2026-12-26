@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -253,7 +255,7 @@ func TestRelayListPostsAnswersRepeatItemsIntegration(t *testing.T) {
 	}
 
 	// The directory homes every principal at this tenant.
-	directory := httptest.NewServer(http.HandlerFunc(
+	directory := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {
 			var lookup directoryspec.ResolvePrincipalRequest
 			if err := json.NewDecoder(r.Body).Decode(&lookup); err != nil {
@@ -261,8 +263,10 @@ func TestRelayListPostsAnswersRepeatItemsIntegration(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(directoryspec.ResolvePrincipalResponse{
-				PrincipalType: lookup.PrincipalType, PrincipalDID: lookup.PrincipalDID,
-				HomeTenantID: "sgp", RoutingVersion: 1,
+				PrincipalType:       lookup.PrincipalType,
+				PrincipalDID:        lookup.PrincipalDID,
+				CountryShardID:      directorytest.ShardOf("sgp"),
+				CountryShardVersion: 1,
 			})
 		}))
 	t.Cleanup(directory.Close)

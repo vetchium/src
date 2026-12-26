@@ -243,10 +243,11 @@ mesh reads, commands, events, workers, and Hub portal screens.
   - Each change inserts one `hub_post_count_deltas` row in its own
     transaction: a reply registered, hidden, unhidden, or removed by its
     author, a quote or Repeat received or ended (PST-QTE-005, PST-RPT-007).
-    The table has no key and no foreign key.
+    The table has no foreign key, and its key is a UUIDv7 `delta_id`, which is
+    not the commit order.
   - The `apply-hub-counts` job (every 15 s; 1 s in CI) takes up to 5,000 rows
-    of each delta table in one `DELETE ... RETURNING`, sums them for each post,
-    parent reply, and user, applies each sum with one `UPDATE` or upsert, and
+    of each delta table in one `DELETE ... RETURNING` of exactly those ids,
+    sums them for each post, parent reply, and user, applies each sum with one `UPDATE` or upsert, and
     writes one audit event `hub.counts.applied` with a bounded summary and an
     operation ID, in one commit. It keeps committing while a batch is full and
     its budget (3/4 of the timer) lasts. A sum never takes a count below 0, and
@@ -384,8 +385,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   takes `region` (a tenant ID), `query`, an optional `limit` (default 20,
   maximum 50), and an optional `pagination_key`. `query` holds 2 to 64
   Unicode code points after trimming. Refuse U+0000 as `validation-failed`.
-- **PST-SRC-002** A `region` that is not in the region catalog
-  (`signupRegionsFile`) returns `validation-failed` naming `region`.
+- **PST-SRC-002** A `region` that is not in the country table
+  (`countryTableFile`) returns `validation-failed` naming `region`.
 - **PST-SRC-003** The region's tenant matches its `active` Hub users whose
   display name, handle, or active alias contains the query, ignoring case.
   `%`, `_`, and `\` in the query match only themselves. It leaves out the
