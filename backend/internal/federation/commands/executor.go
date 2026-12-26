@@ -20,22 +20,24 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/directoryclient"
+	"backend/internal/shardtx"
 )
 
-// Locator decides whether this tenant homes a principal.
+// Locator decides whether this tenant homes a principal. CountryShard is the
+// principal's number here, or 0 for a principal that another tenant homes.
 type Locator interface {
-	IsLocal(context.Context, *sqlc.Queries, Principal) (bool, error)
+	CountryShard(context.Context, *sqlc.Queries, Principal) (int32, error)
 }
 
 // DatabaseLocator treats a principal row in this tenant's database as proof
 // that this tenant is its home.
 type DatabaseLocator struct{}
 
-func (DatabaseLocator) IsLocal(
+func (DatabaseLocator) CountryShard(
 	ctx context.Context, q *sqlc.Queries, principal Principal,
-) (bool, error) {
-	return q.IsLocalFederationPrincipal(ctx,
-		sqlc.IsLocalFederationPrincipalParams{
+) (int32, error) {
+	return q.GetLocalFederationPrincipalShard(ctx,
+		sqlc.GetLocalFederationPrincipalShardParams{
 			PrincipalType: string(principal.Type),
 			PrincipalDid:  principal.DID,
 		})
@@ -91,12 +93,18 @@ func NewExecutor(config ExecutorConfig) *Executor {
 	}
 }
 
-// Execute runs command in its own transaction. The initiator of a command
-// from another tenant is resolved first, so no transaction is held across
-// the directory call.
+// Execute runs command in its own transaction, which names the authority's
+// number. The initiator of a command from another tenant is resolved first, so
+// no transaction is held across the directory call.
 func (e *Executor) Execute(ctx context.Context, command Command) (Response, error) {
 	home := e.resolveInitiator(ctx, command)
-	tx, err := e.pool.Begin(ctx)
+	// An authority that is not homed here has the number 0; such a command
+	// writes nothing.
+	number, err := e.locator.CountryShard(ctx, sqlc.New(e.pool), command.Authority)
+	if err != nil {
+		return Response{}, fmt.Errorf("locate federation command authority: %w", err)
+	}
+	tx, err := shardtx.Begin(ctx, e.pool, number)
 	if err != nil {
 		return Response{}, fmt.Errorf("begin federation command: %w", err)
 	}
@@ -162,11 +170,11 @@ func (e *Executor) initiatorHomed(
 	initiator Principal, home *initiatorHome,
 ) (bool, error) {
 	if command.SourceTenantID == e.tenantID {
-		local, err := e.locator.IsLocal(ctx, q, initiator)
+		number, err := e.locator.CountryShard(ctx, q, initiator)
 		if err != nil {
 			return false, fmt.Errorf("locate federation command initiator: %w", err)
 		}
-		return local, nil
+		return number != 0, nil
 	}
 	if home == nil || home.principal != initiator {
 		return false, errors.New("federation command initiator not resolved")
@@ -179,7 +187,7 @@ func (e *Executor) initiatorHomed(
 
 // executeInTx returns ErrMisdirected before writing anything, so a sender
 // may keep tx and route the command elsewhere. home is nil for a command
-// from this tenant.
+// from this tenant. It leaves tx naming the authority's number.
 func (e *Executor) executeInTx(
 	ctx context.Context, tx pgx.Tx, command Command, home *initiatorHome,
 ) (Response, error) {
@@ -213,11 +221,11 @@ func (e *Executor) executeInTx(
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return Response{}, fmt.Errorf("read federation command result: %w", err)
 	}
-	local, err := e.locator.IsLocal(ctx, q, command.Authority)
+	number, err := e.locator.CountryShard(ctx, q, command.Authority)
 	if err != nil {
 		return Response{}, fmt.Errorf("locate federation command authority: %w", err)
 	}
-	if !local {
+	if number == 0 {
 		return Response{}, ErrMisdirected
 	}
 	entry, ok := e.registry.registration(command.Kind)
@@ -236,12 +244,22 @@ func (e *Executor) executeInTx(
 		switch {
 		case err != nil:
 		case homed:
+			// TEMPORARY(T32): a sender's transaction named the initiator's
+			// number until here.
+			if err := shardtx.Use(ctx, tx, number); err != nil {
+				return Response{}, err
+			}
 			response, err = runHandler(ctx, tx, entry.handler, command)
 		default:
 			response, err = rejection(federationproblem.InitiatorMismatchError)
 		}
 	}
 	if err != nil {
+		return Response{}, err
+	}
+	// TEMPORARY(T32): a handler that wrote a second local account's rows left
+	// its number named.
+	if err := shardtx.Use(ctx, tx, number); err != nil {
 		return Response{}, err
 	}
 	if _, err := q.RecordFederationCommandResult(ctx,

@@ -18,22 +18,24 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/directoryclient"
+	"backend/internal/shardtx"
 )
 
-// Locator decides whether this tenant homes a principal.
+// Locator decides whether this tenant homes a principal. CountryShard is the
+// principal's number here, or 0 for a principal that another tenant homes.
 type Locator interface {
-	IsLocal(context.Context, *sqlc.Queries, Principal) (bool, error)
+	CountryShard(context.Context, *sqlc.Queries, Principal) (int32, error)
 }
 
 // DatabaseLocator treats a principal row in this tenant's database as proof
 // that this tenant is its home.
 type DatabaseLocator struct{}
 
-func (DatabaseLocator) IsLocal(
+func (DatabaseLocator) CountryShard(
 	ctx context.Context, q *sqlc.Queries, principal Principal,
-) (bool, error) {
-	return q.IsLocalFederationPrincipal(ctx,
-		sqlc.IsLocalFederationPrincipalParams{
+) (int32, error) {
+	return q.GetLocalFederationPrincipalShard(ctx,
+		sqlc.GetLocalFederationPrincipalShardParams{
 			PrincipalType: string(principal.Type),
 			PrincipalDid:  principal.DID,
 		})
@@ -83,9 +85,12 @@ func NewReceiver(config ReceiverConfig) *Receiver {
 	return &Receiver{config: config}
 }
 
-// IsLocal reports whether this tenant homes principal.
-func (r *Receiver) IsLocal(ctx context.Context, principal Principal) (bool, error) {
-	return r.config.Locator.IsLocal(ctx, sqlc.New(r.config.Pool), principal)
+// CountryShard is principal's number in this tenant, or 0 for a principal that
+// this tenant does not home.
+func (r *Receiver) CountryShard(
+	ctx context.Context, principal Principal,
+) (int32, error) {
+	return r.config.Locator.CountryShard(ctx, sqlc.New(r.config.Pool), principal)
 }
 
 // IsLocalTenant reports whether tenantID is this tenant.
@@ -93,9 +98,15 @@ func (r *Receiver) IsLocalTenant(tenantID string) bool {
 	return tenantID == r.config.TenantID
 }
 
-// Receive applies event in its own transaction. The origin of an event from
-// another tenant is resolved first, so no transaction is held across the
-// directory call.
+// tenantEventNumber is the number of the receipt and watermark of an event for
+// a tenant, which belongs to no account.
+//
+// TEMPORARY(T22): every event then names a destination number.
+const tenantEventNumber int32 = 1
+
+// Receive applies event in its own transaction, which names the number of the
+// destination account. The origin of an event from another tenant is resolved
+// first, so no transaction is held across the directory call.
 func (r *Receiver) Receive(
 	ctx context.Context, event Event,
 ) (federationspec.EventDeliveryOutcome, error) {
@@ -133,7 +144,17 @@ func (r *Receiver) ReceiveBatch(ctx context.Context, events []Event) []Received 
 func (r *Receiver) receive(
 	ctx context.Context, event Event, home *originHome,
 ) (federationspec.EventDeliveryOutcome, error) {
-	tx, err := r.config.Pool.Begin(ctx)
+	number := tenantEventNumber
+	if event.DestinationTenantID == "" {
+		// A destination that is not homed here has the number 0; such an event
+		// writes nothing.
+		var err error
+		number, err = r.CountryShard(ctx, event.Destination)
+		if err != nil {
+			return "", fmt.Errorf("locate federation event destination: %w", err)
+		}
+	}
+	tx, err := shardtx.Begin(ctx, r.config.Pool, number)
 	if err != nil {
 		return "", fmt.Errorf("begin federation event: %w", err)
 	}
@@ -257,11 +278,11 @@ func (r *Receiver) originHomed(
 		return fmt.Errorf("federation event %s names no origin", event.Kind)
 	}
 	if event.SourceTenantID == r.config.TenantID {
-		local, err := r.config.Locator.IsLocal(ctx, q, origin)
+		number, err := r.config.Locator.CountryShard(ctx, q, origin)
 		if err != nil {
 			return fmt.Errorf("locate federation event origin: %w", err)
 		}
-		if !local {
+		if number == 0 {
 			return ErrOriginMismatch
 		}
 		return nil
@@ -280,7 +301,8 @@ func (r *Receiver) originHomed(
 
 // receiveInTx writes nothing when it returns an error or a duplicate, so a
 // caller may keep tx for its own writes or route the event elsewhere. home is
-// nil for an event from this tenant.
+// nil for an event from this tenant. After an apply it leaves tx naming the
+// destination's number.
 func (r *Receiver) receiveInTx(
 	ctx context.Context, tx pgx.Tx, event Event, home *originHome,
 ) (federationspec.EventDeliveryOutcome, error) {
@@ -315,16 +337,17 @@ func (r *Receiver) receiveInTx(
 		return "", fmt.Errorf("read federation inbox receipt: %w", err)
 	}
 	toTenant := event.DestinationTenantID != ""
+	number := tenantEventNumber
 	if toTenant {
 		if !r.IsLocalTenant(event.DestinationTenantID) {
 			return "", ErrMisdirected
 		}
 	} else {
-		local, err := r.config.Locator.IsLocal(ctx, q, event.Destination)
+		number, err = r.config.Locator.CountryShard(ctx, q, event.Destination)
 		if err != nil {
 			return "", fmt.Errorf("locate federation event destination: %w", err)
 		}
-		if !local {
+		if number == 0 {
 			return "", ErrMisdirected
 		}
 	}
@@ -338,6 +361,10 @@ func (r *Receiver) receiveInTx(
 	if err := r.originHomed(ctx, q, event, entry, home); err != nil {
 		return "", err
 	}
+	// TEMPORARY(T33): a local delivery may share tx with the sender's rows.
+	if err := shardtx.Use(ctx, tx, number); err != nil {
+		return "", err
+	}
 	applied := true
 	if err := r.advanceWatermark(ctx, q, event, entry); errors.Is(err, pgx.ErrNoRows) {
 		applied = false
@@ -348,6 +375,11 @@ func (r *Receiver) receiveInTx(
 		if err := entry.handler(ctx, tx, event); err != nil {
 			return "", fmt.Errorf("federation event %s: %w", event.Kind, err)
 		}
+	}
+	// TEMPORARY(T33): a handler that wrote a second local account's rows left
+	// its number named.
+	if err := shardtx.Use(ctx, tx, number); err != nil {
+		return "", err
 	}
 	if err := q.RecordFederationInboxReceipt(ctx,
 		sqlc.RecordFederationInboxReceiptParams{

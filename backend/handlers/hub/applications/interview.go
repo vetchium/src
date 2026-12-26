@@ -87,7 +87,7 @@ func respondToInterview(
 	}
 	response, ok := sendCommand(s, w, r, commandRequest{
 		kind: kind, orgDID: orgDID, opening: reference.OpeningNumber,
-		applicant: identity.UserDID, key: key, digest: digest,
+		applicant: identity.UserDID, countryShardID: identity.CountryShardID, key: key, digest: digest,
 		payload: payload(hubspec.HubUserDID(
 			dbvalue.FormatUUID(identity.UserDID))),
 	})

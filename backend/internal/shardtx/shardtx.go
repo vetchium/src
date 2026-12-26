@@ -4,10 +4,13 @@ package shardtx
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
+
+	"backend/internal/db/sqlc"
 )
 
 // Beginner is a tenant pool or one of its connections.
@@ -47,4 +50,38 @@ func Run(
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// Use names number for the rows that follow in tx, which already names another.
+// Only a transaction that writes the rows of two accounts needs it.
+func Use(ctx context.Context, tx pgx.Tx, number int32) error {
+	if _, err := tx.Exec(
+		ctx, "SELECT vetchium.use_country_shard($1)", number,
+	); err != nil {
+		return fmt.Errorf("name country shard: %w", err)
+	}
+	return nil
+}
+
+// Statement runs one write query in a transaction that names number, with the
+// outcome that the statement would have on its own: a query that returns no
+// row still commits what it wrote.
+func Statement[T any](
+	ctx context.Context, db Beginner, number int32,
+	write func(*sqlc.Queries) (T, error),
+) (T, error) {
+	var zero T
+	tx, err := Begin(ctx, db, number)
+	if err != nil {
+		return zero, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	result, writeErr := write(sqlc.New(tx))
+	if writeErr != nil && !errors.Is(writeErr, pgx.ErrNoRows) {
+		return zero, writeErr
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return zero, err
+	}
+	return result, writeErr
 }

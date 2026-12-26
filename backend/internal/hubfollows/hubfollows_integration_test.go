@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,7 @@ import (
 	"backend/internal/federation/commands"
 	"backend/internal/federation/events"
 	"backend/internal/postid"
+	"backend/internal/shardtx"
 )
 
 type fixture struct {
@@ -172,6 +174,12 @@ func (f *fixture) applyCounts() {
 
 func (f *fixture) newUser() User {
 	f.t.Helper()
+	return f.newUserIn(1)
+}
+
+// newUserIn is newUser for a user of the country_shard number.
+func (f *fixture) newUserIn(number int32) User {
+	f.t.Helper()
 	did, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
 		f.t.Fatal(err)
@@ -180,10 +188,10 @@ func (f *fixture) newUser() User {
 	handle := raw[:8] + "-" + raw[:11]
 	f.exec(`INSERT INTO vetchium.hub_users
         (hub_user_did, handle, email_address, email_digest, display_name,
-         password_hash, resident_country, hub_plan_oid)
+         password_hash, resident_country, hub_plan_oid, country_shard_id)
         VALUES ($1, $2, $3, sha256(convert_to($3, 'UTF8')), 'Follower',
-                'test-hash', 'SG', 'hub-free-tier')`,
-		did, handle, "follows-"+dbvalue.FormatUUID(did)+"@example.com")
+                'test-hash', 'SG', 'hub-free-tier', $4)`,
+		did, handle, "follows-"+dbvalue.FormatUUID(did)+"@example.com", number)
 	f.users = append(f.users, did)
 	return User{DID: did, Handle: handle, TenantID: "sgp"}
 }
@@ -214,7 +222,8 @@ func (f *fixture) send(
 		},
 		AggregateID: dbvalue.FormatUUID(follower.DID),
 		Owner: commands.Owner{
-			Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(follower.DID),
+			CountryShardID: 1,
+			Type:           commands.OwnerHubUser, ID: dbvalue.FormatUUID(follower.DID),
 		},
 		IdempotencyKey: common.IdempotencyKey(f.key()), RequestDigest: digest[:],
 		Payload: Payload(follower, followee, seq),
@@ -287,7 +296,7 @@ func (f *fixture) auditCount(action string, entityID string) string {
 
 func (f *fixture) inTx(run func(q *sqlc.Queries) error) {
 	f.t.Helper()
-	tx, err := f.app.Begin(f.ctx)
+	tx, err := shardtx.Begin(f.ctx, f.app, 1)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -1199,6 +1208,46 @@ func TestTimelinePostAddedReachesEveryFollowingAndPendingReaderIntegration(t *te
 	}
 }
 
+func TestTimelinePostAddedReachesReadersOfTwoNumbersIntegration(t *testing.T) {
+	f := newFixture(t)
+	author := f.newUser()
+	postID := f.newPost(author, time.Now().UTC(), "live")
+	readers := map[int32]User{2: f.newUserIn(2), 3: f.newUserIn(3)}
+	for number, reader := range readers {
+		f.exec(`INSERT INTO vetchium.hub_relationship_copies
+            (local_hub_user_did, remote_hub_user_did, remote_handle,
+             remote_tenant_id, follow_state, follow_seq, followed_at,
+             country_shard_id)
+            VALUES ($1, $2, $3, 'sgp', 'following', 1, now(), $4)`,
+			reader.DID, author.DID, author.Handle, number)
+	}
+	body, err := json.Marshal(federationspec.HubTimelinePostAddedPayload{
+		AuthorHubUserDID: didOf(author), AuthorHandle: hub.HubHandle(author.Handle),
+		AuthorTenantID: "sgp", PostID: hubposts.PostID(postID),
+		PostCreatedAt: time.Now().UTC().Truncate(time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome, err := f.receiver.Receive(f.ctx, events.Event{
+		EventID: mustUUID(t), SourceTenantID: "sgp",
+		Kind:                federationspec.HubTimelinePostAddedKind,
+		DestinationTenantID: "sgp", AggregateType: federationspec.AggregateHubPost,
+		AggregateID: postID, AggregateVersion: 1, Payload: body,
+	})
+	if err != nil || outcome != federationspec.EventApplied {
+		t.Fatalf("outcome = %s, %v", outcome, err)
+	}
+	for number, reader := range readers {
+		got := f.scalar(`SELECT string_agg(country_shard_id::text, ',')
+            FROM vetchium.hub_timeline_entries WHERE reader_hub_user_did = $1`,
+			reader.DID)
+		if got != strconv.Itoa(int(number)) {
+			t.Errorf("reader of number %d has entries of %q", number, got)
+		}
+	}
+}
+
 // An unfollow commits its copy change and entry delete in one transaction,
 // so an event received after it adds nothing (PST-TL-007).
 func TestTimelinePostAddedAfterAnUnfollowAddsNothingIntegration(t *testing.T) {
@@ -1224,7 +1273,7 @@ func (f *fixture) settleOutcome(follower, followee User, outcome commands.Outcom
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	tx, err := f.app.Begin(f.ctx)
+	tx, err := shardtx.Begin(f.ctx, f.app, 1)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -1881,7 +1930,7 @@ func TestSameTenantFollowsThatCrossOrCycleDoNotDeadlockIntegration(t *testing.T)
 // errTx runs run in one transaction, as a handler does, and returns its
 // error; the task helpers of the concurrent tests cannot call t.Fatal.
 func (f *fixture) errTx(run func(q *sqlc.Queries) error) error {
-	tx, err := f.app.Begin(f.ctx)
+	tx, err := shardtx.Begin(f.ctx, f.app, 1)
 	if err != nil {
 		return err
 	}

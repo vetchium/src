@@ -391,8 +391,9 @@ func Reply(s *hubruntime.Server) http.HandlerFunc {
 			},
 			AggregateID: string(request.PostID),
 			Owner: commands.Owner{
-				Type: commands.OwnerHubUser,
-				ID:   dbvalue.FormatUUID(identity.UserDID),
+				Type:           commands.OwnerHubUser,
+				ID:             dbvalue.FormatUUID(identity.UserDID),
+				CountryShardID: identity.CountryShardID,
 			},
 			IdempotencyKey: key, RequestDigest: digest, Payload: payload,
 			Prepare: hubreplies.Prepare(s.TenantID, now, hubreplies.NewReply{

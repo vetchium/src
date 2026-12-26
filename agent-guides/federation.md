@@ -246,6 +246,9 @@ command-result ledger at the authority; no per-feature reliability protocol.
   `backend/internal/federation/commandkinds`, which hub-api, orgs-api,
   mesh-api, and workers all use, and initiate with `Sender.Send` after
   authorizing the caller's own user.
+  - `Request.Owner.CountryShardID` is the initiator's number
+    ([`country-shards.md`](country-shards.md)): the operation's rows carry it,
+    and the executor's rows carry the authority's.
   - `Request.AggregateID`, kind, and idempotency key identify the operation;
     `RequestDigest` covers the caller's request, not ids minted into the
     payload.
@@ -337,7 +340,9 @@ command-result ledger at the authority; no per-feature reliability protocol.
     `federation.event.received` audit event covers them. An error rolls back
     and the event is redelivered.
   - The workers' `deliver-federation-events` jobs claim up to 100 due events
-    in one statement (`FOR UPDATE SKIP LOCKED`, one lease for the batch).
+    (`FOR UPDATE SKIP LOCKED`, one lease for the batch), one statement for
+    each sender country_shard, the longest waiting first. Completion, retry,
+    and failure also use one transaction for each sender number.
     `workers.deliverFederationEventsConcurrency` (1 to 16, 4 in the shipped
     configs) loops run at once; each repeats without a pause while its batch
     is full. A local destination is applied in process, each event in a
@@ -387,7 +392,8 @@ command-result ledger at the authority; no per-feature reliability protocol.
     metrics. A permanent failure writes `federation.event.delivery-failed`;
     the receiver's `federation.event.received` stays.
   - A delivered row leaves `federation_outbox` for
-    `federation_outbox_history` in one statement per batch, so the outbox
+    `federation_outbox_history` in one statement per batch and sender number,
+    so the outbox
     holds only pending and failed rows. The history, partitioned by month
     on `delivered_at`, keeps the event id, kind, destination principal,
     aggregate type, id, and version, attempt count, enqueue and delivery

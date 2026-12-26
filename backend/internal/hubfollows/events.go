@@ -16,6 +16,7 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/federation/events"
 	"backend/internal/hubreplies"
+	"backend/internal/shardtx"
 )
 
 // RegisterEvents adds the follow and relationship event receivers to
@@ -103,15 +104,28 @@ func applyTimelinePostAdded(ctx context.Context, tx pgx.Tx, event events.Event) 
 		return err
 	}
 	q := sqlc.New(tx)
+	// TEMPORARY(T22): the event will name one destination number.
+	numbers, err := q.ListHubTimelineReaderShards(ctx, author)
+	if err != nil {
+		return fmt.Errorf("list timeline reader numbers: %w", err)
+	}
 	if payload.RepeatOf == nil {
-		if _, err := q.InsertHubTimelineEntriesForReaders(ctx,
-			sqlc.InsertHubTimelineEntriesForReadersParams{
-				AuthorHubUserDid: author, AuthorHandle: string(payload.AuthorHandle),
-				AuthorTenantID: string(payload.AuthorTenantID),
-				PostID:         string(payload.PostID),
-				EntryAt:        dbvalue.Timestamp(payload.PostCreatedAt),
-			}); err != nil {
-			return fmt.Errorf("insert timeline entries: %w", err)
+		for _, number := range numbers {
+			// TEMPORARY(T22): one transaction writes several numbers.
+			if err := shardtx.Use(ctx, tx, number); err != nil {
+				return err
+			}
+			if _, err := q.InsertHubTimelineEntriesForReaders(ctx,
+				sqlc.InsertHubTimelineEntriesForReadersParams{
+					CountryShardID:   number,
+					AuthorHubUserDid: author,
+					AuthorHandle:     string(payload.AuthorHandle),
+					AuthorTenantID:   string(payload.AuthorTenantID),
+					PostID:           string(payload.PostID),
+					EntryAt:          dbvalue.Timestamp(payload.PostCreatedAt),
+				}); err != nil {
+				return fmt.Errorf("insert timeline entries: %w", err)
+			}
 		}
 		return nil
 	}
@@ -119,18 +133,25 @@ func applyTimelinePostAdded(ctx context.Context, tx pgx.Tx, event events.Event) 
 	if err != nil {
 		return err
 	}
-	if _, err := q.InsertHubTimelineRepeatEntriesForReaders(ctx,
-		sqlc.InsertHubTimelineRepeatEntriesForReadersParams{
-			RepeaterHubUserDid: author,
-			AuthorHubUserDid:   owner,
-			AuthorHandle:       string(payload.RepeatOf.OwnerHandle),
-			AuthorTenantID:     string(payload.RepeatOf.OwnerTenantID),
-			PostID:             string(payload.RepeatOf.PostID),
-			EntryAt:            dbvalue.Timestamp(payload.PostCreatedAt),
-			RepeaterHandle:     dbvalue.Text(string(payload.AuthorHandle)),
-			RepeaterTenantID:   dbvalue.Text(string(payload.AuthorTenantID)),
-		}); err != nil {
-		return fmt.Errorf("insert timeline repeat entries: %w", err)
+	for _, number := range numbers {
+		// TEMPORARY(T22): one transaction writes several numbers.
+		if err := shardtx.Use(ctx, tx, number); err != nil {
+			return err
+		}
+		if _, err := q.InsertHubTimelineRepeatEntriesForReaders(ctx,
+			sqlc.InsertHubTimelineRepeatEntriesForReadersParams{
+				CountryShardID:     number,
+				RepeaterHubUserDid: author,
+				AuthorHubUserDid:   owner,
+				AuthorHandle:       string(payload.RepeatOf.OwnerHandle),
+				AuthorTenantID:     string(payload.RepeatOf.OwnerTenantID),
+				PostID:             string(payload.RepeatOf.PostID),
+				EntryAt:            dbvalue.Timestamp(payload.PostCreatedAt),
+				RepeaterHandle:     dbvalue.Text(string(payload.AuthorHandle)),
+				RepeaterTenantID:   dbvalue.Text(string(payload.AuthorTenantID)),
+			}); err != nil {
+			return fmt.Errorf("insert timeline repeat entries: %w", err)
+		}
 	}
 	return nil
 }

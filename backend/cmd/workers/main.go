@@ -157,7 +157,8 @@ func run(log *slog.Logger) error {
 			verification.CheckInterval, nil,
 		),
 		Domains: domainverification.New(
-			dbsqlc.New(pool), directory, checker,
+			dbsqlc.New(pool), domainverification.ShardWriter(pool),
+			directory, checker,
 			domainverification.PolicyFrom(verification), cfg.TenantID,
 			orgOutboxKey, log,
 		),

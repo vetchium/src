@@ -54,10 +54,13 @@ func (d *originDirectory) ResolvePrincipal(
 
 type eventLocator bool
 
-func (l eventLocator) IsLocal(
+func (l eventLocator) CountryShard(
 	context.Context, *sqlc.Queries, events.Principal,
-) (bool, error) {
-	return bool(l), nil
+) (int32, error) {
+	if l {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 // eventPeerHandlerStub delivers to a destination's real peer handler as the

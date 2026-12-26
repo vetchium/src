@@ -478,7 +478,8 @@ func (f *fixture) send(
 		},
 		AggregateID: post,
 		Owner: commands.Owner{
-			Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
+			CountryShardID: 1,
+			Type:           commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
 		},
 		IdempotencyKey: common.IdempotencyKey(key), RequestDigest: digest[:],
 		Payload: payload,
@@ -969,7 +970,8 @@ func TestPrepareStoresTheTargetAuthorIntegration(t *testing.T) {
 		},
 		AggregateID: post,
 		Owner: commands.Owner{
-			Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
+			CountryShardID: 1,
+			Type:           commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
 		},
 		IdempotencyKey: common.IdempotencyKey(f.key()), RequestDigest: digest[:],
 		Payload: payload,

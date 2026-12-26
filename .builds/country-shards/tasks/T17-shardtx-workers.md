@@ -37,3 +37,8 @@ BRIEF "Common rules".
 
 From T12: remove `internal/workers` from `internal/namedshard`.
 `PruneExpiredIdempotency` already deletes by number as well as key.
+From T15: `deliver-federation-events` already claims, completes, retries, and
+fails per sender number (`Deliverer.claim`, `ListDueFederationOutboxShards`).
+Signup completion and domain verification `Recover` and `CheckDue` paths are
+also converted; their due-row lists are not filtered by number.
+`shardtx.Statement` commits one query for a number.

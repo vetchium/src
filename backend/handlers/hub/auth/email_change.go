@@ -154,7 +154,7 @@ func ConfirmEmailChange(s *hubruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		result, err := s.EmailChange.Start(
-			r.Context(), identity.UserDID, identity.SessionID, request, key,
+			r.Context(), identity.UserDID, identity.SessionID, identity.CountryShardID, request, key,
 		)
 		switch {
 		case errors.Is(err, emailchange.ErrCodeRejected):

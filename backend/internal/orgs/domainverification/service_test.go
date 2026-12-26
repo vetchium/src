@@ -131,11 +131,17 @@ var (
 	}
 )
 
+func fakeWriter(queries *fakeQueries) Writer {
+	return func(_ context.Context, _ int32, work func(Queries) error) error {
+		return work(queries)
+	}
+}
+
 func testService(
 	queries *fakeQueries, checker Checker, directory Directory,
 ) *Service {
 	service := New(
-		queries, directory, checker, testPolicy, "sgp", [32]byte{1},
+		queries, fakeWriter(queries), directory, checker, testPolicy, "sgp", [32]byte{1},
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	service.now = func() time.Time { return testNow }

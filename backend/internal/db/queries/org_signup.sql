@@ -102,7 +102,8 @@ SELECT
     email_address,
     domain,
     preferred_language,
-    verification_token
+    verification_token,
+    country_shard_id
 FROM vetchium.org_signup_requests
 WHERE token_hash = sqlc.arg(token_hash)
   AND active
@@ -739,11 +740,18 @@ WHERE state NOT IN ('completed', 'failed')
 ORDER BY next_attempt_at, created_at
 LIMIT 25;
 
+-- name: ListExpiredOrgSignupCompletionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_signup_completions
+WHERE state IN ('completed', 'failed')
+  AND expires_at <= now();
+
 -- name: PruneExpiredOrgSignupCompletions :one
 WITH deleted AS (
-    DELETE FROM vetchium.org_signup_completions
+    DELETE FROM vetchium.org_signup_completions AS completion
     WHERE state IN ('completed', 'failed')
       AND expires_at <= now()
+      AND completion.country_shard_id = sqlc.arg(country_shard_id)
     RETURNING operation_id
 ), summary AS (
     SELECT count(*)::bigint AS deleted_count FROM deleted

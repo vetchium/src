@@ -114,7 +114,7 @@ Without it, the statement that deletes the sessions could miss a session that
 a sign-in committed while it waited.
 
 The Org and Admin password changes (`ChangeOrgPassword`,
-`ChangeAdminPassword`) take no such lock, so that race remains there.
+`ChangeAdminPassword`) lock the user in the same way.
 
 ### Q4. A narrower Org lock on Contacts
 

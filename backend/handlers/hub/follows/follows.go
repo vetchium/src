@@ -234,6 +234,7 @@ func Follow(s *hubruntime.Server) http.HandlerFunc {
 				AggregateID: aggregate,
 				Owner: commands.Owner{
 					Type: commands.OwnerHubUser, ID: aggregate,
+					CountryShardID: identity.CountryShardID,
 				},
 				IdempotencyKey: attemptKey(key, attempt),
 				RequestDigest:  requestDigest(request),

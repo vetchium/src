@@ -21,6 +21,7 @@ import (
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtx"
 )
 
 // ResultKeyPurpose names the credential subkey that encrypts stored
@@ -47,6 +48,9 @@ const (
 type Owner struct {
 	Type OwnerType
 	ID   string
+	// CountryShardID is the number of the initiating account, which the
+	// operation's rows carry.
+	CountryShardID int32
 }
 
 // Request is one cross-tenant write. The caller has already authorized its
@@ -182,7 +186,7 @@ func (s *Sender) Send(ctx context.Context, request Request) (Outcome, error) {
 		return Outcome{}, err
 	}
 	now := s.config.Now()
-	tx, err := s.config.Pool.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.config.Pool, request.Owner.CountryShardID)
 	if err != nil {
 		return Outcome{}, fmt.Errorf("begin federation operation: %w", err)
 	}
@@ -316,13 +320,8 @@ func (s *Sender) Recover(ctx context.Context) (int, error) {
 	resolved := 0
 	var failures []error
 	for _, operation := range operations {
-		updated, err := s.queries.RecordFederationOperationRetry(ctx,
-			sqlc.RecordFederationOperationRetryParams{
-				OperationID: operation.OperationID,
-				LastError:   "federation command outcome unknown",
-				TenantID:    s.config.TenantID, ActorType: actor.actorType,
-				ActorID: dbvalue.Text(actor.actorID), Source: s.config.Source,
-			})
+		updated, err := s.recordAttempt(ctx, operation,
+			"federation command outcome unknown", actor)
 		if err != nil {
 			failures = append(failures, fmt.Errorf(
 				"record federation operation %s attempt: %w",
@@ -348,12 +347,29 @@ func (s *Sender) Recover(ctx context.Context) (int, error) {
 	return resolved, errors.Join(failures...)
 }
 
+// recordAttempt returns 0 when the operation is no longer pending.
+func (s *Sender) recordAttempt(
+	ctx context.Context, operation sqlc.VetchiumFederationOperation,
+	reason string, actor auditActor,
+) (int64, error) {
+	return shardtx.Statement(ctx, s.config.Pool, operation.CountryShardID,
+		func(q *sqlc.Queries) (int64, error) {
+			return q.RecordFederationOperationRetry(ctx,
+				sqlc.RecordFederationOperationRetryParams{
+					OperationID: operation.OperationID, LastError: reason,
+					TenantID: s.config.TenantID, ActorType: actor.actorType,
+					ActorID: dbvalue.Text(actor.actorID),
+					Source:  s.config.Source,
+				})
+		})
+}
+
 func (s *Sender) validate(request Request) error {
 	if !federationspec.IsCommandKind(request.Kind) ||
 		!request.Authority.valid() || request.AggregateID == "" ||
 		(request.Owner.Type != OwnerHubUser &&
 			request.Owner.Type != OwnerOrgUser) ||
-		request.Owner.ID == "" ||
+		request.Owner.ID == "" || request.Owner.CountryShardID <= 0 ||
 		!common.IsIdempotencyKey(request.IdempotencyKey) ||
 		len(request.RequestDigest) != 32 {
 		return fmt.Errorf("invalid federation command request for %q", request.Kind)
@@ -382,13 +398,8 @@ func (s *Sender) replay(
 	}
 	// Recorded before sending, like a recovery attempt, so the sender's
 	// first attempt can no longer abandon an operation this one may send.
-	updated, err := s.queries.RecordFederationOperationRetry(ctx,
-		sqlc.RecordFederationOperationRetryParams{
-			OperationID: operation.OperationID,
-			LastError:   "federation command replayed while pending",
-			TenantID:    s.config.TenantID, ActorType: actor.actorType,
-			ActorID: dbvalue.Text(actor.actorID), Source: s.config.Source,
-		})
+	updated, err := s.recordAttempt(ctx, operation,
+		"federation command replayed while pending", actor)
 	if err != nil {
 		return Outcome{}, fmt.Errorf("record federation operation attempt: %w", err)
 	}
@@ -412,7 +423,7 @@ func (s *Sender) drive(
 	if err != nil {
 		return Outcome{}, err
 	}
-	tx, err := s.config.Pool.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.config.Pool, operation.CountryShardID)
 	if err != nil {
 		return Outcome{}, fmt.Errorf("begin federation operation: %w", err)
 	}
@@ -493,7 +504,7 @@ func (s *Sender) abandonInTx(
 	ctx context.Context, operation sqlc.VetchiumFederationOperation,
 	command Command, actor auditActor,
 ) (bool, error) {
-	tx, err := s.config.Pool.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.config.Pool, operation.CountryShardID)
 	if err != nil {
 		return false, fmt.Errorf("begin federation abandon: %w", err)
 	}
@@ -527,6 +538,11 @@ func (s *Sender) resolve(
 	operation sqlc.VetchiumFederationOperation, command Command,
 	response Response, actor auditActor,
 ) (Outcome, error) {
+	// TEMPORARY(T32): a local authority's handler ran in tx and named its own
+	// number.
+	if err := shardtx.Use(ctx, tx, operation.CountryShardID); err != nil {
+		return Outcome{}, err
+	}
 	q := sqlc.New(tx)
 	key, ok := s.config.ResultKeys[OwnerType(operation.OwnerPrincipalType)]
 	if !ok {
@@ -580,7 +596,7 @@ func (s *Sender) resolveStandalone(
 	ctx context.Context, operation sqlc.VetchiumFederationOperation,
 	command Command, response Response, actor auditActor,
 ) (Outcome, error) {
-	tx, err := s.config.Pool.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.config.Pool, operation.CountryShardID)
 	if err != nil {
 		return Outcome{}, fmt.Errorf("begin federation resolve: %w", err)
 	}

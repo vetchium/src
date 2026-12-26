@@ -300,6 +300,19 @@ WHERE operation_id = sqlc.arg(operation_id)
   AND owner_principal_id = sqlc.arg(owner_principal_id)
   AND expires_at > now();
 
+-- The number of a principal that this tenant holds, else 0.
+-- name: GetLocalFederationPrincipalShard :one
+SELECT COALESCE(CASE sqlc.arg(principal_type)::text
+    WHEN 'hub_user' THEN (
+        SELECT country_shard_id FROM vetchium.hub_users
+        WHERE hub_user_did = sqlc.arg(principal_did)
+    )
+    WHEN 'org' THEN (
+        SELECT country_shard_id FROM vetchium.orgs
+        WHERE org_did = sqlc.arg(principal_did)
+    )
+END, 0)::integer AS country_shard_id;
+
 -- A principal row in this database means this tenant is its home.
 -- name: IsLocalFederationPrincipal :one
 SELECT CASE sqlc.arg(principal_type)::text
@@ -378,14 +391,26 @@ SELECT unnest(sqlc.arg(event_ids)::uuid[]),
     unnest(sqlc.arg(aggregate_versions)::bigint[]),
     unnest(sqlc.arg(payloads)::bytea[]);
 
--- Claims up to batch_size due rows under one lease. SKIP LOCKED lets several
+-- The numbers with due rows, the longest waiting first, so that a busy number
+-- does not hold back the others.
+-- name: ListDueFederationOutboxShards :many
+SELECT country_shard_id
+FROM vetchium.federation_outbox
+WHERE failed_at IS NULL
+  AND next_attempt_at <= now()
+  AND (leased_until IS NULL OR leased_until <= now())
+GROUP BY country_shard_id
+ORDER BY min(next_attempt_at), country_shard_id;
+
+-- Claims up to batch_size due rows of one number under one lease. SKIP LOCKED lets several
 -- deliverers claim disjoint rows; an expired lease makes a row due again. A
 -- claim writes no audit event: the attempt count, logs, and metrics keep it.
 -- name: ClaimFederationOutboxEvents :many
 WITH candidate AS MATERIALIZED (
     SELECT event_id
     FROM vetchium.federation_outbox
-    WHERE failed_at IS NULL
+    WHERE country_shard_id = sqlc.arg(country_shard_id)
+      AND failed_at IS NULL
       AND next_attempt_at <= now()
       AND (leased_until IS NULL OR leased_until <= now())
     ORDER BY next_attempt_at, created_at, event_id
@@ -398,10 +423,12 @@ SET lease_token = sqlc.arg(lease_token),
     attempt_count = attempt_count + 1
 FROM candidate
 WHERE event.event_id = candidate.event_id
+  AND event.country_shard_id = sqlc.arg(country_shard_id)
 RETURNING event.event_id, event.kind, event.destination_principal_type,
     event.destination_principal_did, event.destination_tenant_id,
     event.aggregate_type, event.aggregate_id, event.aggregate_version,
-    event.payload_bytes, event.attempt_count, event.created_at;
+    event.payload_bytes, event.attempt_count, event.created_at,
+    event.country_shard_id;
 
 -- Moves delivered rows to the history in one statement. The final INSERT's
 -- row count is the number of rows moved; a row whose lease was lost, or that
@@ -414,6 +441,7 @@ WITH delivered AS (
     DELETE FROM vetchium.federation_outbox AS event
     USING delivered
     WHERE event.event_id = delivered.event_id
+      AND event.country_shard_id = sqlc.arg(country_shard_id)
       AND event.lease_token = sqlc.arg(lease_token)
       AND event.failed_at IS NULL
     RETURNING event.event_id, event.kind, event.destination_principal_type,
@@ -448,6 +476,7 @@ FROM (
         unnest(sqlc.arg(reasons)::text[]) AS reason
 ) AS retried
 WHERE event.event_id = retried.event_id
+  AND event.country_shard_id = sqlc.arg(country_shard_id)
   AND event.lease_token = sqlc.arg(lease_token)
   AND event.failed_at IS NULL;
 

@@ -141,6 +141,7 @@ func sendAsProvider[R any, PR interface {
 			AggregateID: string(engagementID),
 			Owner: commands.Owner{
 				Type: commands.OwnerOrgUser, ID: dbvalue.FormatUUID(identity.UserID),
+				CountryShardID: identity.CountryShardID,
 			},
 			IdempotencyKey: key, RequestDigest: sum[:],
 			Payload: payload(request, federationspec.EngagementActorPayload{

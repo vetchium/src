@@ -338,6 +338,7 @@ func (h *postsHarness) repeatEntry(reader, author, repeater pgtype.UUID, id stri
 	h.followCopy(reader, repeater, "following")
 	rows, err := h.q.InsertHubTimelineRepeatEntriesForReaders(h.ctx,
 		sqlc.InsertHubTimelineRepeatEntriesForReadersParams{
+			CountryShardID:   1,
 			AuthorHubUserDid: author, AuthorHandle: "author-handle",
 			AuthorTenantID: "tenant-b", PostID: id,
 			EntryAt:            pgtype.Timestamptz{Time: at, Valid: true},
@@ -506,6 +507,7 @@ func (h *postsHarness) entriesForReaders(author pgtype.UUID, id string, at time.
 	h.t.Helper()
 	rows, err := h.q.InsertHubTimelineEntriesForReaders(h.ctx,
 		sqlc.InsertHubTimelineEntriesForReadersParams{
+			CountryShardID:   1,
 			AuthorHubUserDid: author, AuthorHandle: "author-handle",
 			AuthorTenantID: "tenant-b", PostID: id,
 			EntryAt: pgtype.Timestamptz{Time: at, Valid: true},
@@ -602,6 +604,7 @@ func TestHubTimelineRepeatEntriesForReadersApplyRepeatRules(t *testing.T) {
 
 	rows, err := h.q.InsertHubTimelineRepeatEntriesForReaders(h.ctx,
 		sqlc.InsertHubTimelineRepeatEntriesForReadersParams{
+			CountryShardID:     1,
 			RepeaterHubUserDid: repeater, AuthorHubUserDid: owner,
 			AuthorHandle: "owner", AuthorTenantID: "tenantb", PostID: id,
 			EntryAt:          pgtype.Timestamptz{Time: repeatedAt, Valid: true},

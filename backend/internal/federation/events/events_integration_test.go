@@ -31,6 +31,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtx"
 )
 
 const testKind federationspec.EventKind = "test-display-name-projected"
@@ -70,6 +71,12 @@ func integrationPools(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 // outbox, inbox, watermark, and audit row naming it afterwards.
 func seedHubUser(t *testing.T, owner *pgxpool.Pool) Principal {
 	t.Helper()
+	return seedHubUserIn(t, owner, 1)
+}
+
+// seedHubUserIn is seedHubUser for a user of the country_shard number.
+func seedHubUserIn(t *testing.T, owner *pgxpool.Pool, number int32) Principal {
+	t.Helper()
 	ctx := context.Background()
 	did, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
@@ -79,10 +86,10 @@ func seedHubUser(t *testing.T, owner *pgxpool.Pool) Principal {
 	raw := hex.EncodeToString(did.Bytes[10:])
 	_, err = owner.Exec(ctx, `INSERT INTO vetchium.hub_users
         (hub_user_did, handle, email_address, email_digest, display_name,
-         password_hash, resident_country, hub_plan_oid)
+         password_hash, resident_country, hub_plan_oid, country_shard_id)
         VALUES ($1, $2, $3, sha256(convert_to($3, 'UTF8')), 'Before',
-                'test-hash', 'SG', 'hub-free-tier')`,
-		did, raw[:8]+"-"+raw[:11], "events-"+text+"@example.com")
+                'test-hash', 'SG', 'hub-free-tier', $4)`,
+		did, raw[:8]+"-"+raw[:11], "events-"+text+"@example.com", number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,10 +146,13 @@ func projectName(calls *atomic.Int32, failures *atomic.Int32) Handler {
 
 type fixedLocator bool
 
-func (l fixedLocator) IsLocal(
+func (l fixedLocator) CountryShard(
 	context.Context, *sqlc.Queries, Principal,
-) (bool, error) {
-	return bool(l), nil
+) (int32, error) {
+	if l {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 // directoryStub homes principals by DID; an unknown one is not found.
@@ -332,8 +342,18 @@ func (h *harness) enqueueFor(
 	destination Principal, aggregateID string, version int64, payload namePayload,
 ) pgtype.UUID {
 	h.t.Helper()
+	return h.enqueueFrom(1, destination, aggregateID, version, payload)
+}
+
+// enqueueFrom is enqueueFor for a sending account of the country_shard
+// number.
+func (h *harness) enqueueFrom(
+	number int32, destination Principal, aggregateID string, version int64,
+	payload namePayload,
+) pgtype.UUID {
+	h.t.Helper()
 	ctx := context.Background()
-	tx, err := h.app.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, h.app, number)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -745,7 +765,8 @@ func TestExpiredLeaseIsClaimedAgain(t *testing.T) {
 	}
 	moved, err := sqlc.New(h.app).CompleteFederationOutboxEvents(ctx,
 		sqlc.CompleteFederationOutboxEventsParams{
-			EventIds: []pgtype.UUID{eventID}, Outcomes: []string{"applied"},
+			CountryShardID: 1,
+			EventIds:       []pgtype.UUID{eventID}, Outcomes: []string{"applied"},
 			LeaseToken: otherLease,
 		})
 	if err != nil || moved != 0 || h.outbox(eventID).delivered {
@@ -907,10 +928,13 @@ func TestLocalEventWhoseOriginIsNotLocalFails(t *testing.T) {
 // principalLocator homes only the listed principals.
 type principalLocator map[Principal]bool
 
-func (l principalLocator) IsLocal(
+func (l principalLocator) CountryShard(
 	_ context.Context, _ *sqlc.Queries, principal Principal,
-) (bool, error) {
-	return l[principal], nil
+) (int32, error) {
+	if l[principal] {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 // historyOutcome returns the outcome recorded for a delivered event.
@@ -1153,7 +1177,7 @@ func TestTwoDeliverersNeverDeliverOneEventTwice(t *testing.T) {
 	second := h.deliverer(h.receiver("sgp", locator), relay, nil)
 
 	ctx := context.Background()
-	tx, err := h.app.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, h.app, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1416,7 +1440,7 @@ func (h *harness) enqueueTenant(
 ) pgtype.UUID {
 	h.t.Helper()
 	ctx := context.Background()
-	tx, err := h.app.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, h.app, 1)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -1584,6 +1608,87 @@ func TestOutboxConstraintTiesTheDestinationTypeToItsColumns(t *testing.T) {
 			aggregateID)
 		if err == nil || !strings.Contains(err.Error(), "federation_outbox_destination_check") {
 			t.Errorf("%s: error = %v, want the destination check", name, err)
+		}
+	}
+}
+
+// rowNumbers lists the distinct numbers of the rows that query selects.
+func (h *harness) rowNumbers(query string, args ...any) string {
+	h.t.Helper()
+	var numbers string
+	if err := h.owner.QueryRow(context.Background(),
+		`SELECT COALESCE(string_agg(DISTINCT country_shard_id::text, ','), '')
+        FROM (`+query+`) AS selected`, args...).Scan(&numbers); err != nil {
+		h.t.Fatal(err)
+	}
+	return numbers
+}
+
+// A local event writes the destination's rows with its number and moves the
+// sender's outbox row with the sender's.
+func TestLocalEventBetweenTwoNumbers(t *testing.T) {
+	h := newHarness(t)
+	destination := seedHubUserIn(t, h.owner, 3)
+	aggregateID := dbvalue.FormatUUID(destination.DID)
+	eventID := h.enqueueFrom(2, destination, aggregateID, 1,
+		namePayload{DisplayName: "After"})
+	d := h.deliverer(h.receiver("sgp", DatabaseLocator{}),
+		&scriptedRelay{}, nil)
+	if state := h.deliver(d, eventID); !state.delivered {
+		t.Fatalf("outbox = %+v", state)
+	}
+	event := dbvalue.FormatUUID(eventID)
+	for name, check := range map[string]struct {
+		want, query string
+		argument    any
+	}{
+		"history": {"2", `SELECT country_shard_id
+            FROM vetchium.federation_outbox_history
+            WHERE event_id::text = $1`, event},
+		"receipt": {"3", `SELECT country_shard_id
+            FROM vetchium.federation_inbox WHERE event_id::text = $1`, event},
+		"receipt audit": {"3", `SELECT country_shard_id
+            FROM vetchium.audit_events
+            WHERE action = 'federation.event.received' AND entity_id = $1`,
+			event},
+		"watermark": {"3", `SELECT country_shard_id
+            FROM vetchium.federation_event_watermarks
+            WHERE destination_principal_did = $1`, destination.DID},
+	} {
+		if got := h.rowNumbers(check.query, check.argument); got != check.want {
+			t.Errorf("%s has number %q, want %s", name, got, check.want)
+		}
+	}
+}
+
+// The events of two sender numbers leave in one relay call, and each row
+// keeps its number.
+func TestEventsOfTwoNumbersShareARelayCall(t *testing.T) {
+	h := newHarness(t)
+	remote := seedHubUser(t, h.owner)
+	aggregateID := dbvalue.FormatUUID(remote.DID)
+	first := h.enqueueFrom(2, remote, aggregateID, 1, namePayload{DisplayName: "A"})
+	second := h.enqueueFrom(3, remote, aggregateID, 2, namePayload{DisplayName: "B"})
+	applied := func(federationspec.DeliverEventRequest) (Delivery, error) {
+		return Delivery{Outcome: federationspec.EventApplied}, nil
+	}
+	relay := &scriptedRelay{fallback: applied}
+	// This tenant homes neither principal.
+	d := h.deliverer(h.receiver("sgp", principalLocator{}), relay, nil)
+	h.makeDue(first)
+	h.makeDue(second)
+	if _, err := d.Deliver(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if relay.batchOf(first) < 0 || relay.batchOf(first) != relay.batchOf(second) {
+		t.Fatalf("relay calls = %d and %d", relay.batchOf(first),
+			relay.batchOf(second))
+	}
+	for want, eventID := range map[string]pgtype.UUID{"2": first, "3": second} {
+		if got := h.rowNumbers(`SELECT country_shard_id
+            FROM vetchium.federation_outbox_history WHERE event_id = $1`,
+			eventID); got != want {
+			t.Errorf("history has number %q, want %s", got, want)
 		}
 	}
 }

@@ -160,7 +160,7 @@ func run(log *slog.Logger, address string) error {
 			verification.CheckInterval, nil,
 		),
 		Domains: domainverification.New(
-			queries, globalDirectory, checker,
+			queries, domainverification.ShardWriter(pool), globalDirectory, checker,
 			domainverification.PolicyFrom(verification),
 			cfg.TenantID,
 			orgsauthn.DeriveCredentialSubkey(credentialKey, "outbox"), log,

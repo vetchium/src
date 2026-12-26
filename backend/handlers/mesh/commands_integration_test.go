@@ -36,10 +36,13 @@ import (
 
 type fixedLocator bool
 
-func (l fixedLocator) IsLocal(
+func (l fixedLocator) CountryShard(
 	context.Context, *sqlc.Queries, commands.Principal,
-) (bool, error) {
-	return bool(l), nil
+) (int32, error) {
+	if l {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 // peerHandlerStub delivers to an authority's real peer handler as the
@@ -220,7 +223,8 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 		},
 		AggregateID: text,
 		Owner: commands.Owner{
-			Type: commands.OwnerOrgUser, ID: hex.EncodeToString(digest[:8]),
+			CountryShardID: 1,
+			Type:           commands.OwnerOrgUser, ID: hex.EncodeToString(digest[:8]),
 		},
 		IdempotencyKey: "mesh-command-idempotency-key-1",
 		RequestDigest:  digest[:],

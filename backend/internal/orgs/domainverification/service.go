@@ -27,6 +27,7 @@ import (
 	"backend/internal/directoryclient"
 	"backend/internal/dnsverify"
 	"backend/internal/orgs/orgmail"
+	"backend/internal/shardtx"
 )
 
 // ErrNotFound reports that the Org has no domain that can be checked.
@@ -85,6 +86,22 @@ type Queries interface {
 	) (bool, error)
 }
 
+// Writer runs work in a transaction that names number, the Org's.
+type Writer func(
+	ctx context.Context, number int32, work func(Queries) error,
+) error
+
+// ShardWriter writes through pool.
+func ShardWriter(pool shardtx.Beginner) Writer {
+	return func(
+		ctx context.Context, number int32, work func(Queries) error,
+	) error {
+		return shardtx.Run(ctx, pool, number, func(tx pgx.Tx) error {
+			return work(sqlc.New(tx))
+		})
+	}
+}
+
 // Policy holds the tenant's re-verification timings.
 type Policy struct {
 	CheckInterval      time.Duration
@@ -114,7 +131,9 @@ type Actor struct {
 var Worker = Actor{Type: "worker", ID: "verify-org-domains", Source: "workers"}
 
 type Service struct {
+	// queries only reads; every write goes through write.
 	queries   Queries
+	write     Writer
 	directory Directory
 	checker   Checker
 	policy    Policy
@@ -126,11 +145,11 @@ type Service struct {
 }
 
 func New(
-	queries Queries, directory Directory, checker Checker, policy Policy,
+	queries Queries, write Writer, directory Directory, checker Checker, policy Policy,
 	tenantID string, outboxKey [32]byte, log *slog.Logger,
 ) *Service {
 	return &Service{
-		queries: queries, directory: directory, checker: checker,
+		queries: queries, write: write, directory: directory, checker: checker,
 		policy: policy, tenantID: tenantID, outboxKey: outboxKey, log: log,
 		now: time.Now, jitter: randomJitter,
 	}
@@ -148,12 +167,13 @@ func (s *Service) CheckDue(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list due Org domains: %w", err)
 	}
+	var failures []error
 	for _, row := range rows {
 		if _, err := s.check(ctx, domainRow(row), Worker); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // CheckNow checks one Org's domain immediately, whatever its schedule.
@@ -182,6 +202,7 @@ func (s *Service) ReleaseExpired(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list Org domains past grace: %w", err)
 	}
+	var failures []error
 	for _, row := range rows {
 		notice, err := orgmail.Encrypt(s.outboxKey, orgmail.Payload{
 			Domain:      row.Domain,
@@ -195,19 +216,22 @@ func (s *Service) ReleaseExpired(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if _, err := s.queries.BeginOrgDomainRelease(
-			ctx, sqlc.BeginOrgDomainReleaseParams{
-				OrgDid: row.OrgDid, DirectoryCommandID: commandID,
-				FailingBefore: dbvalue.Timestamp(
-					now.Add(-s.policy.FailingGracePeriod),
-				),
-				NoticePayloadCiphertext: notice, TenantID: s.tenantID,
-			},
-		); err != nil {
-			return fmt.Errorf("begin Org domain release: %w", err)
+		params := sqlc.BeginOrgDomainReleaseParams{
+			OrgDid: row.OrgDid, DirectoryCommandID: commandID,
+			FailingBefore: dbvalue.Timestamp(
+				now.Add(-s.policy.FailingGracePeriod),
+			),
+			NoticePayloadCiphertext: notice, TenantID: s.tenantID,
+		}
+		if err := s.write(ctx, row.CountryShardID, func(q Queries) error {
+			_, err := q.BeginOrgDomainRelease(ctx, params)
+			return err
+		}); err != nil {
+			failures = append(failures, fmt.Errorf(
+				"begin Org domain release: %w", err))
 		}
 	}
-	return s.DriveDirectoryCommands(ctx)
+	return errors.Join(append(failures, s.DriveDirectoryCommands(ctx))...)
 }
 
 // DriveDirectoryCommands sends every pending release or re-claim to the
@@ -218,27 +242,27 @@ func (s *Service) DriveDirectoryCommands(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list pending Org domain commands: %w", err)
 	}
+	var failures []error
 	for _, row := range rows {
+		var err error
 		switch row.DomainState {
 		case sqlc.VetchiumOrgDomainStateReleasing:
-			if err := s.release(
-				ctx, row.OrgDid, row.Domain, row.DirectoryCommandID, Worker,
-			); err != nil {
-				return err
-			}
+			err = s.release(ctx, row.CountryShardID, row.OrgDid, row.Domain,
+				row.DirectoryCommandID, Worker)
 		case sqlc.VetchiumOrgDomainStateReclaiming:
-			if err := s.reclaim(
-				ctx, row.OrgDid, row.Domain, row.DirectoryCommandID, Worker,
-			); err != nil {
-				return err
-			}
+			err = s.reclaim(ctx, row.CountryShardID, row.OrgDid, row.Domain,
+				row.DirectoryCommandID, Worker)
+		}
+		if err != nil {
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 type domain struct {
 	orgDID            pgtype.UUID
+	countryShardID    int32
 	name              string
 	token             string
 	state             sqlc.VetchiumOrgDomainState
@@ -255,7 +279,7 @@ func domainRow(row sqlc.ListDueOrgDomainsRow) domain {
 
 func fromCheckRow(row sqlc.GetOrgDomainForCheckRow) domain {
 	return domain{
-		orgDID: row.OrgDid, name: row.Domain, token: row.VerificationToken,
+		orgDID: row.OrgDid, countryShardID: row.CountryShardID, name: row.Domain, token: row.VerificationToken,
 		state: row.DomainState, lastConclusiveAt: row.LastConclusiveAt.Time,
 		inconclusiveCount: row.ConsecutiveInconclusive,
 		commandID:         row.DirectoryCommandID,
@@ -294,14 +318,15 @@ func (s *Service) apply(
 	switch {
 	case result == dnsverify.Inconclusive:
 		retry := s.inconclusiveRetry(d.inconclusiveCount)
-		_, err := s.queries.RecordOrgDomainInconclusive(
-			ctx, sqlc.RecordOrgDomainInconclusiveParams{
+		err := s.write(ctx, d.countryShardID, func(q Queries) error {
+			_, err := q.RecordOrgDomainInconclusive(ctx, sqlc.RecordOrgDomainInconclusiveParams{
 				OrgDid: d.orgDID, ExpectedState: d.state,
 				NextCheckAt: dbvalue.Timestamp(now.Add(retry)),
 				TenantID:    s.tenantID, ActorType: actor.Type,
 				ActorID: actorID, Source: actor.Source,
-			},
-		)
+			})
+			return err
+		})
 		return result, wrap("record inconclusive Org domain check", err)
 	case d.state == sqlc.VetchiumOrgDomainStateReleased &&
 		result == dnsverify.Present:
@@ -309,18 +334,20 @@ func (s *Service) apply(
 		if err != nil {
 			return result, err
 		}
-		started, err := s.queries.BeginOrgDomainReclaim(
-			ctx, sqlc.BeginOrgDomainReclaimParams{
+		var started bool
+		err = s.write(ctx, d.countryShardID, func(q Queries) (err error) {
+			started, err = q.BeginOrgDomainReclaim(ctx, sqlc.BeginOrgDomainReclaimParams{
 				OrgDid: d.orgDID, DirectoryCommandID: commandID,
 				TenantID: s.tenantID, ActorType: actor.Type,
 				ActorID: actorID, Source: actor.Source,
-			},
-		)
+			})
+			return err
+		})
 		if err != nil {
 			return result, wrap("begin Org domain reclaim", err)
 		}
 		if started {
-			return result, s.reclaim(ctx, d.orgDID, d.name, commandID, actor)
+			return result, s.reclaim(ctx, d.countryShardID, d.orgDID, d.name, commandID, actor)
 		}
 		// A concurrent check began the re-claim first; finish it.
 		row, err := s.queries.GetOrgDomainForCheck(ctx, d.orgDID)
@@ -331,31 +358,33 @@ func (s *Service) apply(
 			return result, nil
 		}
 		return result, s.reclaim(
-			ctx, d.orgDID, d.name, row.DirectoryCommandID, actor,
+			ctx, d.countryShardID, d.orgDID, d.name, row.DirectoryCommandID, actor,
 		)
 	case d.state == sqlc.VetchiumOrgDomainStateReclaiming &&
 		result == dnsverify.Present:
 		// The directory replays a command by its id, so this finishes the
 		// re-claim another check began instead of reporting the Org still
 		// suspended while it completes.
-		return result, s.reclaim(ctx, d.orgDID, d.name, d.commandID, actor)
+		return result, s.reclaim(ctx, d.countryShardID, d.orgDID, d.name, d.commandID, actor)
 	case d.state == sqlc.VetchiumOrgDomainStateReleased:
-		_, err := s.queries.RecordReleasedOrgDomainAbsent(
-			ctx, sqlc.RecordReleasedOrgDomainAbsentParams{
+		err := s.write(ctx, d.countryShardID, func(q Queries) error {
+			_, err := q.RecordReleasedOrgDomainAbsent(ctx, sqlc.RecordReleasedOrgDomainAbsentParams{
 				OrgDid: d.orgDID, NextCheckAt: nextCheck,
 				TenantID: s.tenantID, ActorType: actor.Type,
 				ActorID: actorID, Source: actor.Source,
-			},
-		)
+			})
+			return err
+		})
 		return result, wrap("record absent released Org domain", err)
 	case result == dnsverify.Present:
-		_, err := s.queries.RecordOrgDomainPresent(
-			ctx, sqlc.RecordOrgDomainPresentParams{
+		err := s.write(ctx, d.countryShardID, func(q Queries) error {
+			_, err := q.RecordOrgDomainPresent(ctx, sqlc.RecordOrgDomainPresentParams{
 				OrgDid: d.orgDID, ExpectedState: d.state,
 				NextCheckAt: nextCheck, TenantID: s.tenantID,
 				ActorType: actor.Type, ActorID: actorID, Source: actor.Source,
-			},
-		)
+			})
+			return err
+		})
 		return result, wrap("record present Org domain", err)
 	default:
 		notice, err := orgmail.Encrypt(s.outboxKey, orgmail.Payload{
@@ -367,22 +396,23 @@ func (s *Service) apply(
 		if err != nil {
 			return result, err
 		}
-		_, err = s.queries.RecordOrgDomainAbsent(
-			ctx, sqlc.RecordOrgDomainAbsentParams{
+		err = s.write(ctx, d.countryShardID, func(q Queries) error {
+			_, err := q.RecordOrgDomainAbsent(ctx, sqlc.RecordOrgDomainAbsentParams{
 				OrgDid: d.orgDID, ExpectedState: d.state,
 				FailureThreshold:        int32(s.policy.FailureThreshold),
 				NextCheckAt:             nextCheck,
 				NoticePayloadCiphertext: notice,
 				TenantID:                s.tenantID, ActorType: actor.Type,
 				ActorID: actorID, Source: actor.Source,
-			},
-		)
+			})
+			return err
+		})
 		return dnsverify.Absent, wrap("record absent Org domain", err)
 	}
 }
 
 func (s *Service) release(
-	ctx context.Context, orgDID pgtype.UUID, name string,
+	ctx context.Context, number int32, orgDID pgtype.UUID, name string,
 	commandID pgtype.UUID, actor Actor,
 ) error {
 	outcome, err := s.directory.ReleaseOrgDomain(
@@ -396,19 +426,20 @@ func (s *Service) release(
 		s.logPending(ctx, "release", orgDID, err, outcome.Problem)
 		return nil
 	}
-	_, err = s.queries.CompleteOrgDomainRelease(
-		ctx, sqlc.CompleteOrgDomainReleaseParams{
+	err = s.write(ctx, number, func(q Queries) error {
+		_, err := q.CompleteOrgDomainRelease(ctx, sqlc.CompleteOrgDomainReleaseParams{
 			OrgDid: orgDID, DirectoryCommandID: commandID,
 			NextCheckAt: dbvalue.Timestamp(s.nextCheck()),
 			TenantID:    s.tenantID, ActorType: actor.Type,
 			ActorID: dbvalue.Text(actor.ID), Source: actor.Source,
-		},
-	)
+		})
+		return err
+	})
 	return wrap("complete Org domain release", err)
 }
 
 func (s *Service) reclaim(
-	ctx context.Context, orgDID pgtype.UUID, name string,
+	ctx context.Context, number int32, orgDID pgtype.UUID, name string,
 	commandID pgtype.UUID, actor Actor,
 ) error {
 	outcome, err := s.directory.ClaimOrgDomain(
@@ -420,28 +451,30 @@ func (s *Service) reclaim(
 	)
 	if err == nil && outcome.Problem != nil &&
 		outcome.Problem.Type == coordinatorproblem.DirectoryClaimConflictError.Type {
-		_, err := s.queries.RejectOrgDomainReclaim(
-			ctx, sqlc.RejectOrgDomainReclaimParams{
+		err := s.write(ctx, number, func(q Queries) error {
+			_, err := q.RejectOrgDomainReclaim(ctx, sqlc.RejectOrgDomainReclaimParams{
 				OrgDid: orgDID, DirectoryCommandID: commandID,
 				NextCheckAt: dbvalue.Timestamp(s.nextCheck()),
 				TenantID:    s.tenantID, ActorType: actor.Type,
 				ActorID: dbvalue.Text(actor.ID), Source: actor.Source,
-			},
-		)
+			})
+			return err
+		})
 		return wrap("reject Org domain reclaim", err)
 	}
 	if err != nil || outcome.Problem != nil {
 		s.logPending(ctx, "reclaim", orgDID, err, outcome.Problem)
 		return nil
 	}
-	_, err = s.queries.CompleteOrgDomainReclaim(
-		ctx, sqlc.CompleteOrgDomainReclaimParams{
+	err = s.write(ctx, number, func(q Queries) error {
+		_, err := q.CompleteOrgDomainReclaim(ctx, sqlc.CompleteOrgDomainReclaimParams{
 			OrgDid: orgDID, DirectoryCommandID: commandID,
 			NextCheckAt: dbvalue.Timestamp(s.nextCheck()),
 			TenantID:    s.tenantID, ActorType: actor.Type,
 			ActorID: dbvalue.Text(actor.ID), Source: actor.Source,
-		},
-	)
+		})
+		return err
+	})
 	return wrap("complete Org domain reclaim", err)
 }
 

@@ -103,6 +103,7 @@ func send[R any, PR interface {
 			AggregateID: string(workID),
 			Owner: commands.Owner{
 				Type: commands.OwnerOrgUser, ID: dbvalue.FormatUUID(identity.UserID),
+				CountryShardID: identity.CountryShardID,
 			},
 			IdempotencyKey: key, RequestDigest: sum[:],
 			Payload: write.payload(request, federationspec.WorkActor{

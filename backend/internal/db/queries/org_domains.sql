@@ -10,7 +10,8 @@ SELECT
     d.domain_state,
     d.last_conclusive_at,
     d.consecutive_inconclusive,
-    d.directory_command_id
+    d.directory_command_id,
+    d.country_shard_id
 FROM vetchium.org_domains AS d
 JOIN vetchium.orgs AS o ON o.org_did = d.org_did
 WHERE d.next_check_at <= now()
@@ -27,7 +28,8 @@ SELECT
     d.domain_state,
     d.last_conclusive_at,
     d.consecutive_inconclusive,
-    d.directory_command_id
+    d.directory_command_id,
+    d.country_shard_id
 FROM vetchium.org_domains AS d
 JOIN vetchium.orgs AS o ON o.org_did = d.org_did
 WHERE d.org_did = sqlc.arg(org_did)
@@ -216,7 +218,7 @@ WITH updated AS (
 SELECT EXISTS (SELECT 1 FROM updated) AS recorded;
 
 -- name: ListOrgDomainsPastGrace :many
-SELECT org_did, domain, verification_token
+SELECT org_did, domain, verification_token, country_shard_id
 FROM vetchium.org_domains
 WHERE domain_state = 'failing'
   AND failing_since <= sqlc.arg(failing_before)
@@ -303,7 +305,7 @@ WITH updated AS (
 SELECT EXISTS (SELECT 1 FROM updated) AS started;
 
 -- name: ListPendingOrgDomainCommands :many
-SELECT org_did, domain, domain_state, directory_command_id
+SELECT org_did, domain, domain_state, directory_command_id, country_shard_id
 FROM vetchium.org_domains
 WHERE domain_state IN ('releasing', 'reclaiming')
 ORDER BY updated_at, org_did

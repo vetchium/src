@@ -23,6 +23,15 @@ SET author_hub_user_did = EXCLUDED.author_hub_user_did,
 WHERE e.repeater_hub_user_did IS NOT NULL
   AND e.author_hub_user_did = EXCLUDED.author_hub_user_did;
 
+-- The numbers of the local users whose copy of the author is pending or
+-- following.
+-- name: ListHubTimelineReaderShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_relationship_copies
+WHERE remote_hub_user_did = sqlc.arg(author_hub_user_did)
+  AND follow_state IN ('pending', 'following')
+ORDER BY country_shard_id;
+
 -- The direct entry of one post for every local reader whose copy of the
 -- author is pending or following, in one statement (PST-TL-005). The share
 -- lock orders the insert against an unfollow or block, which updates the copy
@@ -35,6 +44,7 @@ WITH readers AS (
     SELECT c.local_hub_user_did AS reader_hub_user_did
     FROM vetchium.hub_relationship_copies AS c
     WHERE c.remote_hub_user_did = sqlc.arg(author_hub_user_did)
+      AND c.country_shard_id = sqlc.arg(country_shard_id)
       AND c.follow_state IN ('pending', 'following')
     FOR SHARE OF c
 )
@@ -66,6 +76,7 @@ WITH readers AS (
     SELECT c.local_hub_user_did AS reader_hub_user_did
     FROM vetchium.hub_relationship_copies AS c
     WHERE c.remote_hub_user_did = sqlc.arg(repeater_hub_user_did)
+      AND c.country_shard_id = sqlc.arg(country_shard_id)
       AND c.follow_state IN ('pending', 'following')
       AND c.local_hub_user_did <> sqlc.arg(author_hub_user_did)
       AND NOT EXISTS (

@@ -19,21 +19,7 @@ var exempt = []string{
 // unconverted lists the packages that still write without naming a number.
 // The task beside each entry removes it; the list is empty after T17.
 var unconverted = []string{
-	"backend/handlers/hub/auth",                // T13
-	"backend/handlers/hub/blocks",              // T13
-	"backend/handlers/hub/follows",             // T13
-	"backend/handlers/hub/messages",            // T13
-	"backend/handlers/hub/posts",               // T13
-	"backend/handlers/hub/profile",             // T13
-	"backend/handlers/hub/users",               // T13
-	"backend/internal/federation/commands",     // T15
-	"backend/internal/federation/events",       // T15
-	"backend/internal/handlerauth",             // T13
-	"backend/internal/hub/emailchange",         // T15
-	"backend/internal/hub/signupcompletion",    // T15
-	"backend/internal/orgs/domainverification", // T15
-	"backend/internal/orgs/signupcompletion",   // T15
-	"backend/internal/workers",                 // T17
+	"backend/internal/workers", // T17
 }
 
 var Analyzer = singlecommit.NamedShard(func(path string) bool {

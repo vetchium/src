@@ -279,6 +279,7 @@ func answerChatRequest(
 		AggregateID: federationspec.ContactAggregateID(answer.AgencyOrgDID, answer.HubUserDID),
 		Owner: commands.Owner{
 			Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(identity.UserDID),
+			CountryShardID: identity.CountryShardID,
 		},
 		IdempotencyKey: key,
 		RequestDigest:  digest,
@@ -563,6 +564,7 @@ func SendChatRequest(s *hubruntime.Server) http.HandlerFunc {
 			AggregateID: aggregate,
 			Owner: commands.Owner{
 				Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(identity.UserDID),
+				CountryShardID: identity.CountryShardID,
 			},
 			IdempotencyKey: key,
 			RequestDigest:  digest,

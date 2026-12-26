@@ -261,6 +261,7 @@ func ReplyToConversation(s *hubruntime.Server) http.HandlerFunc {
 			AggregateID: federationspec.ContactAggregateID(payload.AgencyOrgDID, payload.HubUserDID),
 			Owner: commands.Owner{
 				Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(identity.UserDID),
+				CountryShardID: identity.CountryShardID,
 			},
 			IdempotencyKey: key,
 			RequestDigest:  digest,
@@ -375,6 +376,7 @@ func DeleteMessage(s *hubruntime.Server) http.HandlerFunc {
 			AggregateID: aggregate,
 			Owner: commands.Owner{
 				Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(identity.UserDID),
+				CountryShardID: identity.CountryShardID,
 			},
 			IdempotencyKey: key,
 			RequestDigest:  digest,
