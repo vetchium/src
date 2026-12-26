@@ -223,6 +223,7 @@ render:
 			cp global.json $$dir/compose.json; \
 			sed "s/SET_BY_MAKE_FROM_THE_IDENTITY_DIGEST_KEY/$$key_id/" \
 				global-coordinator.json > $$dir/global-coordinator.json; \
+			cp country-table.json $$dir/; \
 			for n in global_postgres_password global_app_postgres_password mesh_ca_certificate \
 				global_coordinator_tls_certificate global_coordinator_tls_key \
 				global_coordinator_health_certificate global_coordinator_health_key; do \
@@ -283,6 +284,12 @@ deploy:
 		run $$ip "$(dc) exec -T $$db pg_isready -U vetchium_owner -d $$dbname"; \
 		run $$ip "$(dc) --profile migrate run --rm $$mig up" || \
 			{ echo "$$mig on $$h ($$ip) failed; the deploy stopped"; exit 1; }; \
+		if test $$h = global; then \
+			for action in apply check; do \
+				run $$ip "$(dc) --profile migrate run --rm global-country-shards country-shards $$action -table /etc/vetchium/country-table.json" || \
+					{ echo "country-shards $$action failed; the deploy stopped"; exit 1; }; \
+			done; \
+		fi; \
 		run $$ip "$(dc) exec -T $$db psql -U vetchium_owner -d $$dbname -v ON_ERROR_STOP=1 -q -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'"; \
 		if test $$h != global; then \
 			hash=$$(printf "SET client_min_messages = warning; \

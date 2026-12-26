@@ -1,10 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { APIRequestContext } from "@playwright/test";
 import type {
   AbandonHubAccountEmailChangeRequest,
   ActivateHubPrincipalRequest,
   FinalizeHubAccountEmailChangeRequest,
   HubAccountEmailChangeReservationResponse,
+  ListCountryShardsResponse,
   PrincipalCommandResponse,
   ReserveHubAccountEmailChangeRequest,
   ReserveHubPrincipalRequest,
@@ -19,6 +22,8 @@ import type {
 import { cleanupHubAliasClaim } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { coordinator, coordinatorContext } from "../lib/coordinator.ts";
+import { meshRelayRequest } from "../lib/mesh.ts";
+import { apiOrigin } from "../lib/portals.ts";
 
 const DIRECTORY = "/api/global-coordinator/directory";
 
@@ -1395,5 +1400,108 @@ test("finalize and abandon act only on the caller's own reservation", async ({
   } finally {
     await sgp.dispose();
     await ind1.dispose();
+  }
+});
+
+/** The (country, tenant) pairs of the CI stack's country table. */
+function tablePairs(): string[] {
+  const table = JSON.parse(
+    readFileSync(resolve("../config/ci/country-table.json"), "utf8"),
+  ) as { countries: { country: string; tenants: string[] }[] };
+  return table.countries.flatMap(({ country, tenants }) =>
+    tenants.map((tenant) => `${country} ${tenant}`),
+  );
+}
+
+test("list-country-shards gives every tenant the full table", async ({
+  apiCoverage,
+  playwright,
+}) => {
+  const context = await coordinatorContext(
+    playwright.request,
+    "sgp",
+    apiCoverage,
+  );
+  try {
+    const response = await context.post(
+      `${coordinator}${DIRECTORY}/list-country-shards`,
+      { data: {} },
+    );
+    expect(response.status(), await response.text()).toBe(200);
+    expect(response.headers()["cache-control"]).toBe("no-store");
+    const listed = (await response.json()) as ListCountryShardsResponse;
+    const shards = listed.country_shards;
+    expect(
+      shards.map((shard) => `${shard.data_country} ${shard.tenant_id}`).sort(),
+    ).toEqual(tablePairs().sort());
+    expect(new Set(shards.map((shard) => shard.country_shard_id)).size).toBe(
+      shards.length,
+    );
+    for (const shard of shards) {
+      expect(shard.country_shard_id).toBeGreaterThanOrEqual(101);
+      expect(shard.version).toBe(1);
+    }
+
+    // ind1's mesh-api points at an unreachable coordinator in CI.
+    for (const tenant of ["sgp", "usa1", "deu"] as const) {
+      const relayed = meshRelayRequest(
+        tenant,
+        "/mesh/directory/list-country-shards",
+        {},
+        apiCoverage,
+      );
+      expect(relayed.status).toBe(200);
+      expect(relayed.body).toEqual(listed);
+    }
+
+    const unknownField = await context.post(
+      `${coordinator}${DIRECTORY}/list-country-shards`,
+      { data: { unexpected_field: true } },
+    );
+    expect(unknownField.status()).toBe(400);
+  } finally {
+    await context.dispose();
+  }
+});
+
+test("list-country-shards is reachable only with mesh credentials", async ({
+  apiCoverage,
+  playwright,
+  request,
+}) => {
+  const health = await coordinatorContext(
+    playwright.request,
+    "health",
+    apiCoverage,
+  );
+  try {
+    const refused = await health.post(
+      `${coordinator}${DIRECTORY}/list-country-shards`,
+      { data: {} },
+    );
+    expect(refused.status()).toBe(401);
+  } finally {
+    await health.dispose();
+  }
+
+  for (const credential of [null, "wrong-credential"]) {
+    const relayed = meshRelayRequest(
+      "sgp",
+      "/mesh/directory/list-country-shards",
+      {},
+      apiCoverage,
+      { authorization: credential },
+    );
+    expect(relayed.status).toBe(401);
+  }
+
+  for (const path of [
+    "/mesh/directory/list-country-shards",
+    `${DIRECTORY}/list-country-shards`,
+  ]) {
+    const response = await request.post(`${apiOrigin("sgp")}${path}`, {
+      data: {},
+    });
+    expect(response.status(), path).toBe(404);
   }
 });

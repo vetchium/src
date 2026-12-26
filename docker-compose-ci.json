@@ -1362,6 +1362,100 @@
         }
       ]
     },
+    "global-country-shards-apply": {
+      "build": {
+        "context": ".",
+        "dockerfile": "backend/Dockerfile",
+        "target": "global-coordinator"
+      },
+      "command": [
+        "country-shards",
+        "apply",
+        "-table",
+        "/etc/vetchium/country-table.json"
+      ],
+      "configs": [
+        {
+          "source": "global_coordinator_config",
+          "target": "/etc/vetchium/global-coordinator.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
+        }
+      ],
+      "depends_on": {
+        "global-migrate": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      },
+      "environment": {
+        "PGDATABASE": "${GLOBAL_POSTGRES_DB:-global_db}",
+        "PGSSLMODE": "${PGSSLMODE:-disable}"
+      },
+      "networks": {
+        "global_backend": null
+      },
+      "read_only": true,
+      "restart": "no",
+      "secrets": [
+        "global_app_postgres_password",
+        "mesh_ca_certificate",
+        "global_coordinator_tls_certificate",
+        "global_coordinator_tls_key",
+        "global_coordinator_health_certificate",
+        "global_coordinator_health_key"
+      ],
+      "security_opt": ["no-new-privileges:true"]
+    },
+    "global-country-shards-check": {
+      "build": {
+        "context": ".",
+        "dockerfile": "backend/Dockerfile",
+        "target": "global-coordinator"
+      },
+      "command": [
+        "country-shards",
+        "check",
+        "-table",
+        "/etc/vetchium/country-table.json"
+      ],
+      "configs": [
+        {
+          "source": "global_coordinator_config",
+          "target": "/etc/vetchium/global-coordinator.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
+        }
+      ],
+      "depends_on": {
+        "global-country-shards-apply": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      },
+      "environment": {
+        "PGDATABASE": "${GLOBAL_POSTGRES_DB:-global_db}",
+        "PGSSLMODE": "${PGSSLMODE:-disable}"
+      },
+      "networks": {
+        "global_backend": null
+      },
+      "read_only": true,
+      "restart": "no",
+      "secrets": [
+        "global_app_postgres_password",
+        "mesh_ca_certificate",
+        "global_coordinator_tls_certificate",
+        "global_coordinator_tls_key",
+        "global_coordinator_health_certificate",
+        "global_coordinator_health_key"
+      ],
+      "security_opt": ["no-new-privileges:true"]
+    },
     "global-coordinator": {
       "build": {
         "context": ".",
@@ -1375,7 +1469,7 @@
         }
       ],
       "depends_on": {
-        "global-migrate": {
+        "global-country-shards-check": {
           "condition": "service_completed_successfully",
           "required": true
         }

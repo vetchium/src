@@ -11,6 +11,10 @@ import (
 func RegisterMeshRoutes(mux *http.ServeMux, s *meshapi.Server) {
 	mux.HandleFunc("GET /healthz", apiserver.HealthCheck)
 	mux.HandleFunc(
+		"POST /mesh/directory/list-country-shards",
+		mesh.ListCountryShards(s.Runtime, s.Directory, s.Credential),
+	)
+	mux.HandleFunc(
 		"POST /mesh/directory/reserve-hub-principal",
 		mesh.ReserveHubPrincipal(s.Runtime, s.Directory, s.Credential),
 	)

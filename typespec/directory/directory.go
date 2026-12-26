@@ -1,9 +1,11 @@
 package directory
 
 import (
+	"encoding/json"
 	"regexp"
 	"time"
 
+	"github.com/vetchium/src/typespec/common"
 	"github.com/vetchium/src/typespec/hub"
 	"github.com/vetchium/src/typespec/orgs"
 )
@@ -435,4 +437,38 @@ func emailChangeCommandFields(
 
 type HubAccountEmailChangeReservationResponse struct {
 	State EmailChangeReservationState `json:"state"`
+}
+
+// CountryShardID is the permanent number of all accounts of one data country in
+// one tenant.
+type CountryShardID int32
+
+const FirstCountryShardID CountryShardID = 101
+
+func IsCountryShardID(value CountryShardID) bool {
+	return value >= FirstCountryShardID
+}
+
+type CountryShard struct {
+	CountryShardID CountryShardID     `json:"country_shard_id"`
+	DataCountry    common.CountryCode `json:"data_country"`
+	TenantID       TenantID           `json:"tenant_id"`
+	Version        int64              `json:"version"`
+}
+
+type ListCountryShardsRequest struct{}
+
+func (r *ListCountryShardsRequest) Normalize()        {}
+func (r ListCountryShardsRequest) Validate() []string { return []string{} }
+
+type ListCountryShardsResponse struct {
+	CountryShards []CountryShard `json:"country_shards"`
+}
+
+func (r ListCountryShardsResponse) MarshalJSON() ([]byte, error) {
+	type plain ListCountryShardsResponse
+	if r.CountryShards == nil {
+		r.CountryShards = []CountryShard{}
+	}
+	return json.Marshal(plain(r))
 }

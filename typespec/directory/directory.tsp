@@ -1,5 +1,6 @@
 import "@typespec/http";
 import "../common/idempotency.tsp";
+import "../common/localization.tsp";
 import "../hub/types.tsp";
 import "../orgs/types.tsp";
 import "../problem/common.tsp";
@@ -24,6 +25,24 @@ scalar CommandID extends string;
 enum ProfileSlugKind {
   Handle: "handle",
   Alias: "alias",
+}
+
+/** The permanent number of all accounts of one data country in one tenant. */
+@minValue(101)
+scalar CountryShardID extends int32;
+
+model CountryShard {
+  country_shard_id: CountryShardID;
+  data_country: Vetchium.CountryCode;
+  tenant_id: TenantID;
+  version: int64;
+}
+
+model ListCountryShardsRequest {}
+
+/** The full table, ordered by country_shard_id. */
+model ListCountryShardsResponse {
+  country_shards: CountryShard[];
 }
 
 model ResolveProfileSlugRequest {
@@ -307,6 +326,16 @@ alias PrincipalReadResponse =
   | Vetchium.Problem.InternalServerErrorResponse
   | Vetchium.Problem.DirectoryAuthenticationRequiredErrorResponse;
 
+alias ListCountryShardsReadResponse =
+  | {
+      @statusCode status_code: 200;
+      @header("Cache-Control") cache_control: "no-store";
+      @body body: ListCountryShardsResponse;
+    }
+  | Vetchium.Problem.InvalidJSONErrorResponse
+  | Vetchium.Problem.InternalServerErrorResponse
+  | Vetchium.Problem.DirectoryAuthenticationRequiredErrorResponse;
+
 alias ReadResponse =
   | ReadResponseBase
   | Vetchium.Problem.DirectoryAuthenticationRequiredErrorResponse;
@@ -330,6 +359,16 @@ alias OrgCommandResponse =
 alias OrgClaimCommandResponse =
   | OrgClaimCommandResponseBase
   | Vetchium.Problem.DirectoryAuthenticationRequiredErrorResponse;
+
+alias MeshListCountryShardsResponse =
+  | {
+      @statusCode status_code: 200;
+      @header("Cache-Control") cache_control: "no-store";
+      @body body: ListCountryShardsResponse;
+    }
+  | Vetchium.Problem.InvalidJSONErrorResponse
+  | Vetchium.Problem.InternalServerErrorResponse
+  | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse;
 
 alias MeshPrincipalReadResponse =
   | {
@@ -399,6 +438,12 @@ alias MeshEmailChangeCommandResult =
 @tag("Global directory")
 @useAuth(Vetchium.Authentication.MutualTLSAuth)
 interface Operations {
+  @route("/list-country-shards")
+  @post
+  listCountryShards(
+    @body request: ListCountryShardsRequest,
+  ): ListCountryShardsReadResponse;
+
   @route("/resolve-profile-slug")
   @post
   resolveProfileSlug(@body request: ResolveProfileSlugRequest): ReadResponse;
@@ -523,6 +568,13 @@ interface MeshOperations {
   resolveOrgDomain(@body request: ResolveOrgDomainRequest): MeshOrgReadResponse;
 
   /** The DID and home tenant of a handle or alias, so an API finds a user. */
+  /** The number and tenant of every country_shard. */
+  @route("/list-country-shards")
+  @post
+  listCountryShards(
+    @body request: ListCountryShardsRequest,
+  ): MeshListCountryShardsResponse;
+
   @route("/resolve-profile-slug")
   @post
   resolveProfileSlug(

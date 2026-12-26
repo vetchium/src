@@ -32,6 +32,9 @@ type Directory interface {
 	ResolveProfileSlug(
 		context.Context, directoryspec.ResolveProfileSlugRequest,
 	) (directoryspec.ResolveProfileSlugResponse, *problem.Details, error)
+	ListCountryShards(
+		context.Context, directoryspec.ListCountryShardsRequest,
+	) (directoryspec.ListCountryShardsResponse, *problem.Details, error)
 	ResolvePrincipal(
 		context.Context, directoryspec.ResolvePrincipalRequest,
 	) (directoryspec.ResolvePrincipalResponse, *problem.Details, error)
@@ -72,6 +75,12 @@ func ResolveProfileSlug(
 	runtime *apiserver.Runtime, directory Directory, credential string,
 ) http.HandlerFunc {
 	return relayRead(runtime, credential, directory.ResolveProfileSlug)
+}
+
+func ListCountryShards(
+	runtime *apiserver.Runtime, directory Directory, credential string,
+) http.HandlerFunc {
+	return relayRead(runtime, credential, directory.ListCountryShards)
 }
 
 // ResolvePrincipal relays a local API's lookup of where a principal lives.

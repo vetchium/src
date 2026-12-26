@@ -66,6 +66,20 @@ make deploy-global-coordinator TAG=v1.2.3 \
   GLOBAL_POSTGRES_USER=global_admin GLOBAL_POSTGRES_DB=global_db
 ```
 
+The deploy ends by comparing the coordinator's country_shards with
+`country-table.json` and fails when they differ. On a first deploy, and after
+adding a country or a region to the table, add the missing rows, on the
+coordinator host:
+
+```bash
+make country-shards-apply
+make country-shards-check
+```
+
+`apply` only adds rows; it never changes or removes one, and the numbers it
+assigns are permanent. A row that `check` reports as not in the table is not
+removed by any command.
+
 ## Mesh network
 
 Region hosts and the coordinator talk over the public internet with mutual

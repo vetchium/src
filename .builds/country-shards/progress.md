@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T05
+current: T06
 phase: implement
 
 ## Tasks
@@ -15,7 +15,7 @@ T03 done Contacts: Lock the Org only to create a counted Contact
 ### M2 Directory of country shards
 
 T04 done Regions: Replace signup regions with a country table
-T05 todo Directory: Add country_shards and the operator commands
+T05 done Directory: Add country_shards and the operator commands
 T06 todo Directory: Store the country_shard of each account
 T07 todo Tenants: Keep a copy of country_shards and of looked-up accounts
 

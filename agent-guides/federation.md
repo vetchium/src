@@ -73,6 +73,8 @@ are in [`hub-signup.md`](hub-signup.md).
 - `resolve-principal` (`{principal_type, principal_did}`, `hub_user` or
   `org`) returns the home tenant and routing version of an active principal,
   else `directory-entry-not-found`. It routes durable commands.
+- `list-country-shards` (`{}`) returns every country_shard with its data
+  country, tenant, and version, to any tenant.
 
 ## Identity digest key
 

@@ -87,6 +87,9 @@ up: secrets tunnel ai-models
 	$(global_compose) up --detach --wait --wait-timeout $(WAIT_TIMEOUT) global-db; \
 	migrate global-migrate vetchium-staging_global_backend global-db \
 		global_postgres_password global_db; \
+	$(foreach action,apply check, \
+		$(global_compose) run --rm global-country-shards country-shards \
+			$(action) -table /etc/vetchium/country-table.json;) \
 	$(global_compose) up --detach --wait --wait-timeout $(WAIT_TIMEOUT) \
 		--remove-orphans; \
 	$(foreach tenant,$(TENANTS), \

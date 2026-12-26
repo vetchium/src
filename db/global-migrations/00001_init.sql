@@ -399,6 +399,60 @@ CREATE TRIGGER hub_account_email_change_reservations_enforce_transition
 BEFORE UPDATE ON vetchium.hub_account_email_change_reservations
 FOR EACH ROW EXECUTE FUNCTION vetchium.enforce_email_change_reservation_transition();
 
+-- All accounts of one data country in one tenant are one country_shard. Its
+-- number is permanent: it is in every row and message of those accounts, so
+-- rows are never deleted and only the tenant may change.
+CREATE TABLE vetchium.country_shards (
+    country_shard_id integer GENERATED ALWAYS AS IDENTITY (START WITH 101)
+        PRIMARY KEY,
+    data_country text NOT NULL,
+    tenant_id text NOT NULL,
+    version bigint NOT NULL DEFAULT 1,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT country_shards_one_per_tenant UNIQUE (data_country, tenant_id),
+    CONSTRAINT country_shards_data_country_check CHECK (
+        data_country ~ '^[A-Z]{2}$'
+    ),
+    CONSTRAINT country_shards_tenant_check CHECK (
+        tenant_id ~ '^[a-z][a-z0-9]{2,15}$'
+    ),
+    CONSTRAINT country_shards_version_check CHECK (version > 0),
+    CONSTRAINT country_shards_timestamps_check CHECK (updated_at >= created_at)
+);
+
+-- +goose StatementBegin
+CREATE FUNCTION vetchium.enforce_country_shard_permanence()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'country_shard rows are permanent';
+    END IF;
+    IF NEW.country_shard_id <> OLD.country_shard_id OR
+       NEW.data_country <> OLD.data_country OR
+       NEW.created_at <> OLD.created_at THEN
+        RAISE EXCEPTION 'immutable country_shard identity changed';
+    END IF;
+    IF NEW.tenant_id <> OLD.tenant_id THEN
+        IF NEW.version <> OLD.version + 1 THEN
+            RAISE EXCEPTION 'a tenant change must increment the country_shard version once';
+        END IF;
+    ELSIF NEW.version <> OLD.version THEN
+        RAISE EXCEPTION 'country_shard version changed without a tenant change';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER country_shards_permanent
+BEFORE UPDATE OR DELETE ON vetchium.country_shards
+FOR EACH ROW EXECUTE FUNCTION vetchium.enforce_country_shard_permanence();
+
+REVOKE DELETE, TRUNCATE ON vetchium.country_shards FROM vetchium_app;
+
 CREATE TABLE vetchium.global_audit_events (
     global_audit_event_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     action text NOT NULL,
@@ -540,6 +594,8 @@ DROP TABLE IF EXISTS vetchium.hub_account_email_claims;
 DROP TABLE IF EXISTS vetchium.hub_account_email_change_reservations;
 DROP TYPE IF EXISTS vetchium.global_email_change_reservation_state;
 DROP TYPE IF EXISTS vetchium.global_account_email_claim_state;
+DROP TABLE IF EXISTS vetchium.country_shards;
+DROP FUNCTION IF EXISTS vetchium.enforce_country_shard_permanence();
 DROP TABLE IF EXISTS vetchium.hub_profile_slugs;
 DROP TABLE IF EXISTS vetchium.org_domains;
 DROP TABLE IF EXISTS vetchium.org_principals;

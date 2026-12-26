@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vetchium/src/typespec/common"
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	hubspec "github.com/vetchium/src/typespec/hub"
 	"github.com/vetchium/src/typespec/orgs"
@@ -156,6 +157,42 @@ func (c *Client) ResolveOrgDomain(
 	}
 	details, err := decodeProblem(status, mediaType, body)
 	return result, details, err
+}
+
+func (c *Client) ListCountryShards(
+	ctx context.Context, request directoryspec.ListCountryShardsRequest,
+) (directoryspec.ListCountryShardsResponse, *problem.Details, error) {
+	var result directoryspec.ListCountryShardsResponse
+	status, body, mediaType, err := c.do(ctx, "list-country-shards", request)
+	if err != nil {
+		return result, nil, err
+	}
+	if status == http.StatusOK && mediaType == "application/json" {
+		if err := decode(body, &result); err != nil {
+			return result, nil, err
+		}
+		if !validCountryShards(result.CountryShards) {
+			return result, nil, fmt.Errorf("%w: invalid country_shards", ErrInvalidResponse)
+		}
+		return result, nil, nil
+	}
+	details, err := decodeProblem(status, mediaType, body)
+	return result, details, err
+}
+
+// validCountryShards refuses a list that could give one number two meanings.
+func validCountryShards(shards []directoryspec.CountryShard) bool {
+	seen := map[directoryspec.CountryShardID]bool{}
+	for _, shard := range shards {
+		if !directoryspec.IsCountryShardID(shard.CountryShardID) ||
+			seen[shard.CountryShardID] ||
+			!common.IsCountryCode(shard.DataCountry) ||
+			!directoryspec.IsTenantID(shard.TenantID) || shard.Version < 1 {
+			return false
+		}
+		seen[shard.CountryShardID] = true
+	}
+	return true
 }
 
 func (c *Client) ResolvePrincipal(

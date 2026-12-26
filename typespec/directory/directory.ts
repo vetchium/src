@@ -1,3 +1,4 @@
+import type { CountryCode } from "../common/localization.ts";
 import { type HubHandle, type HubUserDID, isHubHandle } from "../hub/types.ts";
 import type { OrgDID, OrgDomain } from "../orgs/types.ts";
 
@@ -201,4 +202,21 @@ export interface AbandonHubAccountEmailChangeRequest {
 }
 export interface HubAccountEmailChangeReservationResponse {
   state: EmailChangeReservationState;
+}
+
+/** The permanent number of all accounts of one data country in one tenant. */
+export type CountryShardID = number;
+export const FirstCountryShardID = 101;
+export function isCountryShardID(value: unknown): value is CountryShardID {
+  return Number.isInteger(value) && (value as number) >= FirstCountryShardID;
+}
+export interface CountryShard {
+  country_shard_id: CountryShardID;
+  data_country: CountryCode;
+  tenant_id: TenantID;
+  version: number;
+}
+export type ListCountryShardsRequest = Record<string, never>;
+export interface ListCountryShardsResponse {
+  country_shards: CountryShard[];
 }
