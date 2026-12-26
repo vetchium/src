@@ -430,6 +430,9 @@ func applyAccountDeleted(ctx context.Context, tx pgx.Tx, event events.Event) err
 		return fmt.Errorf("hub-account-deleted envelope does not match its payload")
 	}
 	q := sqlc.New(tx)
+	if err := q.ForgetAccountCountryShard(ctx, hubDID); err != nil {
+		return fmt.Errorf("forget a deleted account: %w", err)
+	}
 	if _, err := q.DeleteOrgContactNotesOfPerson(ctx,
 		sqlc.DeleteOrgContactNotesOfPersonParams{
 			OrgDid: event.Destination.DID, HubUserDid: hubDID,

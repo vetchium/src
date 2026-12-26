@@ -44,6 +44,9 @@ Trust and protocol rules are in [`federation.md`](federation.md).
 - CI `ind1` points its coordinator URL at an unreachable address
   (`config/ci/ind1.json`) to exercise fail-closed and pending paths. Never give
   an `ind1` fixture anything that needs a global claim.
+- `ind1` cannot load `country_shards` from the coordinator, so CI's one-shot
+  `country-shards-copy-ind1` copies the table into its database. It is the only
+  container on both `global_backend` and a tenant network.
 - Each isolated network gets a distinct `/24` within `10.231.0.0/16`. The
   four-tenant topology exceeds Docker's default address-pool capacity on some
   hosts; do not merge tenant networks to work around it. If the range overlaps a

@@ -913,6 +913,40 @@
         }
       ]
     },
+    "country-shards-copy-ind1": {
+      "command": [
+        "sh",
+        "-ec",
+        "PGPASSWORD=\"$$GLOBAL_PGPASSWORD\" psql -h global-db -U \"$$GLOBAL_PGUSER\" -d \"$$GLOBAL_PGDATABASE\" -v ON_ERROR_STOP=1 -c 'COPY (SELECT country_shard_id, data_country, tenant_id, version FROM vetchium.country_shards) TO STDOUT' > /tmp/shards\npsql -h db-ind1 -v ON_ERROR_STOP=1 -1 -c 'CREATE TEMP TABLE incoming (LIKE vetchium.country_shards) ON COMMIT DROP' -c '\\copy incoming FROM /tmp/shards' -c 'INSERT INTO vetchium.country_shards SELECT * FROM incoming ON CONFLICT (country_shard_id) DO UPDATE SET tenant_id = excluded.tenant_id, version = excluded.version'"
+      ],
+      "depends_on": {
+        "global-country-shards-apply": {
+          "condition": "service_completed_successfully",
+          "required": true
+        },
+        "db-seed-ind1": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      },
+      "environment": {
+        "GLOBAL_PGDATABASE": "${GLOBAL_POSTGRES_DB:-global_db}",
+        "GLOBAL_PGUSER": "${GLOBAL_POSTGRES_USER:-global_pguser}",
+        "GLOBAL_PGPASSWORD": "${GLOBAL_POSTGRES_PASSWORD:-global_pgpassword}",
+        "PGDATABASE": "${POSTGRES_DB:-tenant_db}",
+        "PGPASSWORD": "${POSTGRES_PASSWORD:-pgpassword}",
+        "PGUSER": "${POSTGRES_USER:-pguser}"
+      },
+      "image": "postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
+      "networks": {
+        "global_backend": null,
+        "ind1_backend": null
+      },
+      "read_only": true,
+      "tmpfs": ["/tmp"],
+      "restart": "no",
+      "security_opt": ["no-new-privileges:true"]
+    },
     "db-seed-ind1": {
       "command": [
         "psql",
@@ -1660,6 +1694,10 @@
         "db-seed-ind1": {
           "condition": "service_completed_successfully",
           "required": true
+        },
+        "country-shards-copy-ind1": {
+          "condition": "service_completed_successfully",
+          "required": true
         }
       },
       "configs": [
@@ -2178,6 +2216,10 @@
         "db-seed-ind1": {
           "condition": "service_completed_successfully",
           "required": true
+        },
+        "country-shards-copy-ind1": {
+          "condition": "service_completed_successfully",
+          "required": true
         }
       },
       "environment": {
@@ -2601,6 +2643,10 @@
           "required": true
         },
         "db-seed-ind1": {
+          "condition": "service_completed_successfully",
+          "required": true
+        },
+        "country-shards-copy-ind1": {
           "condition": "service_completed_successfully",
           "required": true
         }
@@ -3375,6 +3421,10 @@
           "required": true
         },
         "db-seed-ind1": {
+          "condition": "service_completed_successfully",
+          "required": true
+        },
+        "country-shards-copy-ind1": {
           "condition": "service_completed_successfully",
           "required": true
         }

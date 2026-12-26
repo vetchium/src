@@ -1,0 +1,58 @@
+-- name: ListStoredCountryShards :many
+SELECT country_shard_id, data_country, tenant_id, version
+FROM vetchium.country_shards
+ORDER BY country_shard_id;
+
+-- name: StoreCountryShards :execrows
+-- Writes the directory's answer, never lowering a stored version, and audits
+-- the rows that changed.
+WITH changed AS (
+    INSERT INTO vetchium.country_shards (
+        country_shard_id, data_country, tenant_id, version
+    )
+    SELECT i.country_shard_id, i.data_country, i.tenant_id, i.version
+    FROM jsonb_to_recordset(sqlc.arg(shards)::jsonb) AS i(
+        country_shard_id integer, data_country text, tenant_id text,
+        version bigint
+    )
+    ON CONFLICT (country_shard_id) DO UPDATE
+    SET tenant_id = excluded.tenant_id, version = excluded.version
+    WHERE country_shards.version < excluded.version
+    RETURNING country_shard_id
+)
+INSERT INTO vetchium.audit_events (
+    tenant_id, action, entity_type, entity_id, actor_type, actor_id,
+    source, payload
+)
+SELECT
+    sqlc.arg(tenant_id), 'country_shards.refreshed', 'country_shards',
+    sqlc.arg(tenant_id), 'worker', sqlc.arg(process)::text,
+    sqlc.arg(process)::text,
+    jsonb_build_object(
+        'schema_version', 1,
+        'country_shard_ids', jsonb_agg(country_shard_id ORDER BY country_shard_id)
+    )
+FROM changed
+HAVING count(*) > 0;
+
+-- name: GetAccountCountryShard :one
+SELECT country_shard_id
+FROM vetchium.account_country_shards
+WHERE account_did = sqlc.arg(account_did)
+  AND principal_type = sqlc.arg(principal_type);
+
+-- name: RememberAccountCountryShard :exec
+-- Only an answer of the directory may reach this.
+INSERT INTO vetchium.account_country_shards (
+    account_did, principal_type, country_shard_id
+) VALUES (
+    sqlc.arg(account_did), sqlc.arg(principal_type),
+    sqlc.arg(country_shard_id)
+)
+ON CONFLICT (account_did) DO UPDATE
+SET country_shard_id = excluded.country_shard_id
+WHERE account_country_shards.country_shard_id <> excluded.country_shard_id;
+
+-- name: ForgetAccountCountryShard :exec
+DELETE FROM vetchium.account_country_shards
+WHERE account_did = sqlc.arg(account_did);

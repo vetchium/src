@@ -1365,6 +1365,14 @@ export function moveGlobalPrincipal(
     WHERE ${key} = ${sqlLiteral(did)}::uuid;
     SET session_replication_role = DEFAULT;
   `);
+  // Tenants keep a looked-up number for ever, so drop the copies too.
+  for (const holder of Object.keys(SHARD_COUNTRY)) {
+    sqlScalarForTenant(
+      holder as TestTenant,
+      `DELETE FROM vetchium.account_country_shards
+       WHERE account_did = ${sqlLiteral(did)}::uuid`,
+    );
+  }
 }
 
 /**

@@ -10,10 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strings"
 	"time"
+
+	"backend/internal/countryshards"
 
 	"github.com/vetchium/src/typespec/common"
 	directoryspec "github.com/vetchium/src/typespec/directory"
@@ -53,7 +56,12 @@ type Client struct {
 	prefix     string
 	credential string
 	httpClient *http.Client
-	shards     shardCache
+	shards     *countryshards.Table
+
+	// Set by UseTenantCopy; a client without them keeps no accounts.
+	tenantID directoryspec.TenantID
+	accounts AccountCache
+	log      *slog.Logger
 }
 
 func New(baseURL, prefix, credential string, timeout time.Duration) *Client {
@@ -74,7 +82,7 @@ func newClient(
 	if tlsConfig != nil {
 		transport = &http.Transport{TLSClientConfig: tlsConfig}
 	}
-	return &Client{
+	client := &Client{
 		baseURL: strings.TrimRight(baseURL, "/"), prefix: prefix,
 		credential: credential,
 		httpClient: &http.Client{
@@ -84,6 +92,8 @@ func newClient(
 			},
 		},
 	}
+	client.shards = countryshards.NewTable(client, nil, "")
+	return client
 }
 
 func (c *Client) ResolveProfileSlug(
@@ -111,6 +121,8 @@ func (c *Client) ResolveProfileSlug(
 			return ProfileSlugRoute{}, nil, err
 		}
 		result.HomeTenantID = tenantID
+		c.remember(ctx, directoryspec.PrincipalHubUser,
+			string(result.HubUserDID), result.CountryShardID, tenantID)
 		return result, nil, nil
 	}
 	details, err := decodeProblem(status, mediaType, body)
@@ -177,6 +189,8 @@ func (c *Client) ResolveOrgDomain(
 			return OrgDomainRoute{}, nil, err
 		}
 		result.HomeTenantID = tenantID
+		c.remember(ctx, directoryspec.PrincipalOrg,
+			string(result.OrgDID), result.CountryShardID, tenantID)
 		return result, nil, nil
 	}
 	details, err := decodeProblem(status, mediaType, body)
@@ -222,6 +236,9 @@ func validCountryShards(shards []directoryspec.CountryShard) bool {
 func (c *Client) ResolvePrincipal(
 	ctx context.Context, request directoryspec.ResolvePrincipalRequest,
 ) (PrincipalRoute, *problem.Details, error) {
+	if cached, found := c.cachedPrincipal(ctx, request); found {
+		return cached, nil, nil
+	}
 	var result PrincipalRoute
 	status, body, mediaType, err := c.do(ctx, "resolve-principal", request)
 	if err != nil {
@@ -242,6 +259,8 @@ func (c *Client) ResolvePrincipal(
 			return PrincipalRoute{}, nil, err
 		}
 		result.HomeTenantID = tenantID
+		c.remember(ctx, result.PrincipalType,
+			string(result.PrincipalDID), result.CountryShardID, tenantID)
 		return result, nil, nil
 	}
 	details, err := decodeProblem(status, mediaType, body)

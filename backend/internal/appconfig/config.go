@@ -29,6 +29,7 @@ const defaultIdentityDigestKeyPath = "/run/secrets/identity_digest_key"
 
 type Config struct {
 	CountryTableFile      string
+	CountryShards         CountryShards
 	TenantID              string
 	Env                   Environment
 	Database              Database
@@ -83,6 +84,17 @@ type MaxConnections struct {
 
 type AdminAPIServer struct {
 	SessionTTL time.Duration
+}
+
+// CountryShards configures the tenant's copy of the country_shards table.
+type CountryShards struct {
+	// RefreshTimer is how often the workers refresh the copy from the
+	// directory and the other processes reload it.
+	RefreshTimer time.Duration
+}
+
+type fileCountryShards struct {
+	RefreshTimer string `json:"refreshTimer"`
 }
 
 type Workers struct {
@@ -260,6 +272,7 @@ type Server struct{}
 
 type fileConfig struct {
 	CountryTableFile      string                     `json:"countryTableFile"`
+	CountryShards         fileCountryShards          `json:"countryShards"`
 	TenantID              string                     `json:"tenantId"`
 	Env                   string                     `json:"env"`
 	Database              fileDatabase               `json:"database"`
@@ -819,6 +832,12 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
+	countryShardsRefreshTimer, err := positiveDuration(
+		"countryShards.refreshTimer", raw.CountryShards.RefreshTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
 	refreshHubApplicationsTimer, err := positiveDuration(
 		"workers.refreshHubApplicationsTimer",
 		raw.Workers.RefreshHubApplicationsTimer,
@@ -1000,8 +1019,11 @@ func LoadFile(path string) (Config, error) {
 
 	return Config{
 		CountryTableFile: raw.CountryTableFile,
-		TenantID:         raw.TenantID,
-		Env:              environment,
+		CountryShards: CountryShards{
+			RefreshTimer: countryShardsRefreshTimer,
+		},
+		TenantID: raw.TenantID,
+		Env:      environment,
 		Database: Database{
 			Host:           raw.Database.Host,
 			Port:           uint16(raw.Database.Port),

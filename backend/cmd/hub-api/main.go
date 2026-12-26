@@ -129,6 +129,9 @@ func run(log *slog.Logger, address string) error {
 		return err
 	}
 
+	shards := globalDirectory.UseTenantCopy(pool, cfg.TenantID, "hub-api", log)
+	shards.Start(ctx, log, cfg.CountryShards.RefreshTimer, shards.Load)
+
 	hubCredentialKey := hubauthn.DeriveCredentialKey(cfg.TenantID, credentialSecret)
 	signupCompletion := signupcompletion.New(
 		pool, globalDirectory, cfg.TenantID,
@@ -198,6 +201,8 @@ func run(log *slog.Logger, address string) error {
 	routes.RegisterHubRoutes(mux, s)
 
 	return service.ListenAndServe(
-		ctx, log, address, metrics.Instrument(mux, middleware.RequestLogger(s.Runtime)(mux)),
+		ctx, log, address, shards.HealthGate(
+			metrics.Instrument(mux, middleware.RequestLogger(s.Runtime)(mux)),
+		),
 	)
 }

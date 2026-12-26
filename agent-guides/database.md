@@ -99,7 +99,8 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   data writes at least one audit event in the same transaction, whatever the
   caller (portal API, mesh, worker). Exempt: the audit table itself,
   migrations, the replay ledgers (`idempotency_ledger`,
-  `federation_command_ledger`, `global_command_ledger`), and the outbox
+  `federation_command_ledger`, `global_command_ledger`), the cache of directory
+  answers `account_country_shards`, and the outbox
   ledgers: `federation_outbox` needs the mark only to insert, and its claim,
   retry, failure, and completion write no audit event of their own (a
   failure writes `federation.event.delivery-failed`);
@@ -109,7 +110,8 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   deferred `audit_required` constraint trigger on every other table refuses
   the commit when the application role changed rows without the mark. The
   table owner (migrations, `db-seed`, Playwright fixtures) is exempt; the
-  replay ledgers are named in `vetchium.require_audit()`. Every table needs
+  replay ledgers and `account_country_shards` are named in
+  `vetchium.require_audit()`. Every table needs
   the trigger: the loop at the end of each `00001_init.sql` adds it to the
   tables above it, and `make migration-check` fails on a table without it,
   except the outbox history and a partition, which takes its parent's. The

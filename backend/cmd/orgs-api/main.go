@@ -107,6 +107,8 @@ func run(log *slog.Logger, address string) error {
 		return err
 	}
 	defer pool.Close()
+	shards := globalDirectory.UseTenantCopy(pool, cfg.TenantID, "orgs-api", log)
+	shards.Start(ctx, log, cfg.CountryShards.RefreshTimer, shards.Load)
 
 	accessKey, secretKey, err := cfg.ObjectStorage.Credentials()
 	if err != nil {
@@ -202,6 +204,8 @@ func run(log *slog.Logger, address string) error {
 	routes.RegisterOrgsRoutes(mux, s)
 
 	return service.ListenAndServe(
-		ctx, log, address, metrics.Instrument(mux, middleware.RequestLogger(s.Runtime)(mux)),
+		ctx, log, address, shards.HealthGate(
+			metrics.Instrument(mux, middleware.RequestLogger(s.Runtime)(mux)),
+		),
 	)
 }

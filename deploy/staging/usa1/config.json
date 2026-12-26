@@ -18,6 +18,9 @@
       "workers": 10
     }
   },
+  "countryShards": {
+    "refreshTimer": "5m"
+  },
   "workers": {
     "retryBackoffLimit": "5m",
     "pruneAdminSessionsTimer": "5m",

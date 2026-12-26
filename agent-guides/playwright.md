@@ -120,3 +120,7 @@ Commands are in [`verification.md`](verification.md).
   configuration in tests. Its country table also names `gone`, a tenant that
   never answers, so a search or read that fans out to every tenant can show an
   unavailable one.
+- CI `ind1` has no path to the coordinator; its stored `country_shards` come
+  from the one-shot `country-shards-copy-ind1` service.
+- Tenants keep a looked-up account's number for ever. Change where an account
+  is only with `moveGlobalPrincipal`, which also clears those copies.

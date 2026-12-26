@@ -1029,6 +1029,24 @@ CREATE TABLE vetchium.federation_tenant_event_watermarks (
 CREATE INDEX federation_tenant_event_watermarks_updated_idx
     ON vetchium.federation_tenant_event_watermarks (updated_at);
 
+-- This tenant's copy of the directory's country_shards (CS-CPY-001). The
+-- directory enforces what makes a row unique.
+CREATE TABLE vetchium.country_shards (
+    country_shard_id integer PRIMARY KEY CHECK (country_shard_id > 0),
+    data_country text NOT NULL CHECK (data_country ~ '^[A-Z]{2}$'),
+    tenant_id text NOT NULL CHECK (tenant_id ~ '^[a-z][a-z0-9]{2,15}$'),
+    version bigint NOT NULL CHECK (version >= 1)
+);
+
+-- The number of each account of another tenant that this tenant looked up in
+-- the directory (CS-CPY-002). A cache: it holds no email hash, handle, or
+-- domain, and only a directory answer creates a row.
+CREATE TABLE vetchium.account_country_shards (
+    account_did uuid PRIMARY KEY,
+    principal_type text NOT NULL CHECK (principal_type IN ('hub_user', 'org')),
+    country_shard_id integer NOT NULL REFERENCES vetchium.country_shards
+);
+
 CREATE TABLE vetchium.hub_sessions (
     hub_session_id uuid PRIMARY KEY DEFAULT uuidv7(),
     hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
@@ -4893,7 +4911,10 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
     IF pg_catalog.current_setting('vetchium.audited', true) = 'on'
-        OR TG_TABLE_NAME IN ('idempotency_ledger', 'federation_command_ledger') THEN
+        OR TG_TABLE_NAME IN (
+            'idempotency_ledger', 'federation_command_ledger',
+            'account_country_shards'
+        ) THEN
         RETURN NULL;
     END IF;
     IF pg_catalog.pg_has_role(
@@ -4950,6 +4971,8 @@ DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION vetchium.require_audit();
 
 -- +goose Down
+DROP TABLE IF EXISTS vetchium.account_country_shards;
+DROP TABLE IF EXISTS vetchium.country_shards;
 DROP TABLE IF EXISTS vetchium.hub_user_count_deltas;
 DROP TABLE IF EXISTS vetchium.hub_user_counters;
 DROP TABLE IF EXISTS vetchium.hub_post_count_deltas;

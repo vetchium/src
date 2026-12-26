@@ -1461,6 +1461,13 @@ test("list-country-shards gives every tenant the full table", async ({
       { data: { unexpected_field: true } },
     );
     expect(unknownField.status()).toBe(400);
+    const relayedUnknownField = meshRelayRequest(
+      "sgp",
+      "/mesh/directory/list-country-shards",
+      { unexpected_field: true },
+      apiCoverage,
+    );
+    expect(relayedUnknownField.status).toBe(400);
   } finally {
     await context.dispose();
   }
@@ -1469,7 +1476,6 @@ test("list-country-shards gives every tenant the full table", async ({
 test("list-country-shards is reachable only with mesh credentials", async ({
   apiCoverage,
   playwright,
-  request,
 }) => {
   const health = await coordinatorContext(
     playwright.request,
@@ -1501,9 +1507,11 @@ test("list-country-shards is reachable only with mesh credentials", async ({
     "/mesh/directory/list-country-shards",
     `${DIRECTORY}/list-country-shards`,
   ]) {
-    const response = await request.post(`${apiOrigin("sgp")}${path}`, {
-      data: {},
+    // Not a contract response, so it stays out of the API coverage.
+    const response = await fetch(`${apiOrigin("sgp")}${path}`, {
+      method: "POST",
+      body: "{}",
     });
-    expect(response.status(), path).toBe(404);
+    expect(response.status, path).toBe(404);
   }
 });

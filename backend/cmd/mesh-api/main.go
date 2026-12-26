@@ -125,6 +125,9 @@ func run(log *slog.Logger, address string) error {
 	}
 	defer pool.Close()
 
+	shards := directory.UseTenantCopy(pool, cfg.TenantID, "mesh-api", log)
+	shards.Start(ctx, log, cfg.CountryShards.RefreshTimer, shards.Load)
+
 	s := &meshapi.Server{
 		Runtime:      apiserver.New(pool, log),
 		TenantID:     cfg.TenantID,
@@ -178,9 +181,9 @@ func run(log *slog.Logger, address string) error {
 		ctx, log,
 		service.Endpoint{
 			Name: "local-relay", Address: address,
-			Handler: metrics.Instrument(
+			Handler: shards.HealthGate(metrics.Instrument(
 				mux, middleware.RequestLogger(s.Runtime)(mux),
-			),
+			)),
 		},
 		service.Endpoint{
 			Name: "mesh-peer", Address: cfg.MeshAPIServer.PeerAddress,

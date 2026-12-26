@@ -419,6 +419,9 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "sslMode": "disable",
     "maxConnections": {"adminAPI": 5, "hubAPI": 20, "orgsAPI": 10, "meshAPI": 10, "mcpServer": 5, "workers": 10}
   },
+  "countryShards": {
+    "refreshTimer": "5m"
+  },
   "workers": {
     "retryBackoffLimit": "0s",
     "pruneAdminSessionsTimer": "1h",
@@ -1063,6 +1066,9 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "passwordFile": %q,
     "sslMode": "verify-full",
     "maxConnections": {"adminAPI": 5, "hubAPI": 20, "orgsAPI": 10, "meshAPI": 10, "mcpServer": 5, "workers": 10}
+  },
+  "countryShards": {
+    "refreshTimer": "5m"
   },
   "workers": {
     "retryBackoffLimit": "5m",
