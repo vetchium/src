@@ -27,6 +27,7 @@ import (
 
 type fixture struct {
 	owner    *pgxpool.Pool
+	app      *pgxpool.Pool
 	executor *commands.Executor
 	orgDID   pgtype.UUID
 	userID   pgtype.UUID
@@ -68,7 +69,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	f := &fixture{owner: owner, orgDID: newID(t), userID: newID(t)}
+	f := &fixture{owner: owner, app: app, orgDID: newID(t), userID: newID(t)}
 	text := dbvalue.FormatUUID(f.orgDID)
 	f.exec(t, `INSERT INTO vetchium.orgs (org_did, display_name, country,
         default_language, org_state, org_plan_oid)

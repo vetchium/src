@@ -110,7 +110,8 @@ Compose with [`hiring-pipeline.md`](hiring-pipeline.md),
   tenant's read is the attestation; the agency's tenant checks only that it
   has an active `sourcing` engagement with that consumer and the refusals of
   MKT-REQ-003, then creates the Contact if none exists (not counted by
-  MKT-CON-005) and the request.
+  MKT-CON-005) and the request. It takes no Org lock: it creates with
+  `ON CONFLICT DO NOTHING` and locks the Contact.
 - **MKT-DAT-007** Opening suggestion: the agency's tenant confirms the
   assignment and the `published` state with the consumer's tenant, then
   stores the message. It stores only the consumer domain and opening number;
@@ -152,6 +153,8 @@ Compose with [`hiring-pipeline.md`](hiring-pipeline.md),
   transaction, whose outbox creates the pointer. When the Hub user's tenant
   finds no such account on creating the pointer, it answers with the
   deletion notice of MKT-DAT-012, closing the race with account deletion.
+  A note locks the Contact first and takes the Org lock only when none
+  exists. No transaction takes the Org lock while it holds a Contact lock.
 
 ## Capabilities
 

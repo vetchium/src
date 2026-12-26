@@ -1,6 +1,7 @@
 package contacts
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -74,69 +75,34 @@ func AddPersonNote(s *orgsruntime.Server) http.HandlerFunc {
 				fail := func(details problem.Body) (result, *handlerauth.Problem, error) {
 					return handlerauth.Failure[contacts.AddedNote](details)
 				}
-				if _, err := q.LockOrgForContacts(ctx, identity.OrgDID); err != nil {
-					return result{}, nil, fmt.Errorf("lock Org: %w", err)
-				}
 				name, handle := string(read.Profile.DisplayName), string(read.Profile.Handle)
-				contact, err := q.GetOrgContactByPerson(ctx, sqlc.GetOrgContactByPersonParams{
-					OrgDid: identity.OrgDID, HubUserDid: hubDID,
-				})
-				switch {
-				case isNoRows(err):
-					listed, err := q.OrgHasListedSourcingListing(ctx, identity.OrgDID)
-					if err != nil {
-						return result{}, nil, err
-					}
-					if !listed {
-						return fail(orgsproblem.ListingNotAvailableError)
-					}
-					today := pgtype.Date{Time: now.UTC().Truncate(24 * time.Hour), Valid: true}
-					created, err := q.CountOrgContactsCreatedOn(ctx, sqlc.CountOrgContactsCreatedOnParams{
-						OrgDid: identity.OrgDID, Day: today,
-					})
-					if err != nil {
-						return result{}, nil, err
-					}
-					if created >= contacts.MaxNewContactsPerDay {
-						return fail(orgsproblem.ContactLimitReachedError)
-					}
-					row, err := q.CreateOrgContact(ctx, sqlc.CreateOrgContactParams{
+				contact, created, err := agencycontacts.LockForNote(ctx, q,
+					sqlc.CreateOrgContactParams{
 						OrgDid: identity.OrgDID, HubUserDid: hubDID,
 						DisplayName: name, Handle: handle,
 						RequestsOff: !read.AgenciesMayMessage, ActorID: identity.UserID,
-						Day: today, TenantID: s.TenantID,
+						Day:      pgtype.Date{Time: today(now), Valid: true},
+						TenantID: s.TenantID, IdempotencyKey: dbvalue.Text(string(key)),
+					})
+				switch {
+				case errors.Is(err, agencycontacts.ErrNoSourcingListing):
+					return fail(orgsproblem.ListingNotAvailableError)
+				case errors.Is(err, agencycontacts.ErrContactLimit):
+					return fail(orgsproblem.ContactLimitReachedError)
+				case err != nil:
+					return result{}, nil, err
+				case !created && contact.DisplayName != name:
+					changed, err := q.RefreshOrgContactNames(ctx, sqlc.RefreshOrgContactNamesParams{
+						DisplayName: name, HubUserDid: hubDID,
+						OrgDid: identity.OrgDID, TenantID: s.TenantID,
+						ActorID:        identity.UserID,
 						IdempotencyKey: dbvalue.Text(string(key)),
 					})
 					if err != nil {
 						return result{}, nil, err
 					}
-					if row.CreatedRows != 1 || row.CountedRows != 1 || row.AuditRows != 1 {
-						return result{}, nil, fmt.Errorf("incomplete Contact creation")
-					}
-					if err := agencycontacts.SyncPointer(ctx, q, identity.OrgDID, hubDID, agencycontacts.NoNotice); err != nil {
-						return result{}, nil, err
-					}
-				case err != nil:
-					return result{}, nil, err
-				default:
-					if contact.DisplayName != name {
-						changed, err := q.RefreshOrgContactNames(ctx, sqlc.RefreshOrgContactNamesParams{
-							DisplayName: name, HubUserDid: hubDID,
-							OrgDid: identity.OrgDID, TenantID: s.TenantID,
-							ActorID:        identity.UserID,
-							IdempotencyKey: dbvalue.Text(string(key)),
-						})
-						if err != nil {
-							return result{}, nil, err
-						}
-						if changed.ChangedRows != 1 || changed.AuditRows != 1 {
-							return result{}, nil, fmt.Errorf("incomplete Contact refresh")
-						}
-					}
-					if _, err := q.LockOrgContact(ctx, sqlc.LockOrgContactParams{
-						OrgDid: identity.OrgDID, HubUserDid: hubDID,
-					}); err != nil {
-						return result{}, nil, fmt.Errorf("lock Contact: %w", err)
+					if changed.ChangedRows != 1 || changed.AuditRows != 1 {
+						return result{}, nil, fmt.Errorf("incomplete Contact refresh")
 					}
 				}
 				added, problemDetails, err := insertNote(

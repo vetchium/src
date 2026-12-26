@@ -124,18 +124,19 @@ func SendChatRequest(s *orgsruntime.Server) http.HandlerFunc {
 				existing, err := q.LockOrgContact(ctx, sqlc.LockOrgContactParams{
 					OrgDid: identity.OrgDID, HubUserDid: hubDID,
 				})
+				found := true
 				switch {
 				case isNoRows(err):
-					created, err := q.CountOrgContactsCreatedOn(ctx, sqlc.CountOrgContactsCreatedOnParams{
+					count, err := q.CountOrgContactsCreatedOn(ctx, sqlc.CountOrgContactsCreatedOnParams{
 						OrgDid: identity.OrgDID, Day: day,
 					})
 					if err != nil {
 						return result{}, nil, err
 					}
-					if created >= contacts.MaxNewContactsPerDay {
+					if count >= contacts.MaxNewContactsPerDay {
 						return fail(orgsproblem.ContactLimitReachedError)
 					}
-					row, err := q.CreateOrgContact(ctx, sqlc.CreateOrgContactParams{
+					created, err := agencycontacts.CreateCounted(ctx, q, sqlc.CreateOrgContactParams{
 						OrgDid: identity.OrgDID, HubUserDid: hubDID,
 						DisplayName: name, Handle: handle, ActorID: identity.UserID,
 						Day: day, TenantID: s.TenantID,
@@ -144,12 +145,19 @@ func SendChatRequest(s *orgsruntime.Server) http.HandlerFunc {
 					if err != nil {
 						return result{}, nil, err
 					}
-					if row.CreatedRows != 1 || row.CountedRows != 1 || row.AuditRows != 1 {
-						return result{}, nil, fmt.Errorf("incomplete Contact creation")
+					found = !created
+					if found {
+						existing, err = q.LockOrgContact(ctx, sqlc.LockOrgContactParams{
+							OrgDid: identity.OrgDID, HubUserDid: hubDID,
+						})
+						if err != nil {
+							return result{}, nil, fmt.Errorf("lock Contact: %w", err)
+						}
 					}
 				case err != nil:
 					return result{}, nil, fmt.Errorf("lock Contact: %w", err)
-				default:
+				}
+				if found {
 					// The live read is newer than the setting the Contact
 					// keeps; the Hub user's tenant reports the change too.
 					if existing.RequestsOff {

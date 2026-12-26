@@ -1,11 +1,19 @@
--- Serializes Contact creation within an Org, so the daily count in the next
--- statement cannot race a sibling request, and a plan change, which takes the
--- same row lock (LockOrgForBilling).
+-- Serializes the counted Contacts and the agency's chat requests of an Org, so
+-- the daily count in a later statement cannot race a sibling request, and a
+-- plan change, which takes the same row lock (LockOrgForBilling). A caller
+-- holds no Contact lock while it takes this one.
 -- name: LockOrgForContacts :one
 SELECT o.org_did
 FROM vetchium.orgs AS o
 WHERE o.org_did = sqlc.arg(org_did) AND o.org_state = 'active'
 FOR NO KEY UPDATE;
+
+-- For a Contact write that takes no Org lock.
+-- name: OrgIsActive :one
+SELECT EXISTS (
+    SELECT 1 FROM vetchium.orgs
+    WHERE org_did = sqlc.arg(org_did) AND org_state = 'active'
+) AS active;
 
 -- An agency is an Org whose `sourcing` Listing is listed (MKT-CNV).
 -- name: OrgHasListedSourcingListing :one
@@ -209,6 +217,8 @@ WHERE n.org_did = sqlc.arg(org_did)
 -- the Org lock and found no Contact for the person. requests_off is from the
 -- live profile read: a Contact created again for the pair would ignore a
 -- requests-changed event at a version the pair's watermark already holds.
+-- Writes and counts nothing when a chat request from the Hub user, which takes
+-- no Org lock, created the Contact first.
 -- name: CreateOrgContact :one
 WITH created AS (
     INSERT INTO vetchium.org_contacts (
@@ -218,6 +228,7 @@ WITH created AS (
         sqlc.arg(org_did), sqlc.arg(hub_user_did), sqlc.arg(display_name),
         sqlc.arg(handle), sqlc.arg(requests_off), sqlc.arg(actor_id)
     )
+    ON CONFLICT DO NOTHING
     RETURNING handle, created_at, last_activity_at
 ), counted AS (
     INSERT INTO vetchium.org_contact_creations (org_did, created_on, created)
@@ -243,9 +254,9 @@ SELECT (SELECT count(*) FROM created) AS created_rows,
     (SELECT count(*) FROM counted) AS counted_rows,
     (SELECT count(*) FROM audit) AS audit_rows;
 
--- Creates the Contact a Hub user's chat request needs. It has no creator and
--- does not count toward the agency's daily Contacts (MKT-CON-005); the
--- caller holds the Org lock and found no Contact for the person.
+-- Creates the Contact a Hub user's chat request needs, unless one exists. It
+-- has no creator and does not count toward the agency's daily Contacts
+-- (MKT-CON-005), so the caller takes no Org lock and locks the Contact next.
 -- requests_off is from the request, as CreateOrgContact's is from the read.
 -- name: CreateOrgContactForHubRequest :one
 WITH created AS (
@@ -256,6 +267,7 @@ WITH created AS (
         sqlc.arg(org_did), sqlc.arg(hub_user_did), sqlc.arg(display_name),
         sqlc.arg(handle), sqlc.arg(requests_off)
     )
+    ON CONFLICT DO NOTHING
     RETURNING handle
 ), audit AS (
     INSERT INTO vetchium.audit_events (
@@ -311,7 +323,9 @@ WHERE c.org_did = sqlc.arg(org_did)
 
 -- Adds a note under the Contact's next note number and counts it as the
 -- Contact's activity. A Contact already at the cap gets no row (has_room is
--- false); the caller holds the Contact lock.
+-- false); the caller holds the Contact lock. GREATEST, because the Contact can
+-- be younger than this transaction: a chat request can create it while the note
+-- waits.
 -- name: AddOrgContactNote :one
 WITH room AS (
     SELECT count(*) < sqlc.arg(note_limit)::integer AS has_room
@@ -320,7 +334,8 @@ WITH room AS (
       AND n.hub_user_did = sqlc.arg(hub_user_did)
 ), numbered AS (
     UPDATE vetchium.org_contacts AS c
-    SET last_note_number = c.last_note_number + 1, last_activity_at = now()
+    SET last_note_number = c.last_note_number + 1,
+        last_activity_at = GREATEST(c.last_activity_at, now())
     FROM room
     WHERE c.org_did = sqlc.arg(org_did)
       AND c.hub_user_did = sqlc.arg(hub_user_did)
@@ -368,7 +383,7 @@ WITH edited AS (
     RETURNING n.note_number, n.created_at, n.edited_at
 ), touched AS (
     UPDATE vetchium.org_contacts AS c
-    SET last_activity_at = now()
+    SET last_activity_at = GREATEST(c.last_activity_at, now())
     WHERE c.org_did = sqlc.arg(org_did)
       AND c.hub_user_did = sqlc.arg(hub_user_did)
       AND EXISTS (SELECT 1 FROM edited)

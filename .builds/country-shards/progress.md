@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T03
+current: T04
 phase: implement
 
 ## Tasks
@@ -10,7 +10,7 @@ phase: implement
 
 T01 done Database: Lock Org, Hub user, and post rows without blocking child inserts
 T02 done Auth: Hash passwords before taking row locks
-T03 todo Contacts: Lock the Org only to create a counted Contact
+T03 done Contacts: Lock the Org only to create a counted Contact
 
 ### M2 Directory of country shards
 
