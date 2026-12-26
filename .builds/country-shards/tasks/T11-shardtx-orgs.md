@@ -1,0 +1,35 @@
+# T11 Backend: Open tenant transactions by country_shard in orgs-api and admin-api
+
+## Requirements
+
+CS-WRT-001, CS-WRT-002, CS-WRT-003.
+
+## Guides
+
+`country-shards.md`, `go.md`, `backend.md`, `database.md`, `orgs.md`
+
+## Exemplars
+
+T10's change to `backend/handlers/hub`.
+
+## Steps
+
+1. `AuthenticateOrgSession` returns the Org's number; `OrgIdentity.CountryShardID`.
+2. Convert `backend/handlers/orgs`, `internal/orgs`, and the packages that they call.
+3. admin-api names 0. Where an admin acts on an account (for example `ReadOrgAIUsageTextForAdmin`), the transaction names the account's number and the idempotency row passes 0.
+4. The Admin audit list does not filter on `tenant_id` (CS-TBL-004).
+
+## Tests
+
+- An admin action on an account: ledger row 0, audit event with the account's number.
+- The Admin audit list shows an event with another `tenant_id`.
+
+## Checks
+
+BRIEF "Common rules".
+
+## Acceptance
+
+- Both trees are out of the analyzer's list.
+
+## Carried over

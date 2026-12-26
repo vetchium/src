@@ -1,0 +1,65 @@
+# Country shards build progress
+
+branch: country-shards
+current: T01
+phase: implement
+
+## Tasks
+
+### M1 Row locks
+
+T01 todo Database: Lock Org, Hub user, and post rows without blocking child inserts
+T02 todo Auth: Hash passwords before taking row locks
+T03 todo Contacts: Lock the Org only to create a counted Contact
+
+### M2 Directory of country shards
+
+T04 todo Regions: Replace signup regions with a country table
+T05 todo Directory: Add country_shards and the operator commands
+T06 todo Directory: Store the country_shard of each account
+T07 todo Tenants: Keep a copy of country_shards and of looked-up accounts
+
+### M3 Rows and writes name their country_shard
+
+T08 todo Database: Give the follow log and the count deltas UUIDv7 keys
+T09 todo Database: Add country_shard_id to owned tables and their keys
+T10 todo Backend: Open tenant transactions by country_shard in hub-api
+T11 todo Backend: Open tenant transactions by country_shard in orgs-api and admin-api
+T12 todo Federation: Open tenant transactions by country_shard
+T13 todo Workers: Use one transaction for each country_shard
+T14 todo Signup: Carry the data country from the first request
+T15 todo Credentials: Encrypt stored secrets with one key for each country_shard
+T16 todo Timeline: Send one event to each country_shard with followers
+
+### M4 Signup and sign-in without a tenant choice
+
+T17 todo Directory: Find released domains and unfinished email changes at sign-in
+T18 todo API: Find the tenant of an account before sign-in
+T19 todo Hub portal: Sign up by country and sign in without a region
+T20 todo Orgs portal: Sign up by country and sign in by domain
+T21 todo Playwright: Cover signup and sign-in across tenants
+
+### M5 Messages between accounts
+
+T22 todo Database: Store the country_shard of other accounts, not their tenant
+T23 todo Federation: Address commands and events by country_shard
+T24 todo Federation: Use one transaction for each number between local accounts
+T25 todo Playwright: Cover messages between numbers, tenants, and moved numbers
+
+### M6 One number for each transaction
+
+T26 todo Database: Refuse a second country_shard in a transaction
+
+### M7 Opening search over all tenants
+
+T27 todo Openings: Return sort values and compare text by bytes
+T28 todo Openings: Search every tenant and merge the answers
+T29 todo Hub portal: Search the Openings of every tenant
+
+### M8 Proof and finish
+
+T30 todo Tests: Copy one country to an empty tenant
+T31 todo Profiling: Seed country shards and measure the write check
+T32 todo Docs: Finish the country shards build
+
+## Notes
