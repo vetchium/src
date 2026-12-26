@@ -87,7 +87,7 @@ WITH enrollment AS (
         sqlc.arg(secret_ciphertext),
         sqlc.arg(totp_timestep)
     FROM enrollment
-    ON CONFLICT (org_user_id) DO NOTHING
+    ON CONFLICT (org_user_id, country_shard_id) DO NOTHING
     RETURNING org_user_id
 ), consumed AS (
     UPDATE vetchium.org_totp_enrollments

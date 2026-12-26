@@ -108,3 +108,89 @@ func TestChildRowCannotHaveAnotherCountryShard(t *testing.T) {
 	refused("another number", "23503", 2)
 	refused("zero", "23514", 0)
 }
+
+// A SET NULL key names the column that it clears, so it never clears the
+// number, and an Org child row has the number of its parent (CS-TBL-001).
+func TestOrgRowsKeepTheCountryShardOfTheirParent(t *testing.T) {
+	conn := shardConn(t)
+	ctx := context.Background()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var org, manager, creator, opening, stage, applicant, application string
+	if err := tx.QueryRow(ctx, `SELECT uuidv7()::text, uuidv7()::text,
+        uuidv7()::text, uuidv7()::text, uuidv7()::text, uuidv7()::text,
+        uuidv7()::text`).Scan(&org, &manager, &creator, &opening, &stage,
+		&applicant, &application); err != nil {
+		t.Fatal(err)
+	}
+	exec(`SELECT vetchium.use_country_shard(101)`)
+	exec(`INSERT INTO vetchium.orgs (
+            org_did, display_name, country, default_language, org_plan_oid
+        ) VALUES ($1, 'Shard Org', 'IN', 'en-US', 'org-free-tier')`, org)
+	for user, email := range map[string]string{
+		manager: "manager@shard.test", creator: "creator@shard.test",
+	} {
+		exec(`INSERT INTO vetchium.org_users (
+                org_user_id, org_did, email_address, preferred_language
+            ) VALUES ($1, $2, $3, 'en-US')`, user, org, email)
+	}
+	exec(`INSERT INTO vetchium.org_openings (
+            org_opening_id, org_did, opening_number, hiring_manager_id,
+            created_by
+        ) VALUES ($1, $2, 1, $3, $4)`, opening, org, manager, creator)
+	exec(`INSERT INTO vetchium.org_opening_stages (
+            org_opening_stage_id, org_opening_id, position, name, stage_kind
+        ) VALUES ($1, $2, 1, 'Screen', 'review')`, stage, opening)
+	exec(`INSERT INTO vetchium.org_applicants (
+            org_applicant_id, org_did, applicant_kind, hub_user_did
+        ) VALUES ($1, $2, 'hub_user', uuidv7())`, applicant, org)
+	exec(`INSERT INTO vetchium.org_applications (
+            org_application_id, org_opening_id, application_number,
+            org_applicant_id, application_state, snapshot, current_stage_id
+        ) VALUES ($1, $2, 1, $3, 'not_progressing', '{"display_name": "A"}', $4)`,
+		application, opening, applicant, stage)
+
+	nested, err := tx.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = nested.Exec(ctx, `INSERT INTO vetchium.org_users (
+            org_user_id, org_did, email_address, preferred_language,
+            country_shard_id
+        ) VALUES (uuidv7(), $1, 'other@shard.test', 'en-US', 102)`, org)
+	var failure *pgconn.PgError
+	if !errors.As(err, &failure) || failure.Code != "23503" {
+		t.Fatalf("another number: error = %v", err)
+	}
+	if err := nested.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	exec(`DELETE FROM vetchium.org_users WHERE org_user_id = $1`, manager)
+	exec(`DELETE FROM vetchium.org_opening_stages
+        WHERE org_opening_stage_id = $1`, stage)
+	var cleared bool
+	var openingShard, applicationShard int32
+	if err := tx.QueryRow(ctx, `SELECT o.hiring_manager_id IS NULL
+                AND a.current_stage_id IS NULL,
+            o.country_shard_id, a.country_shard_id
+        FROM vetchium.org_openings AS o
+        JOIN vetchium.org_applications AS a USING (org_opening_id)
+        WHERE o.org_opening_id = $1`, opening).Scan(
+		&cleared, &openingShard, &applicationShard); err != nil {
+		t.Fatal(err)
+	}
+	if !cleared || openingShard != 101 || applicationShard != 101 {
+		t.Fatalf("cleared %v, numbers %d and %d",
+			cleared, openingShard, applicationShard)
+	}
+}

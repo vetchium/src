@@ -231,7 +231,7 @@ SELECT sqlc.arg(engagement_id), o.org_did, sqlc.arg(version),
     sqlc.narg(ended_at), sqlc.arg(updated_at)
 FROM vetchium.orgs AS o
 WHERE o.org_did = sqlc.arg(provider_org_did)
-ON CONFLICT (engagement_id) DO UPDATE
+ON CONFLICT (engagement_id, country_shard_id) DO UPDATE
 SET version = EXCLUDED.version, consumer_domain = EXCLUDED.consumer_domain,
     consumer_display_name = EXCLUDED.consumer_display_name,
     provider_domain = EXCLUDED.provider_domain,

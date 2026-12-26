@@ -1051,7 +1051,7 @@ test("MKT-CON-005: a Contact a Hub user's request creates does not count toward 
       provider.tenant,
       `INSERT INTO vetchium.org_contact_creations (org_did, created_on, created)
        VALUES (${sqlLiteral(agency.did)}::uuid, '${today}'::date, 200)
-       ON CONFLICT (org_did, created_on) DO UPDATE SET created = 200`,
+       ON CONFLICT (org_did, created_on, country_shard_id) DO UPDATE SET created = 200`,
     );
     const person = agency.person("sgp");
     const asked = await hubSent(

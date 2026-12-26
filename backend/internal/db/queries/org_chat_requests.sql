@@ -42,7 +42,7 @@ WITH contact AS (
     SELECT created.org_did, sqlc.arg(day)::date, 1
     FROM created
     WHERE created.direction = 'to_hub_user'
-    ON CONFLICT (org_did, created_on) DO UPDATE
+    ON CONFLICT (org_did, created_on, country_shard_id) DO UPDATE
     SET created = vetchium.org_chat_request_creations.created + 1
     RETURNING created
 ), audit AS (

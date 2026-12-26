@@ -58,7 +58,7 @@ WITH requested AS (
         now() AS updated_at
     FROM (SELECT 1 AS seed) AS seed
     LEFT JOIN existing AS e ON true
-    ON CONFLICT (org_did) DO UPDATE SET
+    ON CONFLICT (org_did, country_shard_id) DO UPDATE SET
         enabled = EXCLUDED.enabled,
         accepted_terms_version = EXCLUDED.accepted_terms_version,
         accepted_terms_by = EXCLUDED.accepted_terms_by,
@@ -77,7 +77,7 @@ WITH requested AS (
     )
     SELECT sqlc.arg(org_did), r.operation, r.allowed_models, r.default_model
     FROM requested AS r
-    ON CONFLICT (org_did, operation) DO UPDATE SET
+    ON CONFLICT (org_did, operation, country_shard_id) DO UPDATE SET
         allowed_models = EXCLUDED.allowed_models,
         default_model = EXCLUDED.default_model
     RETURNING operation

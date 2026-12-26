@@ -679,7 +679,7 @@ test("MKT-REQ-006: an agency sends at most 50 requests a UTC day, and a declined
       agency.pair.provider.tenant,
       `INSERT INTO vetchium.org_chat_request_creations (org_did, created_on, created)
        VALUES (${sqlLiteral(agency.did)}::uuid, '${today}'::date, 49)
-       ON CONFLICT (org_did, created_on) DO UPDATE SET created = 49`,
+       ON CONFLICT (org_did, created_on, country_shard_id) DO UPDATE SET created = 49`,
     );
     const last = await sent(
       await agency.send({ address: first.handle }, opening),
@@ -712,7 +712,7 @@ test("MKT-CON-005: a Contact a request creates counts toward the agency's daily 
       provider.tenant,
       `INSERT INTO vetchium.org_contact_creations (org_did, created_on, created)
        VALUES (${sqlLiteral(agency.did)}::uuid, '${today}'::date, 199)
-       ON CONFLICT (org_did, created_on) DO UPDATE SET created = 199`,
+       ON CONFLICT (org_did, created_on, country_shard_id) DO UPDATE SET created = 199`,
     );
     await sent(await agency.send({ address: first.handle }, opening));
     await expectProblem(

@@ -683,7 +683,7 @@ WITH input AS (
         flat.salary_max, flat.salary_period, flat.questions, flat.tag_oids,
         sqlc.arg(actor_id), now()
     FROM updated CROSS JOIN flat
-    ON CONFLICT (org_opening_id, slot) DO UPDATE SET
+    ON CONFLICT (org_opening_id, slot, country_shard_id) DO UPDATE SET
         title = EXCLUDED.title,
         description = EXCLUDED.description,
         language = EXCLUDED.language,

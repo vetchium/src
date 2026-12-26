@@ -1434,7 +1434,8 @@ CREATE TABLE vetchium.hub_account_email_changes (
         CHECK (country_shard_id > 0),
     PRIMARY KEY (operation_id, country_shard_id),
     FOREIGN KEY (operation_id, country_shard_id)
-        REFERENCES vetchium.federation_operations (operation_id, country_shard_id),
+        REFERENCES vetchium.federation_operations
+            (operation_id, country_shard_id),
     FOREIGN KEY (hub_user_did, country_shard_id)
         REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
         ON DELETE CASCADE
@@ -1804,7 +1805,7 @@ CREATE TYPE vetchium.org_state AS ENUM (
 );
 
 CREATE TABLE vetchium.orgs (
-    org_did uuid PRIMARY KEY,
+    org_did uuid NOT NULL,
     display_name text NOT NULL,
     -- Where the Org is based, which is not its tenant: a region hosts Orgs
     -- from many countries.
@@ -1833,7 +1834,12 @@ CREATE TABLE vetchium.orgs (
     CONSTRAINT orgs_timestamps_ordered CHECK (updated_at >= created_at),
     CONSTRAINT orgs_plan_interval CHECK (
         (org_plan_oid = 'org-free-tier') = (org_billing_interval IS NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_did, country_shard_id),
+    UNIQUE (org_did)
 );
 
 -- verified and failing hold a global claim. releasing and reclaiming carry the
@@ -1851,8 +1857,7 @@ CREATE TYPE vetchium.org_domain_state AS ENUM (
 -- One domain per Org in this version, so the Org is the key. Allowing several
 -- later needs a surrogate key and a primary-domain marker.
 CREATE TABLE vetchium.org_domains (
-    org_did uuid PRIMARY KEY REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_did uuid NOT NULL,
     domain vetchium.org_domain NOT NULL,
     verification_token text NOT NULL
         CHECK (verification_token ~ '^[a-z2-7]{26}$'),
@@ -1886,7 +1891,14 @@ CREATE TABLE vetchium.org_domains (
             AND failing_since IS NULL AND released_at IS NOT NULL
             AND directory_command_id IS NOT NULL)
     ),
-    CONSTRAINT org_domains_timestamps_ordered CHECK (updated_at >= created_at)
+    CONSTRAINT org_domains_timestamps_ordered CHECK (updated_at >= created_at),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_did, country_shard_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- Mirrors the global one-owner invariant locally, so two Orgs of one tenant
@@ -1902,14 +1914,12 @@ CREATE TYPE vetchium.org_user_state AS ENUM (
 );
 
 CREATE TABLE vetchium.org_users (
-    org_user_id uuid PRIMARY KEY,
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_user_id uuid NOT NULL,
+    org_did uuid NOT NULL,
     email_address text NOT NULL,
     org_user_state vetchium.org_user_state NOT NULL DEFAULT 'provisioning',
     disabled_at timestamptz,
-    disabled_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    disabled_by uuid,
     preferred_language vetchium.org_frontend_locale NOT NULL,
     last_login_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -1925,42 +1935,72 @@ CREATE TABLE vetchium.org_users (
         email_address = lower(btrim(email_address)) AND
         char_length(email_address) BETWEEN 3 AND 254
     ),
-    CONSTRAINT org_users_timestamps_ordered CHECK (updated_at >= created_at)
+    CONSTRAINT org_users_timestamps_ordered CHECK (updated_at >= created_at),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_user_id, country_shard_id),
+    UNIQUE (org_user_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (disabled_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (disabled_by)
 );
 
 -- Which Org terms version an Org accepted, who accepted it, and when. A later
 -- version adds a row; accepted rows are never changed.
 CREATE TABLE vetchium.org_terms_acceptances (
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_did uuid NOT NULL,
     terms_version text NOT NULL
         CHECK (terms_version ~ '^[a-z0-9][a-z0-9-]{0,63}$'),
-    accepted_by uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    accepted_by uuid NOT NULL,
     accepted_at timestamptz NOT NULL,
-    PRIMARY KEY (org_did, terms_version)
+    PRIMARY KEY (org_did, terms_version, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (accepted_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- Credentials live apart from the Org user, so another credential kind such
 -- as enterprise single sign-on can be added without reshaping org_users.
 CREATE TABLE vetchium.org_user_passwords (
-    org_user_id uuid PRIMARY KEY REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    org_user_id uuid NOT NULL,
     password_hash text NOT NULL CHECK (length(password_hash) > 0),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT org_user_passwords_timestamps_ordered CHECK (
         updated_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_user_id, country_shard_id),
+    FOREIGN KEY (org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- A row means TOTP is enabled for the Org user.
 CREATE TABLE vetchium.org_user_totp_credentials (
-    org_user_id uuid PRIMARY KEY REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    org_user_id uuid NOT NULL,
     secret_ciphertext bytea NOT NULL,
     last_timestep bigint,
-    created_at timestamptz NOT NULL DEFAULT now()
+    created_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_user_id, country_shard_id),
+    FOREIGN KEY (org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE TABLE vetchium.org_permission_catalog (
@@ -2010,12 +2050,17 @@ VALUES
     ('org:approve_openings', 'org:view_openings');
 
 CREATE TABLE vetchium.org_user_permissions (
-    org_user_id uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    org_user_id uuid NOT NULL,
     permission text NOT NULL
         REFERENCES vetchium.org_permission_catalog (permission),
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (org_user_id, permission)
+    PRIMARY KEY (org_user_id, permission, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- One hop of implication is resolved, as for administrators.
@@ -2031,9 +2076,8 @@ JOIN vetchium.org_permission_implications AS i
 -- A pending seat. Exactly one active invitation may exist per address in an
 -- Org; an expired one is overwritten by a new invitation.
 CREATE TABLE vetchium.org_user_invitations (
-    org_invitation_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_invitation_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    org_did uuid NOT NULL,
     email_address text NOT NULL CHECK (
         email_address = lower(btrim(email_address)) AND
         char_length(email_address) BETWEEN 3 AND 254
@@ -2042,7 +2086,7 @@ CREATE TABLE vetchium.org_user_invitations (
     -- An array cannot carry a foreign key, so membership is enforced when the
     -- grants are inserted at acceptance.
     permissions text[] NOT NULL DEFAULT '{}'::text[],
-    invited_by uuid NOT NULL REFERENCES vetchium.org_users (org_user_id),
+    invited_by uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
     consumed_at timestamptz,
@@ -2052,7 +2096,16 @@ CREATE TABLE vetchium.org_user_invitations (
     ),
     CONSTRAINT org_user_invitations_consumed_inactive CHECK (
         consumed_at IS NULL OR NOT active
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_invitation_id, country_shard_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (invited_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
 );
 
 CREATE UNIQUE INDEX org_user_invitations_active_email_idx
@@ -2072,9 +2125,8 @@ CREATE TYPE vetchium.org_logo_state AS ENUM (
 -- never active until its bytes are stored, and deletion is authoritative here
 -- at once while byte removal is an idempotent, retried outbox task.
 CREATE TABLE vetchium.org_logo_objects (
-    object_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    object_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    org_did uuid NOT NULL,
     format vetchium.org_logo_format NOT NULL,
     byte_size integer NOT NULL CHECK (byte_size BETWEEN 1 AND 2097152),
     width integer NOT NULL CHECK (width BETWEEN 128 AND 4096),
@@ -2099,7 +2151,14 @@ CREATE TABLE vetchium.org_logo_objects (
     ),
     CONSTRAINT org_logo_objects_lease_check CHECK (
         (lease_token IS NULL) = (leased_until IS NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (object_id, country_shard_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE UNIQUE INDEX org_logo_objects_active_org_idx
@@ -2125,9 +2184,8 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 CREATE TABLE vetchium.org_sessions (
-    org_session_id uuid PRIMARY KEY DEFAULT uuidv7(),
-    org_user_id uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    org_session_id uuid NOT NULL DEFAULT uuidv7(),
+    org_user_id uuid NOT NULL,
     session_token_hash bytea NOT NULL UNIQUE
         CHECK (octet_length(session_token_hash) = 32),
     authenticated_at timestamptz NOT NULL DEFAULT now(),
@@ -2136,16 +2194,22 @@ CREATE TABLE vetchium.org_sessions (
     CONSTRAINT org_sessions_expiry_check CHECK (expires_at > created_at),
     CONSTRAINT org_sessions_authentication_check CHECK (
         authenticated_at >= created_at AND authenticated_at <= expires_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_session_id, country_shard_id),
+    FOREIGN KEY (org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE INDEX org_sessions_user_idx
     ON vetchium.org_sessions (org_user_id);
 
 CREATE TABLE vetchium.org_login_challenges (
-    org_login_challenge_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_user_id uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    org_login_challenge_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    org_user_id uuid NOT NULL,
     token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
@@ -2153,16 +2217,22 @@ CREATE TABLE vetchium.org_login_challenges (
     active boolean NOT NULL DEFAULT true,
     CONSTRAINT org_login_challenges_expiry_check CHECK (
         expires_at > created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_login_challenge_id, country_shard_id),
+    FOREIGN KEY (org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE UNIQUE INDEX org_login_challenges_active_user_idx
     ON vetchium.org_login_challenges (org_user_id) WHERE active;
 
 CREATE TABLE vetchium.org_totp_enrollments (
-    org_totp_enrollment_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_user_id uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    org_totp_enrollment_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    org_user_id uuid NOT NULL,
     token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
     secret_ciphertext bytea NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -2171,25 +2241,36 @@ CREATE TABLE vetchium.org_totp_enrollments (
     active boolean NOT NULL DEFAULT true,
     CONSTRAINT org_totp_enrollments_expiry_check CHECK (
         expires_at > created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_totp_enrollment_id, country_shard_id),
+    FOREIGN KEY (org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE UNIQUE INDEX org_totp_enrollments_active_user_idx
     ON vetchium.org_totp_enrollments (org_user_id) WHERE active;
 
 CREATE TABLE vetchium.org_totp_recovery_codes (
-    org_user_id uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    org_user_id uuid NOT NULL,
     code_hash bytea NOT NULL CHECK (octet_length(code_hash) = 32),
     created_at timestamptz NOT NULL DEFAULT now(),
     consumed_at timestamptz,
-    PRIMARY KEY (org_user_id, code_hash)
+    PRIMARY KEY (org_user_id, code_hash, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE TABLE vetchium.org_password_reset_tokens (
-    org_password_reset_token_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_user_id uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    org_password_reset_token_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    org_user_id uuid NOT NULL,
     token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
@@ -2197,7 +2278,14 @@ CREATE TABLE vetchium.org_password_reset_tokens (
     active boolean NOT NULL DEFAULT true,
     CONSTRAINT org_password_reset_tokens_expiry_check CHECK (
         expires_at > created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_password_reset_token_id, country_shard_id),
+    FOREIGN KEY (org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE UNIQUE INDEX org_password_reset_tokens_active_user_idx
@@ -2511,9 +2599,8 @@ $$;
 -- +goose StatementEnd
 
 CREATE TABLE vetchium.org_openings (
-    org_opening_id uuid PRIMARY KEY,
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_opening_id uuid NOT NULL,
+    org_did uuid NOT NULL,
     opening_number integer NOT NULL CHECK (opening_number >= 1),
     opening_state vetchium.org_opening_state NOT NULL DEFAULT 'draft',
     version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
@@ -2521,13 +2608,10 @@ CREATE TABLE vetchium.org_openings (
     -- The next application number; hub-apply allocates it under the row lock.
     next_application_number integer NOT NULL DEFAULT 1
         CHECK (next_application_number >= 1),
-    hiring_manager_id uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
-    recruiter_id uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    hiring_manager_id uuid,
+    recruiter_id uuid,
     internal_notes text,
-    created_by uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    created_by uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     first_published_at timestamptz,
@@ -2565,7 +2649,24 @@ CREATE TABLE vetchium.org_openings (
     CONSTRAINT org_openings_timestamps_check CHECK (
         updated_at >= created_at
         AND (first_published_at IS NULL OR first_published_at >= created_at)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_opening_id, country_shard_id),
+    UNIQUE (org_opening_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (hiring_manager_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (hiring_manager_id),
+    FOREIGN KEY (recruiter_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (recruiter_id),
+    FOREIGN KEY (created_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE INDEX org_openings_quota_idx
@@ -2619,8 +2720,7 @@ $$;
 -- Keep these constraints in step with common.OpeningContent.Validate. A draft
 -- may be incomplete; only the live slot must be complete.
 CREATE TABLE vetchium.org_opening_contents (
-    org_opening_id uuid NOT NULL REFERENCES vetchium.org_openings
-        (org_opening_id) ON DELETE CASCADE,
+    org_opening_id uuid NOT NULL,
     slot vetchium.org_opening_content_slot NOT NULL,
     title text,
     description text,
@@ -2644,8 +2744,7 @@ CREATE TABLE vetchium.org_opening_contents (
     questions jsonb,
     -- Opening tag OIDs in the Org's chosen order (OPN-TAG-007); NULL means none.
     tag_oids text[],
-    updated_by uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    updated_by uuid NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now(),
     complete boolean GENERATED ALWAYS AS (
         title IS NOT NULL AND description IS NOT NULL
@@ -2657,7 +2756,7 @@ CREATE TABLE vetchium.org_opening_contents (
     search_document tsvector GENERATED ALWAYS AS (
         vetchium.opening_search_document(title, tag_oids, description)
     ) STORED,
-    PRIMARY KEY (org_opening_id, slot),
+    PRIMARY KEY (org_opening_id, slot, country_shard_id),
     CONSTRAINT org_opening_contents_title_check CHECK (
         title IS NULL OR (title = btrim(title)
             AND char_length(title) BETWEEN 1 AND 200)
@@ -2728,7 +2827,16 @@ CREATE TABLE vetchium.org_opening_contents (
     ),
     CONSTRAINT org_opening_contents_live_complete_check CHECK (
         slot <> 'live' OR complete
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_opening_id, country_shard_id)
+        REFERENCES vetchium.org_openings (org_opening_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (updated_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE TRIGGER org_opening_contents_tag_oids_known
@@ -2738,27 +2846,31 @@ CREATE INDEX org_opening_contents_search_document_idx
     ON vetchium.org_opening_contents USING gin (search_document);
 
 CREATE TABLE vetchium.org_opening_team_members (
-    org_opening_id uuid NOT NULL REFERENCES vetchium.org_openings
-        (org_opening_id) ON DELETE CASCADE,
-    org_user_id uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
+    org_opening_id uuid NOT NULL,
+    org_user_id uuid NOT NULL,
+    PRIMARY KEY (org_opening_id, org_user_id, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_opening_id, country_shard_id)
+        REFERENCES vetchium.org_openings (org_opening_id, country_shard_id)
         ON DELETE CASCADE,
-    PRIMARY KEY (org_opening_id, org_user_id)
+    FOREIGN KEY (org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX org_opening_team_members_user_idx
     ON vetchium.org_opening_team_members (org_user_id);
 
 CREATE TABLE vetchium.org_opening_requests (
-    org_opening_request_id uuid PRIMARY KEY,
-    org_opening_id uuid NOT NULL REFERENCES vetchium.org_openings
-        (org_opening_id) ON DELETE CASCADE,
+    org_opening_request_id uuid NOT NULL,
+    org_opening_id uuid NOT NULL,
     request_kind vetchium.org_opening_request_kind NOT NULL,
     request_state vetchium.org_opening_request_state NOT NULL DEFAULT 'pending',
-    requested_by uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    requested_by uuid NOT NULL,
     requested_at timestamptz NOT NULL DEFAULT now(),
     request_note text,
-    decided_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    decided_by uuid,
     decided_at timestamptz,
     decision_note text,
     self_approved boolean NOT NULL DEFAULT false,
@@ -2786,26 +2898,50 @@ CREATE TABLE vetchium.org_opening_requests (
             AND char_length(request_note) BETWEEN 1 AND 2000))
         AND (decision_note IS NULL OR (decision_note = btrim(decision_note)
             AND char_length(decision_note) BETWEEN 1 AND 2000))
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_opening_request_id, country_shard_id),
+    FOREIGN KEY (org_opening_id, country_shard_id)
+        REFERENCES vetchium.org_openings (org_opening_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (requested_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (decided_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX org_opening_requests_one_pending_idx
     ON vetchium.org_opening_requests (org_opening_id)
     WHERE request_state = 'pending';
 
 CREATE TABLE vetchium.org_opening_history (
-    org_opening_history_id uuid PRIMARY KEY,
-    org_opening_id uuid NOT NULL REFERENCES vetchium.org_openings
-        (org_opening_id) ON DELETE CASCADE,
+    org_opening_history_id uuid NOT NULL,
+    org_opening_id uuid NOT NULL,
     action vetchium.org_opening_history_action NOT NULL,
-    actor_org_user_id uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
-    org_opening_request_id uuid REFERENCES vetchium.org_opening_requests
-        (org_opening_request_id) ON DELETE CASCADE,
+    actor_org_user_id uuid,
+    org_opening_request_id uuid,
     request_kind vetchium.org_opening_request_kind,
     request_state vetchium.org_opening_request_state,
     opening_version integer NOT NULL CHECK (opening_version >= 1),
     source_opening_number integer CHECK (source_opening_number >= 1),
-    created_at timestamptz NOT NULL DEFAULT now()
+    created_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_opening_history_id, country_shard_id),
+    FOREIGN KEY (org_opening_id, country_shard_id)
+        REFERENCES vetchium.org_openings (org_opening_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (actor_org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (actor_org_user_id),
+    FOREIGN KEY (org_opening_request_id, country_shard_id)
+        REFERENCES vetchium.org_opening_requests
+            (org_opening_request_id, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX org_opening_history_list_idx
     ON vetchium.org_opening_history
@@ -2822,9 +2958,8 @@ CREATE TYPE vetchium.org_listing_state AS ENUM (
 );
 
 CREATE TABLE vetchium.org_listings (
-    org_listing_id uuid PRIMARY KEY,
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_listing_id uuid NOT NULL,
+    org_did uuid NOT NULL,
     capability_oid text NOT NULL
         REFERENCES vetchium.capabilities (capability_oid),
     listing_state vetchium.org_listing_state NOT NULL DEFAULT 'draft',
@@ -2871,7 +3006,14 @@ CREATE TABLE vetchium.org_listings (
             cardinality(check_types) = 0 AND consent_disclosure IS NULL
         END
     ),
-    CONSTRAINT org_listings_timestamps_check CHECK (updated_at >= created_at)
+    CONSTRAINT org_listings_timestamps_check CHECK (updated_at >= created_at),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_listing_id, country_shard_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX org_listings_capability_key
     ON vetchium.org_listings (org_did, capability_oid);
@@ -2896,9 +3038,8 @@ CREATE TYPE vetchium.org_engagement_state AS ENUM (
 CREATE TYPE vetchium.org_engagement_party AS ENUM ('consumer', 'provider');
 
 CREATE TABLE vetchium.org_engagements (
-    engagement_id uuid PRIMARY KEY,
-    consumer_org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    engagement_id uuid NOT NULL,
+    consumer_org_did uuid NOT NULL,
     provider_org_did uuid NOT NULL,
     provider_domain text NOT NULL,
     provider_display_name text NOT NULL,
@@ -2953,7 +3094,15 @@ CREATE TABLE vetchium.org_engagements (
     ),
     CONSTRAINT org_engagements_times_check CHECK (
         expires_at > proposed_at AND updated_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (engagement_id, country_shard_id),
+    UNIQUE (engagement_id),
+    FOREIGN KEY (consumer_org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX org_engagements_live_key
     ON vetchium.org_engagements
@@ -2982,9 +3131,8 @@ JOIN vetchium.orgs AS o ON o.org_did = e.consumer_org_did
 JOIN vetchium.org_domains AS d ON d.org_did = e.consumer_org_did;
 
 CREATE TABLE vetchium.org_engagement_projections (
-    engagement_id uuid PRIMARY KEY,
-    provider_org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    engagement_id uuid NOT NULL,
+    provider_org_did uuid NOT NULL,
     version integer NOT NULL CHECK (version >= 1),
     consumer_org_did uuid NOT NULL,
     consumer_domain text NOT NULL,
@@ -3014,7 +3162,15 @@ CREATE TABLE vetchium.org_engagement_projections (
     received_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT org_engagement_projections_not_self CHECK (
         consumer_org_did <> provider_org_did
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (engagement_id, country_shard_id),
+    UNIQUE (engagement_id),
+    FOREIGN KEY (provider_org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX org_engagement_projections_list_idx
     ON vetchium.org_engagement_projections
@@ -3027,17 +3183,26 @@ CREATE INDEX org_engagement_projections_list_idx
 -- tenant; a row whose Opening was unassigned or whose engagement ended is
 -- inert, because every Jobs list reads live from the client's tenant.
 CREATE TABLE vetchium.org_job_owners (
-    engagement_id uuid NOT NULL
-        REFERENCES vetchium.org_engagement_projections (engagement_id)
-        ON DELETE CASCADE,
+    engagement_id uuid NOT NULL,
     opening_number integer NOT NULL CHECK (opening_number >= 1),
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
-    owner_org_user_id uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    org_did uuid NOT NULL,
+    owner_org_user_id uuid,
     version integer NOT NULL CHECK (version >= 1),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (engagement_id, opening_number)
+    PRIMARY KEY (engagement_id, opening_number, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (engagement_id, country_shard_id)
+        REFERENCES vetchium.org_engagement_projections
+            (engagement_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (owner_org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (owner_org_user_id)
 );
 CREATE INDEX org_job_owners_owner_idx
     ON vetchium.org_job_owners (owner_org_user_id)
@@ -3047,9 +3212,8 @@ CREATE INDEX org_job_owners_owner_idx
 -- stage list an Org copies into new Openings; editing one never changes an
 -- Opening. Stage positions are written 1..n from the submitted order.
 CREATE TABLE vetchium.org_pipeline_templates (
-    org_pipeline_template_id uuid PRIMARY KEY,
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_pipeline_template_id uuid NOT NULL,
+    org_did uuid NOT NULL,
     name text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
@@ -3058,7 +3222,14 @@ CREATE TABLE vetchium.org_pipeline_templates (
     ),
     CONSTRAINT org_pipeline_templates_timestamps_check CHECK (
         updated_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_pipeline_template_id, country_shard_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX org_pipeline_templates_name_key
     ON vetchium.org_pipeline_templates (org_did, lower(name));
@@ -3067,15 +3238,13 @@ CREATE INDEX org_pipeline_templates_list_idx
     (org_did, lower(name), org_pipeline_template_id);
 
 CREATE TABLE vetchium.org_pipeline_template_stages (
-    org_pipeline_template_id uuid NOT NULL
-        REFERENCES vetchium.org_pipeline_templates
-        (org_pipeline_template_id) ON DELETE CASCADE,
+    org_pipeline_template_id uuid NOT NULL,
     position smallint NOT NULL CHECK (position BETWEEN 1 AND 15),
     name text NOT NULL,
     stage_kind vetchium.pipeline_stage_kind NOT NULL,
     -- FeedbackCriterion[] (HP-FRM-001).
     feedback_form jsonb NOT NULL DEFAULT '[]',
-    PRIMARY KEY (org_pipeline_template_id, position),
+    PRIMARY KEY (org_pipeline_template_id, position, country_shard_id),
     CONSTRAINT org_pipeline_template_stages_name_check CHECK (
         name = btrim(name) AND char_length(name) BETWEEN 1 AND 100
     ),
@@ -3084,15 +3253,21 @@ CREATE TABLE vetchium.org_pipeline_template_stages (
         AND jsonb_array_length(feedback_form) <= 10
         AND (stage_kind = 'interview'
             OR jsonb_array_length(feedback_form) = 0)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_pipeline_template_id, country_shard_id)
+        REFERENCES vetchium.org_pipeline_templates
+            (org_pipeline_template_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- An Opening owns its pipeline. The unique position is deferred so one
 -- statement can reorder stages.
 CREATE TABLE vetchium.org_opening_stages (
-    org_opening_stage_id uuid PRIMARY KEY,
-    org_opening_id uuid NOT NULL REFERENCES vetchium.org_openings
-        (org_opening_id) ON DELETE CASCADE,
+    org_opening_stage_id uuid NOT NULL,
+    org_opening_id uuid NOT NULL,
     position smallint NOT NULL CHECK (position BETWEEN 1 AND 15),
     name text NOT NULL,
     stage_kind vetchium.pipeline_stage_kind NOT NULL,
@@ -3101,7 +3276,7 @@ CREATE TABLE vetchium.org_opening_stages (
     CONSTRAINT org_opening_stages_position_key
         UNIQUE (org_opening_id, position) DEFERRABLE INITIALLY DEFERRED,
     CONSTRAINT org_opening_stages_opening_key
-        UNIQUE (org_opening_stage_id, org_opening_id),
+        UNIQUE (org_opening_stage_id, org_opening_id, country_shard_id),
     CONSTRAINT org_opening_stages_name_check CHECK (
         name = btrim(name) AND char_length(name) BETWEEN 1 AND 100
     ),
@@ -3110,7 +3285,14 @@ CREATE TABLE vetchium.org_opening_stages (
         AND jsonb_array_length(feedback_form) <= 10
         AND (stage_kind = 'interview'
             OR jsonb_array_length(feedback_form) = 0)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_opening_stage_id, country_shard_id),
+    FOREIGN KEY (org_opening_id, country_shard_id)
+        REFERENCES vetchium.org_openings (org_opening_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- Applications (agent-guides/hiring-pipeline.md). They belong to the Opening's
@@ -3143,16 +3325,22 @@ CREATE TYPE vetchium.org_application_actor_kind AS ENUM (
 );
 
 CREATE TABLE vetchium.org_applicants (
-    org_applicant_id uuid PRIMARY KEY,
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_applicant_id uuid NOT NULL,
+    org_did uuid NOT NULL,
     applicant_kind vetchium.org_applicant_kind NOT NULL,
     hub_user_did uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT org_applicants_kind_check CHECK (
         applicant_kind <> 'hub_user' OR hub_user_did IS NOT NULL
     ),
-    CONSTRAINT org_applicants_hub_user_key UNIQUE (org_did, hub_user_did)
+    CONSTRAINT org_applicants_hub_user_key UNIQUE (org_did, hub_user_did),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_applicant_id, country_shard_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- A candidacy (in_pipeline, offered, offer_accepted) is always at a stage;
@@ -3160,12 +3348,10 @@ CREATE TABLE vetchium.org_applicants (
 -- ON DELETE SET NULL turns a concurrent race into a failed check instead of
 -- a candidate without a stage.
 CREATE TABLE vetchium.org_applications (
-    org_application_id uuid PRIMARY KEY,
-    org_opening_id uuid NOT NULL REFERENCES vetchium.org_openings
-        (org_opening_id) ON DELETE CASCADE,
+    org_application_id uuid NOT NULL,
+    org_opening_id uuid NOT NULL,
     application_number integer NOT NULL CHECK (application_number >= 1),
-    org_applicant_id uuid NOT NULL REFERENCES vetchium.org_applicants
-        (org_applicant_id) ON DELETE CASCADE,
+    org_applicant_id uuid NOT NULL,
     application_state vetchium.org_application_state NOT NULL
         DEFAULT 'submitted',
     version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
@@ -3174,8 +3360,7 @@ CREATE TABLE vetchium.org_applications (
     -- The live questions at apply time, each with its answer (HP-QST-005);
     -- written once. Retention empties it.
     answers jsonb NOT NULL DEFAULT '[]',
-    current_stage_id uuid REFERENCES vetchium.org_opening_stages
-        (org_opening_stage_id) ON DELETE SET NULL,
+    current_stage_id uuid,
     -- When the offer that led to offer_accepted was extended; the offer
     -- extension writes it, and joined_on may not precede it (HP-STA-005).
     offer_extended_at timestamptz,
@@ -3195,8 +3380,7 @@ CREATE TABLE vetchium.org_applications (
     -- application once it passes.
     hub_refresh_at timestamptz,
     -- One sourcing engagement may be credited with the application (MKT-SRC-001).
-    credited_engagement_id uuid REFERENCES vetchium.org_engagements
-        (engagement_id) ON DELETE SET NULL,
+    credited_engagement_id uuid,
     referral_route text CHECK (referral_route IS NULL OR referral_route IN ('suggested', 'declared')),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
@@ -3240,7 +3424,25 @@ CREATE TABLE vetchium.org_applications (
             joined_on IS NOT NULL AND separated_on > joined_on
             AND separated_on <= joined_on + 365
         ))
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_application_id, country_shard_id),
+    UNIQUE (org_application_id),
+    FOREIGN KEY (org_opening_id, country_shard_id)
+        REFERENCES vetchium.org_openings (org_opening_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (org_applicant_id, country_shard_id)
+        REFERENCES vetchium.org_applicants (org_applicant_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (current_stage_id, country_shard_id)
+        REFERENCES vetchium.org_opening_stages
+            (org_opening_stage_id, country_shard_id)
+        ON DELETE SET NULL (current_stage_id),
+    FOREIGN KEY (credited_engagement_id, country_shard_id)
+        REFERENCES vetchium.org_engagements (engagement_id, country_shard_id)
+        ON DELETE SET NULL (credited_engagement_id)
 );
 CREATE INDEX org_applications_stage_idx
     ON vetchium.org_applications (current_stage_id)
@@ -3262,13 +3464,22 @@ CREATE INDEX org_applications_joined_retention_idx
 -- One row per stage of the Opening's pipeline for a candidacy, written when
 -- the applicant is shortlisted. Deleting a stage deletes its records.
 CREATE TABLE vetchium.org_application_stages (
-    org_application_id uuid NOT NULL REFERENCES vetchium.org_applications
-        (org_application_id) ON DELETE CASCADE,
-    org_opening_stage_id uuid NOT NULL REFERENCES vetchium.org_opening_stages
-        (org_opening_stage_id) ON DELETE CASCADE,
+    org_application_id uuid NOT NULL,
+    org_opening_stage_id uuid NOT NULL,
     stage_status vetchium.org_application_stage_status NOT NULL
         DEFAULT 'pending',
-    PRIMARY KEY (org_application_id, org_opening_stage_id)
+    PRIMARY KEY (org_application_id, org_opening_stage_id, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_application_id, country_shard_id)
+        REFERENCES vetchium.org_applications
+            (org_application_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (org_opening_stage_id, country_shard_id)
+        REFERENCES vetchium.org_opening_stages
+            (org_opening_stage_id, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX org_application_stages_stage_idx
     ON vetchium.org_application_stages (org_opening_stage_id);
@@ -3279,20 +3490,31 @@ CREATE INDEX org_application_stages_stage_idx
 -- The statements that assign check the Capability and the caps; ending the
 -- engagement deletes its assignments, and so every route through them.
 CREATE TABLE vetchium.org_engagement_assignments (
-    assignment_id uuid PRIMARY KEY,
-    engagement_id uuid NOT NULL REFERENCES vetchium.org_engagements
-        (engagement_id) ON DELETE CASCADE,
-    org_opening_id uuid NOT NULL REFERENCES vetchium.org_openings
-        (org_opening_id) ON DELETE CASCADE,
+    assignment_id uuid NOT NULL,
+    engagement_id uuid NOT NULL,
+    org_opening_id uuid NOT NULL,
     -- NULL assigns the engagement to the whole Opening.
     org_opening_stage_id uuid,
-    assigned_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    assigned_by uuid,
     assigned_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT org_engagement_assignments_stage_fkey
-        FOREIGN KEY (org_opening_stage_id, org_opening_id)
+        FOREIGN KEY (org_opening_stage_id, org_opening_id, country_shard_id)
         REFERENCES vetchium.org_opening_stages
-        (org_opening_stage_id, org_opening_id) ON DELETE CASCADE
+        (org_opening_stage_id, org_opening_id, country_shard_id)
+        ON DELETE CASCADE,
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (assignment_id, country_shard_id),
+    FOREIGN KEY (engagement_id, country_shard_id)
+        REFERENCES vetchium.org_engagements (engagement_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (org_opening_id, country_shard_id)
+        REFERENCES vetchium.org_openings (org_opening_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (assigned_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (assigned_by)
 );
 CREATE UNIQUE INDEX org_engagement_assignments_opening_key
     ON vetchium.org_engagement_assignments (engagement_id, org_opening_id)
@@ -3311,18 +3533,15 @@ CREATE INDEX org_engagement_assignments_list_idx
 -- `background_check` Listing are copied from the provider's tenant when the
 -- candidacy is routed (MKT-DAT-009).
 CREATE TABLE vetchium.org_application_routes (
-    org_application_id uuid PRIMARY KEY REFERENCES vetchium.org_applications
-        (org_application_id) ON DELETE CASCADE,
+    org_application_id uuid NOT NULL,
     -- What the provider calls the work. Routing again makes a new one, so an
     -- old id never reaches new work and the provider never learns an
     -- application number.
     route_id uuid NOT NULL UNIQUE,
-    assignment_id uuid NOT NULL REFERENCES
-        vetchium.org_engagement_assignments (assignment_id) ON DELETE CASCADE,
+    assignment_id uuid NOT NULL,
     consent_disclosure text,
     listing_check_types text[] NOT NULL DEFAULT '{}',
-    routed_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    routed_by uuid,
     routed_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT org_application_routes_disclosure_check CHECK (
         consent_disclosure IS NULL OR (
@@ -3332,7 +3551,22 @@ CREATE TABLE vetchium.org_application_routes (
     ),
     CONSTRAINT org_application_routes_check_types_check CHECK (
         cardinality(listing_check_types) <= 20
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_application_id, country_shard_id),
+    FOREIGN KEY (org_application_id, country_shard_id)
+        REFERENCES vetchium.org_applications
+            (org_application_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (assignment_id, country_shard_id)
+        REFERENCES vetchium.org_engagement_assignments
+            (assignment_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (routed_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (routed_by)
 );
 CREATE INDEX org_application_routes_assignment_idx
     ON vetchium.org_application_routes (assignment_id);
@@ -3340,19 +3574,16 @@ CREATE INDEX org_application_routes_assignment_idx
 -- History holds numbers, actions, states, and dates, never notes, feedback,
 -- or snapshot text.
 CREATE TABLE vetchium.org_application_history (
-    org_application_history_id uuid PRIMARY KEY,
-    org_application_id uuid NOT NULL REFERENCES vetchium.org_applications
-        (org_application_id) ON DELETE CASCADE,
+    org_application_history_id uuid NOT NULL,
+    org_application_id uuid NOT NULL,
     action vetchium.org_application_history_action NOT NULL,
     actor_kind vetchium.org_application_actor_kind NOT NULL,
-    actor_org_user_id uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    actor_org_user_id uuid,
     application_state vetchium.org_application_state NOT NULL,
     application_version integer NOT NULL CHECK (application_version >= 1),
     -- The stage a shortlist, move, or completion concerns, and the dates a
     -- joining or separation entry records.
-    org_opening_stage_id uuid REFERENCES vetchium.org_opening_stages
-        (org_opening_stage_id) ON DELETE SET NULL,
+    org_opening_stage_id uuid,
     joined_on date,
     separated_on date,
     -- The interview an interview action concerns.
@@ -3360,7 +3591,22 @@ CREATE TABLE vetchium.org_application_history (
     created_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT org_application_history_actor_check CHECK (
         actor_org_user_id IS NULL OR actor_kind = 'org_user'
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_application_history_id, country_shard_id),
+    FOREIGN KEY (org_application_id, country_shard_id)
+        REFERENCES vetchium.org_applications
+            (org_application_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (actor_org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (actor_org_user_id),
+    FOREIGN KEY (org_opening_stage_id, country_shard_id)
+        REFERENCES vetchium.org_opening_stages
+            (org_opening_stage_id, country_shard_id)
+        ON DELETE SET NULL (org_opening_stage_id)
 );
 CREATE INDEX org_application_history_list_idx
     ON vetchium.org_application_history
@@ -3375,11 +3621,9 @@ CREATE TYPE vetchium.org_offer_letter_state AS ENUM (
     'uploading', 'uploaded', 'active', 'pending_delete'
 );
 CREATE TABLE vetchium.org_offer_letter_objects (
-    object_id uuid PRIMARY KEY,
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
-    uploaded_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    object_id uuid NOT NULL,
+    org_did uuid NOT NULL,
+    uploaded_by uuid,
     byte_size integer NOT NULL CHECK (byte_size BETWEEN 1 AND 5242880),
     content_sha256 bytea NOT NULL CHECK (octet_length(content_sha256) = 32),
     state vetchium.org_offer_letter_state NOT NULL DEFAULT 'uploading',
@@ -3401,7 +3645,17 @@ CREATE TABLE vetchium.org_offer_letter_objects (
     ),
     CONSTRAINT org_offer_letter_objects_lease_check CHECK (
         (lease_token IS NULL) = (leased_until IS NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (object_id, country_shard_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (uploaded_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (uploaded_by)
 );
 CREATE UNIQUE INDEX org_offer_letter_objects_unclaimed_idx
     ON vetchium.org_offer_letter_objects (uploaded_by)
@@ -3419,21 +3673,17 @@ CREATE TYPE vetchium.org_application_offer_status AS ENUM (
     'extended', 'accepted', 'declined', 'expired', 'withdrawn'
 );
 CREATE TABLE vetchium.org_application_offers (
-    org_application_offer_id uuid PRIMARY KEY,
-    org_application_id uuid NOT NULL REFERENCES vetchium.org_applications
-        (org_application_id) ON DELETE CASCADE,
+    org_application_offer_id uuid NOT NULL,
+    org_application_id uuid NOT NULL,
     offer_number integer NOT NULL CHECK (offer_number >= 1),
     -- Deferred: deleting an Org cascades to its letters and, through its
     -- applications, to these offers within one statement.
-    letter_object_id uuid NOT NULL UNIQUE
-        REFERENCES vetchium.org_offer_letter_objects (object_id)
-        DEFERRABLE INITIALLY DEFERRED,
+    letter_object_id uuid NOT NULL UNIQUE,
     proposed_joining_date date,
     respond_by timestamptz NOT NULL,
     offer_status vetchium.org_application_offer_status NOT NULL
         DEFAULT 'extended',
-    extended_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    extended_by uuid,
     extended_at timestamptz NOT NULL DEFAULT now(),
     ended_at timestamptz,
     -- Set once the applicant was told the offer is about to expire.
@@ -3445,7 +3695,22 @@ CREATE TABLE vetchium.org_application_offers (
     ),
     CONSTRAINT org_application_offers_deadline_check CHECK (
         respond_by > extended_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_application_offer_id, country_shard_id),
+    FOREIGN KEY (org_application_id, country_shard_id)
+        REFERENCES vetchium.org_applications
+            (org_application_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (letter_object_id, country_shard_id)
+        REFERENCES vetchium.org_offer_letter_objects
+            (object_id, country_shard_id)
+        DEFERRABLE INITIALLY DEFERRED,
+    FOREIGN KEY (extended_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (extended_by)
 );
 CREATE UNIQUE INDEX org_application_offers_extended_idx
     ON vetchium.org_application_offers (org_application_id)
@@ -3471,12 +3736,10 @@ CREATE TYPE vetchium.org_interview_recommendation AS ENUM (
 -- The id is a UUIDv7, so id order is scheduling order and serves the
 -- interviewer's list.
 CREATE TABLE vetchium.org_interviews (
-    org_interview_id uuid PRIMARY KEY,
-    org_application_id uuid NOT NULL REFERENCES vetchium.org_applications
-        (org_application_id) ON DELETE CASCADE,
+    org_interview_id uuid NOT NULL,
+    org_application_id uuid NOT NULL,
     interview_number integer NOT NULL CHECK (interview_number >= 1),
-    org_opening_stage_id uuid NOT NULL REFERENCES vetchium.org_opening_stages
-        (org_opening_stage_id) ON DELETE CASCADE,
+    org_opening_stage_id uuid NOT NULL,
     starts_at timestamptz NOT NULL,
     duration_minutes smallint NOT NULL
         CHECK (duration_minutes BETWEEN 15 AND 480),
@@ -3487,12 +3750,10 @@ CREATE TABLE vetchium.org_interviews (
     applicant_response vetchium.org_interview_response NOT NULL
         DEFAULT 'pending',
     reschedule_note text,
-    scheduled_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    scheduled_by uuid,
     -- The provider that scheduled and holds the interview; its interviewers
     -- and feedback are in the org_provider_interview_* tables.
-    performer_engagement_id uuid REFERENCES vetchium.org_engagements
-        (engagement_id) ON DELETE CASCADE,
+    performer_engagement_id uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     -- When the interview was recorded, cancelled, or otherwise ended.
@@ -3528,17 +3789,42 @@ CREATE TABLE vetchium.org_interviews (
     ),
     CONSTRAINT org_interviews_timestamps_check CHECK (
         updated_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_interview_id, country_shard_id),
+    FOREIGN KEY (org_application_id, country_shard_id)
+        REFERENCES vetchium.org_applications
+            (org_application_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (org_opening_stage_id, country_shard_id)
+        REFERENCES vetchium.org_opening_stages
+            (org_opening_stage_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (scheduled_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (scheduled_by),
+    FOREIGN KEY (performer_engagement_id, country_shard_id)
+        REFERENCES vetchium.org_engagements (engagement_id, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX org_interviews_stage_idx
     ON vetchium.org_interviews (org_opening_stage_id);
 
 CREATE TABLE vetchium.org_interview_interviewers (
-    org_interview_id uuid NOT NULL REFERENCES vetchium.org_interviews
-        (org_interview_id) ON DELETE CASCADE,
-    org_user_id uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
+    org_interview_id uuid NOT NULL,
+    org_user_id uuid NOT NULL,
+    PRIMARY KEY (org_interview_id, org_user_id, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_interview_id, country_shard_id)
+        REFERENCES vetchium.org_interviews (org_interview_id, country_shard_id)
         ON DELETE CASCADE,
-    PRIMARY KEY (org_interview_id, org_user_id)
+    FOREIGN KEY (org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX org_interview_interviewers_user_idx
     ON vetchium.org_interview_interviewers (org_user_id, org_interview_id DESC);
@@ -3552,28 +3838,36 @@ CREATE TABLE vetchium.org_interview_feedback (
     -- The stage's form as answered (HP-FRM-004).
     criteria_answers jsonb NOT NULL DEFAULT '[]',
     submitted_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (org_interview_id, org_user_id),
-    FOREIGN KEY (org_interview_id, org_user_id)
+    PRIMARY KEY (org_interview_id, org_user_id, country_shard_id),
+    FOREIGN KEY (org_interview_id, org_user_id, country_shard_id)
         REFERENCES vetchium.org_interview_interviewers
-        (org_interview_id, org_user_id) ON DELETE CASCADE,
+        (org_interview_id, org_user_id, country_shard_id) ON DELETE CASCADE,
     CONSTRAINT org_interview_feedback_notes_check CHECK (
         notes = btrim(notes) AND char_length(notes) BETWEEN 1 AND 10000
     ),
     CONSTRAINT org_interview_feedback_criteria_answers_check CHECK (
         jsonb_typeof(criteria_answers) = 'array'
         AND jsonb_array_length(criteria_answers) <= 10
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0)
 );
 
 -- The interviewers and feedback of an interview a provider holds. A provider's
 -- user is known to the client only by email address.
 CREATE TABLE vetchium.org_provider_interview_interviewers (
-    org_interview_id uuid NOT NULL REFERENCES vetchium.org_interviews
-        (org_interview_id) ON DELETE CASCADE,
+    org_interview_id uuid NOT NULL,
     interviewer_email text NOT NULL
         CHECK (interviewer_email = lower(btrim(interviewer_email))
             AND char_length(interviewer_email) BETWEEN 3 AND 254),
-    PRIMARY KEY (org_interview_id, interviewer_email)
+    PRIMARY KEY (org_interview_id, interviewer_email, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_interview_id, country_shard_id)
+        REFERENCES vetchium.org_interviews (org_interview_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE TABLE vetchium.org_provider_interview_feedback (
@@ -3584,17 +3878,21 @@ CREATE TABLE vetchium.org_provider_interview_feedback (
     -- The stage's form as answered (HP-FRM-004).
     criteria_answers jsonb NOT NULL DEFAULT '[]',
     submitted_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (org_interview_id, interviewer_email),
-    FOREIGN KEY (org_interview_id, interviewer_email)
+    PRIMARY KEY (org_interview_id, interviewer_email, country_shard_id),
+    FOREIGN KEY (org_interview_id, interviewer_email, country_shard_id)
         REFERENCES vetchium.org_provider_interview_interviewers
-        (org_interview_id, interviewer_email) ON DELETE CASCADE,
+        (org_interview_id, interviewer_email, country_shard_id)
+        ON DELETE CASCADE,
     CONSTRAINT org_provider_interview_feedback_notes_check CHECK (
         notes = btrim(notes) AND char_length(notes) BETWEEN 1 AND 10000
     ),
     CONSTRAINT org_provider_interview_feedback_criteria_answers_check CHECK (
         jsonb_typeof(criteria_answers) = 'array'
         AND jsonb_array_length(criteria_answers) <= 10
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0)
 );
 
 -- Leaving the pipeline cancels the upcoming interviews of the applications
@@ -3621,22 +3919,18 @@ CREATE TYPE vetchium.org_assessment_outcome AS ENUM (
     'pass', 'fail', 'inconclusive'
 );
 CREATE TABLE vetchium.org_application_assessments (
-    org_application_id uuid NOT NULL REFERENCES vetchium.org_applications
-        (org_application_id) ON DELETE CASCADE,
-    org_opening_stage_id uuid NOT NULL REFERENCES vetchium.org_opening_stages
-        (org_opening_stage_id) ON DELETE CASCADE,
+    org_application_id uuid NOT NULL,
+    org_opening_stage_id uuid NOT NULL,
     outcome vetchium.org_assessment_outcome NOT NULL,
     score smallint CHECK (score BETWEEN 0 AND 100),
     notes text,
     report_url text,
-    recorded_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    recorded_by uuid,
     -- A provider's result: the engagement and the provider user's email.
-    performer_engagement_id uuid REFERENCES vetchium.org_engagements
-        (engagement_id) ON DELETE CASCADE,
+    performer_engagement_id uuid,
     recorded_by_email text,
     recorded_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (org_application_id, org_opening_stage_id),
+    PRIMARY KEY (org_application_id, org_opening_stage_id, country_shard_id),
     CONSTRAINT org_application_assessments_notes_check CHECK (
         notes IS NULL OR (
             notes = btrim(notes) AND char_length(notes) BETWEEN 1 AND 2000
@@ -3646,7 +3940,24 @@ CREATE TABLE vetchium.org_application_assessments (
         report_url IS NULL OR (
             report_url ~ '^https://[!-~]+$' AND char_length(report_url) <= 2048
         )
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_application_id, country_shard_id)
+        REFERENCES vetchium.org_applications
+            (org_application_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (org_opening_stage_id, country_shard_id)
+        REFERENCES vetchium.org_opening_stages
+            (org_opening_stage_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (recorded_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (recorded_by),
+    FOREIGN KEY (performer_engagement_id, country_shard_id)
+        REFERENCES vetchium.org_engagements (engagement_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- Background checks (HP-WRK-006): a consent request per candidacy and
@@ -3661,21 +3972,17 @@ CREATE TYPE vetchium.org_check_outcome AS ENUM (
     'clear', 'discrepancy', 'unable_to_verify'
 );
 CREATE TABLE vetchium.org_background_checks (
-    org_background_check_id uuid PRIMARY KEY,
-    org_application_id uuid NOT NULL REFERENCES vetchium.org_applications
-        (org_application_id) ON DELETE CASCADE,
+    org_background_check_id uuid NOT NULL,
+    org_application_id uuid NOT NULL,
     check_number integer NOT NULL CHECK (check_number >= 1),
-    org_opening_stage_id uuid NOT NULL REFERENCES vetchium.org_opening_stages
-        (org_opening_stage_id) ON DELETE CASCADE,
+    org_opening_stage_id uuid NOT NULL,
     check_types text[] NOT NULL,
     consent_state vetchium.org_consent_state NOT NULL DEFAULT 'requested',
-    requested_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    requested_by uuid,
     -- The provider that performs the checks, and the text copied from its
     -- Listing when the candidacy was routed, which the applicant consents to
     -- and which stays with the result as evidence (MKT-DAT-009).
-    performer_engagement_id uuid REFERENCES vetchium.org_engagements
-        (engagement_id) ON DELETE CASCADE,
+    performer_engagement_id uuid,
     consent_disclosure text,
     requested_at timestamptz NOT NULL DEFAULT now(),
     responded_at timestamptz,
@@ -3689,26 +3996,41 @@ CREATE TABLE vetchium.org_background_checks (
     ),
     CONSTRAINT org_background_checks_responded_check CHECK (
         (consent_state IN ('given', 'declined')) = (responded_at IS NOT NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_background_check_id, country_shard_id),
+    FOREIGN KEY (org_application_id, country_shard_id)
+        REFERENCES vetchium.org_applications
+            (org_application_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (org_opening_stage_id, country_shard_id)
+        REFERENCES vetchium.org_opening_stages
+            (org_opening_stage_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (requested_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (requested_by),
+    FOREIGN KEY (performer_engagement_id, country_shard_id)
+        REFERENCES vetchium.org_engagements (engagement_id, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX org_background_checks_active_idx
     ON vetchium.org_background_checks (org_application_id, org_opening_stage_id)
     WHERE consent_state IN ('requested', 'given');
 
 CREATE TABLE vetchium.org_background_check_results (
-    org_background_check_id uuid NOT NULL REFERENCES
-        vetchium.org_background_checks (org_background_check_id)
-        ON DELETE CASCADE,
+    org_background_check_id uuid NOT NULL,
     check_type text NOT NULL,
     outcome vetchium.org_check_outcome NOT NULL,
     notes text,
     report_url text,
-    recorded_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    recorded_by uuid,
     -- A provider user's email, when the check's performer is a provider.
     recorded_by_email text,
     recorded_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (org_background_check_id, check_type),
+    PRIMARY KEY (org_background_check_id, check_type, country_shard_id),
     CONSTRAINT org_background_check_results_notes_check CHECK (
         notes IS NULL OR (
             notes = btrim(notes) AND char_length(notes) BETWEEN 1 AND 2000
@@ -3718,7 +4040,17 @@ CREATE TABLE vetchium.org_background_check_results (
         report_url IS NULL OR (
             report_url ~ '^https://[!-~]+$' AND char_length(report_url) <= 2048
         )
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_background_check_id, country_shard_id)
+        REFERENCES vetchium.org_background_checks
+            (org_background_check_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (recorded_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (recorded_by)
 );
 
 -- Leaving the pipeline ends the consent requests still awaiting an answer,
@@ -3975,33 +4307,42 @@ CREATE INDEX hub_application_notices_queue_idx
 -- belong to the tenant configuration, so none of these tables references a
 -- model catalog.
 CREATE TABLE vetchium.org_ai_settings (
-    org_did uuid PRIMARY KEY REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_did uuid NOT NULL,
     enabled boolean NOT NULL DEFAULT false,
     accepted_terms_version text
         CHECK (accepted_terms_version ~ '^[a-z0-9][a-z0-9-]{0,63}$'),
-    accepted_terms_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    accepted_terms_by uuid,
     accepted_terms_at timestamptz,
-    updated_by uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    updated_by uuid NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT org_ai_settings_enabled_needs_terms CHECK (
         NOT enabled OR accepted_terms_version IS NOT NULL
     ),
     CONSTRAINT org_ai_settings_terms_consistent CHECK (
         (accepted_terms_version IS NULL) = (accepted_terms_at IS NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (org_did, country_shard_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (accepted_terms_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (accepted_terms_by),
+    FOREIGN KEY (updated_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE TABLE vetchium.org_ai_operation_policies (
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_did uuid NOT NULL,
     operation text NOT NULL
         CHECK (operation ~ '^org-[a-z0-9]+(-[a-z0-9]+)*$'),
     allowed_models text[] NOT NULL,
     default_model text,
-    PRIMARY KEY (org_did, operation),
+    PRIMARY KEY (org_did, operation, country_shard_id),
     -- No allowed model turns the operation off for the Org.
     CONSTRAINT org_ai_operation_policies_models_check CHECK (
         (cardinality(allowed_models) = 0 AND default_model IS NULL)
@@ -4011,7 +4352,13 @@ CREATE TABLE vetchium.org_ai_operation_policies (
             AND vetchium.array_is_distinct(allowed_models)
             AND default_model = ANY(allowed_models)
         )
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE TYPE vetchium.org_ai_credit_lot_kind AS ENUM ('grant', 'purchase');
@@ -4020,14 +4367,12 @@ CREATE TYPE vetchium.org_ai_credit_lot_kind AS ENUM ('grant', 'purchase');
 -- allows AI; a purchase expires twelve months after it and stays usable on any
 -- plan. Spending takes the grant first, then purchases by earliest expiry.
 CREATE TABLE vetchium.org_ai_credit_lots (
-    lot_id uuid PRIMARY KEY,
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    lot_id uuid NOT NULL,
+    org_did uuid NOT NULL,
     kind vetchium.org_ai_credit_lot_kind NOT NULL,
     grant_month date,
     pack_id text CHECK (pack_id ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
-    purchased_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    purchased_by uuid,
     credits_granted bigint NOT NULL CHECK (credits_granted > 0),
     credits_remaining bigint NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -4046,7 +4391,17 @@ CREATE TABLE vetchium.org_ai_credit_lots (
     CONSTRAINT org_ai_credit_lots_expiry_check CHECK (expires_at > created_at),
     CONSTRAINT org_ai_credit_lots_one_grant_per_month UNIQUE (
         org_did, grant_month
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (lot_id, country_shard_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (purchased_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (purchased_by)
 );
 -- Serves the history's keyset order and the balance's per-Org scan.
 CREATE INDEX org_ai_credit_lots_list_idx
@@ -4062,11 +4417,9 @@ CREATE TYPE vetchium.org_ai_failure_reason AS ENUM (
 -- One row per model call. The reservation holds credits_reserved against the
 -- balance while the call runs; settling charges at most that much.
 CREATE TABLE vetchium.org_ai_usage (
-    usage_id uuid PRIMARY KEY,
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
-    org_user_id uuid NOT NULL REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE CASCADE,
+    usage_id uuid NOT NULL,
+    org_did uuid NOT NULL,
+    org_user_id uuid NOT NULL,
     operation text NOT NULL
         CHECK (operation ~ '^org-[a-z0-9]+(-[a-z0-9]+)*$'),
     model_oid text NOT NULL CHECK (model_oid ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
@@ -4098,7 +4451,17 @@ CREATE TABLE vetchium.org_ai_usage (
     CONSTRAINT org_ai_usage_tokens_check CHECK (
         usage_state <> 'settled'
         OR (input_tokens IS NOT NULL AND output_tokens IS NOT NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (usage_id, country_shard_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (org_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE CASCADE
 );
 -- A retry with the same key waits for, rather than doubles, a call in flight.
 CREATE UNIQUE INDEX org_ai_usage_one_reserved_per_key_idx
@@ -4115,12 +4478,18 @@ CREATE INDEX org_ai_usage_reserved_idx
 
 -- The prompt sent and the answer received, deleted by a worker at expires_at.
 CREATE TABLE vetchium.org_ai_usage_texts (
-    usage_id uuid PRIMARY KEY REFERENCES vetchium.org_ai_usage (usage_id)
-        ON DELETE CASCADE,
+    usage_id uuid NOT NULL,
     request_messages jsonb NOT NULL
         CHECK (jsonb_typeof(request_messages) = 'array'),
     response_text text,
-    expires_at timestamptz NOT NULL
+    expires_at timestamptz NOT NULL,
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (usage_id, country_shard_id),
+    FOREIGN KEY (usage_id, country_shard_id)
+        REFERENCES vetchium.org_ai_usage (usage_id, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX org_ai_usage_texts_expiry_idx
     ON vetchium.org_ai_usage_texts (expires_at, usage_id);
@@ -4131,8 +4500,7 @@ CREATE INDEX org_ai_usage_texts_expiry_idx
 -- another tenant. A Contact is the pair (agency, Hub user); portals name it by
 -- the person's permanent handle.
 CREATE TABLE vetchium.org_contacts (
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_did uuid NOT NULL,
     hub_user_did uuid NOT NULL,
     display_name text NOT NULL,
     handle text NOT NULL,
@@ -4157,11 +4525,11 @@ CREATE TABLE vetchium.org_contacts (
     agency_requests_blocked_until timestamptz,
     hub_requests_blocked_until timestamptz,
     -- NULL when a Hub user's chat request created the Contact (MKT-CON-005).
-    created_by uuid REFERENCES vetchium.org_users (org_user_id),
+    created_by uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
     -- The last note write or message, from which retention counts.
     last_activity_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (org_did, hub_user_did),
+    PRIMARY KEY (org_did, hub_user_did, country_shard_id),
     CONSTRAINT org_contacts_names_check CHECK (
         display_name = btrim(display_name)
         AND char_length(display_name) BETWEEN 1 AND 200
@@ -4169,7 +4537,15 @@ CREATE TABLE vetchium.org_contacts (
     ),
     CONSTRAINT org_contacts_activity_check CHECK (
         last_activity_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (created_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
 );
 -- Handles are permanent and globally unique, so one names a Contact.
 CREATE UNIQUE INDEX org_contacts_handle_key
@@ -4195,13 +4571,14 @@ CREATE TABLE vetchium.org_contact_notes (
     hub_user_did uuid NOT NULL,
     note_number integer NOT NULL CHECK (note_number >= 1),
     -- A disabled user's notes stay under their email address.
-    author_id uuid NOT NULL REFERENCES vetchium.org_users (org_user_id),
+    author_id uuid NOT NULL,
     note_text text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     edited_at timestamptz,
-    PRIMARY KEY (org_did, hub_user_did, note_number),
-    FOREIGN KEY (org_did, hub_user_did)
-        REFERENCES vetchium.org_contacts (org_did, hub_user_did)
+    PRIMARY KEY (org_did, hub_user_did, note_number, country_shard_id),
+    FOREIGN KEY (org_did, hub_user_did, country_shard_id)
+        REFERENCES vetchium.org_contacts
+            (org_did, hub_user_did, country_shard_id)
         ON DELETE CASCADE,
     CONSTRAINT org_contact_notes_text_check CHECK (
         note_text = btrim(note_text)
@@ -4209,7 +4586,12 @@ CREATE TABLE vetchium.org_contact_notes (
     ),
     CONSTRAINT org_contact_notes_edited_check CHECK (
         edited_at IS NULL OR edited_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (author_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
 );
 CREATE INDEX org_contact_notes_list_idx
     ON vetchium.org_contact_notes (
@@ -4219,11 +4601,16 @@ CREATE INDEX org_contact_notes_list_idx
 -- New Contacts per agency per UTC day (MKT-CON-005). A count of live rows
 -- would let an agency delete and recreate Contacts past the limit.
 CREATE TABLE vetchium.org_contact_creations (
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_did uuid NOT NULL,
     created_on date NOT NULL,
     created integer NOT NULL CHECK (created >= 1),
-    PRIMARY KEY (org_did, created_on)
+    PRIMARY KEY (org_did, created_on, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- Conversations between an agency and a Hub user (MKT-CNV-001), one per
@@ -4259,10 +4646,13 @@ CREATE TABLE vetchium.org_conversations (
         CHECK (last_message_number >= 0),
     created_at timestamptz NOT NULL DEFAULT now(),
     last_activity_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (org_did, hub_user_did),
+    PRIMARY KEY (org_did, hub_user_did, country_shard_id),
     CONSTRAINT org_conversations_activity_check CHECK (
         last_activity_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0)
 );
 CREATE INDEX org_conversations_retention_idx
     ON vetchium.org_conversations (last_activity_at, org_did, hub_user_did);
@@ -4277,8 +4667,7 @@ CREATE TABLE vetchium.org_conversation_messages (
     hub_user_did uuid NOT NULL,
     message_number integer NOT NULL CHECK (message_number >= 1),
     sender_type text NOT NULL CHECK (sender_type IN ('agency', 'hub_user')),
-    sender_user_id uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    sender_user_id uuid,
     sender_display_name text NOT NULL,
     kind text NOT NULL CHECK (kind IN ('text', 'suggestion', 'request')),
     message_text text,
@@ -4286,9 +4675,10 @@ CREATE TABLE vetchium.org_conversation_messages (
     opening_number integer CHECK (opening_number IS NULL OR opening_number >= 1),
     sent_at timestamptz NOT NULL DEFAULT now(),
     deleted_at timestamptz,
-    PRIMARY KEY (org_did, hub_user_did, message_number),
-    FOREIGN KEY (org_did, hub_user_did)
-        REFERENCES vetchium.org_conversations (org_did, hub_user_did)
+    PRIMARY KEY (org_did, hub_user_did, message_number, country_shard_id),
+    FOREIGN KEY (org_did, hub_user_did, country_shard_id)
+        REFERENCES vetchium.org_conversations
+            (org_did, hub_user_did, country_shard_id)
         ON DELETE CASCADE,
     CONSTRAINT org_conversation_messages_content_check CHECK (
         (kind = 'text' AND deleted_at IS NULL AND message_text IS NOT NULL
@@ -4311,7 +4701,13 @@ CREATE TABLE vetchium.org_conversation_messages (
     ),
     CONSTRAINT org_conversation_messages_deleted_check CHECK (
         deleted_at IS NULL OR deleted_at >= sent_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (sender_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (sender_user_id)
 );
 CREATE INDEX org_conversation_messages_list_idx
     ON vetchium.org_conversation_messages (
@@ -4339,22 +4735,21 @@ CREATE TABLE vetchium.org_chat_requests (
             AND char_length(note) BETWEEN 1 AND 1000)
     ),
     -- The sending agency user; NULL for a Hub user's request.
-    sender_user_id uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    sender_user_id uuid,
     sender_display_name text NOT NULL,
     -- The Hub tenant's window, known once a Hub command carried it.
     window_seconds bigint CHECK (window_seconds IS NULL OR window_seconds > 0),
     sent_at timestamptz NOT NULL DEFAULT now(),
     answered_at timestamptz,
     -- The answering agency user; NULL when the Hub user answered.
-    answered_by uuid REFERENCES vetchium.org_users (org_user_id)
-        ON DELETE SET NULL,
+    answered_by uuid,
     decline_scope text CHECK (
         decline_scope IS NULL OR decline_scope IN ('opening', 'sender')
     ),
-    PRIMARY KEY (org_did, hub_user_did, request_number),
-    FOREIGN KEY (org_did, hub_user_did)
-        REFERENCES vetchium.org_contacts (org_did, hub_user_did)
+    PRIMARY KEY (org_did, hub_user_did, request_number, country_shard_id),
+    FOREIGN KEY (org_did, hub_user_did, country_shard_id)
+        REFERENCES vetchium.org_contacts
+            (org_did, hub_user_did, country_shard_id)
         ON DELETE CASCADE,
     CONSTRAINT org_chat_requests_note_pending_check CHECK (
         note IS NULL OR state = 'pending'
@@ -4364,7 +4759,16 @@ CREATE TABLE vetchium.org_chat_requests (
         AND (answered_at IS NULL OR answered_at >= sent_at)
         AND (answered_by IS NULL OR state IN ('accepted', 'declined'))
         AND ((state = 'declined') = (decline_scope IS NOT NULL))
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (sender_user_id, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (sender_user_id),
+    FOREIGN KEY (answered_by, country_shard_id)
+        REFERENCES vetchium.org_users (org_user_id, country_shard_id)
+        ON DELETE SET NULL (answered_by)
 );
 -- One pending request per pair, in either direction (MKT-REQ-003).
 CREATE UNIQUE INDEX org_chat_requests_pending_key
@@ -4395,21 +4799,29 @@ CREATE TABLE vetchium.org_chat_request_opening_blocks (
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (
         org_did, hub_user_did, blocked_direction, consumer_domain,
-        opening_number
-    ),
-    FOREIGN KEY (org_did, hub_user_did)
-        REFERENCES vetchium.org_contacts (org_did, hub_user_did)
-        ON DELETE CASCADE
+        opening_number, country_shard_id),
+    FOREIGN KEY (org_did, hub_user_did, country_shard_id)
+        REFERENCES vetchium.org_contacts
+            (org_did, hub_user_did, country_shard_id)
+        ON DELETE CASCADE,
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0)
 );
 
 -- Chat requests sent per agency per UTC day (MKT-REQ-006). A count of live
 -- rows would let expired or answered requests free the limit.
 CREATE TABLE vetchium.org_chat_request_creations (
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did)
-        ON DELETE CASCADE,
+    org_did uuid NOT NULL,
     created_on date NOT NULL,
     created integer NOT NULL CHECK (created >= 1),
-    PRIMARY KEY (org_did, created_on)
+    PRIMARY KEY (org_did, created_on, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX org_chat_request_creations_prune_idx
     ON vetchium.org_chat_request_creations (created_on, org_did);
@@ -5055,7 +5467,8 @@ CREATE TABLE vetchium.hub_post_replies (
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (post_id, reply_id, country_shard_id),
     FOREIGN KEY (post_id, parent_reply_id, country_shard_id)
-        REFERENCES vetchium.hub_post_replies (post_id, reply_id, country_shard_id),
+        REFERENCES vetchium.hub_post_replies
+            (post_id, reply_id, country_shard_id),
     CHECK ((state = 'author_removed') = (body IS NULL)),
     CHECK ((reply_to_reply_id IS NULL) = (reply_to_handle IS NULL)),
     CHECK (reply_to_reply_id IS NULL OR parent_reply_id IS NOT NULL),
@@ -5078,10 +5491,10 @@ CREATE INDEX hub_post_replies_author_idx ON vetchium.hub_post_replies
 -- Authoritative on consumer tenant; outlives applicant retention with numbers only
 -- (MKT-STM-004), deleted three years after engagement becomes terminal.
 CREATE TABLE vetchium.org_activity_facts (
-    fact_id uuid PRIMARY KEY,
-    org_did uuid NOT NULL REFERENCES vetchium.orgs (org_did) ON DELETE CASCADE,
-    engagement_id uuid NOT NULL REFERENCES vetchium.org_engagements (engagement_id) ON DELETE CASCADE,
-    org_application_id uuid NOT NULL REFERENCES vetchium.org_applications (org_application_id) ON DELETE CASCADE,
+    fact_id uuid NOT NULL,
+    org_did uuid NOT NULL,
+    engagement_id uuid NOT NULL,
+    org_application_id uuid NOT NULL,
     fact_date date NOT NULL,
     fact_kind text NOT NULL CHECK (
         fact_kind IN (
@@ -5102,7 +5515,21 @@ CREATE TABLE vetchium.org_activity_facts (
     recorded_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT org_activity_facts_unique UNIQUE (
         engagement_id, org_application_id, fact_kind, reference_id
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (fact_id, country_shard_id),
+    FOREIGN KEY (org_did, country_shard_id)
+        REFERENCES vetchium.orgs (org_did, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (engagement_id, country_shard_id)
+        REFERENCES vetchium.org_engagements (engagement_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (org_application_id, country_shard_id)
+        REFERENCES vetchium.org_applications
+            (org_application_id, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX org_activity_facts_statement_idx
     ON vetchium.org_activity_facts (engagement_id, fact_date ASC, fact_id ASC);
