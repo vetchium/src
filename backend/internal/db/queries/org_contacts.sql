@@ -614,7 +614,7 @@ VALUES (
     sqlc.arg(unread_count), sqlc.narg(read_only_reason), sqlc.arg(suggestions),
     sqlc.arg(pointer_version)
 )
-ON CONFLICT (hub_user_did, agency_org_did) DO UPDATE
+ON CONFLICT (hub_user_did, agency_org_did, country_shard_id) DO UPDATE
 SET agency_display_name = EXCLUDED.agency_display_name,
     agency_domain = EXCLUDED.agency_domain,
     has_conversation = EXCLUDED.has_conversation,
@@ -802,7 +802,7 @@ WITH recorded AS (
         sqlc.arg(request)::jsonb,
         (sqlc.arg(request)::jsonb ->> 'sent_at')::timestamptz, 1
     )
-    ON CONFLICT (hub_user_did, agency_org_did) DO UPDATE
+    ON CONFLICT (hub_user_did, agency_org_did, country_shard_id) DO UPDATE
     SET has_request = true, request = EXCLUDED.request,
         agency_display_name = CASE WHEN p.agency_domain = ''
             THEN EXCLUDED.agency_display_name ELSE p.agency_display_name END,

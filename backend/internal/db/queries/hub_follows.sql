@@ -14,7 +14,7 @@ VALUES (
     sqlc.arg(local_hub_user_did), sqlc.arg(remote_hub_user_did),
     sqlc.arg(remote_handle), sqlc.arg(remote_tenant_id)
 )
-ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO NOTHING;
+ON CONFLICT (local_hub_user_did, remote_hub_user_did, country_shard_id) DO NOTHING;
 
 -- Reads, without a lock, whether the user is active. A follow takes the
 -- per-user advisory lock instead of the user's row, so two users who follow
@@ -109,7 +109,7 @@ VALUES (
     sqlc.arg(local_hub_user_did), sqlc.arg(remote_hub_user_did),
     sqlc.arg(remote_handle), sqlc.arg(remote_tenant_id)
 )
-ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO UPDATE
+ON CONFLICT (local_hub_user_did, remote_hub_user_did, country_shard_id) DO UPDATE
 SET remote_tenant_id = excluded.remote_tenant_id
 WHERE excluded.remote_tenant_id <> ''
   AND c.remote_tenant_id IS DISTINCT FROM excluded.remote_tenant_id;
@@ -193,7 +193,7 @@ VALUES (
             IN ('pending', 'following') THEN now()
     END
 )
-ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO UPDATE
+ON CONFLICT (local_hub_user_did, remote_hub_user_did, country_shard_id) DO UPDATE
 SET remote_handle = excluded.remote_handle,
     remote_tenant_id = excluded.remote_tenant_id,
     blocked_by_remote = excluded.blocked_by_remote,

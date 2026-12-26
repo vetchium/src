@@ -17,7 +17,7 @@ WITH created AS (
         request_digest, payload_bytes, state, response_status,
         response_ciphertext, attempt_count, next_attempt_at, last_error,
         created_at, updated_at, completed_at, expires_at,
-        authority_principal_type, authority_principal_did
+        authority_principal_type, authority_principal_did, country_shard_id
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
@@ -35,7 +35,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM created;
 
 -- name: GetFederationOperation :one
@@ -44,7 +44,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM vetchium.federation_operations
 WHERE operation_id = sqlc.arg(operation_id)
   AND expires_at > now();
@@ -55,7 +55,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM vetchium.federation_operations
 WHERE kind = sqlc.arg(kind)
   AND aggregate_id = sqlc.arg(aggregate_id)
@@ -68,7 +68,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM vetchium.federation_operations
 WHERE state = 'pending' AND next_attempt_at <= now()
 ORDER BY next_attempt_at, created_at, operation_id
@@ -80,7 +80,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM vetchium.federation_operations
 WHERE kind = 'hub-alias-release'
   AND state = 'pending' AND next_attempt_at <= now()
@@ -145,7 +145,7 @@ WITH resolved AS (
         request_digest, payload_bytes, state, response_status,
         response_ciphertext, attempt_count, next_attempt_at, last_error,
         created_at, updated_at, completed_at, expires_at,
-        authority_principal_type, authority_principal_did
+        authority_principal_type, authority_principal_did, country_shard_id
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
@@ -163,7 +163,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM resolved;
 
 -- Deletes at most batch resolved operations whose replay window has ended.
@@ -203,7 +203,7 @@ WITH created AS (
         request_digest, payload_bytes, state, response_status,
         response_ciphertext, attempt_count, next_attempt_at, last_error,
         created_at, updated_at, completed_at, expires_at,
-        authority_principal_type, authority_principal_did
+        authority_principal_type, authority_principal_did, country_shard_id
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
@@ -226,7 +226,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM created;
 
 -- Every tenant command kind, so no kind needs its own recovery job.
@@ -236,7 +236,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM vetchium.federation_operations
 WHERE state = 'pending' AND target_authority = 'tenant'
   AND next_attempt_at <= now() AND expires_at > now()
@@ -621,7 +621,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     request_digest, payload_bytes, state, response_status,
     response_ciphertext, attempt_count, next_attempt_at, last_error,
     created_at, updated_at, completed_at, expires_at,
-    authority_principal_type, authority_principal_did
+    authority_principal_type, authority_principal_did, country_shard_id
 FROM vetchium.federation_operations
 WHERE kind = 'hub-alias-change'
   AND state = 'pending' AND next_attempt_at <= now()

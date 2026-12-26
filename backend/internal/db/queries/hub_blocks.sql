@@ -21,7 +21,7 @@ WITH prev AS (
         sqlc.arg(blocker_hub_user_did), sqlc.arg(blocked_hub_user_did),
         sqlc.arg(blocked_handle), sqlc.arg(blocked_tenant_id), true, now()
     )
-    ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO UPDATE
+    ON CONFLICT (local_hub_user_did, remote_hub_user_did, country_shard_id) DO UPDATE
     SET is_blocked = true,
         blocked_at = now(),
         is_follower = false,
@@ -118,7 +118,7 @@ WITH inserted AS (
         sqlc.arg(muter_hub_user_did), sqlc.arg(muted_hub_user_did),
         sqlc.arg(muted_handle), sqlc.arg(muted_tenant_id)
     )
-    ON CONFLICT (muter_hub_user_did, muted_hub_user_did) DO NOTHING
+    ON CONFLICT (muter_hub_user_did, muted_hub_user_did, country_shard_id) DO NOTHING
     RETURNING muter_hub_user_did, muted_hub_user_did
 ), audit AS (
     INSERT INTO vetchium.audit_events (

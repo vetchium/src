@@ -323,7 +323,8 @@ func (h *postsHarness) followCopy(reader, author pgtype.UUID, state string) {
             remote_tenant_id, follow_state, followed_at)
         VALUES ($1, $2, 'author-handle', 'tenantb', $3::vetchium.hub_follow_state,
             CASE WHEN $3 IN ('pending', 'following') THEN now() END)
-        ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO UPDATE
+        ON CONFLICT (local_hub_user_did, remote_hub_user_did, country_shard_id)
+        DO UPDATE
         SET follow_state = EXCLUDED.follow_state, followed_at = EXCLUDED.followed_at`,
 		reader, author, state); err != nil {
 		h.t.Fatal(err)

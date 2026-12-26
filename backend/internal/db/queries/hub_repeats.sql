@@ -140,7 +140,7 @@ WHERE EXISTS (
     SELECT 1 FROM vetchium.hub_posts AS p
     WHERE p.post_id = sqlc.arg(target_post_id) AND p.state = 'live'
 )
-ON CONFLICT (target_post_id, repeat_post_id) DO NOTHING;
+ON CONFLICT (target_post_id, repeat_post_id, country_shard_id) DO NOTHING;
 
 -- Zero rows means the Repeat was never recorded, so the caller reduces no
 -- count.

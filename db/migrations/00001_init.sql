@@ -67,6 +67,34 @@ AS $$
 $$;
 -- +goose StatementEnd
 
+-- Names the country_shard that the rest of the transaction writes
+-- (CS-WRT-001).
+-- +goose StatementBegin
+CREATE FUNCTION vetchium.use_country_shard(country_shard_id integer)
+RETURNS void
+LANGUAGE sql
+AS $$
+    SELECT pg_catalog.set_config(
+        'vetchium.country_shard_id', country_shard_id::text, true
+    );
+$$;
+-- +goose StatementEnd
+
+-- The default of every country_shard_id column. A pooled connection holds ''
+-- after a transaction that set it, not NULL.
+-- +goose StatementBegin
+CREATE FUNCTION vetchium.current_country_shard_id()
+RETURNS integer
+LANGUAGE sql
+STABLE
+AS $$
+    -- TEMPORARY(T18): the fallback to 1 goes when every write names a number.
+    SELECT COALESCE(NULLIF(pg_catalog.current_setting(
+        'vetchium.country_shard_id', true
+    ), '')::integer, 1);
+$$;
+-- +goose StatementEnd
+
 -- Partitioned by month on created_at so retention drops whole partitions
 -- (vetchium.drop_expired_partitions). The primary key leads with the
 -- partition key, which it must contain; nothing references an event.
@@ -126,7 +154,7 @@ CREATE TYPE vetchium.hub_billing_interval AS ENUM ('month', 'year');
 CREATE TYPE vetchium.hub_subscription_source AS ENUM ('simulated');
 
 CREATE TABLE vetchium.hub_users (
-    hub_user_did uuid PRIMARY KEY,
+    hub_user_did uuid NOT NULL,
     handle text NOT NULL,
     email_address text NOT NULL,
     -- Keyed digest of email_address (GU-SIG-001), the same one the global
@@ -268,7 +296,12 @@ CREATE TABLE vetchium.hub_users (
             AND hub_plan_oid <> 'hub-free-tier'
             AND (scheduled_hub_plan_oid, scheduled_billing_interval)
                 IS DISTINCT FROM (hub_plan_oid, subscription_billing_interval))
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (hub_user_did, country_shard_id),
+    UNIQUE (hub_user_did)
 );
 
 CREATE TYPE vetchium.hub_subscription_notice_lead AS ENUM ('seven_day', 'one_day');
@@ -278,16 +311,22 @@ CREATE TYPE vetchium.hub_subscription_notice_lead AS ENUM ('seven_day', 'one_day
 -- worker tick: the insert is attempted with ON CONFLICT DO NOTHING rather
 -- than guarded by a preceding read.
 CREATE TABLE vetchium.hub_subscription_expiry_notices (
-    hub_subscription_expiry_notice_id uuid PRIMARY KEY
+    hub_subscription_expiry_notice_id uuid NOT NULL
         DEFAULT gen_random_uuid(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    hub_user_did uuid NOT NULL,
     period_end timestamptz NOT NULL,
     lead_time vetchium.hub_subscription_notice_lead NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT hub_subscription_expiry_notices_key UNIQUE (
         hub_user_did, period_end, lead_time
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (hub_subscription_expiry_notice_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE TYPE vetchium.hub_profile_picture_format AS ENUM ('jpeg', 'png');
@@ -298,9 +337,8 @@ CREATE TYPE vetchium.hub_profile_picture_state AS ENUM (
 );
 
 CREATE TABLE vetchium.hub_profile_picture_objects (
-    object_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    object_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    hub_user_did uuid NOT NULL,
     format vetchium.hub_profile_picture_format NOT NULL,
     byte_size integer NOT NULL CHECK (byte_size BETWEEN 1 AND 8388608),
     width integer NOT NULL CHECK (width BETWEEN 400 AND 7680),
@@ -329,7 +367,14 @@ CREATE TABLE vetchium.hub_profile_picture_objects (
     ),
     CONSTRAINT hub_profile_picture_objects_lease_check CHECK (
         (lease_token IS NULL) = (leased_until IS NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (object_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE UNIQUE INDEX hub_profile_picture_objects_active_user_idx
@@ -341,9 +386,8 @@ CREATE UNIQUE INDEX hub_profile_picture_objects_uploading_user_idx
     WHERE state = 'uploading';
 
 CREATE TABLE vetchium.hub_professional_emails (
-    professional_email_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    professional_email_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    hub_user_did uuid NOT NULL,
     email_address text NOT NULL,
     domain vetchium.profile_domain NOT NULL,
     first_verified_at timestamptz,
@@ -368,14 +412,19 @@ CREATE TABLE vetchium.hub_professional_emails (
     ),
     CONSTRAINT hub_professional_emails_timestamps_check CHECK (
         updated_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (professional_email_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE TABLE vetchium.hub_professional_email_challenges (
-    challenge_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    professional_email_id uuid NOT NULL
-        REFERENCES vetchium.hub_professional_emails (professional_email_id)
-        ON DELETE CASCADE,
+    challenge_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    professional_email_id uuid NOT NULL,
     code_hash bytea NOT NULL CHECK (octet_length(code_hash) = 32),
     attempt_count integer NOT NULL DEFAULT 0
         CHECK (attempt_count BETWEEN 0 AND 5),
@@ -388,7 +437,15 @@ CREATE TABLE vetchium.hub_professional_email_challenges (
     ),
     CONSTRAINT hub_professional_email_challenges_result_check CHECK (
         NOT (consumed_at IS NOT NULL AND superseded_at IS NOT NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (challenge_id, country_shard_id),
+    FOREIGN KEY (professional_email_id, country_shard_id)
+        REFERENCES vetchium.hub_professional_emails
+            (professional_email_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE UNIQUE INDEX hub_professional_email_challenges_active_email_idx
@@ -396,9 +453,8 @@ CREATE UNIQUE INDEX hub_professional_email_challenges_active_email_idx
     WHERE consumed_at IS NULL AND superseded_at IS NULL AND attempt_count < 5;
 
 CREATE TABLE vetchium.hub_work_experiences (
-    work_experience_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    work_experience_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    hub_user_did uuid NOT NULL,
     employer_domain vetchium.profile_domain NOT NULL,
     job_title text NOT NULL,
     start_month date NOT NULL,
@@ -431,16 +487,22 @@ CREATE TABLE vetchium.hub_work_experiences (
     ),
     CONSTRAINT hub_work_experiences_timestamps_check CHECK (
         updated_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (work_experience_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE INDEX hub_work_experiences_user_idx
     ON vetchium.hub_work_experiences (hub_user_did);
 
 CREATE TABLE vetchium.hub_certifications (
-    certification_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    certification_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    hub_user_did uuid NOT NULL,
     title text NOT NULL,
     credential_url text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -455,16 +517,22 @@ CREATE TABLE vetchium.hub_certifications (
     ),
     CONSTRAINT hub_certifications_timestamps_check CHECK (
         updated_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (certification_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE INDEX hub_certifications_user_idx
     ON vetchium.hub_certifications (hub_user_did);
 
 CREATE TABLE vetchium.hub_websites (
-    website_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    website_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    hub_user_did uuid NOT NULL,
     website_url text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
@@ -484,7 +552,14 @@ CREATE TABLE vetchium.hub_websites (
     ),
     CONSTRAINT hub_websites_timestamps_check CHECK (
         updated_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (website_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE TYPE vetchium.hub_language_ability_kind AS ENUM (
@@ -494,18 +569,22 @@ CREATE TYPE vetchium.hub_language_ability_kind AS ENUM (
 );
 
 CREATE TABLE vetchium.hub_language_abilities (
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    hub_user_did uuid NOT NULL,
     ability vetchium.hub_language_ability_kind NOT NULL,
     language_tag text NOT NULL CHECK (language_tag ~ '^[a-z]{2,3}$'),
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (hub_user_did, ability, language_tag)
+    PRIMARY KEY (hub_user_did, ability, language_tag, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE TABLE vetchium.hub_educational_qualifications (
-    educational_qualification_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    educational_qualification_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    hub_user_did uuid NOT NULL,
     institution_domain vetchium.profile_domain NOT NULL,
     degree text NOT NULL,
     title text,
@@ -541,7 +620,14 @@ CREATE TABLE vetchium.hub_educational_qualifications (
     ),
     CONSTRAINT hub_educational_qualifications_timestamps_check CHECK (
         updated_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (educational_qualification_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE INDEX hub_educational_qualifications_user_idx
@@ -619,7 +705,7 @@ CREATE TYPE vetchium.federation_operation_state AS ENUM (
 );
 
 CREATE TABLE vetchium.federation_operations (
-    operation_id uuid PRIMARY KEY,
+    operation_id uuid NOT NULL,
     command_id uuid NOT NULL UNIQUE,
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
     -- 'tenant' commands go to the home tenant of the authority principal,
@@ -669,7 +755,12 @@ CREATE TABLE vetchium.federation_operations (
     ),
     CONSTRAINT federation_operations_timestamps_check CHECK (
         updated_at >= created_at AND expires_at > created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (operation_id, country_shard_id),
+    UNIQUE (operation_id)
 );
 
 CREATE INDEX federation_operations_recoverable_commands_idx
@@ -1048,9 +1139,8 @@ CREATE TABLE vetchium.account_country_shards (
 );
 
 CREATE TABLE vetchium.hub_sessions (
-    hub_session_id uuid PRIMARY KEY DEFAULT uuidv7(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    hub_session_id uuid NOT NULL DEFAULT uuidv7(),
+    hub_user_did uuid NOT NULL,
     session_token_hash bytea NOT NULL UNIQUE
         CHECK (octet_length(session_token_hash) = 32),
     authenticated_at timestamptz NOT NULL DEFAULT now(),
@@ -1060,16 +1150,22 @@ CREATE TABLE vetchium.hub_sessions (
     CONSTRAINT hub_sessions_expiry_check CHECK (expires_at > created_at),
     CONSTRAINT hub_sessions_authentication_check CHECK (
         authenticated_at >= created_at AND authenticated_at <= expires_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (hub_session_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE INDEX hub_sessions_user_idx
     ON vetchium.hub_sessions (hub_user_did);
 
 CREATE TABLE vetchium.hub_login_challenges (
-    hub_login_challenge_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    hub_login_challenge_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    hub_user_did uuid NOT NULL,
     token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
     remembered boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -1078,16 +1174,22 @@ CREATE TABLE vetchium.hub_login_challenges (
     active boolean NOT NULL DEFAULT true,
     CONSTRAINT hub_login_challenges_expiry_check CHECK (
         expires_at > created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (hub_login_challenge_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE UNIQUE INDEX hub_login_challenges_active_user_idx
     ON vetchium.hub_login_challenges (hub_user_did) WHERE active;
 
 CREATE TABLE vetchium.hub_totp_enrollments (
-    hub_totp_enrollment_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    hub_totp_enrollment_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    hub_user_did uuid NOT NULL,
     token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
     secret_ciphertext bytea NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -1096,19 +1198,31 @@ CREATE TABLE vetchium.hub_totp_enrollments (
     active boolean NOT NULL DEFAULT true,
     CONSTRAINT hub_totp_enrollments_expiry_check CHECK (
         expires_at > created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (hub_totp_enrollment_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE UNIQUE INDEX hub_totp_enrollments_active_user_idx
     ON vetchium.hub_totp_enrollments (hub_user_did) WHERE active;
 
 CREATE TABLE vetchium.hub_totp_recovery_codes (
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    hub_user_did uuid NOT NULL,
     code_hash bytea NOT NULL CHECK (octet_length(code_hash) = 32),
     created_at timestamptz NOT NULL DEFAULT now(),
     consumed_at timestamptz,
-    PRIMARY KEY (hub_user_did, code_hash)
+    PRIMARY KEY (hub_user_did, code_hash, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE TABLE vetchium.hub_signup_requests (
@@ -1211,9 +1325,8 @@ CREATE INDEX hub_signup_completions_recovery_idx
     WHERE state NOT IN ('completed', 'failed');
 
 CREATE TABLE vetchium.hub_password_reset_tokens (
-    hub_password_reset_token_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    hub_password_reset_token_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    hub_user_did uuid NOT NULL,
     token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
@@ -1221,7 +1334,14 @@ CREATE TABLE vetchium.hub_password_reset_tokens (
     active boolean NOT NULL DEFAULT true,
     CONSTRAINT hub_password_reset_tokens_expiry_check CHECK (
         expires_at > created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (hub_password_reset_token_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE UNIQUE INDEX hub_password_reset_tokens_active_user_idx
@@ -1231,11 +1351,9 @@ CREATE UNIQUE INDEX hub_password_reset_tokens_active_user_idx
 -- recently authenticated session that asked for it, so another session of the
 -- same user cannot finish the change.
 CREATE TABLE vetchium.hub_email_change_challenges (
-    challenge_id uuid PRIMARY KEY,
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
-    hub_session_id uuid NOT NULL
-        REFERENCES vetchium.hub_sessions (hub_session_id) ON DELETE CASCADE,
+    challenge_id uuid NOT NULL,
+    hub_user_did uuid NOT NULL,
+    hub_session_id uuid NOT NULL,
     new_email_address text NOT NULL,
     code_hash bytea NOT NULL CHECK (octet_length(code_hash) = 32),
     attempt_count integer NOT NULL DEFAULT 0
@@ -1253,7 +1371,17 @@ CREATE TABLE vetchium.hub_email_change_challenges (
     ),
     CONSTRAINT hub_email_change_challenges_result_check CHECK (
         NOT (consumed_at IS NOT NULL AND superseded_at IS NOT NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (challenge_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (hub_session_id, country_shard_id)
+        REFERENCES vetchium.hub_sessions (hub_session_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE UNIQUE INDEX hub_email_change_challenges_active_user_idx
@@ -1268,10 +1396,8 @@ CREATE TYPE vetchium.hub_account_email_change_state AS ENUM (
 -- hub_email_change_challenges, which cascades away with its session: logout
 -- during a pending change must not destroy the address the change needs.
 CREATE TABLE vetchium.hub_account_email_changes (
-    operation_id uuid PRIMARY KEY
-        REFERENCES vetchium.federation_operations (operation_id),
-    hub_user_did uuid NOT NULL
-        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    operation_id uuid NOT NULL,
+    hub_user_did uuid NOT NULL,
     new_email_address text NOT NULL,
     new_email_digest bytea NOT NULL CHECK (octet_length(new_email_digest) = 32),
     old_email_digest bytea NOT NULL CHECK (octet_length(old_email_digest) = 32),
@@ -1302,7 +1428,16 @@ CREATE TABLE vetchium.hub_account_email_changes (
     ),
     CONSTRAINT hub_account_email_changes_timestamps_check CHECK (
         updated_at >= created_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (operation_id, country_shard_id),
+    FOREIGN KEY (operation_id, country_shard_id)
+        REFERENCES vetchium.federation_operations (operation_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE UNIQUE INDEX hub_account_email_changes_one_live
@@ -3771,9 +3906,8 @@ $$;
 -- holds no stage name, feedback, or Org user data. The Org may live in
 -- another tenant, so org_did has no foreign key.
 CREATE TABLE vetchium.hub_application_projections (
-    projection_id uuid PRIMARY KEY,
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    projection_id uuid NOT NULL,
+    hub_user_did uuid NOT NULL,
     org_did uuid NOT NULL,
     org_domain vetchium.org_domain NOT NULL,
     org_display_name text NOT NULL CHECK (length(btrim(org_display_name)) > 0),
@@ -3798,7 +3932,14 @@ CREATE TABLE vetchium.hub_application_projections (
         UNIQUE (hub_user_did, org_did, opening_number, application_number),
     CONSTRAINT hub_application_projections_activity_check CHECK (
         last_activity_at >= applied_at
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (projection_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_application_projections_list_idx
     ON vetchium.hub_application_projections
@@ -3809,9 +3950,8 @@ CREATE INDEX hub_application_projections_list_idx
 -- email by the workers, which hold the outbox key. It names no interview,
 -- offer, or result content.
 CREATE TABLE vetchium.hub_application_notices (
-    notice_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    notice_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    hub_user_did uuid NOT NULL,
     notice text NOT NULL CHECK (notice IN (
         'status_changed', 'interview_scheduled', 'interview_changed',
         'interview_cancelled', 'consent_requested', 'offer_extended',
@@ -3819,7 +3959,14 @@ CREATE TABLE vetchium.hub_application_notices (
     )),
     org_display_name text NOT NULL CHECK (length(btrim(org_display_name)) > 0),
     opening_title text NOT NULL CHECK (length(btrim(opening_title)) > 0),
-    created_at timestamptz NOT NULL DEFAULT now()
+    created_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (notice_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_application_notices_queue_idx
     ON vetchium.hub_application_notices (created_at, notice_id);
@@ -4271,8 +4418,7 @@ CREATE INDEX org_chat_request_creations_prune_idx
 -- It holds conversation metadata when one exists, but never message or note
 -- text. Portals name it by the agency's primary domain.
 CREATE TABLE vetchium.hub_agency_pointers (
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    hub_user_did uuid NOT NULL,
     agency_org_did uuid NOT NULL,
     agency_display_name text NOT NULL DEFAULT '',
     agency_domain text NOT NULL DEFAULT '',
@@ -4293,10 +4439,16 @@ CREATE TABLE vetchium.hub_agency_pointers (
     suggestions jsonb NOT NULL DEFAULT '[]'::jsonb,
     pointer_version bigint NOT NULL DEFAULT 1 CHECK (pointer_version >= 1),
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (hub_user_did, agency_org_did),
+    PRIMARY KEY (hub_user_did, agency_org_did, country_shard_id),
     CONSTRAINT hub_agency_pointers_has_request_check CHECK (
         has_request = (request IS NOT NULL)
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_agency_pointers_domain_idx
     ON vetchium.hub_agency_pointers (hub_user_did, agency_domain);
@@ -4311,14 +4463,20 @@ CREATE INDEX hub_agency_pointers_list_idx
 -- notification, written beside the pointer and turned into an outbox email by
 -- the workers. It names the agency and never message or note content.
 CREATE TABLE vetchium.hub_message_notices (
-    notice_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    notice_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    hub_user_did uuid NOT NULL,
     kind text NOT NULL DEFAULT 'message' CHECK (
         kind IN ('message', 'request', 'request_accepted')
     ),
     agency_display_name text NOT NULL CHECK (length(btrim(agency_display_name)) > 0),
-    created_at timestamptz NOT NULL DEFAULT now()
+    created_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (notice_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_message_notices_queue_idx
     ON vetchium.hub_message_notices (created_at, notice_id);
@@ -4326,11 +4484,16 @@ CREATE INDEX hub_message_notices_queue_idx
 -- Chat requests sent per Hub user per UTC day (MKT-REQ-006), counted before
 -- the command leaves, so a refused request still counts.
 CREATE TABLE vetchium.hub_chat_request_creations (
-    hub_user_did uuid NOT NULL REFERENCES vetchium.hub_users (hub_user_did)
-        ON DELETE CASCADE,
+    hub_user_did uuid NOT NULL,
     created_on date NOT NULL,
     created integer NOT NULL CHECK (created >= 1),
-    PRIMARY KEY (hub_user_did, created_on)
+    PRIMARY KEY (hub_user_did, created_on, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_chat_request_creations_prune_idx
     ON vetchium.hub_chat_request_creations (created_on, hub_user_did);
@@ -4340,10 +4503,14 @@ CREATE TABLE vetchium.hub_chat_request_sends (
     hub_user_did uuid NOT NULL,
     idempotency_key text NOT NULL,
     created_on date NOT NULL,
-    PRIMARY KEY (hub_user_did, idempotency_key),
-    FOREIGN KEY (hub_user_did, created_on)
-        REFERENCES vetchium.hub_chat_request_creations (hub_user_did, created_on)
-        ON DELETE CASCADE
+    PRIMARY KEY (hub_user_did, idempotency_key, country_shard_id),
+    FOREIGN KEY (hub_user_did, created_on, country_shard_id)
+        REFERENCES vetchium.hub_chat_request_creations
+            (hub_user_did, created_on, country_shard_id)
+        ON DELETE CASCADE,
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0)
 );
 CREATE INDEX hub_chat_request_sends_day_idx
     ON vetchium.hub_chat_request_sends (hub_user_did, created_on);
@@ -4355,8 +4522,7 @@ CREATE TYPE vetchium.hub_follow_state AS ENUM
 -- The authority for one pair (PST-REL-001): the remote user follows the local
 -- user, and the local user blocks the remote user.
 CREATE TABLE vetchium.hub_relationships (
-    local_hub_user_did uuid NOT NULL
-        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    local_hub_user_did uuid NOT NULL,
     remote_hub_user_did uuid NOT NULL,
     remote_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
@@ -4373,11 +4539,17 @@ CREATE TABLE vetchium.hub_relationships (
     version bigint NOT NULL DEFAULT 1,
     -- Set by a trigger on every change; the reaper reads it (PST-REL-015).
     updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (local_hub_user_did, remote_hub_user_did),
+    PRIMARY KEY (local_hub_user_did, remote_hub_user_did, country_shard_id),
     CHECK (local_hub_user_did <> remote_hub_user_did),
     CHECK (is_follower = (followed_at IS NOT NULL)),
     CHECK (is_blocked = (blocked_at IS NOT NULL)),
-    CHECK (NOT (is_follower AND is_blocked))
+    CHECK (NOT (is_follower AND is_blocked)),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (local_hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_relationships_blocks_idx ON vetchium.hub_relationships
     (local_hub_user_did, blocked_at DESC, remote_hub_user_did)
@@ -4408,8 +4580,7 @@ FOR EACH ROW EXECUTE FUNCTION vetchium.touch_hub_relationship();
 
 -- The local user's own view of one pair, for screens (PST-REL-008).
 CREATE TABLE vetchium.hub_relationship_copies (
-    local_hub_user_did uuid NOT NULL
-        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    local_hub_user_did uuid NOT NULL,
     remote_hub_user_did uuid NOT NULL,
     remote_handle text NOT NULL,
     remote_tenant_id text NOT NULL,
@@ -4419,10 +4590,16 @@ CREATE TABLE vetchium.hub_relationship_copies (
     blocked_by_remote boolean NOT NULL DEFAULT false,
     -- Set by a trigger on every change; the reaper reads it (PST-REL-015).
     updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (local_hub_user_did, remote_hub_user_did),
+    PRIMARY KEY (local_hub_user_did, remote_hub_user_did, country_shard_id),
     CHECK (local_hub_user_did <> remote_hub_user_did),
     CHECK ((follow_state IN ('pending', 'following'))
-        = (followed_at IS NOT NULL))
+        = (followed_at IS NOT NULL)),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (local_hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_relationship_copies_following_idx
     ON vetchium.hub_relationship_copies
@@ -4449,10 +4626,16 @@ FOR EACH ROW EXECUTE FUNCTION vetchium.touch_hub_relationship();
 
 -- One row per follow the user sent, for the daily limit (PST-FOL-004).
 CREATE TABLE vetchium.hub_follow_log (
-    follow_log_id uuid PRIMARY KEY DEFAULT uuidv7(),
-    hub_user_did uuid NOT NULL
-        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
-    followed_at timestamptz NOT NULL DEFAULT now()
+    follow_log_id uuid NOT NULL DEFAULT uuidv7(),
+    hub_user_did uuid NOT NULL,
+    followed_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (follow_log_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_follow_log_user_idx ON vetchium.hub_follow_log
     (hub_user_did, followed_at);
@@ -4462,8 +4645,7 @@ CREATE INDEX hub_follow_log_age_idx ON vetchium.hub_follow_log
 -- The reader's Timeline: one reference to a post for each followed author and
 -- the reader's own posts (PST-TL-001). The words stay in the author's tenant.
 CREATE TABLE vetchium.hub_timeline_entries (
-    reader_hub_user_did uuid NOT NULL
-        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    reader_hub_user_did uuid NOT NULL,
     author_hub_user_did uuid NOT NULL,
     author_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
@@ -4478,9 +4660,15 @@ CREATE TABLE vetchium.hub_timeline_entries (
     repeater_hub_user_did uuid,
     repeater_handle text,
     repeater_tenant_id text,
-    PRIMARY KEY (reader_hub_user_did, post_id),
+    PRIMARY KEY (reader_hub_user_did, post_id, country_shard_id),
     CHECK ((repeater_hub_user_did IS NULL) = (repeater_handle IS NULL)
-        AND (repeater_hub_user_did IS NULL) = (repeater_tenant_id IS NULL))
+        AND (repeater_hub_user_did IS NULL) = (repeater_tenant_id IS NULL)),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (reader_hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_timeline_entries_list_idx
     ON vetchium.hub_timeline_entries
@@ -4496,15 +4684,20 @@ CREATE INDEX hub_timeline_entries_age_idx
     ON vetchium.hub_timeline_entries (entry_at);
 
 CREATE TABLE vetchium.hub_user_mutes (
-    muter_hub_user_did uuid NOT NULL
-        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    muter_hub_user_did uuid NOT NULL,
     muted_hub_user_did uuid NOT NULL,
     muted_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
     muted_tenant_id text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (muter_hub_user_did, muted_hub_user_did),
-    CHECK (muter_hub_user_did <> muted_hub_user_did)
+    PRIMARY KEY (muter_hub_user_did, muted_hub_user_did, country_shard_id),
+    CHECK (muter_hub_user_did <> muted_hub_user_did),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (muter_hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_user_mutes_list_idx ON vetchium.hub_user_mutes
     (muter_hub_user_did, created_at DESC, muted_hub_user_did);
@@ -4516,10 +4709,9 @@ CREATE TYPE vetchium.hub_post_state AS ENUM ('live', 'removed', 'taken_down');
 CREATE TYPE vetchium.hub_quote_target_type AS ENUM ('timeline_post', 'opening');
 
 CREATE TABLE vetchium.hub_posts (
-    post_id text COLLATE "C" PRIMARY KEY
+    post_id text COLLATE "C" NOT NULL
         CHECK (post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
-    author_hub_user_did uuid NOT NULL
-        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    author_hub_user_did uuid NOT NULL,
     kind vetchium.hub_post_kind NOT NULL,
     body text,
     allow_replies boolean NOT NULL DEFAULT true,
@@ -4590,7 +4782,15 @@ CREATE TABLE vetchium.hub_posts (
             WHEN 'removed' THEN body IS NULL
             ELSE true
         END
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (post_id, country_shard_id),
+    UNIQUE (post_id),
+    FOREIGN KEY (author_hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE TRIGGER hub_posts_check_tag_oids
 BEFORE INSERT OR UPDATE OF tag_oids ON vetchium.hub_posts
@@ -4615,10 +4815,16 @@ CREATE UNIQUE INDEX hub_posts_live_repeat_idx ON vetchium.hub_posts
 -- commit that enqueues the events. Only this table changes while a fan-out
 -- runs, never hub_posts.
 CREATE TABLE vetchium.hub_post_fanouts (
-    post_id text COLLATE "C" PRIMARY KEY
-        REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
+    post_id text COLLATE "C" NOT NULL,
     -- The post's created_at, so the scan needs no join.
-    created_at timestamptz NOT NULL
+    created_at timestamptz NOT NULL,
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (post_id, country_shard_id),
+    FOREIGN KEY (post_id, country_shard_id)
+        REFERENCES vetchium.hub_posts (post_id, country_shard_id)
+        ON DELETE CASCADE
 );
 -- The fan-out scan (PST-TL-003).
 CREATE INDEX hub_post_fanouts_scan_idx ON vetchium.hub_post_fanouts
@@ -4627,11 +4833,17 @@ CREATE INDEX hub_post_fanouts_scan_idx ON vetchium.hub_post_fanouts
 -- The reply, quote, and Repeat counts of a post (PST-RPL-014). Only the count
 -- job writes it, so no request waits on a counter row. No row reads as 0.
 CREATE TABLE vetchium.hub_post_counters (
-    post_id text COLLATE "C" PRIMARY KEY
-        REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
+    post_id text COLLATE "C" NOT NULL,
     reply_count integer NOT NULL DEFAULT 0 CHECK (reply_count >= 0),
     quote_count integer NOT NULL DEFAULT 0 CHECK (quote_count >= 0),
-    repeat_count integer NOT NULL DEFAULT 0 CHECK (repeat_count >= 0)
+    repeat_count integer NOT NULL DEFAULT 0 CHECK (repeat_count >= 0),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (post_id, country_shard_id),
+    FOREIGN KEY (post_id, country_shard_id)
+        REFERENCES vetchium.hub_posts (post_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- One row for each change to a post's counts, inserted in the transaction of
@@ -4654,9 +4866,15 @@ CREATE TABLE vetchium.hub_post_count_deltas (
 
 -- The follower counts of Hub users (PST-FOL-010).
 CREATE TABLE vetchium.hub_user_counters (
-    hub_user_did uuid PRIMARY KEY
-        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
-    follower_count integer NOT NULL DEFAULT 0 CHECK (follower_count >= 0)
+    hub_user_did uuid NOT NULL,
+    follower_count integer NOT NULL DEFAULT 0 CHECK (follower_count >= 0),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (hub_user_did, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- One row for each follow or follow end at this user's tenant, applied once
@@ -4668,21 +4886,25 @@ CREATE TABLE vetchium.hub_user_count_deltas (
 );
 
 CREATE TABLE vetchium.hub_post_revisions (
-    post_id text COLLATE "C" NOT NULL
-        REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
+    post_id text COLLATE "C" NOT NULL,
     revision integer NOT NULL,
     body text NOT NULL,
     -- The tags of this revision (PST-POS-006).
     tag_oids text[],
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (post_id, revision)
+    PRIMARY KEY (post_id, revision, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (post_id, country_shard_id)
+        REFERENCES vetchium.hub_posts (post_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- Hub post quotes (agent-guides/posts.md, Quotes). The target owner's tenant
 -- holds one row for each quote post; the quoter's tenant holds the words.
 CREATE TABLE vetchium.hub_post_quotes (
-    target_post_id text COLLATE "C" NOT NULL
-        REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
+    target_post_id text COLLATE "C" NOT NULL,
     quoter_hub_user_did uuid NOT NULL,
     quoter_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
@@ -4690,7 +4912,13 @@ CREATE TABLE vetchium.hub_post_quotes (
     quote_post_id text COLLATE "C" NOT NULL
         CHECK (quote_post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (target_post_id, quote_post_id)
+    PRIMARY KEY (target_post_id, quote_post_id, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (target_post_id, country_shard_id)
+        REFERENCES vetchium.hub_posts (post_id, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_post_quotes_list_idx ON vetchium.hub_post_quotes
     (target_post_id, created_at DESC, quote_post_id DESC);
@@ -4699,8 +4927,7 @@ CREATE INDEX hub_post_quotes_list_idx ON vetchium.hub_post_quotes
 -- tenant holds one row for each live Repeat; the repeater's tenant holds the
 -- Repeat itself. Nobody lists the rows, so there is no list index.
 CREATE TABLE vetchium.hub_post_repeats (
-    target_post_id text COLLATE "C" NOT NULL
-        REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
+    target_post_id text COLLATE "C" NOT NULL,
     repeater_hub_user_did uuid NOT NULL,
     repeater_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
@@ -4708,7 +4935,13 @@ CREATE TABLE vetchium.hub_post_repeats (
     repeat_post_id text COLLATE "C" NOT NULL
         CHECK (repeat_post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (target_post_id, repeat_post_id)
+    PRIMARY KEY (target_post_id, repeat_post_id, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (target_post_id, country_shard_id)
+        REFERENCES vetchium.hub_posts (post_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 -- Hub post replies (agent-guides/posts.md, Replies). The reply author's tenant
@@ -4721,10 +4954,9 @@ CREATE TYPE vetchium.hub_post_reply_state AS ENUM (
 );
 
 CREATE TABLE vetchium.hub_reply_texts (
-    reply_id text COLLATE "C" PRIMARY KEY
+    reply_id text COLLATE "C" NOT NULL
         CHECK (reply_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
-    author_hub_user_did uuid NOT NULL
-        REFERENCES vetchium.hub_users (hub_user_did) ON DELETE CASCADE,
+    author_hub_user_did uuid NOT NULL,
     post_owner_hub_user_did uuid NOT NULL,
     post_owner_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
@@ -4760,7 +4992,15 @@ CREATE TABLE vetchium.hub_reply_texts (
                 AND char_length(body) BETWEEN 1 AND 512
                 AND body !~ '^\s|\s$'
         END
-    )
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (reply_id, country_shard_id),
+    UNIQUE (reply_id),
+    FOREIGN KEY (author_hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_reply_texts_author_tab_idx ON vetchium.hub_reply_texts
     (author_hub_user_did, created_at DESC, reply_id DESC)
@@ -4776,17 +5016,21 @@ CREATE INDEX hub_reply_texts_created_idx ON vetchium.hub_reply_texts
     (created_at, reply_id);
 
 CREATE TABLE vetchium.hub_reply_revisions (
-    reply_id text COLLATE "C" NOT NULL
-        REFERENCES vetchium.hub_reply_texts (reply_id) ON DELETE CASCADE,
+    reply_id text COLLATE "C" NOT NULL,
     revision integer NOT NULL,
     body text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (reply_id, revision)
+    PRIMARY KEY (reply_id, revision, country_shard_id),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (reply_id, country_shard_id)
+        REFERENCES vetchium.hub_reply_texts (reply_id, country_shard_id)
+        ON DELETE CASCADE
 );
 
 CREATE TABLE vetchium.hub_post_replies (
-    post_id text COLLATE "C" NOT NULL
-        REFERENCES vetchium.hub_posts (post_id) ON DELETE CASCADE,
+    post_id text COLLATE "C" NOT NULL,
     reply_id text COLLATE "C" NOT NULL
         CHECK (reply_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     parent_reply_id text COLLATE "C",
@@ -4809,12 +5053,18 @@ CREATE TABLE vetchium.hub_post_replies (
     -- (PST-RPL-014, PST-THR-004).
     child_row_count integer NOT NULL DEFAULT 0 CHECK (child_row_count >= 0),
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (post_id, reply_id),
-    FOREIGN KEY (post_id, parent_reply_id)
-        REFERENCES vetchium.hub_post_replies (post_id, reply_id),
+    PRIMARY KEY (post_id, reply_id, country_shard_id),
+    FOREIGN KEY (post_id, parent_reply_id, country_shard_id)
+        REFERENCES vetchium.hub_post_replies (post_id, reply_id, country_shard_id),
     CHECK ((state = 'author_removed') = (body IS NULL)),
     CHECK ((reply_to_reply_id IS NULL) = (reply_to_handle IS NULL)),
-    CHECK (reply_to_reply_id IS NULL OR parent_reply_id IS NOT NULL)
+    CHECK (reply_to_reply_id IS NULL OR parent_reply_id IS NOT NULL),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    FOREIGN KEY (post_id, country_shard_id)
+        REFERENCES vetchium.hub_posts (post_id, country_shard_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX hub_post_replies_top_idx ON vetchium.hub_post_replies
     (post_id, created_at, reply_id) WHERE parent_reply_id IS NULL;
@@ -5184,6 +5434,8 @@ DROP DOMAIN IF EXISTS vetchium.hub_frontend_locale;
 DROP DOMAIN IF EXISTS vetchium.profile_domain;
 DROP FUNCTION IF EXISTS vetchium.enforce_hub_profile_entry_limit();
 DROP FUNCTION IF EXISTS vetchium.array_is_distinct(text[]);
+DROP FUNCTION IF EXISTS vetchium.current_country_shard_id();
+DROP FUNCTION IF EXISTS vetchium.use_country_shard(integer);
 DROP FUNCTION IF EXISTS vetchium.require_audit();
 DROP FUNCTION IF EXISTS vetchium.touch_hub_relationship();
 DROP FUNCTION IF EXISTS vetchium.mark_transaction_audited();

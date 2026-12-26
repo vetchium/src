@@ -14,7 +14,7 @@ VALUES (
     sqlc.arg(author_handle), sqlc.arg(author_tenant_id), sqlc.arg(post_id),
     sqlc.arg(entry_at)
 )
-ON CONFLICT (reader_hub_user_did, post_id) DO UPDATE
+ON CONFLICT (reader_hub_user_did, post_id, country_shard_id) DO UPDATE
 SET author_hub_user_did = EXCLUDED.author_hub_user_did,
     author_handle = EXCLUDED.author_handle,
     author_tenant_id = EXCLUDED.author_tenant_id,
@@ -46,7 +46,7 @@ SELECT r.reader_hub_user_did, sqlc.arg(author_hub_user_did),
     sqlc.arg(author_handle), sqlc.arg(author_tenant_id), sqlc.arg(post_id),
     sqlc.arg(entry_at)
 FROM readers AS r
-ON CONFLICT (reader_hub_user_did, post_id) DO UPDATE
+ON CONFLICT (reader_hub_user_did, post_id, country_shard_id) DO UPDATE
 SET author_hub_user_did = EXCLUDED.author_hub_user_did,
     author_handle = EXCLUDED.author_handle,
     author_tenant_id = EXCLUDED.author_tenant_id,
@@ -100,7 +100,7 @@ SELECT r.reader_hub_user_did, sqlc.arg(author_hub_user_did),
     sqlc.arg(entry_at), sqlc.arg(repeater_hub_user_did),
     sqlc.arg(repeater_handle), sqlc.arg(repeater_tenant_id)
 FROM readers AS r
-ON CONFLICT (reader_hub_user_did, post_id) DO NOTHING;
+ON CONFLICT (reader_hub_user_did, post_id, country_shard_id) DO NOTHING;
 
 -- The follow backfill: one author's posts for one reader (PST-FOL-006).
 -- name: InsertHubTimelineEntries :execrows
@@ -115,7 +115,7 @@ FROM unnest(sqlc.arg(post_ids)::text[]) WITH ORDINALITY AS p (post_id, position)
 JOIN unnest(sqlc.arg(entry_ats)::timestamptz[])
     WITH ORDINALITY AS c (entry_at, position)
     ON c.position = p.position
-ON CONFLICT (reader_hub_user_did, post_id) DO UPDATE
+ON CONFLICT (reader_hub_user_did, post_id, country_shard_id) DO UPDATE
 SET author_hub_user_did = EXCLUDED.author_hub_user_did,
     author_handle = EXCLUDED.author_handle,
     author_tenant_id = EXCLUDED.author_tenant_id,

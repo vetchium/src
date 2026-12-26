@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T09
+current: T10
 phase: implement
 
 ## Tasks
@@ -22,7 +22,7 @@ T07 done Tenants: Keep a copy of country_shards and of looked-up accounts
 ### M3 Rows and writes name their country_shard
 
 T08 done Database: Give the follow log and the count deltas UUIDv7 keys
-T09 todo Database: Add country_shard_id to the Hub tables and their keys
+T09 done Database: Add country_shard_id to the Hub tables and their keys
 T10 todo Database: Add country_shard_id to the Org tables and their keys
 T11 todo Database: Add country_shard_id to ledgers, outboxes, and signup tables
 T12 todo Backend: Add transactions that name a country_shard

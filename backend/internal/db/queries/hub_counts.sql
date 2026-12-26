@@ -56,7 +56,7 @@ WITH picked AS MATERIALIZED (
         SELECT 1 FROM vetchium.hub_post_counters AS e
         WHERE e.post_id = pp.post_id
     )
-    ON CONFLICT (post_id) DO UPDATE
+    ON CONFLICT (post_id, country_shard_id) DO UPDATE
     SET reply_count = GREATEST(c.reply_count + EXCLUDED.reply_count, 0),
         quote_count = GREATEST(c.quote_count + EXCLUDED.quote_count, 0),
         repeat_count = GREATEST(c.repeat_count + EXCLUDED.repeat_count, 0)
@@ -115,7 +115,7 @@ WITH picked AS MATERIALIZED (
         SELECT 1 FROM vetchium.hub_user_counters AS e
         WHERE e.hub_user_did = pu.hub_user_did
     )
-    ON CONFLICT (hub_user_did) DO UPDATE
+    ON CONFLICT (hub_user_did, country_shard_id) DO UPDATE
     SET follower_count = GREATEST(c.follower_count + EXCLUDED.follower_count, 0)
     RETURNING c.hub_user_did
 )

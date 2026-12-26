@@ -247,7 +247,7 @@ WHERE p.post_id = sqlc.arg(post_id)
 SELECT r.post_id, r.reply_id, r.parent_reply_id, r.reply_to_reply_id,
     r.reply_to_handle, r.author_hub_user_did,
     r.author_handle, r.author_tenant_id, r.body, r.revision, r.state,
-    r.child_count, r.child_row_count, r.created_at
+    r.child_count, r.child_row_count, r.created_at, r.country_shard_id
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
   AND r.reply_id = sqlc.arg(reply_id)
@@ -281,7 +281,7 @@ WITH post AS (
     WHERE EXISTS (SELECT 1 FROM post)
       AND (sqlc.narg(parent_reply_id)::text IS NULL
            OR EXISTS (SELECT 1 FROM parent))
-    ON CONFLICT (post_id, reply_id) DO NOTHING
+    ON CONFLICT (post_id, reply_id, country_shard_id) DO NOTHING
     RETURNING 1
 )
 SELECT EXISTS (SELECT 1 FROM post) AS post_live,

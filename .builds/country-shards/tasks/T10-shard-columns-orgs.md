@@ -31,3 +31,9 @@ BRIEF "Common rules".
 - Every Org table of CS-TBL-001 has the column in its key.
 
 ## Carried over
+
+From T09: direct inserts with `ON CONFLICT` outside `db/queries` (Playwright
+specs, Go tests) need the number too; `rg "ON CONFLICT"` finds them, and only
+`make test-go` and Playwright fail on them. A query that lists every column of
+a changed table must add `country_shard_id` to its SELECT and RETURNING lists,
+never to an INSERT list.

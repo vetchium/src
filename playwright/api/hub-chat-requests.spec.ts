@@ -294,7 +294,7 @@ function presetHubCount(person: Applicant, created: number): void {
     `INSERT INTO vetchium.hub_chat_request_creations
        (hub_user_did, created_on, created)
      VALUES (${sqlLiteral(person.did)}::uuid, '${today}'::date, ${created})
-     ON CONFLICT (hub_user_did, created_on) DO UPDATE SET created = ${created}`,
+     ON CONFLICT (hub_user_did, created_on, country_shard_id) DO UPDATE SET created = ${created}`,
   );
 }
 

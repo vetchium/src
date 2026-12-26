@@ -20,7 +20,7 @@ WITH counted AS (
         hub_user_did, created_on, created
     )
     VALUES (sqlc.arg(hub_user_did), sqlc.arg(day)::date, 1)
-    ON CONFLICT (hub_user_did, created_on) DO UPDATE
+    ON CONFLICT (hub_user_did, created_on, country_shard_id) DO UPDATE
     SET created = vetchium.hub_chat_request_creations.created + 1
     WHERE vetchium.hub_chat_request_creations.created
         < sqlc.arg(max_per_day)::integer
@@ -50,7 +50,7 @@ INSERT INTO vetchium.hub_chat_request_sends (
     hub_user_did, idempotency_key, created_on
 )
 VALUES (sqlc.arg(hub_user_did), sqlc.arg(idempotency_key), sqlc.arg(day)::date)
-ON CONFLICT (hub_user_did, idempotency_key) DO NOTHING;
+ON CONFLICT (hub_user_did, idempotency_key, country_shard_id) DO NOTHING;
 
 -- name: HubChatRequestSendRecorded :one
 SELECT EXISTS (
