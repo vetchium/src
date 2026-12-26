@@ -15,6 +15,7 @@ import (
 	federationspec "github.com/vetchium/src/typespec/federation"
 	hubspec "github.com/vetchium/src/typespec/hub/applications"
 	"github.com/vetchium/src/typespec/orgs"
+	orgapplications "github.com/vetchium/src/typespec/orgs/applications"
 
 	"backend/internal/dbvalue"
 	"backend/internal/federation/events"
@@ -60,16 +61,18 @@ func TestProjectionNoticesAndRemovalIntegration(t *testing.T) {
 		"notices-"+dbvalue.FormatUUID(did)+"@example.com"); err != nil {
 		t.Fatal(err)
 	}
-	aggregate := AggregateID(orgDID, 4, 7)
+	application := orgapplications.ApplicationNumber(7)
+	aggregate := func() string { return AggregateID(orgDID, 4, int32(application)) }
+	aggregates := []string{AggregateID(orgDID, 4, 7), AggregateID(orgDID, 4, 8)}
 	defer func() {
 		_, _ = owner.Exec(ctx, `DELETE FROM vetchium.audit_events
             WHERE entity_id IN (SELECT event_id::text
-                FROM vetchium.federation_inbox WHERE aggregate_id = $1)`,
-			aggregate)
+                FROM vetchium.federation_inbox WHERE aggregate_id = ANY($1))`,
+			aggregates)
 		_, _ = owner.Exec(ctx, `DELETE FROM vetchium.federation_inbox
-            WHERE aggregate_id = $1`, aggregate)
+            WHERE aggregate_id = ANY($1)`, aggregates)
 		_, _ = owner.Exec(ctx, `DELETE FROM vetchium.federation_event_watermarks
-            WHERE aggregate_id = $1`, aggregate)
+            WHERE aggregate_id = ANY($1)`, aggregates)
 		_, _ = owner.Exec(ctx, `DELETE FROM vetchium.hub_users
             WHERE hub_user_did = $1`, did)
 	}()
@@ -93,7 +96,7 @@ func TestProjectionNoticesAndRemovalIntegration(t *testing.T) {
 				Type: directoryspec.PrincipalHubUser, DID: did,
 			},
 			AggregateType: federationspec.OrgApplicationAggregate,
-			AggregateID:   aggregate, AggregateVersion: version, Payload: body,
+			AggregateID:   aggregate(), AggregateVersion: version, Payload: body,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +108,7 @@ func TestProjectionNoticesAndRemovalIntegration(t *testing.T) {
 			federationspec.HubApplicationChangedPayload{
 				OrgDID:    orgs.OrgDID(dbvalue.FormatUUID(orgDID)),
 				OrgDomain: "notices.example", OrgDisplayName: "Notices Org",
-				OpeningNumber: 4, OpeningTitle: "Engineer", ApplicationNumber: 7,
+				OpeningNumber: 4, OpeningTitle: "Engineer", ApplicationNumber: application,
 				Status: status, PendingActions: []hubspec.PendingActionKind{},
 				AppliedAt:      applied,
 				LastActivityAt: applied.Add(time.Duration(version) * time.Hour),
@@ -178,5 +181,14 @@ func TestProjectionNoticesAndRemovalIntegration(t *testing.T) {
 	if projected() != 0 {
 		t.Fatalf("projection rows after a change delayed past the removal = %d",
 			projected())
+	}
+
+	// A status change that overtakes the applicant's own apply still sends.
+	application = 8
+	change(2, hubspec.InReview, federationspec.NoticeStatusChanged)
+	change(1, hubspec.Applied, "")
+	want = append(want, "status_changed:Notices Org:Engineer")
+	if got := notices(); len(got) != 3 || got[2] != want[2] {
+		t.Fatalf("notices after an overtaken apply = %v, want %v", got, want)
 	}
 }

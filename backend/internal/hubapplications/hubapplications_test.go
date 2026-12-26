@@ -214,19 +214,17 @@ func TestNotifiesOnlyForRealChangesTheApplicantDidNotCause(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		payload  federationspec.HubApplicationChangedPayload
-		known    bool
 		previous string
 		want     bool
 	}{
-		{"no notice", status("", hubspec.InReview), true, "applied", false},
-		{"status changed", status(federationspec.NoticeStatusChanged, hubspec.InReview), true, "applied", true},
-		{"status repeated", status(federationspec.NoticeStatusChanged, hubspec.InReview), true, "in_review", false},
-		{"first projection", status(federationspec.NoticeStatusChanged, hubspec.InReview), false, "", false},
-		{"withdrawn", status(federationspec.NoticeStatusChanged, hubspec.Withdrawn), true, "applied", false},
-		{"interview", status(federationspec.NoticeInterviewScheduled, hubspec.Interviewing), true, "interviewing", true},
-		{"offer expiring", status(federationspec.NoticeOfferExpiring, hubspec.Offered), true, "offered", true},
+		{"no notice", status("", hubspec.InReview), "applied", false},
+		{"status changed", status(federationspec.NoticeStatusChanged, hubspec.InReview), "applied", true},
+		{"status repeated", status(federationspec.NoticeStatusChanged, hubspec.InReview), "in_review", false},
+		{"withdrawn", status(federationspec.NoticeStatusChanged, hubspec.Withdrawn), "applied", false},
+		{"interview", status(federationspec.NoticeInterviewScheduled, hubspec.Interviewing), "interviewing", true},
+		{"offer expiring", status(federationspec.NoticeOfferExpiring, hubspec.Offered), "offered", true},
 	} {
-		if got := notifies(test.payload, test.known, test.previous); got != test.want {
+		if got := notifies(test.payload, test.previous); got != test.want {
 			t.Errorf("%s: notifies = %v, want %v", test.name, got, test.want)
 		}
 	}

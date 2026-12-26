@@ -411,8 +411,13 @@ func Project(ctx context.Context, tx pgx.Tx, event events.Event) error {
 			OpeningNumber:     int32(payload.OpeningNumber),
 			ApplicationNumber: int32(payload.ApplicationNumber),
 		})
-	known := err == nil
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Every application starts as applied. Events are delivered in
+		// parallel, so a later change can overtake the first one, which is
+		// then superseded; the applicant must still hear of the change.
+		previous, err = string(hubspec.Applied), nil
+	}
+	if err != nil {
 		return fmt.Errorf("read application projection: %w", err)
 	}
 	if err := q.UpsertHubApplicationProjection(ctx,
@@ -430,7 +435,7 @@ func Project(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		}); err != nil {
 		return err
 	}
-	if !notifies(payload, known, previous) {
+	if !notifies(payload, previous) {
 		return nil
 	}
 	return q.InsertHubApplicationNotice(ctx,
@@ -442,17 +447,16 @@ func Project(ctx context.Context, tx pgx.Tx, event events.Event) error {
 }
 
 // notifies decides whether the event emails the applicant. A status_changed
-// notice emails only a real change of an application the applicant already
-// has, and never the applicant's own withdrawal.
+// notice emails only a real change from the previous status, and never the
+// applicant's own withdrawal.
 func notifies(
-	payload federationspec.HubApplicationChangedPayload, known bool,
-	previous string,
+	payload federationspec.HubApplicationChangedPayload, previous string,
 ) bool {
 	switch payload.Notice {
 	case "":
 		return false
 	case federationspec.NoticeStatusChanged:
-		return known && previous != string(payload.Status) &&
+		return previous != string(payload.Status) &&
 			payload.Status != hubspec.Withdrawn
 	default:
 		return true
