@@ -37,3 +37,4 @@ BRIEF "Common rules", and all of `make test`.
 - `make test` passes.
 
 ## Carried over
+From T06: `backend/internal/directoryclient/routes.go` holds the per-process copy (`shardCache`, `tenantOf`, `CountryShardID`) that this task replaces, and the `*Route`, `HubPrincipal`, and `OrgPrincipal` types that add `HomeTenantID` to directory answers. Tests of directory callers use `directoryclient/directorytest`. A refused command (unknown or foreign number) writes no ledger row. CI `ind1` cannot reach the coordinator.

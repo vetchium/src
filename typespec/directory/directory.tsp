@@ -53,8 +53,8 @@ model ResolveProfileSlugResponse {
   hub_user_did: Vetchium.Hub.HubUserDID;
   slug: string;
   kind: ProfileSlugKind;
-  home_tenant_id: TenantID;
-  routing_version: int64;
+  country_shard_id: CountryShardID;
+  country_shard_version: int64;
 }
 
 @pattern("^[0-9a-f]{64}$")
@@ -67,7 +67,7 @@ model ReserveHubPrincipalRequest {
   command_id: CommandID;
   hub_user_did: Vetchium.Hub.HubUserDID;
   handle: Vetchium.Hub.HubHandle;
-  home_tenant_id: TenantID;
+  country_shard_id: CountryShardID;
   provisioning_expires_at: utcDateTime;
   account_email_digest: EmailDigest;
   digest_key_id: DigestKeyID;
@@ -95,8 +95,8 @@ model PrincipalCommandResponse {
   hub_user_did: Vetchium.Hub.HubUserDID;
   handle: Vetchium.Hub.HubHandle;
   profile_alias: HubAlias | null;
-  home_tenant_id: TenantID;
-  routing_version: int64;
+  country_shard_id: CountryShardID;
+  country_shard_version: int64;
   state: "provisioning" | "active";
 }
 
@@ -107,8 +107,8 @@ model ResolveOrgDomainRequest {
 model ResolveOrgDomainResponse {
   org_did: Vetchium.Orgs.OrgDID;
   domain: Vetchium.Orgs.OrgDomain;
-  home_tenant_id: TenantID;
-  routing_version: int64;
+  country_shard_id: CountryShardID;
+  country_shard_version: int64;
 }
 
 /** Reserves a provisioning Org and its first domain in one step. The domain
@@ -118,7 +118,7 @@ model ReserveOrgPrincipalRequest {
   command_id: CommandID;
   org_did: Vetchium.Orgs.OrgDID;
   domain: Vetchium.Orgs.OrgDomain;
-  home_tenant_id: TenantID;
+  country_shard_id: CountryShardID;
   provisioning_expires_at: utcDateTime;
 }
 
@@ -147,8 +147,8 @@ model ClaimOrgDomainRequest {
 model OrgPrincipalCommandResponse {
   org_did: Vetchium.Orgs.OrgDID;
   domain: Vetchium.Orgs.OrgDomain | null;
-  home_tenant_id: TenantID;
-  routing_version: int64;
+  country_shard_id: CountryShardID;
+  country_shard_version: int64;
   state: "provisioning" | "active";
 }
 
@@ -171,8 +171,8 @@ model ResolvePrincipalRequest {
 model ResolvePrincipalResponse {
   principal_type: PrincipalType;
   principal_did: PrincipalDID;
-  home_tenant_id: TenantID;
-  routing_version: int64;
+  country_shard_id: CountryShardID;
+  country_shard_version: int64;
 }
 
 model ResolveHubAccountEmailRequest {
@@ -182,7 +182,8 @@ model ResolveHubAccountEmailRequest {
 
 /** Never reveals the DID (GU-DIR-001). */
 model ResolveHubAccountEmailResponse {
-  home_tenant_id: TenantID;
+  country_shard_id: CountryShardID;
+  country_shard_version: int64;
 }
 
 model ReserveHubAccountEmailChangeRequest {

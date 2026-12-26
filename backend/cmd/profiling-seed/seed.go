@@ -225,9 +225,21 @@ type regionSeeder struct {
 	global       *pgxpool.Pool
 	log          *slog.Logger
 	have         existing
+	countryShard int32
 }
 
 func (s regionSeeder) seed(ctx context.Context) (*regionAccounts, error) {
+	shardID, err := globaldb.New(s.global).FindCountryShard(
+		ctx, globaldb.FindCountryShardParams{
+			DataCountry: s.region.country, TenantID: s.region.id,
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"country_shard for %s in %s: %w", s.region.country, s.region.id, err,
+		)
+	}
+	s.countryShard = shardID
 	result := &regionAccounts{BaseURL: s.region.baseURL}
 	if err := s.seedOrgs(ctx, result); err != nil {
 		return nil, fmt.Errorf("seed Orgs: %w", err)
@@ -291,7 +303,7 @@ func (s regionSeeder) seedHubUsers(
 		}
 		sessions := tenantdb.InsertHubSessionsParams{TenantID: s.region.id}
 		principals := globaldb.InsertHubPrincipalsParams{
-			HomeTenantID: s.region.id,
+			CountryShardID: s.countryShard, TenantID: s.region.id,
 		}
 		batch := make([]hubAccount, 0, rows)
 		for number := start; number < end; number++ {
@@ -360,9 +372,10 @@ func (s regionSeeder) hubPayload(
 	did pgtype.UUID, handle string, state directoryspec.PrincipalState,
 ) (string, error) {
 	return auditPayload(directoryspec.PrincipalCommandResponse{
-		HubUserDID: hub.HubUserDID(dbvalue.FormatUUID(did)),
-		Handle:     hub.HubHandle(handle), HomeTenantID: directoryspec.TenantID(s.region.id),
-		RoutingVersion: 1, State: state,
+		HubUserDID:          hub.HubUserDID(dbvalue.FormatUUID(did)),
+		Handle:              hub.HubHandle(handle),
+		CountryShardID:      directoryspec.CountryShardID(s.countryShard),
+		CountryShardVersion: 1, State: state,
 	})
 }
 
@@ -409,7 +422,7 @@ func (s regionSeeder) seedOrgs(
 			TenantID:     s.region.id,
 		}
 		principals := globaldb.InsertOrgPrincipalsParams{
-			HomeTenantID: s.region.id,
+			CountryShardID: s.countryShard, TenantID: s.region.id,
 		}
 		batch := make([]orgAccount, 0, end-start)
 		for number := start; number < end; number++ {
@@ -496,7 +509,8 @@ func (s regionSeeder) orgPayload(
 	orgDomain := orgs.OrgDomain(domain)
 	return auditPayload(directoryspec.OrgPrincipalCommandResponse{
 		OrgDID: orgs.OrgDID(dbvalue.FormatUUID(did)), Domain: &orgDomain,
-		HomeTenantID: directoryspec.TenantID(s.region.id), RoutingVersion: 1,
-		State: state,
+		CountryShardID:      directoryspec.CountryShardID(s.countryShard),
+		CountryShardVersion: 1,
+		State:               state,
 	})
 }

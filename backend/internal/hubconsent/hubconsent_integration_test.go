@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -137,15 +139,17 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	home := directoryspec.TenantID("sgp")
 	if string(request.PrincipalDID) == dbvalue.FormatUUID(f.elsewhere) {
 		home = "deu"
 	}
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID, HomeTenantID: home,
-		RoutingVersion: 1,
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType: request.PrincipalType,
+			PrincipalDID:  request.PrincipalDID,
+		},
+		HomeTenantID: home,
 	}, nil, nil
 }
 

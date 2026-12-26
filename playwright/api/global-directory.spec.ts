@@ -19,7 +19,7 @@ import type {
   ResolveProfileSlugResponse,
   SetHubAliasRequest,
 } from "typespec/directory/directory";
-import { cleanupHubAliasClaim } from "../lib/admin-db.ts";
+import { cleanupHubAliasClaim, countryShardID } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { coordinator, coordinatorContext } from "../lib/coordinator.ts";
 import { meshRelayRequest } from "../lib/mesh.ts";
@@ -92,7 +92,7 @@ function freshReservation(
     command_id: randomUUID(),
     hub_user_did: randomHubUserDID(),
     handle: randomHubHandle(),
-    home_tenant_id: homeTenantID,
+    country_shard_id: countryShardID(homeTenantID),
     provisioning_expires_at: new Date(Date.now() + 60_000).toISOString(),
     account_email_digest: randomEmailDigest(),
     digest_key_id: DIGEST_KEY_ID,
@@ -454,8 +454,8 @@ test("resolve-principal returns the home tenant of an active Hub user or Org", a
     expect((await hub.json()) as ResolvePrincipalResponse).toEqual({
       principal_type: "hub_user",
       principal_did: hubUserDID,
-      home_tenant_id: "usa1",
-      routing_version: 1,
+      country_shard_id: countryShardID("usa1"),
+      country_shard_version: 1,
     });
 
     const orgDID = randomHubUserDID();
@@ -467,7 +467,7 @@ test("resolve-principal returns the home tenant of an active Hub user or Org", a
           command_id: randomUUID(),
           org_did: orgDID,
           domain,
-          home_tenant_id: "usa1",
+          country_shard_id: countryShardID("usa1"),
           provisioning_expires_at: new Date(Date.now() + 60_000).toISOString(),
         },
       },
@@ -492,7 +492,8 @@ test("resolve-principal returns the home tenant of an active Hub user or Org", a
     expect((await org.json()) as ResolvePrincipalResponse).toMatchObject({
       principal_type: "org",
       principal_did: orgDID,
-      home_tenant_id: "usa1",
+      country_shard_id: countryShardID("usa1"),
+      country_shard_version: 1,
     });
 
     // The type selects the namespace: a Hub user DID is no Org.
@@ -531,8 +532,8 @@ test("resolve-profile-slug resolves an active principal's handle", async ({
       hub_user_did: hubUserDID,
       slug: handle,
       kind: "handle",
-      home_tenant_id: "sgp",
-      routing_version: 1,
+      country_shard_id: countryShardID("sgp"),
+      country_shard_version: 1,
     });
   } finally {
     await context.dispose();
@@ -589,8 +590,8 @@ test("reserve-hub-principal deduplicates a repeated command and rejects a change
       hub_user_did: reservation.hub_user_did,
       handle: reservation.handle,
       profile_alias: null,
-      home_tenant_id: "sgp",
-      routing_version: 1,
+      country_shard_id: countryShardID("sgp"),
+      country_shard_version: 1,
       state: "provisioning",
     });
 
@@ -638,7 +639,7 @@ test("reserve-hub-principal rejects a caller reserving another tenant's principa
     const corrected = await reserveHubPrincipal(context, {
       ...reservation,
       command_id: randomUUID(),
-      home_tenant_id: "sgp",
+      country_shard_id: countryShardID("sgp"),
     });
     expect(corrected.status(), await corrected.text()).toBe(200);
   } finally {
@@ -765,8 +766,8 @@ test("activate-hub-principal activates a reserved principal and makes it resolva
       hub_user_did: reservation.hub_user_did,
       handle: reservation.handle,
       profile_alias: null,
-      home_tenant_id: "sgp",
-      routing_version: 1,
+      country_shard_id: countryShardID("sgp"),
+      country_shard_version: 1,
       state: "active",
     });
 
@@ -1084,7 +1085,8 @@ test("resolve-hub-account-email names only the home tenant of a held address", a
     expect(resolved.status(), await resolved.text()).toBe(200);
     expect(resolved.headers()["cache-control"]).toBe("no-store");
     expect(await resolved.json()).toEqual({
-      home_tenant_id: "sgp",
+      country_shard_id: countryShardID("sgp"),
+      country_shard_version: 1,
     } satisfies ResolveHubAccountEmailResponse);
 
     await expectDirectoryProblem(

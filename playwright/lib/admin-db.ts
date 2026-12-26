@@ -1294,6 +1294,79 @@ export function hubUserDIDForHandle(
   return did;
 }
 
+// The country whose number each CI tenant's test accounts carry.
+const SHARD_COUNTRY: Record<string, string> = {
+  deu: "DE",
+  ind1: "IN",
+  sgp: "SG",
+  usa1: "US",
+};
+
+// Any country: no signup or test account uses the pair.
+const ABSENT_TENANT_COUNTRY = "AQ";
+
+const countryShardIDs = new Map<string, number>();
+
+/**
+ * The number of a tenant's test accounts in the global directory. A tenant
+ * that does not exist, which tests use for one that does not answer, gets its
+ * own number here.
+ */
+export function countryShardID(tenant: string): number {
+  const known = countryShardIDs.get(tenant);
+  if (known !== undefined) return known;
+  const country = SHARD_COUNTRY[tenant];
+  if (country === undefined) {
+    globalSQLScalar(`
+      SET session_replication_role = replica;
+      INSERT INTO vetchium.country_shards (data_country, tenant_id)
+      VALUES (${sqlLiteral(ABSENT_TENANT_COUNTRY)}, ${sqlLiteral(tenant)})
+      ON CONFLICT (data_country, tenant_id) DO NOTHING;
+      SET session_replication_role = DEFAULT;
+    `);
+  }
+  const id = Number(
+    globalSQLScalar(`
+      SELECT country_shard_id::text FROM vetchium.country_shards
+      WHERE data_country = ${sqlLiteral(country ?? ABSENT_TENANT_COUNTRY)}
+        AND tenant_id = ${sqlLiteral(tenant)};
+    `),
+  );
+  if (!Number.isInteger(id) || id < 101) {
+    throw new Error(`no country_shard for tenant ${tenant}`);
+  }
+  countryShardIDs.set(tenant, id);
+  return id;
+}
+
+export function removeTestCountryShards(): void {
+  const tenants = Object.keys(SHARD_COUNTRY).map(sqlLiteral).join(", ");
+  globalSQLScalar(`
+    SET session_replication_role = replica;
+    DELETE FROM vetchium.country_shards WHERE tenant_id NOT IN (${tenants});
+    SET session_replication_role = DEFAULT;
+  `);
+}
+
+/**
+ * Makes the directory say that an account lives in another tenant. An account
+ * never changes its number in the product, so this turns the trigger off.
+ */
+export function moveGlobalPrincipal(
+  kind: "hub" | "org",
+  did: string,
+  tenant: string,
+): void {
+  const key = kind === "hub" ? "hub_user_did" : "org_did";
+  globalSQLScalar(`
+    SET session_replication_role = replica;
+    UPDATE vetchium.${kind}_principals
+    SET country_shard_id = ${countryShardID(tenant)}
+    WHERE ${key} = ${sqlLiteral(did)}::uuid;
+    SET session_replication_role = DEFAULT;
+  `);
+}
+
 /**
  * Seeds an active global principal homed at `homeTenantID`, reachable through
  * `alias`, without going through signup. Federation tests use it to address a
@@ -1318,10 +1391,10 @@ export function seedGlobalHubPrincipal(
   }
   globalSQLScalar(`
     INSERT INTO vetchium.hub_principals (
-      hub_user_did, home_tenant_id, state, routing_version,
+      hub_user_did, country_shard_id, state,
       directory_version, provisioning_operation_id, activated_at
     ) VALUES (
-      ${sqlLiteral(hubUserDID)}, ${sqlLiteral(homeTenantID)}, 'active', 1, 1,
+      ${sqlLiteral(hubUserDID)}, ${countryShardID(homeTenantID)}, 'active', 1,
       gen_random_uuid(), now()
     );
     INSERT INTO vetchium.hub_profile_slugs (slug, hub_user_did, kind)
@@ -1376,10 +1449,12 @@ export function globalHubPrincipal(hubUserDID: string): {
   const value = globalSQLScalar(`
     SELECT json_build_object(
       'handle', slug.slug,
-      'homeTenantID', principal.home_tenant_id,
+      'homeTenantID', shard.tenant_id,
       'state', principal.state
     )::text
     FROM vetchium.hub_principals AS principal
+    JOIN vetchium.country_shards AS shard
+      ON shard.country_shard_id = principal.country_shard_id
     JOIN vetchium.hub_profile_slugs AS slug
       ON slug.hub_user_did = principal.hub_user_did
       AND slug.kind = 'handle'

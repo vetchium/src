@@ -82,8 +82,11 @@ func TestDowngradeAliasReleaseRecovery(t *testing.T) {
 		{
 			name: "released", outcome: directoryclient.Outcome{
 				Status: http.StatusOK,
-				Principal: &directoryspec.PrincipalCommandResponse{
-					HubUserDID: hubspec.HubUserDID(did), HomeTenantID: "sgp",
+				Principal: &directoryclient.HubPrincipal{
+					PrincipalCommandResponse: directoryspec.PrincipalCommandResponse{
+						HubUserDID: hubspec.HubUserDID(did),
+					},
+					HomeTenantID: "sgp",
 				},
 			},
 			wantState:  sqlc.VetchiumFederationOperationStateSucceeded,
@@ -107,8 +110,11 @@ func TestDowngradeAliasReleaseRecovery(t *testing.T) {
 		{
 			name: "inconsistent principal", outcome: directoryclient.Outcome{
 				Status: http.StatusOK,
-				Principal: &directoryspec.PrincipalCommandResponse{
-					HubUserDID: hubspec.HubUserDID(did), HomeTenantID: "usa1",
+				Principal: &directoryclient.HubPrincipal{
+					PrincipalCommandResponse: directoryspec.PrincipalCommandResponse{
+						HubUserDID: hubspec.HubUserDID(did),
+					},
+					HomeTenantID: "usa1",
 				},
 			}, wantRetry: 1,
 		},

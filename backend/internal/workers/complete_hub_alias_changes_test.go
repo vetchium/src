@@ -120,8 +120,10 @@ func TestAliasChangeRecoveryPreflightAndRemoteOutcomes(t *testing.T) {
 			1, sqlc.VetchiumFederationOperationStateFailed, http.StatusConflict},
 		{"inconsistent principal is not accepted", true, 0,
 			directoryclient.Outcome{Status: http.StatusOK,
-				Principal: &directoryspec.PrincipalCommandResponse{
-					HubUserDID:   hubspec.HubUserDID("00000000-0000-7000-8000-000000000003"),
+				Principal: &directoryclient.HubPrincipal{
+					PrincipalCommandResponse: directoryspec.PrincipalCommandResponse{
+						HubUserDID: hubspec.HubUserDID("00000000-0000-7000-8000-000000000003"),
+					},
 					HomeTenantID: "usa1",
 				}}, nil, 1, "", 0},
 	} {

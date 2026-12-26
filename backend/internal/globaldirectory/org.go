@@ -45,11 +45,11 @@ func changedOrgMutation(
 
 func (s *Service) orgCommand(
 	ctx context.Context, caller directoryspec.TenantID, operation string,
-	commandID directoryspec.CommandID, request any,
+	commandID directoryspec.CommandID, request any, account accountShard,
 	work func(*sqlc.Queries) (orgMutation, *problem.Details, error),
 ) (OrgOutcome, error) {
 	outcome, err := runCommand(
-		ctx, s.pool, caller, operation, commandID, request, work,
+		ctx, s.pool, caller, operation, commandID, request, account, work,
 	)
 	return OrgOutcome{
 		Status: outcome.status, Org: outcome.body, Problem: outcome.problem,
@@ -69,10 +69,10 @@ func (s *Service) ResolveOrgDomain(
 		)
 	}
 	return directoryspec.ResolveOrgDomainResponse{
-		OrgDID:         orgs.OrgDID(dbvalue.FormatUUID(row.OrgDid)),
-		Domain:         orgs.OrgDomain(row.Domain),
-		HomeTenantID:   directoryspec.TenantID(row.HomeTenantID),
-		RoutingVersion: row.RoutingVersion,
+		OrgDID:              orgs.OrgDID(dbvalue.FormatUUID(row.OrgDid)),
+		Domain:              orgs.OrgDomain(row.Domain),
+		CountryShardID:      directoryspec.CountryShardID(row.CountryShardID),
+		CountryShardVersion: row.CountryShardVersion,
 	}, nil
 }
 
@@ -81,18 +81,13 @@ func (s *Service) ReserveOrgPrincipal(
 	request directoryspec.ReserveOrgPrincipalRequest,
 ) (OrgOutcome, error) {
 	return s.orgCommand(ctx, caller, reserveOrgOperation, request.CommandID,
-		request,
+		request, requestedShard(caller, request.CountryShardID),
 		func(q *sqlc.Queries) (orgMutation, *problem.Details, error) {
-			if request.HomeTenantID != caller {
-				return orgMutation{}, details(
-					coordinatorproblem.DirectoryCallerTenantMismatchError,
-				), nil
-			}
 			did, _ := dbvalue.ParseUUID(string(request.OrgDID))
 			commandID, _ := dbvalue.ParseUUID(string(request.CommandID))
 			row, err := q.ReserveOrgPrincipal(
 				ctx, sqlc.ReserveOrgPrincipalParams{
-					OrgDid: did, HomeTenantID: string(request.HomeTenantID),
+					OrgDid: did, CountryShardID: int32(request.CountryShardID),
 					CommandID: commandID,
 					ProvisioningExpiresAt: dbvalue.Timestamp(
 						request.ProvisioningExpiresAt,
@@ -120,8 +115,8 @@ func (s *Service) ReserveOrgPrincipal(
 			domain := pgtype.Text{String: row.Domain, Valid: true}
 			return changedOrgMutation(
 				orgResponse(
-					row.OrgDid, domain, row.HomeTenantID,
-					row.RoutingVersion, row.State,
+					row.OrgDid, domain, row.CountryShardID,
+					row.CountryShardVersion, row.State,
 				),
 				row.DirectoryVersion,
 				"global_directory.org_principal_reserved",
@@ -135,31 +130,11 @@ func (s *Service) ActivateOrgPrincipal(
 	ctx context.Context, caller directoryspec.TenantID,
 	request directoryspec.ActivateOrgPrincipalRequest,
 ) (OrgOutcome, error) {
+	did, _ := dbvalue.ParseUUID(string(request.OrgDID))
 	return s.orgCommand(ctx, caller, activateOrgOperation, request.CommandID,
-		request,
+		request, orgAccountShard(caller, did),
 		func(q *sqlc.Queries) (orgMutation, *problem.Details, error) {
-			did, _ := dbvalue.ParseUUID(string(request.OrgDID))
-			principal, err := q.GetOrgPrincipal(ctx, did)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return orgMutation{}, details(
-					coordinatorproblem.DirectoryStateConflictError,
-				), nil
-			}
-			if err != nil {
-				return orgMutation{}, nil, fmt.Errorf(
-					"get Org principal for activation: %w", err,
-				)
-			}
-			if principal.HomeTenantID != string(caller) {
-				return orgMutation{}, details(
-					coordinatorproblem.DirectoryCallerTenantMismatchError,
-				), nil
-			}
-			activated, err := q.ActivateOrgPrincipal(
-				ctx, sqlc.ActivateOrgPrincipalParams{
-					OrgDid: did, CallerTenantID: string(caller),
-				},
-			)
+			activated, err := q.ActivateOrgPrincipal(ctx, did)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return orgMutation{}, details(
 					coordinatorproblem.DirectoryStateConflictError,
@@ -187,12 +162,11 @@ func (s *Service) ReleaseOrgDomain(
 	ctx context.Context, caller directoryspec.TenantID,
 	request directoryspec.ReleaseOrgDomainRequest,
 ) (OrgOutcome, error) {
+	did, _ := dbvalue.ParseUUID(string(request.OrgDID))
 	return s.orgCommand(ctx, caller, releaseOrgOperation, request.CommandID,
-		request,
+		request, orgAccountShard(caller, did),
 		func(q *sqlc.Queries) (orgMutation, *problem.Details, error) {
-			did, locked, rejection, err := lockActiveOrg(
-				ctx, q, caller, request.OrgDID,
-			)
+			locked, rejection, err := lockActiveOrg(ctx, q, did)
 			if rejection != nil || err != nil {
 				return orgMutation{}, rejection, err
 			}
@@ -220,12 +194,11 @@ func (s *Service) ClaimOrgDomain(
 	ctx context.Context, caller directoryspec.TenantID,
 	request directoryspec.ClaimOrgDomainRequest,
 ) (OrgOutcome, error) {
+	did, _ := dbvalue.ParseUUID(string(request.OrgDID))
 	return s.orgCommand(ctx, caller, claimOrgOperation, request.CommandID,
-		request,
+		request, orgAccountShard(caller, did),
 		func(q *sqlc.Queries) (orgMutation, *problem.Details, error) {
-			did, locked, rejection, err := lockActiveOrg(
-				ctx, q, caller, request.OrgDID,
-			)
+			locked, rejection, err := lockActiveOrg(ctx, q, did)
 			if rejection != nil || err != nil {
 				return orgMutation{}, rejection, err
 			}
@@ -260,30 +233,23 @@ func (s *Service) ClaimOrgDomain(
 }
 
 func lockActiveOrg(
-	ctx context.Context, q *sqlc.Queries, caller directoryspec.TenantID,
-	orgDID orgs.OrgDID,
-) (pgtype.UUID, sqlc.LockOrgPrincipalRow, *problem.Details, error) {
-	did, _ := dbvalue.ParseUUID(string(orgDID))
+	ctx context.Context, q *sqlc.Queries, did pgtype.UUID,
+) (sqlc.LockOrgPrincipalRow, *problem.Details, error) {
 	locked, err := q.LockOrgPrincipal(ctx, did)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return did, locked, details(
+		return locked, details(
 			coordinatorproblem.DirectoryStateConflictError,
 		), nil
 	}
 	if err != nil {
-		return did, locked, nil, fmt.Errorf("lock Org principal: %w", err)
-	}
-	if locked.HomeTenantID != string(caller) {
-		return did, locked, details(
-			coordinatorproblem.DirectoryCallerTenantMismatchError,
-		), nil
+		return locked, nil, fmt.Errorf("lock Org principal: %w", err)
 	}
 	if locked.State != sqlc.VetchiumGlobalPrincipalStateActive {
-		return did, locked, details(
+		return locked, details(
 			coordinatorproblem.DirectoryStateConflictError,
 		), nil
 	}
-	return did, locked, nil, nil
+	return locked, nil, nil
 }
 
 func recordOrgDomainChange(
@@ -314,20 +280,20 @@ func orgCommandResponse(
 		)
 	}
 	return orgResponse(
-		row.OrgDid, row.Domain, row.HomeTenantID, row.RoutingVersion,
+		row.OrgDid, row.Domain, row.CountryShardID, row.CountryShardVersion,
 		row.State,
 	), nil
 }
 
 func orgResponse(
-	did pgtype.UUID, domain pgtype.Text, homeTenantID string,
-	routingVersion int64, state sqlc.VetchiumGlobalPrincipalState,
+	did pgtype.UUID, domain pgtype.Text, shardID int32,
+	shardVersion int64, state sqlc.VetchiumGlobalPrincipalState,
 ) directoryspec.OrgPrincipalCommandResponse {
 	response := directoryspec.OrgPrincipalCommandResponse{
-		OrgDID:         orgs.OrgDID(dbvalue.FormatUUID(did)),
-		HomeTenantID:   directoryspec.TenantID(homeTenantID),
-		RoutingVersion: routingVersion,
-		State:          directoryspec.PrincipalState(state),
+		OrgDID:              orgs.OrgDID(dbvalue.FormatUUID(did)),
+		CountryShardID:      directoryspec.CountryShardID(shardID),
+		CountryShardVersion: shardVersion,
+		State:               directoryspec.PrincipalState(state),
 	}
 	if domain.Valid {
 		value := orgs.OrgDomain(domain.String)

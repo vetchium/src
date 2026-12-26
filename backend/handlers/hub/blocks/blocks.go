@@ -26,6 +26,7 @@ import (
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/directoryclient"
 	hubruntime "backend/internal/hub"
 	"backend/internal/hubfollows"
 	"backend/internal/middleware"
@@ -57,7 +58,7 @@ const (
 // (PST-OWN-004).
 func Lookup(
 	ctx context.Context, s *hubruntime.Server, address profilespec.ProfileAddress,
-) (directoryspec.ResolveProfileSlugResponse, Failure) {
+) (directoryclient.ProfileSlugRoute, Failure) {
 	resolved, details, err := s.Directory.ResolveProfileSlug(
 		ctx, directoryspec.ResolveProfileSlugRequest{Slug: string(address)},
 	)

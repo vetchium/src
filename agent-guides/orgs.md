@@ -12,7 +12,7 @@ invariant).
   backend and private mesh. Browser APIs identify an Org by its domain.
 - The home tenant holds the Org's authoritative rows, its Org users, and their
   credentials.
-- The global directory owns Org routing (DID to home tenant, versioned) and
+- The global directory owns Org routing (DID to country_shard) and
   domain ownership (domain to DID). Never store Org names, Org user data,
   credentials, or verification tokens there.
 - A domain belongs to at most one Org across all tenants. A tenant may refuse

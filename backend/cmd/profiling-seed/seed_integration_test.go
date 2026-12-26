@@ -40,6 +40,20 @@ func scratchPool(t *testing.T, variable string) *pgxpool.Pool {
 
 // removeSeeded deletes what the seeder wrote. The scratch databases are
 // shared, and the owner role is exempt from the audit trigger.
+// addCountryShards gives the directory the rows that country-shards apply
+// adds before a profiling seed.
+func addCountryShards(t *testing.T, global *pgxpool.Pool) {
+	t.Helper()
+	for _, region := range regionTable {
+		if _, err := global.Exec(context.Background(), `
+            INSERT INTO vetchium.country_shards (data_country, tenant_id)
+            VALUES ($1, $2)
+            ON CONFLICT DO NOTHING`, region.country, region.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func removeSeeded(t *testing.T, tenant, global *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background()
@@ -121,6 +135,7 @@ func quietLog() *slog.Logger {
 func TestSeedIsAdditive(t *testing.T) {
 	tenantPool := scratchPool(t, "TENANT_DATABASE_URL")
 	globalPool := scratchPool(t, "GLOBAL_DATABASE_URL")
+	addCountryShards(t, globalPool)
 	removeSeeded(t, tenantPool, globalPool)
 	t.Cleanup(func() { removeSeeded(t, tenantPool, globalPool) })
 	load, accountsPath := seedEnvironment(t)
@@ -220,6 +235,7 @@ func TestSeedIsAdditive(t *testing.T) {
 func TestSeedProducesAccountsThatSignIn(t *testing.T) {
 	tenantPool := scratchPool(t, "TENANT_DATABASE_URL")
 	globalPool := scratchPool(t, "GLOBAL_DATABASE_URL")
+	addCountryShards(t, globalPool)
 	removeSeeded(t, tenantPool, globalPool)
 	t.Cleanup(func() { removeSeeded(t, tenantPool, globalPool) })
 
@@ -277,8 +293,10 @@ func TestSeedProducesAccountsThatSignIn(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: handle does not resolve: %v", user.Handle, err)
 			}
-			if slug.HomeTenantID != region || slug.HubUserDid != session.HubUserDid {
-				t.Fatalf("%s: resolves to %s", user.Handle, slug.HomeTenantID)
+			shard, err := globalQueries.GetCountryShard(ctx, slug.CountryShardID)
+			if err != nil || shard.TenantID != region ||
+				slug.HubUserDid != session.HubUserDid {
+				t.Fatalf("%s: resolves to %s", user.Handle, shard.TenantID)
 			}
 			claim, err := globalQueries.ResolveHubAccountEmail(
 				ctx, digestKey.HubAccountEmail(hubEmail(region, number+1)),
@@ -304,7 +322,11 @@ func TestSeedProducesAccountsThatSignIn(t *testing.T) {
 				t.Fatalf("%s: unexpected Org %+v", region, org)
 			}
 			resolved, err := globalQueries.ResolveOrgDomain(ctx, org.Domain)
-			if err != nil || resolved.HomeTenantID != region {
+			if err != nil {
+				t.Fatalf("%s: global domain: %v", org.Domain, err)
+			}
+			shard, err := globalQueries.GetCountryShard(ctx, resolved.CountryShardID)
+			if err != nil || shard.TenantID != region {
 				t.Fatalf("%s: global domain: %+v, %v", org.Domain, resolved, err)
 			}
 			for _, user := range org.Users {

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -56,7 +58,7 @@ type fakeDirectory struct {
 	lastDID         string
 	lastTenant      string
 
-	resolveResponse directoryspec.ResolveHubAccountEmailResponse
+	resolveResponse directoryclient.AccountEmailRoute
 	resolveProblem  *problem.Details
 	resolveErr      error
 }
@@ -85,15 +87,24 @@ func (f *fakeDirectory) ReserveHubPrincipal(
 	}
 	f.lastHandle = string(request.Handle)
 	f.lastDID = string(request.HubUserDID)
-	f.lastTenant = string(request.HomeTenantID)
 	return directoryclient.Outcome{
 		Status: 200,
-		Principal: &directoryspec.PrincipalCommandResponse{
-			HubUserDID: request.HubUserDID, Handle: request.Handle,
-			HomeTenantID: request.HomeTenantID, RoutingVersion: 1,
-			State: directoryspec.PrincipalProvisioning,
+		Principal: &directoryclient.HubPrincipal{
+			PrincipalCommandResponse: directoryspec.PrincipalCommandResponse{
+				HubUserDID: request.HubUserDID,
+				Handle:     request.Handle,
+				State:      directoryspec.PrincipalProvisioning,
+			},
+			HomeTenantID: directoryspec.TenantID(f.lastTenant),
 		},
 	}, nil
+}
+
+func (f *fakeDirectory) CountryShardID(
+	_ context.Context, _ common.CountryCode, tenantID directoryspec.TenantID,
+) (directoryspec.CountryShardID, error) {
+	f.lastTenant = string(tenantID)
+	return directorytest.ShardOf(tenantID), nil
 }
 
 func (f *fakeDirectory) ActivateHubPrincipal(
@@ -101,18 +112,20 @@ func (f *fakeDirectory) ActivateHubPrincipal(
 ) (directoryclient.Outcome, error) {
 	return directoryclient.Outcome{
 		Status: 200,
-		Principal: &directoryspec.PrincipalCommandResponse{
-			HubUserDID:     request.HubUserDID,
-			Handle:         hubspec.HubHandle(f.lastHandle),
-			HomeTenantID:   directoryspec.TenantID(f.lastTenant),
-			RoutingVersion: 1, State: directoryspec.PrincipalActive,
+		Principal: &directoryclient.HubPrincipal{
+			PrincipalCommandResponse: directoryspec.PrincipalCommandResponse{
+				HubUserDID: request.HubUserDID,
+				Handle:     hubspec.HubHandle(f.lastHandle),
+				State:      directoryspec.PrincipalActive,
+			},
+			HomeTenantID: directoryspec.TenantID(f.lastTenant),
 		},
 	}, nil
 }
 
 func (f *fakeDirectory) ResolveHubAccountEmail(
 	context.Context, directoryspec.ResolveHubAccountEmailRequest,
-) (directoryspec.ResolveHubAccountEmailResponse, *problem.Details, error) {
+) (directoryclient.AccountEmailRoute, *problem.Details, error) {
 	return f.resolveResponse, f.resolveProblem, f.resolveErr
 }
 
@@ -192,7 +205,7 @@ func TestAdvanceFailsWithRegisteredElsewhereAndReplays(t *testing.T) {
 	)
 	directory := &fakeDirectory{
 		emailConflict: true,
-		resolveResponse: directoryspec.ResolveHubAccountEmailResponse{
+		resolveResponse: directoryclient.AccountEmailRoute{
 			HomeTenantID: "usa1",
 		},
 	}

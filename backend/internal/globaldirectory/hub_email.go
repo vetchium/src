@@ -157,17 +157,21 @@ func (s *Service) ResolveHubAccountEmail(
 		)
 	}
 	return directoryspec.ResolveHubAccountEmailResponse{
-		HomeTenantID: directoryspec.TenantID(row.HomeTenantID),
+		CountryShardID:      directoryspec.CountryShardID(row.CountryShardID),
+		CountryShardVersion: row.CountryShardVersion,
 	}, nil, nil
 }
 
 func (s *Service) emailChangeCommand(
 	ctx context.Context, caller directoryspec.TenantID, operation string,
 	commandID directoryspec.CommandID, request any,
+	hubUserDID hub.HubUserDID,
 	work func(*sqlc.Queries) (emailChangeMutation, *problem.Details, error),
 ) (EmailChangeOutcome, error) {
+	did, _ := dbvalue.ParseUUID(string(hubUserDID))
 	outcome, err := runCommand(
-		ctx, s.pool, caller, operation, commandID, request, work,
+		ctx, s.pool, caller, operation, commandID, request,
+		hubAccountShard(caller, did), work,
 	)
 	return EmailChangeOutcome{
 		Status: outcome.status, Reservation: outcome.body,
@@ -206,6 +210,7 @@ func (s *Service) ReserveHubAccountEmailChange(
 ) (EmailChangeOutcome, error) {
 	return s.emailChangeCommand(
 		ctx, caller, reserveEmailChangeOperation, request.CommandID, request,
+		request.HubUserDID,
 		func(q *sqlc.Queries) (emailChangeMutation, *problem.Details, error) {
 			if directoryspec.DigestKeyID(s.digestKeyID) != request.DigestKeyID {
 				return emailChangeMutation{}, details(
@@ -213,7 +218,7 @@ func (s *Service) ReserveHubAccountEmailChange(
 				), nil
 			}
 			did, _ := dbvalue.ParseUUID(string(request.HubUserDID))
-			if rejection, err := requireActivePrincipal(ctx, q, caller, did); rejection != nil || err != nil {
+			if rejection, err := requireActivePrincipal(ctx, q, did); rejection != nil || err != nil {
 				return emailChangeMutation{}, rejection, err
 			}
 			changeID, _ := dbvalue.ParseUUID(string(request.ChangeID))
@@ -293,9 +298,10 @@ func (s *Service) FinalizeHubAccountEmailChange(
 ) (EmailChangeOutcome, error) {
 	return s.emailChangeCommand(
 		ctx, caller, finalizeEmailChangeOperation, request.CommandID, request,
+		request.HubUserDID,
 		func(q *sqlc.Queries) (emailChangeMutation, *problem.Details, error) {
 			did, _ := dbvalue.ParseUUID(string(request.HubUserDID))
-			if rejection, err := requireActivePrincipal(ctx, q, caller, did); rejection != nil || err != nil {
+			if rejection, err := requireActivePrincipal(ctx, q, did); rejection != nil || err != nil {
 				return emailChangeMutation{}, rejection, err
 			}
 			changeID, _ := dbvalue.ParseUUID(string(request.ChangeID))
@@ -343,9 +349,10 @@ func (s *Service) AbandonHubAccountEmailChange(
 ) (EmailChangeOutcome, error) {
 	return s.emailChangeCommand(
 		ctx, caller, abandonEmailChangeOperation, request.CommandID, request,
+		request.HubUserDID,
 		func(q *sqlc.Queries) (emailChangeMutation, *problem.Details, error) {
 			did, _ := dbvalue.ParseUUID(string(request.HubUserDID))
-			if rejection, err := requireActivePrincipal(ctx, q, caller, did); rejection != nil || err != nil {
+			if rejection, err := requireActivePrincipal(ctx, q, did); rejection != nil || err != nil {
 				return emailChangeMutation{}, rejection, err
 			}
 			changeID, _ := dbvalue.ParseUUID(string(request.ChangeID))
@@ -396,13 +403,10 @@ func (s *Service) AbandonHubAccountEmailChange(
 	)
 }
 
-// requireActivePrincipal enforces the blanket GU-DIR rule that every command
-// checks the caller tenant against the principal's home_tenant_id and
-// requires an active principal, except where a requirement states
-// otherwise.
+// requireActivePrincipal enforces the blanket GU-DIR rule that a command
+// requires an active principal, except where a requirement states otherwise.
 func requireActivePrincipal(
-	ctx context.Context, q *sqlc.Queries, caller directoryspec.TenantID,
-	did pgtype.UUID,
+	ctx context.Context, q *sqlc.Queries, did pgtype.UUID,
 ) (*problem.Details, error) {
 	principal, err := q.GetPrincipal(ctx, did)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -410,9 +414,6 @@ func requireActivePrincipal(
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get Hub principal: %w", err)
-	}
-	if principal.HomeTenantID != string(caller) {
-		return details(coordinatorproblem.DirectoryCallerTenantMismatchError), nil
 	}
 	if principal.State != sqlc.VetchiumGlobalPrincipalStateActive {
 		return details(coordinatorproblem.DirectoryStateConflictError), nil

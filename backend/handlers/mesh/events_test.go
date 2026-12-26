@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
 	"github.com/vetchium/src/typespec/problem"
@@ -55,7 +57,7 @@ func eventCoordinator(
 ) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(
+	server := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
 			var request directoryspec.ResolvePrincipalRequest
@@ -73,9 +75,10 @@ func eventCoordinator(
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(directoryspec.ResolvePrincipalResponse{
-				PrincipalType: request.PrincipalType,
-				PrincipalDID:  request.PrincipalDID,
-				HomeTenantID:  directoryspec.TenantID(home), RoutingVersion: 1,
+				PrincipalType:       request.PrincipalType,
+				PrincipalDID:        request.PrincipalDID,
+				CountryShardID:      directorytest.ShardOf(directoryspec.TenantID(home)),
+				CountryShardVersion: 1,
 			})
 		},
 	))

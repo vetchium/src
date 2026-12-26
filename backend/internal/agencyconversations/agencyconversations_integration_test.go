@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -112,11 +114,13 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID, HomeTenantID: "sgp",
-		RoutingVersion: 1,
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType: request.PrincipalType,
+			PrincipalDID:  request.PrincipalDID,
+		},
+		HomeTenantID: "sgp",
 	}, nil, nil
 }
 

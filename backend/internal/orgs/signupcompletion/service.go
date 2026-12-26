@@ -53,9 +53,12 @@ var (
 )
 
 type Directory interface {
+	CountryShardID(
+		context.Context, common.CountryCode, directoryspec.TenantID,
+	) (directoryspec.CountryShardID, error)
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
-	) (directoryspec.ResolveOrgDomainResponse, *problem.Details, error)
+	) (directoryclient.OrgDomainRoute, *problem.Details, error)
 	ReserveOrgPrincipal(
 		context.Context, directoryspec.ReserveOrgPrincipalRequest,
 	) (directoryclient.OrgOutcome, error)
@@ -330,12 +333,17 @@ func (s *Service) reserve(
 	ctx context.Context, operation sqlc.VetchiumOrgSignupCompletion,
 	source string,
 ) (sqlc.VetchiumOrgSignupCompletion, error) {
+	shardID, err := s.countryShard(ctx, operation)
+	if err != nil {
+		s.recordRetry(ctx, operation.OperationID, err, source)
+		return operation, ErrPending
+	}
 	outcome, err := s.directory.ReserveOrgPrincipal(
 		ctx, directoryspec.ReserveOrgPrincipalRequest{
 			CommandID:             commandID(operation.ReserveCommandID),
 			OrgDID:                orgDID(operation.OrgDid),
 			Domain:                orgs.OrgDomain(operation.Domain),
-			HomeTenantID:          directoryspec.TenantID(s.tenantID),
+			CountryShardID:        shardID,
 			ProvisioningExpiresAt: operation.ProvisioningExpiresAt.Time,
 		},
 	)
@@ -482,18 +490,41 @@ func (s *Service) abandon(
 	return nil
 }
 
-func (s *Service) createLocal(
-	ctx context.Context, operation sqlc.VetchiumOrgSignupCompletion,
-	source string,
-) (sqlc.CreateProvisioningOrgRow, error) {
+func (s *Service) openPayload(
+	operation sqlc.VetchiumOrgSignupCompletion,
+) (payload, error) {
 	plaintext, err := credentials.Decrypt(s.payloadKey, operation.PayloadCiphertext)
 	if err != nil {
-		return sqlc.CreateProvisioningOrgRow{}, err
+		return payload{}, err
 	}
 	var data payload
 	decoder := json.NewDecoder(bytes.NewReader(plaintext))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&data); err != nil {
+		return payload{}, err
+	}
+	return data, nil
+}
+
+// countryShard is the number of the signup's Org country in this tenant.
+func (s *Service) countryShard(
+	ctx context.Context, operation sqlc.VetchiumOrgSignupCompletion,
+) (directoryspec.CountryShardID, error) {
+	data, err := s.openPayload(operation)
+	if err != nil {
+		return 0, err
+	}
+	return s.directory.CountryShardID(ctx,
+		common.CountryCode(data.Country),
+		directoryspec.TenantID(s.tenantID))
+}
+
+func (s *Service) createLocal(
+	ctx context.Context, operation sqlc.VetchiumOrgSignupCompletion,
+	source string,
+) (sqlc.CreateProvisioningOrgRow, error) {
+	data, err := s.openPayload(operation)
+	if err != nil {
 		return sqlc.CreateProvisioningOrgRow{}, err
 	}
 	return s.queries.CreateProvisioningOrg(
@@ -548,7 +579,7 @@ func validateReplay(
 }
 
 func validatePrincipal(
-	principal *directoryspec.OrgPrincipalCommandResponse,
+	principal *directoryclient.OrgPrincipal,
 	operation sqlc.VetchiumOrgSignupCompletion, tenantID string,
 	state directoryspec.PrincipalState,
 ) error {

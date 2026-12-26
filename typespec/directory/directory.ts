@@ -74,14 +74,14 @@ export interface ResolveProfileSlugResponse {
   hub_user_did: HubUserDID;
   slug: string;
   kind: ProfileSlugKind;
-  home_tenant_id: TenantID;
-  routing_version: number;
+  country_shard_id: CountryShardID;
+  country_shard_version: number;
 }
 export interface ReserveHubPrincipalRequest {
   command_id: CommandID;
   hub_user_did: HubUserDID;
   handle: HubHandle;
-  home_tenant_id: TenantID;
+  country_shard_id: CountryShardID;
   provisioning_expires_at: string;
   account_email_digest: EmailDigest;
   digest_key_id: DigestKeyID;
@@ -100,8 +100,8 @@ export interface PrincipalCommandResponse {
   hub_user_did: HubUserDID;
   handle: HubHandle;
   profile_alias: HubAlias | null;
-  home_tenant_id: TenantID;
-  routing_version: number;
+  country_shard_id: CountryShardID;
+  country_shard_version: number;
   state: PrincipalState;
 }
 export interface ResolveOrgDomainRequest {
@@ -110,14 +110,14 @@ export interface ResolveOrgDomainRequest {
 export interface ResolveOrgDomainResponse {
   org_did: OrgDID;
   domain: OrgDomain;
-  home_tenant_id: TenantID;
-  routing_version: number;
+  country_shard_id: CountryShardID;
+  country_shard_version: number;
 }
 export interface ReserveOrgPrincipalRequest {
   command_id: CommandID;
   org_did: OrgDID;
   domain: OrgDomain;
-  home_tenant_id: TenantID;
+  country_shard_id: CountryShardID;
   provisioning_expires_at: string;
 }
 export interface ActivateOrgPrincipalRequest {
@@ -137,8 +137,8 @@ export interface ClaimOrgDomainRequest {
 export interface OrgPrincipalCommandResponse {
   org_did: OrgDID;
   domain: OrgDomain | null;
-  home_tenant_id: TenantID;
-  routing_version: number;
+  country_shard_id: CountryShardID;
+  country_shard_version: number;
   state: PrincipalState;
 }
 
@@ -171,15 +171,16 @@ export function validateResolvePrincipalRequest(
 export interface ResolvePrincipalResponse {
   principal_type: PrincipalType;
   principal_did: PrincipalDID;
-  home_tenant_id: TenantID;
-  routing_version: number;
+  country_shard_id: CountryShardID;
+  country_shard_version: number;
 }
 export interface ResolveHubAccountEmailRequest {
   email_digest: EmailDigest;
   digest_key_id: DigestKeyID;
 }
 export interface ResolveHubAccountEmailResponse {
-  home_tenant_id: TenantID;
+  country_shard_id: CountryShardID;
+  country_shard_version: number;
 }
 export interface ReserveHubAccountEmailChangeRequest {
   command_id: CommandID;

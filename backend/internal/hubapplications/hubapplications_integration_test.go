@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -168,13 +170,13 @@ type orgHome struct {
 
 func (h orgHome) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	if request.PrincipalType != directoryspec.PrincipalOrg ||
 		string(request.PrincipalDID) != dbvalue.FormatUUID(h.did) {
 		details := coordinatorproblem.DirectoryEntryNotFoundError
-		return directoryspec.ResolvePrincipalResponse{}, &details, nil
+		return directoryclient.PrincipalRoute{}, &details, nil
 	}
-	return directoryspec.ResolvePrincipalResponse{
-		HomeTenantID: directoryspec.TenantID(h.tenant), RoutingVersion: 1,
+	return directoryclient.PrincipalRoute{
+		HomeTenantID: directoryspec.TenantID(h.tenant),
 	}, nil, nil
 }

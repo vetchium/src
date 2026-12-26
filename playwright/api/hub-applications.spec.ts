@@ -36,7 +36,7 @@ import { expectProblem } from "../lib/admin-api.ts";
 import {
   cleanupGlobalHubPrincipal,
   cleanupHubUser,
-  globalSQLScalar,
+  moveGlobalPrincipal,
   seedActiveHubUser,
   seedGlobalHubPrincipal,
   sqlLiteral,
@@ -406,12 +406,7 @@ async function moveToStage(
 }
 
 function setOrgHome(world: World, tenant: TestTenant): void {
-  globalSQLScalar(
-    `UPDATE vetchium.org_principals
-     SET home_tenant_id = ${sqlLiteral(tenant)},
-       routing_version = routing_version + 1
-     WHERE org_did = ${sqlLiteral(world.did)}::uuid`,
-  );
+  moveGlobalPrincipal("org", world.did, tenant);
 }
 
 test("a Hub user applies to a local Org, reads, and withdraws with replays", async ({

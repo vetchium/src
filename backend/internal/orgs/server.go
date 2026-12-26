@@ -14,6 +14,7 @@ import (
 	"backend/internal/countrytable"
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
+	"backend/internal/directoryclient"
 	"backend/internal/federation/commands"
 	"backend/internal/imagesanitize"
 	orgai "backend/internal/orgs/ai"
@@ -33,7 +34,7 @@ import (
 type Directory interface {
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
-	) (directoryspec.ResolveOrgDomainResponse, *problem.Details, error)
+	) (directoryclient.OrgDomainRoute, *problem.Details, error)
 }
 
 type Server struct {

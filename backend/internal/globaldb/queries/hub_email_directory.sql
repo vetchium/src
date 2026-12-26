@@ -1,8 +1,11 @@
 -- name: ResolveHubAccountEmail :one
-SELECT claim.hub_user_did, principal.home_tenant_id
+SELECT claim.hub_user_did, principal.country_shard_id,
+    shard.version AS country_shard_version
 FROM vetchium.hub_account_email_claims AS claim
 INNER JOIN vetchium.hub_principals AS principal
     ON principal.hub_user_did = claim.hub_user_did
+INNER JOIN vetchium.country_shards AS shard
+    ON shard.country_shard_id = principal.country_shard_id
 WHERE claim.email_digest = sqlc.arg(email_digest)
   AND claim.state IN ('provisioning', 'active');
 
@@ -117,10 +120,12 @@ INSERT INTO vetchium.hub_account_email_change_reservations (
 -- several.
 -- name: PruneTerminalHubAccountEmailChangeReservations :one
 WITH candidates AS MATERIALIZED (
-    SELECT reservation.change_id, principal.home_tenant_id
+    SELECT reservation.change_id, shard.tenant_id
     FROM vetchium.hub_account_email_change_reservations AS reservation
     INNER JOIN vetchium.hub_principals AS principal
         ON principal.hub_user_did = reservation.hub_user_did
+    INNER JOIN vetchium.country_shards AS shard
+        ON shard.country_shard_id = principal.country_shard_id
     WHERE reservation.state IN ('cancelled', 'finalized')
       AND reservation.not_after < sqlc.arg(cutoff)
     ORDER BY reservation.not_after, reservation.change_id
@@ -132,10 +137,10 @@ WITH candidates AS MATERIALIZED (
     WHERE reservation.change_id = candidates.change_id
     RETURNING reservation.change_id
 ), per_tenant AS (
-    SELECT c.home_tenant_id, count(*) AS pruned_count
+    SELECT c.tenant_id, count(*) AS pruned_count
     FROM candidates AS c
     INNER JOIN pruned AS p ON p.change_id = c.change_id
-    GROUP BY c.home_tenant_id
+    GROUP BY c.tenant_id
 ), audit AS (
     INSERT INTO vetchium.global_audit_events (
         action, entity_type, entity_id, actor_tenant_id, payload
@@ -143,8 +148,8 @@ WITH candidates AS MATERIALIZED (
     SELECT
         'global_directory.hub_account_email_change_reservations_pruned',
         'hub_account_email_change_reservations',
-        t.home_tenant_id,
-        t.home_tenant_id,
+        t.tenant_id,
+        t.tenant_id,
         jsonb_build_object(
             'schema_version', 1,
             'actor', 'global-coordinator',

@@ -28,16 +28,16 @@ type Directory interface {
 	) (directoryclient.Outcome, error)
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
-	) (directoryspec.ResolveOrgDomainResponse, *problem.Details, error)
+	) (directoryclient.OrgDomainRoute, *problem.Details, error)
 	ResolveProfileSlug(
 		context.Context, directoryspec.ResolveProfileSlugRequest,
-	) (directoryspec.ResolveProfileSlugResponse, *problem.Details, error)
+	) (directoryclient.ProfileSlugRoute, *problem.Details, error)
 	ListCountryShards(
 		context.Context, directoryspec.ListCountryShardsRequest,
 	) (directoryspec.ListCountryShardsResponse, *problem.Details, error)
 	ResolvePrincipal(
 		context.Context, directoryspec.ResolvePrincipalRequest,
-	) (directoryspec.ResolvePrincipalResponse, *problem.Details, error)
+	) (directoryclient.PrincipalRoute, *problem.Details, error)
 	ReserveOrgPrincipal(
 		context.Context, directoryspec.ReserveOrgPrincipalRequest,
 	) (directoryclient.OrgOutcome, error)
@@ -52,7 +52,7 @@ type Directory interface {
 	) (directoryclient.OrgOutcome, error)
 	ResolveHubAccountEmail(
 		context.Context, directoryspec.ResolveHubAccountEmailRequest,
-	) (directoryspec.ResolveHubAccountEmailResponse, *problem.Details, error)
+	) (directoryclient.AccountEmailRoute, *problem.Details, error)
 	ReserveHubAccountEmailChange(
 		context.Context, directoryspec.ReserveHubAccountEmailChangeRequest,
 	) (directoryclient.EmailChangeOutcome, error)

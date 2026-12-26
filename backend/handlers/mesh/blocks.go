@@ -12,6 +12,7 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/directoryclient"
 	"backend/internal/meshapi"
 	"backend/internal/meshidentity"
 )
@@ -114,7 +115,7 @@ func PeerCheckBlock(s *meshapi.Server) http.HandlerFunc {
 }
 
 func blockViewerBelongsToCaller(
-	resolved directoryspec.ResolveProfileSlugResponse,
+	resolved directoryclient.ProfileSlugRoute,
 	request blocksspec.CheckBlockRequest, caller directoryspec.TenantID,
 ) bool {
 	return resolved.Kind == directoryspec.ProfileSlugKindHandle &&

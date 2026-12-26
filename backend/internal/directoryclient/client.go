@@ -32,13 +32,13 @@ var ErrInvalidResponse = errors.New("invalid directory response")
 
 type Outcome struct {
 	Status    int
-	Principal *directoryspec.PrincipalCommandResponse
+	Principal *HubPrincipal
 	Problem   *problem.Details
 }
 
 type OrgOutcome struct {
 	Status  int
-	Org     *directoryspec.OrgPrincipalCommandResponse
+	Org     *OrgPrincipal
 	Problem *problem.Details
 }
 
@@ -53,6 +53,7 @@ type Client struct {
 	prefix     string
 	credential string
 	httpClient *http.Client
+	shards     shardCache
 }
 
 func New(baseURL, prefix, credential string, timeout time.Duration) *Client {
@@ -87,24 +88,29 @@ func newClient(
 
 func (c *Client) ResolveProfileSlug(
 	ctx context.Context, request directoryspec.ResolveProfileSlugRequest,
-) (directoryspec.ResolveProfileSlugResponse, *problem.Details, error) {
-	var result directoryspec.ResolveProfileSlugResponse
+) (ProfileSlugRoute, *problem.Details, error) {
+	var result ProfileSlugRoute
 	status, body, mediaType, err := c.do(ctx, "resolve-profile-slug", request)
 	if err != nil {
 		return result, nil, err
 	}
 	if status == http.StatusOK && mediaType == "application/json" {
-		if err := decode(body, &result); err != nil {
+		if err := decode(body, &result.ResolveProfileSlugResponse); err != nil {
 			return result, nil, err
 		}
 		if !hubspec.IsHubUserDID(result.HubUserDID) ||
 			!directoryspec.IsProfileSlug(result.Slug) ||
-			!directoryspec.IsTenantID(result.HomeTenantID) ||
-			result.RoutingVersion < 1 ||
 			(result.Kind != directoryspec.ProfileSlugKindHandle &&
 				result.Kind != directoryspec.ProfileSlugKindAlias) {
 			return result, nil, fmt.Errorf("%w: invalid lookup result", ErrInvalidResponse)
 		}
+		tenantID, err := c.tenantOf(
+			ctx, result.CountryShardID, result.CountryShardVersion,
+		)
+		if err != nil {
+			return ProfileSlugRoute{}, nil, err
+		}
+		result.HomeTenantID = tenantID
 		return result, nil, nil
 	}
 	details, err := decodeProblem(status, mediaType, body)
@@ -133,26 +139,44 @@ func (c *Client) command(ctx context.Context, operation string, request any) (Ou
 	status, body, details, err := commandResult(
 		ctx, c, operation, request, validPrincipal,
 	)
-	return Outcome{Status: status, Principal: body, Problem: details}, err
+	outcome := Outcome{Status: status, Problem: details}
+	if err != nil || body == nil {
+		return outcome, err
+	}
+	tenantID, err := c.tenantOf(
+		ctx, body.CountryShardID, body.CountryShardVersion,
+	)
+	if err != nil {
+		return Outcome{}, err
+	}
+	outcome.Principal = &HubPrincipal{
+		PrincipalCommandResponse: *body, HomeTenantID: tenantID,
+	}
+	return outcome, nil
 }
 
 func (c *Client) ResolveOrgDomain(
 	ctx context.Context, request directoryspec.ResolveOrgDomainRequest,
-) (directoryspec.ResolveOrgDomainResponse, *problem.Details, error) {
-	var result directoryspec.ResolveOrgDomainResponse
+) (OrgDomainRoute, *problem.Details, error) {
+	var result OrgDomainRoute
 	status, body, mediaType, err := c.do(ctx, "resolve-org-domain", request)
 	if err != nil {
 		return result, nil, err
 	}
 	if status == http.StatusOK && mediaType == "application/json" {
-		if err := decode(body, &result); err != nil {
+		if err := decode(body, &result.ResolveOrgDomainResponse); err != nil {
 			return result, nil, err
 		}
-		if !orgs.IsOrgDID(result.OrgDID) || !orgs.IsOrgDomain(result.Domain) ||
-			!directoryspec.IsTenantID(result.HomeTenantID) ||
-			result.RoutingVersion < 1 {
+		if !orgs.IsOrgDID(result.OrgDID) || !orgs.IsOrgDomain(result.Domain) {
 			return result, nil, fmt.Errorf("%w: invalid Org lookup result", ErrInvalidResponse)
 		}
+		tenantID, err := c.tenantOf(
+			ctx, result.CountryShardID, result.CountryShardVersion,
+		)
+		if err != nil {
+			return OrgDomainRoute{}, nil, err
+		}
+		result.HomeTenantID = tenantID
 		return result, nil, nil
 	}
 	details, err := decodeProblem(status, mediaType, body)
@@ -197,22 +221,27 @@ func validCountryShards(shards []directoryspec.CountryShard) bool {
 
 func (c *Client) ResolvePrincipal(
 	ctx context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
-	var result directoryspec.ResolvePrincipalResponse
+) (PrincipalRoute, *problem.Details, error) {
+	var result PrincipalRoute
 	status, body, mediaType, err := c.do(ctx, "resolve-principal", request)
 	if err != nil {
 		return result, nil, err
 	}
 	if status == http.StatusOK && mediaType == "application/json" {
-		if err := decode(body, &result); err != nil {
+		if err := decode(body, &result.ResolvePrincipalResponse); err != nil {
 			return result, nil, err
 		}
 		if result.PrincipalType != request.PrincipalType ||
-			result.PrincipalDID != request.PrincipalDID ||
-			!directoryspec.IsTenantID(result.HomeTenantID) ||
-			result.RoutingVersion < 1 {
+			result.PrincipalDID != request.PrincipalDID {
 			return result, nil, fmt.Errorf("%w: invalid principal lookup result", ErrInvalidResponse)
 		}
+		tenantID, err := c.tenantOf(
+			ctx, result.CountryShardID, result.CountryShardVersion,
+		)
+		if err != nil {
+			return PrincipalRoute{}, nil, err
+		}
+		result.HomeTenantID = tenantID
 		return result, nil, nil
 	}
 	details, err := decodeProblem(status, mediaType, body)
@@ -249,24 +278,41 @@ func (c *Client) orgCommand(
 	status, body, details, err := commandResult(
 		ctx, c, operation, request, validOrgPrincipal,
 	)
-	return OrgOutcome{Status: status, Org: body, Problem: details}, err
+	outcome := OrgOutcome{Status: status, Problem: details}
+	if err != nil || body == nil {
+		return outcome, err
+	}
+	tenantID, err := c.tenantOf(
+		ctx, body.CountryShardID, body.CountryShardVersion,
+	)
+	if err != nil {
+		return OrgOutcome{}, err
+	}
+	outcome.Org = &OrgPrincipal{
+		OrgPrincipalCommandResponse: *body, HomeTenantID: tenantID,
+	}
+	return outcome, nil
 }
 
 func (c *Client) ResolveHubAccountEmail(
 	ctx context.Context, request directoryspec.ResolveHubAccountEmailRequest,
-) (directoryspec.ResolveHubAccountEmailResponse, *problem.Details, error) {
-	var result directoryspec.ResolveHubAccountEmailResponse
+) (AccountEmailRoute, *problem.Details, error) {
+	var result AccountEmailRoute
 	status, body, mediaType, err := c.do(ctx, "resolve-hub-account-email", request)
 	if err != nil {
 		return result, nil, err
 	}
 	if status == http.StatusOK && mediaType == "application/json" {
-		if err := decode(body, &result); err != nil {
+		if err := decode(body, &result.ResolveHubAccountEmailResponse); err != nil {
 			return result, nil, err
 		}
-		if !directoryspec.IsTenantID(result.HomeTenantID) {
-			return result, nil, fmt.Errorf("%w: invalid account email lookup result", ErrInvalidResponse)
+		tenantID, err := c.tenantOf(
+			ctx, result.CountryShardID, result.CountryShardVersion,
+		)
+		if err != nil {
+			return AccountEmailRoute{}, nil, err
 		}
+		result.HomeTenantID = tenantID
 		return result, nil, nil
 	}
 	details, err := decodeProblem(status, mediaType, body)
@@ -334,8 +380,8 @@ func commandResult[R any](
 func validOrgPrincipal(principal directoryspec.OrgPrincipalCommandResponse) bool {
 	return orgs.IsOrgDID(principal.OrgDID) &&
 		(principal.Domain == nil || orgs.IsOrgDomain(*principal.Domain)) &&
-		directoryspec.IsTenantID(principal.HomeTenantID) &&
-		principal.RoutingVersion >= 1 &&
+		directoryspec.IsCountryShardID(principal.CountryShardID) &&
+		principal.CountryShardVersion >= 1 &&
 		(principal.State == directoryspec.PrincipalProvisioning ||
 			principal.State == directoryspec.PrincipalActive)
 }
@@ -343,8 +389,8 @@ func validOrgPrincipal(principal directoryspec.OrgPrincipalCommandResponse) bool
 func validPrincipal(principal directoryspec.PrincipalCommandResponse) bool {
 	if !hubspec.IsHubUserDID(principal.HubUserDID) ||
 		!hubspec.IsHubHandle(principal.Handle) ||
-		!directoryspec.IsTenantID(principal.HomeTenantID) ||
-		principal.RoutingVersion < 1 ||
+		!directoryspec.IsCountryShardID(principal.CountryShardID) ||
+		principal.CountryShardVersion < 1 ||
 		(principal.State != directoryspec.PrincipalProvisioning &&
 			principal.State != directoryspec.PrincipalActive) {
 		return false

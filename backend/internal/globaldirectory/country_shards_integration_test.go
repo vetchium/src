@@ -16,7 +16,7 @@ func newCountryShardTestService(t *testing.T) (*Service, *pgxpool.Pool) {
 	pool := newHubEmailTestPool(t)
 	reset := func() {
 		if _, err := pool.Exec(context.Background(), `TRUNCATE
-            vetchium.country_shards, vetchium.global_audit_events`); err != nil {
+            vetchium.country_shards, vetchium.global_audit_events CASCADE`); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -48,11 +50,13 @@ type initiatorHomedAt directoryspec.TenantID
 
 func (home initiatorHomedAt) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID,
-		HomeTenantID:  directoryspec.TenantID(home), RoutingVersion: 1,
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType: request.PrincipalType,
+			PrincipalDID:  request.PrincipalDID,
+		},
+		HomeTenantID: directoryspec.TenantID(home),
 	}, nil, nil
 }
 
@@ -171,15 +175,16 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 		Pool: app, TenantID: "sgp", Registry: registry,
 		Locator: fixedLocator(false),
 	})
-	coordinator := httptest.NewServer(http.HandlerFunc(
+	coordinator := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {
 			var request directoryspec.ResolvePrincipalRequest
 			_ = json.NewDecoder(r.Body).Decode(&request)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(directoryspec.ResolvePrincipalResponse{
-				PrincipalType: request.PrincipalType,
-				PrincipalDID:  request.PrincipalDID,
-				HomeTenantID:  "usa1", RoutingVersion: 1,
+				PrincipalType:       request.PrincipalType,
+				PrincipalDID:        request.PrincipalDID,
+				CountryShardID:      directorytest.ShardOf("usa1"),
+				CountryShardVersion: 1,
 			})
 		},
 	))

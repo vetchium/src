@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -153,20 +155,20 @@ type directoryStub struct {
 
 func (d *directoryStub) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.calls++
 	if d.err != nil {
-		return directoryspec.ResolvePrincipalResponse{}, nil, d.err
+		return directoryclient.PrincipalRoute{}, nil, d.err
 	}
 	home, ok := d.homes[string(request.PrincipalDID)]
 	if !ok {
 		details := coordinatorproblem.DirectoryEntryNotFoundError
-		return directoryspec.ResolvePrincipalResponse{}, &details, nil
+		return directoryclient.PrincipalRoute{}, &details, nil
 	}
-	return directoryspec.ResolvePrincipalResponse{
-		HomeTenantID: directoryspec.TenantID(home), RoutingVersion: 1,
+	return directoryclient.PrincipalRoute{
+		HomeTenantID: directoryspec.TenantID(home),
 	}, nil, nil
 }
 

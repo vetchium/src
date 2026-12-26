@@ -20,6 +20,7 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/directoryclient"
 	"backend/internal/fanout"
 	"backend/internal/meshapi"
 	"backend/internal/meshidentity"
@@ -112,7 +113,7 @@ func RelayReadProfile(s *meshapi.Server) http.HandlerFunc {
 
 func profileMatchesResolvedSlug(
 	profile profilespec.PublicProfile,
-	resolved directoryspec.ResolveProfileSlugResponse,
+	resolved directoryclient.ProfileSlugRoute,
 ) bool {
 	switch resolved.Kind {
 	case directoryspec.ProfileSlugKindHandle:
@@ -159,7 +160,7 @@ func PeerReadProfile(s *meshapi.Server) http.HandlerFunc {
 }
 
 func viewerBelongsToCaller(
-	resolved directoryspec.ResolveProfileSlugResponse,
+	resolved directoryclient.ProfileSlugRoute,
 	request profilespec.PeerReadProfileRequest,
 	caller directoryspec.TenantID,
 ) bool {

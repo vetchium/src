@@ -59,6 +59,9 @@ func (e *ErrRegisteredElsewhere) Error() string {
 }
 
 type Directory interface {
+	CountryShardID(
+		context.Context, common.CountryCode, directoryspec.TenantID,
+	) (directoryspec.CountryShardID, error)
 	ReserveHubPrincipal(
 		context.Context, directoryspec.ReserveHubPrincipalRequest,
 	) (directoryclient.Outcome, error)
@@ -67,7 +70,7 @@ type Directory interface {
 	) (directoryclient.Outcome, error)
 	ResolveHubAccountEmail(
 		context.Context, directoryspec.ResolveHubAccountEmailRequest,
-	) (directoryspec.ResolveHubAccountEmailResponse, *problem.Details, error)
+	) (directoryclient.AccountEmailRoute, *problem.Details, error)
 }
 
 // AccountEmailDigester is satisfied structurally by identitydigest.Key. This
@@ -258,12 +261,18 @@ func (s *Service) Advance(
 		}
 		switch operation.State {
 		case sqlc.VetchiumHubSignupCompletionStatePrepared:
+			shardID, err := s.countryShard(ctx, operation)
+			if err != nil {
+				return s.directoryUnreachable(
+					ctx, operation, "reserve", err, source,
+				)
+			}
 			outcome, err := s.directory.ReserveHubPrincipal(
 				ctx, directoryspec.ReserveHubPrincipalRequest{
 					CommandID:             directoryspec.CommandID(dbvalue.FormatUUID(operation.ReserveCommandID)),
 					HubUserDID:            hubspec.HubUserDID(dbvalue.FormatUUID(operation.HubUserDid)),
 					Handle:                hubspec.HubHandle(operation.Handle),
-					HomeTenantID:          directoryspec.TenantID(s.tenantID),
+					CountryShardID:        shardID,
 					ProvisioningExpiresAt: operation.ProvisioningExpiresAt.Time,
 					AccountEmailDigest: directoryspec.EmailDigest(
 						hex.EncodeToString(operation.AccountEmailDigest),
@@ -497,18 +506,41 @@ func (s *Service) abandon(
 	return nil
 }
 
-func (s *Service) createLocal(
-	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
-	source string,
-) (sqlc.CreateProvisioningHubUserRow, error) {
+func (s *Service) openPayload(
+	operation sqlc.VetchiumHubSignupCompletion,
+) (payload, error) {
 	plaintext, err := credentials.Decrypt(s.payloadKey, operation.PayloadCiphertext)
 	if err != nil {
-		return sqlc.CreateProvisioningHubUserRow{}, err
+		return payload{}, err
 	}
 	var data payload
 	decoder := json.NewDecoder(bytes.NewReader(plaintext))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&data); err != nil {
+		return payload{}, err
+	}
+	return data, nil
+}
+
+// countryShard is the number of the signup's resident country in this tenant.
+func (s *Service) countryShard(
+	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
+) (directoryspec.CountryShardID, error) {
+	data, err := s.openPayload(operation)
+	if err != nil {
+		return 0, err
+	}
+	return s.directory.CountryShardID(ctx,
+		common.CountryCode(data.ResidentCountry),
+		directoryspec.TenantID(s.tenantID))
+}
+
+func (s *Service) createLocal(
+	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
+	source string,
+) (sqlc.CreateProvisioningHubUserRow, error) {
+	data, err := s.openPayload(operation)
+	if err != nil {
 		return sqlc.CreateProvisioningHubUserRow{}, err
 	}
 	return s.queries.CreateProvisioningHubUser(
@@ -648,7 +680,7 @@ func validateReplay(
 }
 
 func validatePrincipal(
-	principal *directoryspec.PrincipalCommandResponse,
+	principal *directoryclient.HubPrincipal,
 	operation sqlc.VetchiumHubSignupCompletion, tenantID string,
 	state directoryspec.PrincipalState,
 ) error {

@@ -17,6 +17,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/directoryclient"
 )
 
 // Locator decides whether this tenant homes a principal.
@@ -43,7 +44,7 @@ func (DatabaseLocator) IsLocal(
 type PrincipalDirectory interface {
 	ResolvePrincipal(
 		context.Context, directoryspec.ResolvePrincipalRequest,
-	) (directoryspec.ResolvePrincipalResponse, *problem.Details, error)
+	) (directoryclient.PrincipalRoute, *problem.Details, error)
 }
 
 type ReceiverConfig struct {

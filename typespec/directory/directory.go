@@ -90,18 +90,18 @@ func (r ResolveProfileSlugRequest) Validate() []string {
 }
 
 type ResolveProfileSlugResponse struct {
-	HubUserDID     hub.HubUserDID  `json:"hub_user_did"`
-	Slug           string          `json:"slug"`
-	Kind           ProfileSlugKind `json:"kind"`
-	HomeTenantID   TenantID        `json:"home_tenant_id"`
-	RoutingVersion int64           `json:"routing_version"`
+	HubUserDID          hub.HubUserDID  `json:"hub_user_did"`
+	Slug                string          `json:"slug"`
+	Kind                ProfileSlugKind `json:"kind"`
+	CountryShardID      CountryShardID  `json:"country_shard_id"`
+	CountryShardVersion int64           `json:"country_shard_version"`
 }
 
 type ReserveHubPrincipalRequest struct {
 	CommandID             CommandID      `json:"command_id"`
 	HubUserDID            hub.HubUserDID `json:"hub_user_did"`
 	Handle                hub.HubHandle  `json:"handle"`
-	HomeTenantID          TenantID       `json:"home_tenant_id"`
+	CountryShardID        CountryShardID `json:"country_shard_id"`
 	ProvisioningExpiresAt time.Time      `json:"provisioning_expires_at"`
 	AccountEmailDigest    EmailDigest    `json:"account_email_digest"`
 	DigestKeyID           DigestKeyID    `json:"digest_key_id"`
@@ -119,8 +119,8 @@ func (r ReserveHubPrincipalRequest) Validate() []string {
 	if !hub.IsHubHandle(r.Handle) {
 		fields = append(fields, "handle")
 	}
-	if !IsTenantID(r.HomeTenantID) {
-		fields = append(fields, "home_tenant_id")
+	if !IsCountryShardID(r.CountryShardID) {
+		fields = append(fields, "country_shard_id")
 	}
 	if r.ProvisioningExpiresAt.IsZero() {
 		fields = append(fields, "provisioning_expires_at")
@@ -178,12 +178,12 @@ func (r SetHubAliasRequest) Validate() []string {
 }
 
 type PrincipalCommandResponse struct {
-	HubUserDID     hub.HubUserDID `json:"hub_user_did"`
-	Handle         hub.HubHandle  `json:"handle"`
-	ProfileAlias   *HubAlias      `json:"profile_alias"`
-	HomeTenantID   TenantID       `json:"home_tenant_id"`
-	RoutingVersion int64          `json:"routing_version"`
-	State          PrincipalState `json:"state"`
+	HubUserDID          hub.HubUserDID `json:"hub_user_did"`
+	Handle              hub.HubHandle  `json:"handle"`
+	ProfileAlias        *HubAlias      `json:"profile_alias"`
+	CountryShardID      CountryShardID `json:"country_shard_id"`
+	CountryShardVersion int64          `json:"country_shard_version"`
+	State               PrincipalState `json:"state"`
 }
 
 type ResolveOrgDomainRequest struct {
@@ -201,17 +201,17 @@ func (r ResolveOrgDomainRequest) Validate() []string {
 }
 
 type ResolveOrgDomainResponse struct {
-	OrgDID         orgs.OrgDID    `json:"org_did"`
-	Domain         orgs.OrgDomain `json:"domain"`
-	HomeTenantID   TenantID       `json:"home_tenant_id"`
-	RoutingVersion int64          `json:"routing_version"`
+	OrgDID              orgs.OrgDID    `json:"org_did"`
+	Domain              orgs.OrgDomain `json:"domain"`
+	CountryShardID      CountryShardID `json:"country_shard_id"`
+	CountryShardVersion int64          `json:"country_shard_version"`
 }
 
 type ReserveOrgPrincipalRequest struct {
 	CommandID             CommandID      `json:"command_id"`
 	OrgDID                orgs.OrgDID    `json:"org_did"`
 	Domain                orgs.OrgDomain `json:"domain"`
-	HomeTenantID          TenantID       `json:"home_tenant_id"`
+	CountryShardID        CountryShardID `json:"country_shard_id"`
 	ProvisioningExpiresAt time.Time      `json:"provisioning_expires_at"`
 }
 
@@ -221,8 +221,8 @@ func (r ReserveOrgPrincipalRequest) Validate() []string {
 	if !orgs.IsOrgDomain(r.Domain) {
 		fields = append(fields, "domain")
 	}
-	if !IsTenantID(r.HomeTenantID) {
-		fields = append(fields, "home_tenant_id")
+	if !IsCountryShardID(r.CountryShardID) {
+		fields = append(fields, "country_shard_id")
 	}
 	if r.ProvisioningExpiresAt.IsZero() {
 		fields = append(fields, "provisioning_expires_at")
@@ -271,11 +271,11 @@ func (r ClaimOrgDomainRequest) Validate() []string {
 }
 
 type OrgPrincipalCommandResponse struct {
-	OrgDID         orgs.OrgDID     `json:"org_did"`
-	Domain         *orgs.OrgDomain `json:"domain"`
-	HomeTenantID   TenantID        `json:"home_tenant_id"`
-	RoutingVersion int64           `json:"routing_version"`
-	State          PrincipalState  `json:"state"`
+	OrgDID              orgs.OrgDID     `json:"org_did"`
+	Domain              *orgs.OrgDomain `json:"domain"`
+	CountryShardID      CountryShardID  `json:"country_shard_id"`
+	CountryShardVersion int64           `json:"country_shard_version"`
+	State               PrincipalState  `json:"state"`
 }
 
 func orgCommandFields(commandID CommandID, orgDID orgs.OrgDID) []string {
@@ -330,10 +330,10 @@ func (r ResolvePrincipalRequest) Validate() []string {
 }
 
 type ResolvePrincipalResponse struct {
-	PrincipalType  PrincipalType `json:"principal_type"`
-	PrincipalDID   PrincipalDID  `json:"principal_did"`
-	HomeTenantID   TenantID      `json:"home_tenant_id"`
-	RoutingVersion int64         `json:"routing_version"`
+	PrincipalType       PrincipalType  `json:"principal_type"`
+	PrincipalDID        PrincipalDID   `json:"principal_did"`
+	CountryShardID      CountryShardID `json:"country_shard_id"`
+	CountryShardVersion int64          `json:"country_shard_version"`
 }
 
 // ResolveHubAccountEmailRequest resolves a Hub account-email digest, never
@@ -356,7 +356,8 @@ func (r ResolveHubAccountEmailRequest) Validate() []string {
 }
 
 type ResolveHubAccountEmailResponse struct {
-	HomeTenantID TenantID `json:"home_tenant_id"`
+	CountryShardID      CountryShardID `json:"country_shard_id"`
+	CountryShardVersion int64          `json:"country_shard_version"`
 }
 
 type ReserveHubAccountEmailChangeRequest struct {
