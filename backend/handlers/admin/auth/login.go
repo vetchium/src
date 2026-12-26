@@ -183,7 +183,7 @@ func loginWithTOTP(
 	}
 	expiresAt := s.CurrentTime().Add(loginChallengeTTL)
 	challenge, err := handlerauth.WithCredentialLock(
-		s, r, adminCredentialLocker(adminCredentialLock{
+		s, r, 0, adminCredentialLocker(adminCredentialLock{
 			userID: adminUser.AdminUserID,
 		}),
 		func(q sqlc.Querier) (sqlc.CreateAdminLoginChallengeRow, error) {

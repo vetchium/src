@@ -8,6 +8,7 @@ import (
 
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
+	"backend/internal/shardtx"
 )
 
 type QueryServer interface {
@@ -20,9 +21,10 @@ type QueryServer interface {
 type CredentialLock func(context.Context, sqlc.Querier) error
 
 // WithCredentialLock serializes credential replacement and commits the state
-// change in the same transaction that owns the row lock.
+// change in the same transaction that owns the row lock. The transaction names
+// countryShardID.
 func WithCredentialLock[T any](
-	s QueryServer, r *http.Request, lock CredentialLock,
+	s QueryServer, r *http.Request, countryShardID int32, lock CredentialLock,
 	work func(sqlc.Querier) (T, error),
 ) (T, error) {
 	var zero T
@@ -32,7 +34,7 @@ func WithCredentialLock[T any](
 	if runtime.DB == nil {
 		return work(s.HandlerQueries())
 	}
-	tx, err := runtime.DB.Begin(r.Context())
+	tx, err := shardtx.Begin(r.Context(), runtime.DB, countryShardID)
 	if err != nil {
 		return zero, err
 	}

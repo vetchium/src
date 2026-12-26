@@ -30,6 +30,7 @@ import (
 	"backend/internal/middleware"
 	"backend/internal/postid"
 	"backend/internal/postread"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -530,7 +531,7 @@ func EditReply(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		tx, err := s.DB.Begin(ctx)
+		tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 		if err != nil {
 			s.InternalError(ctx, w, "begin reply edit", err)
 			return
@@ -605,7 +606,7 @@ func RemoveReply(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		tx, err := s.DB.Begin(ctx)
+		tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 		if err != nil {
 			s.InternalError(ctx, w, "begin reply removal", err)
 			return
@@ -683,7 +684,7 @@ func setReplyState(
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		tx, err := s.DB.Begin(ctx)
+		tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 		if err != nil {
 			s.InternalError(ctx, w, "begin reply state change", err)
 			return

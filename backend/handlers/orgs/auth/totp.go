@@ -242,7 +242,7 @@ func DisableTOTP(s *orgsruntime.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		active, err := handlerauth.WithCredentialLock(
-			s, r, orgCredentialLocker(identity.UserID),
+			s, r, identity.CountryShardID, orgCredentialLocker(identity.UserID),
 			func(q sqlc.Querier) (bool, error) {
 				return q.DisableOrgTOTP(
 					r.Context(), sqlc.DisableOrgTOTPParams{

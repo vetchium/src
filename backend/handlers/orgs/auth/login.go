@@ -126,7 +126,7 @@ func loginWithTOTP(
 	}
 	expiresAt := s.CurrentTime().Add(loginChallengeTTL)
 	challenge, err := handlerauth.WithCredentialLock(
-		s, r, orgCredentialLocker(user.OrgUserID),
+		s, r, user.CountryShardID, orgCredentialLocker(user.OrgUserID),
 		func(q sqlc.Querier) (sqlc.CreateOrgLoginChallengeRow, error) {
 			return q.CreateOrgLoginChallenge(
 				r.Context(), sqlc.CreateOrgLoginChallengeParams{

@@ -30,6 +30,7 @@ import (
 	hubruntime "backend/internal/hub"
 	"backend/internal/hubfollows"
 	"backend/internal/middleware"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -171,10 +172,10 @@ func OwnHandle(
 // inTx runs one change in one transaction, so a block or mute and the follow
 // it ends commit together.
 func inTx(
-	ctx context.Context, s *hubruntime.Server,
+	ctx context.Context, s *hubruntime.Server, countryShardID int32,
 	run func(*sqlc.Queries) error,
 ) error {
-	tx, err := s.DB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.DB, countryShardID)
 	if err != nil {
 		return err
 	}
@@ -210,7 +211,7 @@ func change(
 		me := hubfollows.User{
 			DID: identity.UserDID, Handle: handle, TenantID: s.TenantID,
 		}
-		if err := inTx(ctx, s, func(q *sqlc.Queries) error {
+		if err := inTx(ctx, s, identity.CountryShardID, func(q *sqlc.Queries) error {
 			return run(ctx, q, me, other)
 		}); err != nil {
 			s.InternalError(ctx, w, "change Hub user block", err)
@@ -312,7 +313,7 @@ func removal(
 		me := hubfollows.User{
 			DID: identity.UserDID, Handle: handle, TenantID: s.TenantID,
 		}
-		if err := inTx(ctx, s, func(q *sqlc.Queries) error {
+		if err := inTx(ctx, s, identity.CountryShardID, func(q *sqlc.Queries) error {
 			return run(ctx, q, me, other)
 		}); err != nil {
 			s.InternalError(ctx, w, "change Hub user block", err)

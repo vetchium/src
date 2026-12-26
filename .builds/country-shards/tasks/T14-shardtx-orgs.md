@@ -40,3 +40,8 @@ way T01 fixed `backend/handlers/hub/auth/password.go`, with a two-connection
 test for each.
 From T12: `OrgIdentity.CountryShardID` exists (step 1 is done), and every Org and
 Admin `RunIdempotent` call names its number (Admin 0).
+
+From T13: `handlerauth.Statement` and `handlerauth.Exec` run one write query in
+a named transaction and keep handler tests that stub `Queries` working.
+`handlerauth.WithCredentialLock` takes the number. Signing out reads the number
+of the session first (`GetHubSessionShard`).

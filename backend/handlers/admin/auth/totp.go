@@ -233,7 +233,7 @@ func DisableTOTP(s *adminruntime.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		identity, _ := middleware.AdminIdentityFromContext(r.Context())
 		disabled, err := handlerauth.WithCredentialLock(
-			s, r, adminCredentialLocker(adminCredentialLock{
+			s, r, 0, adminCredentialLocker(adminCredentialLock{
 				userID: identity.UserID,
 			}),
 			func(q sqlc.Querier) (bool, error) {

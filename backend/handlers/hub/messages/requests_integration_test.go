@@ -68,7 +68,7 @@ func TestCountChatRequestSendIntegration(t *testing.T) {
 	now := time.Now()
 	count := func(key common.IdempotencyKey) bool {
 		t.Helper()
-		allowed, err := countChatRequestSend(ctx, app, "usa1", hubDID, key, now)
+		allowed, err := countChatRequestSend(ctx, app, 1, "usa1", hubDID, key, now)
 		if err != nil {
 			t.Fatal(err)
 		}

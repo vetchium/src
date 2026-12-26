@@ -22,6 +22,7 @@ import (
 	"backend/internal/hubrepeats"
 	"backend/internal/middleware"
 	"backend/internal/postid"
+	"backend/internal/shardtx"
 )
 
 const repeatOperation = "hub:posts:repeat"
@@ -163,7 +164,7 @@ func UndoRepeat(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		tx, err := s.DB.Begin(ctx)
+		tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 		if err != nil {
 			s.InternalError(ctx, w, "begin undo repeat", err)
 			return

@@ -252,6 +252,12 @@ WHERE s.session_token_hash = $1
   AND s.expires_at > now()
   AND u.hub_user_state = 'active';
 
+-- name: GetHubSessionShard :one
+-- Signing out names the number of the session that it ends, expired or not.
+SELECT country_shard_id
+FROM vetchium.hub_sessions
+WHERE session_token_hash = $1;
+
 -- name: DeleteHubSessionByTokenHash :exec
 WITH deleted AS (
     DELETE FROM vetchium.hub_sessions

@@ -51,7 +51,7 @@ func RequestPasswordReset(s *adminruntime.Server) http.HandlerFunc {
 			return
 		}
 		_, err = handlerauth.WithCredentialLock(
-			s, r, adminCredentialLocker(adminCredentialLock{
+			s, r, 0, adminCredentialLocker(adminCredentialLock{
 				emailAddress: string(request.EmailAddress),
 			}),
 			func(q sqlc.Querier) (bool, error) {

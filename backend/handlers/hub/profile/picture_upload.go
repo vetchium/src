@@ -27,6 +27,7 @@ import (
 	hubruntime "backend/internal/hub"
 	"backend/internal/middleware"
 	"backend/internal/profilepicture"
+	"backend/internal/shardtx"
 )
 
 const pictureUploadOperation = "hub:profile:upload-picture"
@@ -79,7 +80,8 @@ func UploadPicture(s *hubruntime.Server) http.HandlerFunc {
 			s.CredentialSubkey("picture-object-id"), identity.UserDID, key,
 		)
 		replay, apiProblem, err := preparePictureUpload(
-			r.Context(), s, identity.UserDID, objectID, key, digest, picture,
+			r.Context(), s, identity.CountryShardID, identity.UserDID,
+			objectID, key, digest, picture,
 		)
 		if apiProblem != nil {
 			s.Problem(r.Context(), w, apiProblem)
@@ -103,7 +105,8 @@ func UploadPicture(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		apiProblem, err = activatePictureUpload(
-			r.Context(), s, identity.UserDID, objectID, key, digest,
+			r.Context(), s, identity.CountryShardID, identity.UserDID,
+			objectID, key, digest,
 		)
 		if apiProblem != nil {
 			s.Problem(r.Context(), w, apiProblem)
@@ -123,10 +126,11 @@ func writePictureUploaded(s *hubruntime.Server, w http.ResponseWriter, r *http.R
 }
 
 func preparePictureUpload(
-	ctx context.Context, s *hubruntime.Server, did, objectID pgtype.UUID,
+	ctx context.Context, s *hubruntime.Server, countryShardID int32,
+	did, objectID pgtype.UUID,
 	key common.IdempotencyKey, digest [32]byte, picture profilepicture.Sanitized,
 ) (bool, problem.Body, error) {
-	tx, err := s.DB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.DB, countryShardID)
 	if err != nil {
 		return false, nil, err
 	}
@@ -221,10 +225,11 @@ func preparePictureUpload(
 }
 
 func activatePictureUpload(
-	ctx context.Context, s *hubruntime.Server, did, objectID pgtype.UUID,
+	ctx context.Context, s *hubruntime.Server, countryShardID int32,
+	did, objectID pgtype.UUID,
 	key common.IdempotencyKey, digest [32]byte,
 ) (problem.Body, error) {
-	tx, err := s.DB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.DB, countryShardID)
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/vetchium/src/typespec/common"
 	"github.com/vetchium/src/typespec/hub"
@@ -83,16 +84,17 @@ func loginWithoutTOTP(
 		return
 	}
 	expiresAt := s.CurrentTime().Add(s.SessionDuration(remembered))
-	session, err := s.Queries.CreateHubSession(
-		r.Context(), sqlc.CreateHubSessionParams{
-			HubUserDid:           user.HubUserDid,
-			VerifiedPasswordHash: user.PasswordHash,
-			SessionTokenHash:     tokenHash,
-			ExpiresAt:            dbvalue.Timestamp(expiresAt),
-			Remembered:           remembered,
-			TenantID:             s.TenantID,
-		},
-	)
+	session, err := handlerauth.Statement(r.Context(), s, user.CountryShardID,
+		func(q sqlc.Querier) (sqlc.CreateHubSessionRow, error) {
+			return q.CreateHubSession(r.Context(), sqlc.CreateHubSessionParams{
+				HubUserDid:           user.HubUserDid,
+				VerifiedPasswordHash: user.PasswordHash,
+				SessionTokenHash:     tokenHash,
+				ExpiresAt:            dbvalue.Timestamp(expiresAt),
+				Remembered:           remembered,
+				TenantID:             s.TenantID,
+			})
+		})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.AuthenticationProblem(
@@ -127,7 +129,7 @@ func loginWithTOTP(
 	}
 	expiresAt := s.CurrentTime().Add(loginChallengeTTL)
 	challenge, err := handlerauth.WithCredentialLock(
-		s, r, hubCredentialLocker(hubCredentialLock{
+		s, r, user.CountryShardID, hubCredentialLocker(hubCredentialLock{
 			userDID: user.HubUserDid,
 		}),
 		func(q sqlc.Querier) (sqlc.CreateHubLoginChallengeRow, error) {
@@ -195,14 +197,15 @@ func Reauthenticate(s *hubruntime.Server) http.HandlerFunc {
 			s.Problem(r.Context(), w, problem.IncorrectPasswordError)
 			return
 		}
-		authenticatedAt, err := s.Queries.ReauthenticateHubSession(
-			r.Context(), sqlc.ReauthenticateHubSessionParams{
-				HubSessionID:         identity.SessionID,
-				HubUserDid:           identity.UserDID,
-				VerifiedPasswordHash: passwordHash,
-				TenantID:             s.TenantID,
-			},
-		)
+		authenticatedAt, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (pgtype.Timestamptz, error) {
+				return q.ReauthenticateHubSession(r.Context(), sqlc.ReauthenticateHubSessionParams{
+					HubSessionID:         identity.SessionID,
+					HubUserDid:           identity.UserDID,
+					VerifiedPasswordHash: passwordHash,
+					TenantID:             s.TenantID,
+				})
+			})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				s.Problem(r.Context(), w, problem.IncorrectPasswordError)

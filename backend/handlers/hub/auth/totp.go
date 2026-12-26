@@ -245,7 +245,7 @@ func DisableTOTP(s *hubruntime.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		disabled, err := handlerauth.WithCredentialLock(
-			s, r, hubCredentialLocker(hubCredentialLock{
+			s, r, identity.CountryShardID, hubCredentialLocker(hubCredentialLock{
 				userDID: identity.UserDID,
 			}),
 			func(q sqlc.Querier) (bool, error) {

@@ -175,7 +175,7 @@ func ChangePassword(s *hubruntime.Server) http.HandlerFunc {
 			// deletes a session that a sign-in committed while it waited.
 			func(ctx context.Context, hash string) (bool, error) {
 				return handlerauth.WithCredentialLock(
-					s, r, hubCredentialLocker(hubCredentialLock{
+					s, r, identity.CountryShardID, hubCredentialLocker(hubCredentialLock{
 						userDID: identity.UserDID,
 					}),
 					func(q sqlc.Querier) (bool, error) {
