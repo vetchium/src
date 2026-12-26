@@ -13,18 +13,19 @@ decision and a summary of the reasons.
 
 ## Data sovereignty
 
-Each Hub user and each Org selects a **data country** at signup. Vetchium maps
-that country to a **tenant**. A tenant is one separate installation of Vetchium
-in one place. Vetchium stores the data of the account in that tenant. Other
-tenants read the data only to show it to a signed-in viewer.
+Each Hub user and each Org selects one **primary country** at signup. This is
+the **data country** of the account. Vetchium maps that country to a **tenant**.
+A tenant is one separate installation of Vetchium in one place. Vetchium stores
+the data of the account in that tenant. Other tenants read the data only to show
+it to a signed-in viewer.
 
 Reasons:
 
 - Users and Orgs must know which laws apply to their data.
 - One global database is one point of failure and one target for attacks.
 
-Not built yet: signup and sign-in still ask for a tenant, and the data of each
-country has no number of its own. The technical design is in
+Not built yet: signup, sign-in, and Opening search still ask for a tenant, and
+the data of each country has no number of its own. The technical design is in
 [`shard-design/README.md`](shard-design/README.md).
 
 ```mermaid
@@ -37,7 +38,7 @@ flowchart TB
     ind1["India (ind1)<br/>PostgreSQL database<br/>Private file storage<br/>APIs and workers<br/>Admin portal"]
   end
   directory["Global directory<br/>Account ID, handle, alias, Org domains, email hash<br/>Which tenant holds the account<br/>No passwords, profiles, or hiring data"]
-  portals -->|"The browser calls only the user's tenant"| tenants
+  portals -->|"After sign-in, the browser calls the user's tenant"| tenants
   tenants ---|"Encrypted mesh: each call proves its tenant"| directory
 ```
 
@@ -50,8 +51,14 @@ keeps only the data that routing needs.
   portal. Tenants do not share databases, buckets, or networks.
 - Tenants share one key. It makes the hash of the account email, so that one
   email address gives the same hash in every tenant.
-- A user selects only the data country. If that country has several tenants, the
-  user also selects the location.
+- A user selects only the primary country. If that country has several tenants,
+  the user also selects the location, at signup only.
+- Sign-in does not ask for a country or a tenant, except when the global
+  directory does not answer. The browser sends the email
+  address, or the domain of the Org, to one tenant. That tenant finds the home
+  tenant in the global directory and does not keep the address. The browser then
+  sends the password only to the home tenant. For an address without an account,
+  it goes to a tenant that refuses it and does not keep it.
 - One tenant can hold several countries. For example, data of France is stored
   in Germany today. The signup page shows where the data is stored.
 - The data of each country in a tenant will have its own number, so that it can
@@ -62,7 +69,13 @@ keeps only the data that routing needs.
 - The backups of a tenant stay in the country where the tenant is.
 - The browser sends signup data only after the user submits the form. It sends
   the data only to the user's tenant.
-- The browser connects only to the user's home tenant.
+- After sign-in, the browser connects only to the user's home tenant. Exception:
+  pictures and logos come from the tenant of their owner, with a signed link.
+- A search for Openings asks all tenants, because an Org in one country can
+  offer work in another country. The search does not send the user's identity. A
+  search for the best match with the user's ideal job sends the text of that
+  ideal job. The Openings stay in the Org's tenant. Other tenants keep search
+  results for a few minutes only.
 - The global directory keeps the account ID, the handle, the alias, the Org
   domains, and the tenant that holds the account. It also keeps a keyed hash of
   the account email. The hash does not show the address.

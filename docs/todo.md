@@ -31,12 +31,12 @@ Each item: what is not done, and what must be decided first.
 
 ## Data country
 
-- `country_shard`: the user selects only a data country, and each tenant keeps
-  one numbered `country_shard` for each country. The design, its open
-  decisions, and the build order are in `docs/shard-design/README.md`. Build it
-  before launch, while all data is disposable.
+- `country_shard`, sign-in without a tenant choice, and Opening search over all
+  tenants: the design, its open decision, and the build order are in
+  `docs/shard-design/README.md`. Build it before launch, while all data is
+  disposable.
 - Migration of a country between two tenants: the procedure for the admins of
-  both tenants, and its tools. Section 9 of that design lists what it needs.
+  both tenants, and its tools. Section 10 of that design lists what it needs.
 - The directory holds handles and email hashes of every country. Decide who
   operates it, and in which country.
 
@@ -234,11 +234,9 @@ Each item: what is not done, and what must be decided first.
   notifications for requests and decisions (decide recipients, batching, and
   opt-out); cost centers; multi-step or per-Org approval chains; extending
   expiry without a new quota slot.
-- Opening search covers one tenant per request (OPN-SRCH-001). Searching
-  several tenants at once needs a choice between a mesh fan-out and a
-  rebuildable per-tenant projection fed by the outbox, and how ranking and
-  pagination work across tenants. Also decide entry points to
-  `/org/<domain>`, such as profile employer domains.
+- Opening search covers one tenant per request (OPN-SRCH-001). Search over all
+  tenants is designed in `docs/shard-design/README.md`, section 9.
+- Decide entry points to `/org/<domain>`, such as profile employer domains.
 - Not built for Opening search: saved searches with alerts (decide storage,
   channel, frequency, and opt-out); keyword search over descriptions (decide
   the index and language handling); prefilling the country filter from

@@ -1,4 +1,4 @@
-# Data country and country_shard
+# Data country, country_shard, sign-in, and Opening search
 
 Status: design of 2026-12-26. Nothing in this document is built.
 
@@ -6,10 +6,12 @@ Status: design of 2026-12-26. Nothing in this document is built.
 
 | # | Requirement |
 | --- | --- |
-| R1 | At signup, a Hub user selects a **data country**. The person who signs up an Org selects one for the Org. Nobody selects or sees a `country_shard`. |
+| R1 | At signup, a Hub user selects one **primary country**. The page explains that Vetchium stores the account's data for that country. The person who signs up an Org selects one for the Org. Nobody selects or sees a `country_shard`. |
 | R2 | Vetchium maps the data country to a tenant. |
 | R3 | One tenant can hold several countries, and one country can have several tenants. |
 | R4 | A later project can migrate a country to another tenant, for example France to a new tenant in France. No choice in this design prevents that migration. |
+| R5 | Sign-in does not ask for a tenant or a country, except when the directory is down. |
+| R6 | A Hub user can search the Openings of all tenants, for any work country and for remote work. |
 
 **Out of scope:** the migration itself. Each tenant has its own admins, so a
 migration needs the admins of two tenants to work together. A separate document
@@ -19,11 +21,12 @@ must define that procedure and its tools.
 
 | Word | Meaning |
 | --- | --- |
-| Data country | The country that the user selects at signup for their data |
+| Data country | The primary country selected at signup. It decides where the account's data is stored. |
 | Tenant | One isolated installation in one location: PostgreSQL, SeaweedFS, APIs, workers, and Admin portal |
 | `country_shard` | All accounts of one data country in one tenant. It has a permanent number. |
 | Account | A Hub user or an Org |
 | Directory | The global database of `global-coordinator`. It finds accounts. |
+| Work country | The country where the person in an Opening works. It does not decide where the Opening is stored. |
 | Country table | The list that the portals load: country, location, tenant |
 
 ## 3. The design in short
@@ -33,6 +36,9 @@ must define that procedure and its tools.
 - Other tenants refer to an account by its `country_shard` number. They do not
   store its tenant.
 - The directory records which tenant holds each `country_shard`.
+- Sign-in asks the directory for the tenant of the account.
+- An Opening search asks every tenant and merges the answers. No tenant keeps a
+  permanent copy of another tenant's Openings.
 
 A migration can then copy a country's rows by one number. No row in another
 tenant changes.
@@ -88,25 +94,54 @@ flowchart LR
 | France | `deu` | 102 |
 | Italy | `deu` | 103 |
 
-### Inside one tenant
+### Databases, files, and connections
 
-All countries of a tenant share its servers. The number separates their data.
+All countries of a tenant share its servers. The number separates their data:
+101, 102, and 103 are rows in the same tables of one PostgreSQL database.
 
 ```mermaid
 flowchart TB
-  dir[("Directory<br/>101, 102, 103 are in deu")]
-  subgraph deu["Tenant deu, in Germany"]
-    api["APIs and workers"]
-    db[("PostgreSQL<br/>each row has 101, 102, or 103")]
-    files[("SeaweedFS<br/>each object key starts with<br/>101, 102, or 103")]
-    backup[("Backups<br/>stay in Germany")]
-    api --> db
-    api --> files
-    db --> backup
-    files --> backup
+  priya["Priya's browser<br/>India, 201"]
+  dir[("Global directory<br/>201 is in ind1<br/>101, 102, 103 are in deu")]
+  paul["Paul's browser<br/>France, 102"]
+  subgraph ind1["Tenant ind1, in India"]
+    apii["APIs and workers"]
+    dbi[("PostgreSQL<br/>201 India")]
+    fi[("SeaweedFS files<br/>201 India")]
+    bi[("Backups<br/>stay in India")]
+    apii --> dbi
+    apii --> fi
+    dbi --> bi
+    fi --> bi
   end
-  api -->|"find an account"| dir
+  subgraph deu["Tenant deu, in Germany"]
+    apid["APIs and workers"]
+    dbd[("PostgreSQL<br/>101 Germany<br/>102 France<br/>103 Italy")]
+    fd[("SeaweedFS files<br/>101 Germany<br/>102 France<br/>103 Italy")]
+    bd[("Backups<br/>stay in Germany")]
+    apid --> dbd
+    apid --> fd
+    dbd --> bd
+    fd --> bd
+  end
+  priya --> apii
+  paul --> apid
+  apii --> dir
+  apid --> dir
+  apii <-->|"commands, events, reads"| apid
 ```
+
+| Connection | What passes |
+| --- | --- |
+| Browser to its own tenant | All work of a signed-in user |
+| Browser to any tenant | The lookup before sign-in |
+| Browser to the file host of another tenant | A picture or a logo, with a signed link that expires after a short time |
+| Tenant to directory | Which tenant holds an account, a handle, or a domain |
+| Tenant to tenant, through the APIs | Follows, applications, reads of posts and profiles, Opening searches |
+| APIs to PostgreSQL and SeaweedFS | Only inside one tenant |
+
+No tenant connects to the database, the files, or the backups of another
+tenant.
 
 ## 4. Rules
 
@@ -120,8 +155,10 @@ flowchart TB
    never changes.
 5. An operator adds a country to a tenant: one row in the directory and one row
    in the country table. An admin of one tenant cannot do it.
-6. The data country is a separate field from `resident_country`. A profile edit
-   does not change it.
+6. The data country is a separate field from `resident_country`. At signup, both
+   get the primary country. The `country` field of an Org starts in the same
+   way. A later edit changes only `resident_country` or `country`, and no data
+   moves.
 7. No transaction changes the rows of accounts with different `country_shard`
    numbers.
 8. The standby databases and the backups of a tenant stay in the country where
@@ -167,7 +204,7 @@ measurement shows that distance makes pages too slow. The costs are:
 
 | Cost | Reason |
 | --- | --- |
-| One more question at signup and at sign-in | The portal must know the tenant before it sends the password. The browser can remember the last choice. |
+| One more question at signup | The portal must know the tenant before it sends the form. Sign-in does not ask. |
 | A wrong choice stays | A person who moves from New York to California needs an account migration |
 | More work between tenants | A follow or an application between US East and US West goes through the mesh |
 | Uneven load | Most users can select the same location |
@@ -177,29 +214,101 @@ measurement shows that distance makes pages too slow. The costs are:
 
 | Screen | Today | New |
 | --- | --- | --- |
-| Hub signup | The user selects a country and a tenant | The user selects the data country |
-| Org signup | The person selects a tenant | The person selects the Org's data country |
-| Hub sign-in | The user selects a tenant | The user selects their data country. The portal finds the tenant. |
-| Org sign-in | The Org user selects a tenant | The Org user selects the Org's data country. The portal finds the tenant. |
-| Email links | The link names the tenant | The link names the data country |
+| Hub signup | The user selects a country and a tenant | The user selects the primary country |
+| Org signup | The person selects the Org's country and a tenant | The person selects the Org's primary country |
+| Hub sign-in and forgot password | The user selects a tenant | The user enters the email address. The portal finds the tenant. |
+| Org sign-in and forgot password | The Org user selects a tenant | The Org user enters the Org domain and the email address. The portal finds the tenant from the domain. |
+| Email links | The link names the tenant | The link names the data country and the location |
 
-- When a country has several tenants, these screens also ask for the location,
-  and email links also name the location.
-- The signup page shows the country where the tenant is. For example, data of
-  France is stored in Germany today.
-- The signup page also tells the user that a profile edit does not change the
-  data country.
-- Each signup and sign-in request carries the data country. A tenant refuses a
-  signup for a country that it does not hold.
-- A wrong data country at sign-in gives the same answer as a wrong password.
-  This is true even when one tenant holds both countries. Each user then signs
-  in with the correct country, and sign-in also works after a migration.
+### Signup
+
+- When the country has several tenants, signup also asks for the location.
+- Org signup asks for the country in its first step, because that step selects
+  the tenant. Today it asks at completion.
+- The page shows the country where the tenant is. For example, data of France is
+  stored in Germany today.
+- The page tells the user that a later profile edit does not move the data.
+- The signup request carries the data country. A tenant refuses a signup for a
+  country that it does not hold.
 - An email address has one Hub account in all tenants. When a person signs up
   for the Hub again, the email to that address names the data country and the
   location of the existing account.
-- Hub user search and Opening search also ask for a tenant today. That choice
-  says where to search, and not where data is stored. This design does not
-  change it.
+- An email link always names the location, also when the country has one tenant.
+  A second tenant can open while the link is valid.
+
+Hub user search still asks for the tenant to search. This design does not change
+it.
+
+### Sign-in: find the tenant first
+
+The browser first asks which tenant holds the account. It then sends the
+password only to that tenant.
+
+```mermaid
+sequenceDiagram
+  participant B as Paul's browser
+  participant A as Any tenant, here ind1
+  participant D as Directory
+  participant H as Home tenant deu
+  B->>A: Which tenant has this email address?
+  A->>D: Which tenant has this email hash?
+  D-->>A: deu
+  A-->>B: deu
+  B->>H: Email address and password
+  H-->>B: Session token of deu
+```
+
+- The browser asks the default tenant of the country table. When that tenant
+  does not answer, or cannot reach the directory, the browser asks the next one.
+- The browser accepts only a tenant that is in its own country table.
+- Every sign-in and forgot-password request does the lookup. The browser does
+  not skip it for a remembered tenant, because two people with accounts in
+  different tenants can use one browser. One exception stays as today: the
+  sign-in at the end of a signup uses the tenant of the emailed link.
+- The tenant that does the lookup does not store or log the email address.
+- For a Hub user, the lookup uses the keyed email hash. During a change of the
+  account email, the lookup finds the old and the new address.
+- A session token is valid only in the tenant that made it, as today.
+
+For an Org, the lookup uses the Org domain:
+
+- For an unknown domain, the page says that no Org uses it. Org signup already
+  shows this, so a made-up answer would hide nothing.
+- Today the directory deletes the domain of an Org that fails its domain checks.
+  The directory must keep a released domain with its Org until another Org
+  claims it. The users of the suspended Org can then sign in and run the check
+  again.
+- After another Org claims the domain, the lookup finds only the new Org. The
+  old Org stays suspended today until it can prove another domain, which is not
+  built. That feature must also restore its sign-in.
+
+### What the lookup shows about a Hub account
+
+For an unknown email address, the answer is a made-up tenant, and the sign-in
+there fails with the normal error. All tenants select it with the same key and
+the same ordered list of tenants, so every tenant gives the same answer for one
+address. The lookup does the same work for a known and an unknown address.
+
+This makes a guess less certain. It does not hide accounts completely:
+
+| Limit | Example |
+| --- | --- |
+| A made-up tenant can be unlikely for the person | A person is known to live in India, and the answer is `deu`. The person probably has no account. |
+| Only real answers change when a country migrates | The answer changes from `deu` to `fra`, so the account exists |
+| Made-up answers can change when a tenant is added | An answer that does not change is more likely to be real |
+| An answer can change after a signup | A person who repeats the lookup over weeks can see it |
+
+A mistyped address also sends the password to the made-up tenant. Every tenant
+is operated by Vetchium, and no tenant stores or logs a password that fails.
+
+The lookup needs a rate limit for each network address. No rate limit exists
+today.
+
+### When the directory is down
+
+When no tenant can reach the directory, the lookup fails in the same way for
+every address. The page then asks for the data country, and for the location
+when the country has several tenants. The country table gives the tenant.
 
 ## 7. Data model
 
@@ -243,6 +352,8 @@ When the directory is down:
 | Stored commands and events, when one tenant does not know an account | Wait, and are sent again |
 | A new request that names a remote account by a handle, alias, or domain that the tenant must look up | Fails, and the user can try again |
 | Reads of a remote profile or post | Work when both tenants know the accounts. Otherwise the item is not available. |
+| Sign-in and forgot password | Continue. The page asks for the data country (section 6). |
+| Opening search | Continues. It does not use the directory. |
 | Signup, a new handle or alias, an email change, an Org domain change | Stops |
 
 ### Tenant database
@@ -349,7 +460,100 @@ again before it refuses. When the directory does not answer, the receiver
 returns a temporary error and stores no result, and the sender repeats the
 message. A final refusal needs a current table.
 
-## 9. What a later migration needs
+## 9. Opening search
+
+An Opening is stored in the tenant of its Org. Its work country can be any
+country. For example, Infosys has the data country India and publishes
+"Engineer, Berlin office". The Opening is in `ind1`, with the work country
+Germany. A search for work in Germany must therefore ask every tenant.
+
+```mermaid
+sequenceDiagram
+  participant P as Paul's browser
+  participant D as Home tenant deu
+  participant I as Tenant ind1
+  participant U as Tenant usa1
+  P->>D: Openings with work country Germany
+  D->>D: Search the own database
+  par Ask the other tenants together
+    D->>I: Same filters
+    I-->>D: Infosys, Berlin office
+  and
+    D->>U: Same filters
+    U-->>D: Its first page
+  end
+  D->>D: Keep each answer for 5 minutes, then merge
+  D-->>P: One page, newest first
+  P->>D: Open or apply to the Infosys Opening
+  D->>I: Read or apply
+```
+
+### Rules of the search
+
+- The user selects work countries and other filters, and never a tenant. The
+  filter for a work country also finds remote Openings that accept that country
+  or accept the whole world, as today (OPN-SRCH-004).
+- The home tenant searches its own database and asks all other tenants at the
+  same time. It waits at most 2 seconds. `backend/internal/fanout` does this for
+  other reads today.
+- When a tenant does not answer, the page shows the other results and names the
+  location of the missing tenant, for example "Germany" or "US West". It says
+  that Openings of other countries can be missing too.
+- Each tenant returns results in the same order (OPN-SRCH-005). Each result
+  between tenants also carries its sort values: publication time, number of
+  matching tags, and match rank. The home tenant needs them to merge and to make
+  the position of each tenant.
+- All tenants sort text with `COLLATE "C"`. The two search queries do not do
+  this today.
+- The match rank uses only the one Opening and the
+  search text, so ranks of different tenants can be compared.
+- The merged list removes a second copy of the same Org domain and Opening
+  number, and moves the positions of both tenants past it. A copy can appear for
+  a short time after a country migrates.
+- The page key holds one position for each tenant. A tenant that did not answer
+  keeps its position, and the next page asks it again. Its results can then be
+  newer than results on an earlier page.
+- The list ends when every tenant that answers has no more results. For a
+  missing tenant, the page offers "Try again".
+- The home tenant does not ask a tenant again for 30 seconds after it did not
+  answer. "Try again" ignores this pause. One slow tenant then does not make
+  every search slow.
+- The request to another tenant holds the filters and, for best match, the
+  ideal-job text. It never holds the user's identity.
+- The suggestions of Org names in the search form work in the same way.
+
+### Cache
+
+The home tenant keeps the answers of other tenants in the memory of each API
+server for 5 minutes. This time is a starting value.
+
+| Request | Cached | Reason |
+| --- | --- | --- |
+| Country and other fixed filters | Yes | Many users make the same search |
+| Keyword, or Org name suggestions | No | Few users type the same words |
+| Best match for the user's ideal job | No | The request contains the user's own text |
+| The home tenant's own Openings | No | They are in the local database |
+| An error or a missing answer | No | The next search must ask again |
+
+- The cache key is the tenant, all filters, the order, the position, and the
+  page size. A cached answer contains no user data.
+- The cache has a maximum size and removes the oldest answers first.
+- A signed link to a logo must be valid for longer than the cache time.
+- An Opening that closed in the last 5 minutes can still be in the list. The
+  Opening page always asks the Org's tenant and shows that the Opening is
+  closed. The Org's tenant refuses an application.
+
+### Best match for the user's ideal job
+
+This search sends the ideal-job text to every tenant, without the user's name or
+account. Today it goes only to the one tenant that the user selects. The page
+must say this next to the control. The receiving tenant does not store or log
+the text, as today (OPN-SRCH-014).
+
+Hub Home shows three best matches without a choice by the user (PROF-JOB-006).
+Home continues to search only the home tenant, so it sends no text to others.
+
+## 10. What a later migration needs
 
 France can later get its own tenant, `fra`:
 
@@ -388,21 +592,22 @@ migration, and the choice in this design.
 | A message that fixes the tenant when it is created | The tenant is found at each attempt |
 | A receipt that remembers the tenant of the sender | It remembers the `country_shard` of the sender |
 | An event for several countries, which can later be in different tenants | One destination `country_shard` for each event |
-| A user who must know the tenant | The user selects a country, and a location only when the country has several |
+| A user who must know the tenant at sign-in | Sign-in looks up the tenant each time |
 
 A migration can add these items later, without a change to stored rows:
 
 - the procedure between the admins of both tenants;
 - the copy tool, the comparison of row counts and checksums, and a way to stop
   writes and hide a `country_shard` in one tenant;
-- the answer to a browser that still has the old country table;
+- the answer to a browser or an email link that still uses the old country
+  table;
 - the rules for sessions, for old backups, and for the deletion of the old copy.
 
 The migration document must also decide what "all data of a country" means. Some
 data about a French person belongs to somebody else. For example, an
 application to an Indian Org belongs to that Org and is stored in India.
 
-## 10. Costs and limits
+## 11. Costs and limits
 
 | Cost or limit | Response |
 | --- | --- |
@@ -410,13 +615,16 @@ application to an Indian Org belongs to that Org and is stored in India.
 | 307 of 688 queries insert rows and need a number | Use the column default |
 | Each write has one more check | Measure it in the profiling environment |
 | A post with followers in 30 countries of `deu` sends 30 events to `deu`, not one | One relay call carries a batch of events. Measure it in the profiling environment. |
+| An Opening search without a cached answer is as slow as the slowest tenant, up to 2 seconds | Measure it between real locations. The 30-second pause limits the effect of a tenant that is down. |
+| The sign-in lookup can help a person guess who has an account | Section 6 lists the limits. Today sign-in shows nothing. |
+| Each uncached Opening search runs in every tenant | The load grows with the number of tenants. Section 12 gives the next step. |
 | A tenant becomes full | Stop signups in it early, and send new users to another tenant of the country. Existing accounts stay, and their data still grows. |
 | Half of a `country_shard` cannot move | Each moved account needs a new number, and other tenants store the old one. Not in this design. |
 | Two tenants of one country cannot become one tenant | The tenant would hold two numbers for the country, against rule 3. The rule is one constraint in the directory, so a later project can remove it. |
 | A user cannot change the data country or the location | It needs a migration of one account. Not in this design. |
 | A country splits, for example the United Kingdom | The accounts must go to new numbers one at a time. Not in this design. |
 
-## 11. Alternatives
+## 12. Alternatives
 
 ### How accounts are divided
 
@@ -441,7 +649,19 @@ application to an Indian Org belongs to that Org and is stored in India.
 The design keeps PostgreSQL. It saves a row, its audit event, and its outbox
 event in one transaction, and it can copy selected rows while users work.
 
-## 12. Build order
+### How a search finds the Openings of other tenants
+
+| Option | Why not now |
+| --- | --- |
+| Public copies of Openings in PostgreSQL tables of every tenant, updated by events | Searches are fast and local, but it needs new events, handlers, and a first full copy. Public data leaves the Org's country permanently. |
+| PostgreSQL replication of those tables | Each tenant gets a login to the databases of the others. PostgreSQL has [no privileges on publications](https://www.postgresql.org/docs/19/logical-replication-security.html), so one wrong setting can expose private rows. |
+| One SQLite file for each tenant, copied with Litestream | It exposes no private data. It adds a second database type, a shared store, and a second version of the text search. |
+| Files on the CDN | A CDN cannot search, and anyone can read its files. Only signed-in users can see Openings today. |
+
+Use the first option later if the search is too slow for users, or if about ten
+tenants make the load too high. The search screen and its API stay the same.
+
+## 13. Build order
 
 All steps are before launch.
 
@@ -449,21 +669,34 @@ All steps are before launch.
 | --- | --- | --- |
 | 1 | `country_shards` in the directory, and a copy in each tenant | The directory refuses a second number for a country in a tenant. A tenant restarts with its copy while the directory is down. |
 | 2 | `country_shard_id`, new keys, encryption keys, and object key prefixes | All tests pass with two countries in each tenant |
-| 3 | Signup and sign-in use the data country | No signup or sign-in screen asks for a tenant. A wrong country is refused, also inside one tenant. |
+| 3 | Signup uses the primary country, and sign-in looks up the tenant | No signup, sign-in, or forgot-password screen asks for a tenant. An unknown address gets the same type of answer as a known one, from every tenant. The lookup has a rate limit. A suspended Org can sign in. Sign-in works while the directory is down. |
 | 4 | Commands and events use `country_shard` numbers | Mesh tests pass with an old copy of `country_shards`, with the directory down, and with a repeated message from another tenant that now holds the number |
 | 5 | Writes name their `country_shard` | A write without a number fails in every test |
-| 6 | CI test: copy the rows and files of one country to an empty tenant, then compare | Everything of that country arrives, and nothing of another country |
+| 6 | Opening search asks every tenant, with the cache | A search finds an Opening of every tenant, and shows a notice when one tenant is down |
+| 7 | CI test: copy the rows and files of one country to an empty tenant, then compare | Everything of that country arrives, and nothing of another country |
 
-Step 6 is the proof of R4. It is a test, not a migration tool.
+Step 7 is the proof of R4. It is a test, not a migration tool.
 
-## 13. Decisions to confirm
+Step 6 does not depend on steps 1 to 5. The build changes these rules in
+`agent-guides/`:
+
+| Rule | Today |
+| --- | --- |
+| `hub-signup.md`, GU-SIG-001 and Region selection | Forbid an answer at sign-in that shows another home tenant. The lookup makes this protection weaker (section 6). |
+| `orgs.md`, Sign-in and account security, Portal, and domain release | Forbid a global lookup of the domain at sign-in, and require a region picker |
+| `ui.md`, Global portals and regions | Requires the user to select a region before sign-in, and sends personal data only there |
+| `federation.md`, GU-DIR-001 and the browser rule | The email lookup finds no address of an unfinished email change. The browser talks only to its home tenant. |
+| `openings.md`, OPN-SRCH-001, 002, 005 to 010, 013, and 014 | One region for each search, with a region picker, and no partial or cached answers |
+| `posts.md`, PST-TL-003 and PST-TL-009 | One event for each post and tenant |
+
+## 14. Decisions to confirm
 
 | # | Question | Used in this document |
 | --- | --- | --- |
-| 1 | Can the data country differ from the country where the person lives? | Yes |
-| 2 | Does a wrong data country at sign-in look the same as a wrong password? | Yes. The portal cannot tell the user which one is wrong. |
+| 1 | Can "best match" send the ideal-job text to every tenant? | Yes, with a notice next to the control. The alternative is to search only the home tenant. |
+| 2 | Is it acceptable that the sign-in lookup can help a person guess who has a Hub account? | Yes. The alternative sends the password through the first tenant to the home tenant, and then shows nothing. |
 
-## 14. Tested and not tested
+## 15. Tested and not tested
 
 A test on 2026-12-22 copied the rows of one shard number between two PostgreSQL
 19.0 containers on one laptop, while eight clients wrote.
