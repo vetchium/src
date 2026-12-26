@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -60,11 +62,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +172,7 @@ func (f *fixture) applyCounts() {
 
 func (f *fixture) newUser() User {
 	f.t.Helper()
-	return f.newUserIn(1)
+	return f.newUserIn(shardtest.Number)
 }
 
 // newUserIn is newUser for a user of the country_shard number.
@@ -222,7 +220,7 @@ func (f *fixture) send(
 		},
 		AggregateID: dbvalue.FormatUUID(follower.DID),
 		Owner: commands.Owner{
-			CountryShardID: 1,
+			CountryShardID: shardtest.Number,
 			Type:           commands.OwnerHubUser, ID: dbvalue.FormatUUID(follower.DID),
 		},
 		IdempotencyKey: common.IdempotencyKey(f.key()), RequestDigest: digest[:],
@@ -296,7 +294,7 @@ func (f *fixture) auditCount(action string, entityID string) string {
 
 func (f *fixture) inTx(run func(q *sqlc.Queries) error) {
 	f.t.Helper()
-	tx, err := shardtx.Begin(f.ctx, f.app, 1)
+	tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -1273,7 +1271,7 @@ func (f *fixture) settleOutcome(follower, followee User, outcome commands.Outcom
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	tx, err := shardtx.Begin(f.ctx, f.app, 1)
+	tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -1930,7 +1928,7 @@ func TestSameTenantFollowsThatCrossOrCycleDoNotDeadlockIntegration(t *testing.T)
 // errTx runs run in one transaction, as a handler does, and returns its
 // error; the task helpers of the concurrent tests cannot call t.Fatal.
 func (f *fixture) errTx(run func(q *sqlc.Queries) error) error {
-	tx, err := shardtx.Begin(f.ctx, f.app, 1)
+	tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		return err
 	}

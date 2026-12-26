@@ -8,17 +8,21 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+	"backend/internal/shardtx"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	federationspec "github.com/vetchium/src/typespec/federation"
 	"github.com/vetchium/src/typespec/hub"
 
+	directoryspec "github.com/vetchium/src/typespec/directory"
+
 	"backend/internal/agencycontacts"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/federation/commands"
-	directoryspec "github.com/vetchium/src/typespec/directory"
 )
 
 // listed gives the agency the sourcing Listing that a first note needs.
@@ -57,7 +61,7 @@ func (f *fixture) addNote(ctx context.Context, tx pgx.Tx, hubDID pgtype.UUID) (b
 }
 
 func (f *fixture) note(ctx context.Context, hubDID pgtype.UUID) (bool, error) {
-	tx, err := f.app.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, f.app, shardtest.Number)
 	if err != nil {
 		return false, err
 	}
@@ -98,7 +102,7 @@ func (f *fixture) chatRequest(ctx context.Context, hubDID, commandID pgtype.UUID
 // holdOrg keeps the Org lock until the test ends.
 func (f *fixture) holdOrg(t *testing.T, ctx context.Context) {
 	t.Helper()
-	tx, err := f.app.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,12 +175,12 @@ func TestTwoFirstNotesCreateOneContactIntegration(t *testing.T) {
 	f.listed(t)
 	ctx := testContext(t)
 	hubDID := newID(t)
-	first, err := f.app.Begin(ctx)
+	first, err := shardtx.Begin(ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = first.Rollback(ctx) }()
-	second, err := f.app.Begin(ctx)
+	second, err := shardtx.Begin(ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +214,7 @@ func TestANoteBehindAChatRequestCountsNothingIntegration(t *testing.T) {
 	f.listed(t)
 	ctx := testContext(t)
 	hubDID := newID(t)
-	request, err := f.app.Begin(ctx)
+	request, err := shardtx.Begin(ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +228,7 @@ func TestANoteBehindAChatRequestCountsNothingIntegration(t *testing.T) {
 	if err != nil || row.CreatedRows != 1 {
 		t.Fatalf("chat request Contact = %+v, %v", row, err)
 	}
-	noting, err := f.app.Begin(ctx)
+	noting, err := shardtx.Begin(ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}

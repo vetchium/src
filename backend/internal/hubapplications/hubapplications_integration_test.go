@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+
 	"backend/internal/directoryclient"
 
 	"github.com/jackc/pgx/v5"
@@ -34,11 +36,7 @@ func TestProjectionKeepsTheNewestChangeIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer owner.Close()
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +136,10 @@ func TestProjectionKeepsTheNewestChangeIntegration(t *testing.T) {
 	if got := deliver(1, hubspec.Applied, applied); got != federationspec.EventApplied {
 		t.Fatalf("first delivery = %s", got)
 	}
+	shardtest.RequireWritten(t, owner, shardtest.Number,
+		[]string{"hub_application_projections", "federation_inbox"},
+		`SELECT xmin::text FROM vetchium.federation_inbox
+        WHERE aggregate_id = $1`, aggregate)
 	withdrawnAt := applied.Add(time.Hour)
 	if got := deliver(2, hubspec.Withdrawn, withdrawnAt); got != federationspec.EventApplied {
 		t.Fatalf("second delivery = %s", got)
