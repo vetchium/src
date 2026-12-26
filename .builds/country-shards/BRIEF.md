@@ -60,6 +60,10 @@ edited).
   playwright-check`, and the Playwright specs of the touched area against
   `make test-environment`. The last task of each milestone runs all of
   `make test`. Send output to a file and read only failures.
+- Keep checks quick: run independent checks at the same time, and only the
+  packages and specs that a change can affect while you work. Before each commit
+  run every check above once. Rebuild the test stack only when backend, schema,
+  or portal code changed since it was built.
 - A failure listed in `facts/baseline.md` is not yours. Any other failure is.
 - Never weaken a test to pass. Change one only when it asserts a rule that this
   build replaces, and say which rule in Notes.
