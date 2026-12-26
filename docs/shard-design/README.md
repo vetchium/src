@@ -135,7 +135,7 @@ flowchart TB
 | --- | --- |
 | Browser to its own tenant | All work of a signed-in user |
 | Browser to any tenant | The lookup before sign-in |
-| Browser to the file host of another tenant | A picture or a logo, with a signed link that expires after a short time |
+| Browser to the file host of another tenant | A picture, a logo, or an offer letter, with a signed link that expires after a short time |
 | Tenant to directory | Which tenant holds an account, a handle, or a domain |
 | Tenant to tenant, through the APIs | Follows, applications, reads of posts and profiles, Opening searches |
 | APIs to PostgreSQL and SeaweedFS | Only inside one tenant |
@@ -230,6 +230,11 @@ measurement shows that distance makes pages too slow. The costs are:
 - The page tells the user that a later profile edit does not move the data.
 - The signup request carries the data country. A tenant refuses a signup for a
   country that it does not hold.
+- A person can repeat the signup request with another country, for example to
+  correct a mistake. The tenant then ends the old request in its own transaction
+  and makes a new one, because a row never changes its number. As today, a Hub
+  request stays when its completion has started, and the person gets the same
+  answer.
 - An email address has one Hub account in all tenants. When a person signs up
   for the Hub again, the email to that address names the data country and the
   location of the existing account.
@@ -275,9 +280,12 @@ For an Org, the lookup uses the Org domain:
 - For an unknown domain, the page says that no Org uses it. Org signup already
   shows this, so a made-up answer would hide nothing.
 - Today the directory deletes the domain of an Org that fails its domain checks.
-  The directory must keep a released domain with its Org until another Org
-  claims it. The users of the suspended Org can then sign in and run the check
-  again.
+  The directory must keep the domain with its Org and mark it as released. The
+  users of the suspended Org can then sign in and run the check again.
+- Only sign-in and forgot password find a released domain. For Org signup and
+  every other lookup, the domain is free. The released entry stays while another
+  Org only reserves the domain during its signup. It ends when that Org becomes
+  active. When the reservation expires, the released entry still works.
 - After another Org claims the domain, the lookup finds only the new Org. The
   old Org stays suspended today until it can prove another domain, which is not
   built. That feature must also restore its sign-in.
@@ -385,8 +393,11 @@ The 131 tables:
 - The three `bigint` columns are in `hub_follow_log`, `hub_post_count_deltas`,
   and `hub_user_count_deltas`. The two delta tables have no primary key today.
   They get one.
-- Shared ledgers also hold rows of admins, for example an admin's idempotency
-  record. Those rows use the number 0. A migration never copies them.
+- Two shared ledgers, `idempotency_ledger` and `audit_events`, also hold rows
+  that belong to no account. Examples are an admin's idempotency record, and the
+  record of a password reset for an unknown email address. Those rows use the
+  number 0. A migration never copies them. A constraint refuses 0 in all other
+  tables.
 - An audit event about an account uses the number of that account, also when an
   admin did the action.
 - `audit_events.tenant_id` records where the event occurred, and a migration
@@ -397,24 +408,29 @@ The 131 tables:
 
 - Each write transaction on account data names one `country_shard`. The column
   `country_shard_id` takes its default value from it.
-- The database refuses a row with a different number, except 0. This finds code
-  that writes to the wrong country.
-- One transaction can then write an admin's idempotency record with 0 and the
-  audit event of an account with 102.
+- The database refuses a row with a different number, and an account row without
+  a number. This finds code that writes to the wrong country.
+- The two ledgers that accept 0 are the exception. One transaction can write an
+  admin's idempotency record with 0 and the audit event of an account with 102.
+- A request that matches no account names 0. It must give the same answer as a
+  request for a known account, for example `202` for a password reset.
 - A worker job uses one transaction for each `country_shard`.
 
 ### Encryption
 
 - TOTP secrets and stored payloads use one random key for each `country_shard`.
   The tenant's root key encrypts that key.
+- Rows with 0 and the secrets of admins use a key of the tenant, as today.
 - Today `DeriveKey` in `backend/internal/credentials` includes the tenant ID.
   Another tenant cannot read the secrets that it encrypts.
 
 ### Files
 
-- Each object key starts with the `country_shard` number, so the files of a
-  country can be listed.
-- Object IDs do not contain the tenant.
+- The database has one row for each file, in `hub_profile_picture_objects`,
+  `org_logo_objects`, and `org_offer_letter_objects`. These rows have
+  `country_shard_id`, so the database lists the files of a country.
+- Object keys stay opaque and unchanged. A number in the key would show the
+  `country_shard` in every signed link.
 
 ## 8. Messages between accounts
 
@@ -511,13 +527,14 @@ sequenceDiagram
   number, and moves the positions of both tenants past it. A copy can appear for
   a short time after a country migrates.
 - The page key holds one position for each tenant. A tenant that did not answer
-  keeps its position, and the next page asks it again. Its results can then be
-  newer than results on an earlier page.
+  keeps its position. The next page asks it again when its pause is over. Its
+  results can then be newer than results on an earlier page.
 - The list ends when every tenant that answers has no more results. For a
   missing tenant, the page offers "Try again".
-- The home tenant does not ask a tenant again for 30 seconds after it did not
-  answer. "Try again" ignores this pause. One slow tenant then does not make
-  every search slow.
+- After a tenant did not answer, it has a pause of 30 seconds. During the pause,
+  no search and no next page asks it. The home tenant uses a cached answer if it
+  has one. Otherwise the page shows the tenant as missing. Only "Try again"
+  ignores the pause. One slow tenant then does not make every search slow.
 - The request to another tenant holds the filters and, for best match, the
   ideal-job text. It never holds the user's identity.
 - The suggestions of Org names in the search form work in the same way.
@@ -533,7 +550,7 @@ server for 5 minutes. This time is a starting value.
 | Keyword, or Org name suggestions | No | Few users type the same words |
 | Best match for the user's ideal job | No | The request contains the user's own text |
 | The home tenant's own Openings | No | They are in the local database |
-| An error or a missing answer | No | The next search must ask again |
+| An error or a missing answer | No | It is not an answer. The pause of 30 seconds decides when to ask again. |
 
 - The cache key is the tenant, all filters, the order, the position, and the
   page size. A cached answer contains no user data.
@@ -587,7 +604,7 @@ migration, and the choice in this design.
 | A stored tenant ID for another user | A `country_shard` number |
 | A number that two tenants can both create | UUIDv7 |
 | A secret that only one tenant can read | One key for each `country_shard` |
-| Files that cannot be listed by country | The number in the object key |
+| Files that cannot be listed by country | `country_shard_id` in the row of each file |
 | A data country that changes with a profile edit | A separate field |
 | A message that fixes the tenant when it is created | The tenant is found at each attempt |
 | A receipt that remembers the tenant of the sender | It remembers the `country_shard` of the sender |
@@ -668,26 +685,43 @@ All steps are before launch.
 | Step | Work | Done when |
 | --- | --- | --- |
 | 1 | `country_shards` in the directory, and a copy in each tenant | The directory refuses a second number for a country in a tenant. A tenant restarts with its copy while the directory is down. |
-| 2 | `country_shard_id`, new keys, encryption keys, and object key prefixes | All tests pass with two countries in each tenant |
-| 3 | Signup uses the primary country, and sign-in looks up the tenant | No signup, sign-in, or forgot-password screen asks for a tenant. An unknown address gets the same type of answer as a known one, from every tenant. The lookup has a rate limit. A suspended Org can sign in. Sign-in works while the directory is down. |
-| 4 | Commands and events use `country_shard` numbers | Mesh tests pass with an old copy of `country_shards`, with the directory down, and with a repeated message from another tenant that now holds the number |
-| 5 | Writes name their `country_shard` | A write without a number fails in every test |
+| 2 | `country_shard_id`, new keys, and encryption keys. Writes name their number. Each signup request carries the data country from its first step. Worker jobs use one transaction for each `country_shard`. A new post sends one event to each `country_shard` that has followers. | All tests pass with two countries in each tenant. A write of an account row without a number fails. A tenant refuses a signup for a country that it does not hold. |
+| 3 | The signup pages select the tenant from the primary country, and sign-in looks up the tenant | No signup, sign-in, or forgot-password screen asks for a tenant. An unknown address gets the same type of answer as a known one, from every tenant. The lookup has a rate limit. A suspended Org can sign in. Sign-in works while the directory is down. |
+| 4 | All other commands and events use `country_shard` numbers | Mesh tests pass with an old copy of `country_shards`, with the directory down, and with a repeated message from another tenant that now holds the number |
+| 5 | One number for each transaction | The database refuses a second number in a transaction, and a row with a number that the transaction did not name. The exception is 0 in the two ledgers. |
 | 6 | Opening search asks every tenant, with the cache | A search finds an Opening of every tenant, and shows a notice when one tenant is down |
 | 7 | CI test: copy the rows and files of one country to an empty tenant, then compare | Everything of that country arrives, and nothing of another country |
 
+Until step 4, one transaction can still handle a command or an event between two
+local accounts, as today. It names the number of each account before it writes
+that account's rows. Step 5 ends this.
+
 Step 7 is the proof of R4. It is a test, not a migration tool.
 
-Step 6 does not depend on steps 1 to 5. The build changes these rules in
-`agent-guides/`:
+Step 6 does not depend on steps 1 to 5.
 
-| Rule | Today |
-| --- | --- |
-| `hub-signup.md`, GU-SIG-001 and Region selection | Forbid an answer at sign-in that shows another home tenant. The lookup makes this protection weaker (section 6). |
-| `orgs.md`, Sign-in and account security, Portal, and domain release | Forbid a global lookup of the domain at sign-in, and require a region picker |
-| `ui.md`, Global portals and regions | Requires the user to select a region before sign-in, and sends personal data only there |
-| `federation.md`, GU-DIR-001 and the browser rule | The email lookup finds no address of an unfinished email change. The browser talks only to its home tenant. |
-| `openings.md`, OPN-SRCH-001, 002, 005 to 010, 013, and 014 | One region for each search, with a region picker, and no partial or cached answers |
-| `posts.md`, PST-TL-003 and PST-TL-009 | One event for each post and tenant |
+### Rules that the build changes
+
+These rules in `agent-guides/` contradict this design. Each step changes its own
+rules.
+
+| Guide | Rules | What they say today |
+| --- | --- | --- |
+| `hub-signup.md` | GU-SIG-001, Region selection | No answer at sign-in shows another home tenant. The lookup makes this protection weaker (section 6). |
+| `hub-signup.md` | Signup ownership, GU-SIG-003, GU-SIG-005 | Links, emails, and problems name the tenant |
+| `orgs.md` | Home tenant and admission, Signup | Signup lists tenants, accepts every country, and asks for the country at completion |
+| `orgs.md` | Sign-in and account security, Portal | No global lookup of the domain, and a region picker at sign-in |
+| `orgs.md` | Domain re-verification | A release frees the domain. No rule lets sign-in still find it. |
+| `ui.md` | Global portals and regions | The user selects a region before sign-in, and personal data goes only there |
+| `backend.md` | Emailed links and problems | They name a region by tenant ID |
+| `glossary.md` | Migration, Org country, Signup region | A migration moves one account. The Org country does not decide the tenant. |
+| `federation.md` | GU-DIR-001 | The email lookup finds no address of an unfinished email change |
+| `federation.md` | Rules for commands, events, cached routes, reads, and migration | They use the home tenant of each account. The browser talks only to its home tenant. A tenant does not keep a directory answer. |
+| `posts.md` | PST-TL-003, PST-TL-009 | One event for each post and tenant |
+| `posts.md` | PST-REL-001, PST-REL-015, PST-FOL-002, PST-TL-004, PST-RPT-009, PST-RPT-010 | They store or send a tenant ID |
+| `posts.md` | PST-RPL-014 | The delta table has no key |
+| `openings.md` | OPN-SRCH-001, 002, 005 to 010, 013, and 014 | One region for each search, with a region picker. No partial or cached answers, and no stored query. |
+| `openings.md` | OPN-GEN-001 | No other tenant keeps a copy of an Opening. The cache holds search results for 5 minutes. |
 
 ## 14. Decisions to confirm
 

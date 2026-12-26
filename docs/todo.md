@@ -14,8 +14,8 @@ Each item: what is not done, and what must be decided first.
 - Portal page duplication: `LoginPage`, `TwoFactorPage`, `ReauthenticatePage`,
   `ForgotPasswordPage`, and `ResetPasswordPage` exist in all three portals,
   `ProfilePage` in two. Decide what shared form components own, then collapse
-  them. `orgs-ui`'s `isDefiniteRefusal` and `useDateTimeFormat` belong in
-  `portal-ui` if other portals adopt them.
+  them. `orgs-ui`'s `isDefiniteRefusal` belongs in `portal-ui` if other portals
+  adopt it.
 - Log levels: one level per outcome is too coarse (a rejected login and a
   malformed body both log 4xx at info), malformed JSON is logged twice, and no
   setting enables debug. Add a process-wide level first; then decide what the
@@ -32,7 +32,7 @@ Each item: what is not done, and what must be decided first.
 ## Data country
 
 - `country_shard`, sign-in without a tenant choice, and Opening search over all
-  tenants: the design, its open decision, and the build order are in
+  tenants: the design, its open decisions, and the build order are in
   `docs/shard-design/README.md`. Build it before launch, while all data is
   disposable.
 - Migration of a country between two tenants: the procedure for the admins of
@@ -45,7 +45,7 @@ Each item: what is not done, and what must be decided first.
 - Hub browser paths: signup completion success, TOTP sign-in and management,
   reauthentication success, and the profile fields and failures not yet
   covered.
-- Go contract tests for `typespec/hub/auth` and `typespec/hub/users`.
+- Go contract tests for login, password, and TOTP in `typespec/hub/auth`.
 - `backend/handlers/mesh` directory relays have no Go tests; only the
   Playwright API suite exercises them.
 - Opening tags: no test shows a Simple Icons icon, the `TagOutlined`
@@ -86,22 +86,19 @@ Each item: what is not done, and what must be decided first.
   every tenant. Decide exact vs registrable-domain matching, scope,
   propagation, appeals, audit, and whether unblocking restores content.
 
-- Not built for profiles: Org access to professional-email domain evidence
-  (needs its own authorization, privacy, and contract design); Org display
-  metadata or links for profile employer and institution domains; picture
-  crops, resizing, responsive variants, and CDN; constructed, historical, or
-  script- and region-specific language choices.
+- Not built for profiles: access to professional-email domain evidence for Orgs
+  other than agencies (needs its own authorization, privacy, and contract
+  design); Org display metadata or links for profile employer and institution
+  domains; picture crops, resizing, responsive variants, and CDN; constructed,
+  historical, or script- and region-specific language choices.
 - Profile write endpoints still lack malformed-JSON and idempotency-conflict
   replay coverage in the contract report.
 - `looking_for_job` is stored but nothing reads it (PROF-JOB-004). Agency
   outreach, matching, or any other use needs its own privacy review first,
   as does sending any Hub-user attribute besides the ideal-job text with a
   search in another tenant (OPN-SRCH-014).
-- hub-ui has no unsaved-changes leave guard: `useUnsavedChangesGuard` is in
-  `orgs-ui` only and needs a React Router data router, while hub-ui mounts
-  `BrowserRouter`. The Preferences ideal-job editor shows "Unsaved changes"
-  but does not block leaving. Decide whether hub-ui moves to a data router or
-  the guard moves to `portal-ui`.
+- The Preferences ideal-job editor in hub-ui shows "Unsaved changes" but does
+  not block leaving, because it does not call `useUnsavedChangesGuard`.
 - Query lock waits: password hashing under a row lock, `FOR UPDATE` on `orgs`
   and `hub_users`, and the Org lock on Contacts. The inventory and the
   undecided candidates are in `docs/query-locking.md`.
@@ -314,9 +311,8 @@ Deferred:
   against for now; revisit with abuse data.
 - Org terms text for the marketplace posture (MKT-GEN-001, MKT-GEN-002).
 - Agency logos in Hub Messages (MKT-HUB-001). The logo lives in the agency's
-  tenant and the Hub user's browser reaches only its home tenant. Decide
-  whether the agency tenant signs a URL the pointer carries, its lifetime,
-  and refresh when the logo or plan changes.
+  tenant. Decide whether the agency tenant signs a URL the pointer carries, its
+  lifetime, and refresh when the logo or plan changes.
 
 ## AI assistance
 

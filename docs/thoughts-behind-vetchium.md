@@ -70,7 +70,8 @@ keeps only the data that routing needs.
 - The browser sends signup data only after the user submits the form. It sends
   the data only to the user's tenant.
 - After sign-in, the browser connects only to the user's home tenant. Exception:
-  pictures and logos come from the tenant of their owner, with a signed link.
+  pictures, logos, and offer letters come from the tenant of their owner, with a
+  signed link.
 - A search for Openings asks all tenants, because an Org in one country can
   offer work in another country. The search does not send the user's identity. A
   search for the best match with the user's ideal job sends the text of that
@@ -98,7 +99,8 @@ keeps only the data that routing needs.
   the hiring process. If that is a different tenant, the application leaves the
   applicant's home tenant. The Org's tenant also keeps the interviews and the
   offers.
-- The admins of the author's tenant do takedowns of content.
+- The admins of the author's tenant will do takedowns of content. This is not
+  built yet.
 
 ### Where each type of data is
 
@@ -132,6 +134,9 @@ Cause: on these networks, a reply gives its author reach. Thus users and tools
 write replies to grow their audience.
 
 ### Decisions
+
+Not built yet: the lock of a post, limits on quotes, the detach of a quoted
+post, and mentions.
 
 1. The post author controls the replies. The author sets who can reply. The
    author can hide a reply and can lock the post.
