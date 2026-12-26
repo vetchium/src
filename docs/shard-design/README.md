@@ -1,489 +1,344 @@
-# Shard design
+# Data country and country moves
 
-Status: proposal of 2026-12-22. Nothing in this document is built.
+Status: design of 2026-12-26. Nothing in this document is built. It replaces
+the shard proposal of 2026-12-22.
 
-## 1. Decision
+## 1. Requirements
 
-Keep PostgreSQL and SeaweedFS. Keep the cross-region commands and events.
-Change the unit of storage.
-
-Today one tenant is one region, one database, and one routing address. The
-proposal separates them:
-
-- A **shard** is a numbered group of accounts with one country label.
-- A **cell** is one PostgreSQL primary with its standbys. It holds many shards.
-- A **region** is a hosting location. It has one or more cells.
-
-To move a country, move its shards. No row in another region changes.
-
-## 2. Goals
-
-| Goal | How the design meets it |
+| # | Requirement |
 | --- | --- |
-| Hold billions of accounts | Add cells. No cell holds more than it can serve. |
-| Move a country to its own region | Move the shards with that country's label (section 7) |
-| Survive a country split or merge | Change labels, or move accounts between shards (section 6) |
-| Keep the number of databases low | Count cells by data size, not by country (section 10) |
-| Continue when a region is down | Each cell commits alone (section 9) |
-| Use only free and open source software | PostgreSQL and SeaweedFS |
+| R1 | At signup, the user selects a **data country**. The user never selects a region. |
+| R2 | Vetchium maps each data country to one region. |
+| R3 | A Vetchium admin can move a country to another region, for example France to a new region in France. |
+| R4 | Only an admin starts a move. No limit and no job starts one. |
+| R5 | A move can follow a policy decision. France or the United Kingdom can require its data to be in its own country. |
+| R6 | Users of other countries continue to work during a move. |
 
-## 3. Problems today
+## 2. The design in short
 
-A script classified all 688 tenant queries and all 131 tenant tables.
+- One table maps each country to a region: France → `deu`.
+- Each country's data is in its own **shards**. A shard never mixes two
+  countries.
+- To move France, Vetchium copies France's shards to the new region while
+  users work. It then changes one row in the table: France → `fra`.
+- All of France switches at the same moment.
 
-| Problem | Evidence |
+## 3. Words
+
+| Word | Meaning |
 | --- | --- |
-| No code moves an account | The directory has `routing_version`, but no query changes `home_tenant_id` |
-| A moved user's Timeline misses posts | Nine tables store a tenant ID for another user. PST-TL-003 in [`posts.md`](../../agent-guides/posts.md) records the problem. |
-| A moved user's two-factor sign-in fails | `DeriveKey` in `backend/internal/credentials` includes the tenant ID |
-| Shared ledgers have no owner column | Examples: `idempotency_ledger`, `federation_inbox`, `federation_outbox`, `audit_events` |
-| One database limits each region | One `db` container serves each region, with no standby |
-| Workers cannot scale out | The production runbook forbids a second `workers` replica |
-
-The schema already has one property that this design needs. Only 2 of the 688
-queries read both Hub and Org tables: `ListAdminAuditEvents` and
-`IsLocalFederationPrincipal`.
-
-## 4. Architecture
-
-### Today
+| Data country | The country that the user selects at signup. It decides where the account's data is. |
+| Region | A hosting location with its own PostgreSQL, SeaweedFS, APIs, and workers. The code calls it a tenant. |
+| Shard | A numbered group of accounts of one data country |
+| Directory | The global database of `global-coordinator`. It finds accounts. |
+| Admin | A Vetchium operator who runs the move tool |
 
 ```mermaid
 flowchart TB
-  dir["Global directory<br/>account to tenant"]
-  subgraph deu["Tenant deu: one region, one database"]
-    dbd[("PostgreSQL<br/>Germany, France, Spain and others, mixed")]
+  subgraph dir["Directory"]
+    map["Country table<br/>Germany: deu<br/>France: deu<br/>India: ind1"]
   end
-  subgraph ind1["Tenant ind1: one region, one database"]
-    dbi[("PostgreSQL<br/>India")]
-  end
-  dir --- deu
-  dir --- ind1
-  deu <-->|"commands and events"| ind1
-```
-
-### Proposed
-
-```mermaid
-flowchart TB
-  dir["Global directory<br/>account to shard<br/>shard to country and cell"]
   subgraph deu["Region deu"]
-    subgraph d1["Cell deu-1"]
-      s1["Shard 101<br/>DE users"]
-      s2["Shard 102<br/>FR users"]
-      s3["Shard 103<br/>DE Orgs"]
+    subgraph dbd["PostgreSQL"]
+      s1["Shard 101<br/>Germany"]
+      s2["Shard 102<br/>France"]
     end
-    filesd[("SeaweedFS")]
+    f1["SeaweedFS<br/>files of shards 101 and 102"]
+    b1["Backups"]
   end
   subgraph ind1["Region ind1"]
-    subgraph i1["Cell ind1-1"]
-      s4["Shard 201<br/>IN users"]
-      s5["Shard 202<br/>IN Orgs"]
+    subgraph dbi["PostgreSQL"]
+      s3["Shard 201<br/>India"]
+      s4["Shard 202<br/>India"]
     end
-    subgraph i2["Cell ind1-2"]
-      s6["Shard 203<br/>IN users"]
-    end
-    filesi[("SeaweedFS")]
+    f2["SeaweedFS<br/>files of shards 201 and 202"]
+    b2["Backups"]
   end
-  dir --- deu
-  dir --- ind1
-  deu <-->|"commands and events"| ind1
+  map --> deu
+  map --> ind1
+  dbd --> b1
+  f1 --> b1
+  dbi --> b2
+  f2 --> b2
 ```
 
-A cell has its own database, API servers, and workers. The cells of a region
-share one SeaweedFS cluster and one public host name.
+## 4. Rules
 
-### Shard rules
+1. Each country is in exactly one region. One region can hold many countries.
+2. Every country has a row in the country table. A country without its own
+   region uses the region that the admin selected for it.
+3. A small country has one shard. A large country has many shards, all in the
+   same region.
+4. A shard number is permanent and is never used again.
+5. The data country does not change when a user edits the profile. It is a
+   separate field from `resident_country`.
+6. A new shard opens when the current one has 1 million accounts. This number
+   is a starting value.
 
-- A shard number is opaque and permanent. It is never reused.
-- A shard holds Hub users or Orgs, never both.
-- A shard has one country label and lives in one cell.
-- One country can have shards in several regions, because a user can select a
-  region at signup.
-- A shard closes to new accounts at 1 million accounts or 200 GB, whichever
-  comes first. Both numbers are starting values. Tune them after measurement.
+Why shards, and not only a country code in each row:
 
-### The country is a label
+- A country can be too large for one database. India can then use several
+  databases in `ind1`, with different shards in each.
+- Countries split and merge. Only the table that names a shard's country
+  changes in a merge.
 
-The country code is not a storage key, for three reasons:
+## 5. What users see
 
-- Countries split and merge. A key change rewrites every row.
-- ISO has reused a code. `CS` meant Czechoslovakia, then
-  [Serbia and Montenegro](https://datatracker.ietf.org/doc/statement-iab-2003-09-25-iso-cs-code/).
-- A user can edit `resident_country` at any time. A profile edit must not move
-  data.
-
-An account's **data country** is the label of its shard. Signup sets it. Only
-an account move changes it.
-
-## 5. Data model
-
-### Tables
-
-| Class | Tables | Change |
+| Screen | Today | New |
 | --- | --- | --- |
-| Owned by a Hub user | 41 | Add `shard_id` |
-| Owned by an Org | 57 | Add `shard_id` |
-| Shared ledgers: audit, idempotency, commands, inbox, outbox, watermarks, email outboxes | 11 | Add `shard_id` |
-| Signup requests, before an account exists | 2 | None |
-| Admin accounts | 9 | None. They belong to the region. |
-| Catalogs and domain lists | 11 | None. Every cell has a copy. |
+| Hub signup | The user selects a country and a region | The user selects the data country only |
+| Org signup | The person selects a region | The person selects the Org's data country only |
+| Sign-in, Hub and Orgs | The user selects a region | The user selects the data country. The portal finds the region. |
+| Email links | The link names the region | The link names the data country |
 
-### Keys
+- The signup page tells the user that this choice decides where the data is
+  stored, and that a profile edit does not change it.
+- A wrong data country at sign-in gives the same answer as a wrong password.
+  This is true even when both countries are in one region. The answer never
+  tells anybody where an account is.
 
-```sql
-CREATE TABLE vetchium.hub_posts (
-    post_id text COLLATE "C" NOT NULL,
-    shard_id integer NOT NULL,
-    author_hub_user_did uuid NOT NULL,
-    -- other columns
-    PRIMARY KEY (post_id, shard_id),
-    FOREIGN KEY (author_hub_user_did, shard_id)
-        REFERENCES vetchium.hub_users (hub_user_did, shard_id)
-);
-```
+### A browser with an old country table
 
-- Put `shard_id` **last** in each primary key. Current queries then keep their
-  index order.
-- PostgreSQL needs `shard_id` in the key. A replication row filter can use
-  only [columns of the replica identity](https://www.postgresql.org/docs/19/logical-replication-row-filter.html)
-  when it publishes updates and deletes.
-- Include `shard_id` in each foreign key between owned tables. A child row can
-  then never be in a different shard from its parent.
-- Replace the stored tenant ID of a remote user with a shard number. Nine
-  tables change, for example `remote_tenant_id` becomes `remote_shard_id`.
-- Replace the three `bigint` identity keys with UUIDv7. Two cells can create
-  the same `bigint`. The tables are `hub_follow_log`,
-  `hub_post_count_deltas`, and `hub_user_count_deltas`.
+Each portal has the country table built in. A browser tab can stay open during
+a move and send a French sign-in to `deu`.
 
-### Encryption keys
+- Each sign-in and signup request carries the data country.
+- A region that does not hold that country answers `data-country-moved` with
+  the correct region. The portal sends the request there.
+- The answer depends on the country only, never on the account.
 
-- Give each shard one random data key. Encrypt the shard's TOTP secrets and
-  stored payloads with it.
-- Wrap the data key with the region's root key.
-- A move unwraps the data key at the source and wraps it for the destination.
-  No ciphertext in a row changes.
+## 6. Data model
 
-## 6. Routing
+### Directory
 
-### Two lookups
-
-```mermaid
-flowchart LR
-  A["Handle, email digest,<br/>Org domain, or DID"] -->|"directory lookup"| S["Shard number"]
-  S -->|"cached shard map"| C["Cell and region"]
-  S -->|"cached shard map"| L["Country label"]
-```
-
-- The first lookup has one row for each account. The directory stores
-  `shard_id` in place of `home_tenant_id`.
-- The second lookup is the **shard map**. It has thousands of rows, so every
-  service keeps a full copy in memory.
-- Each shard map row has a version. A move increases it.
-- Most messages between regions already carry the shard number. They need no
-  directory call.
-
-### Stale routes
-
-A cell that does not hold a shard answers `421
-federation-authority-misdirected`. This answer exists today. The caller
-refreshes its shard map and sends the same command ID again.
-
-### Requests inside a region
-
-- With one cell in a region, routing does not change.
-- With several cells, a small router reads the shard number from the session
-  token and forwards the request to the cell.
-- At sign-in there is no token. The region keeps its own index from email
-  digest or Org domain to shard. Sign-in then works when the directory is down.
-
-### When a country changes
-
-| Event | Action | Data copied |
+| Table | Columns | Rows |
 | --- | --- | --- |
-| A country gets its own region | Move its shards | Only those shards |
-| Countries merge | Change the labels | None, unless the law requires one location |
-| A country splits, and each shard fits one new country | Change the labels | None, or only those shards |
-| A country splits, and a shard has users of several new countries | Move accounts to new shards | Only those accounts |
-| One user relocates | Move one account | One account |
+| Countries | country, region | One for each country |
+| Shards | shard number, country, database | One for each shard |
+| Accounts | account ID, shard number, handle or domains, keyed email hash | One for each account |
 
-```mermaid
-flowchart LR
-  subgraph before["Before"]
-    subgraph b1["Region deu"]
-      x1["Shard 101 DE"]
-      x2["Shard 102 FR"]
-      x3["Shard 104 FR"]
-    end
-  end
-  subgraph after["After"]
-    subgraph a1["Region deu"]
-      y1["Shard 101 DE"]
-    end
-    subgraph a2["Region fra"]
-      y2["Shard 102 FR"]
-      y3["Shard 104 FR"]
-    end
-  end
-  before ==>|"move shards 102 and 104, one at a time"| after
-```
+- The accounts table stores the shard number in place of `home_tenant_id`. A
+  move of France changes no account row.
+- Every service keeps the first two tables in memory. They are small.
 
-### Account moves cost more
+### Region database
 
-An account move changes the account's shard number. Other regions hold the old
-number, so the move has more steps than a shard move:
+| Change | Reason |
+| --- | --- |
+| Add `data_country` and `shard_id` to `hub_users` and `orgs` | They record the owner's country and shard |
+| Add `shard_id` to the other tables that a Hub user or an Org owns, and to the shared ledgers. The total is 109 tables. | The copy selects France's rows by this column |
+| Put `shard_id` last in the primary key and in foreign keys between these tables | PostgreSQL can filter a live copy only by [replica identity columns](https://www.postgresql.org/docs/19/logical-replication-row-filter.html). A child row also cannot be in another shard than its parent. |
+| Replace the stored tenant ID of another user with the shard number, in nine tables | Other regions then change nothing when France moves |
+| Replace three `bigint` identity keys with UUIDv7 | Two databases can create the same `bigint` |
+| Encrypt TOTP secrets and stored payloads with one key for each shard | Today the key contains the tenant ID, so a copied secret is unreadable in `fra` |
 
-1. Copy the account's rows to the new shard with the new `shard_id`.
-2. Block the account's writes, copy the last changes, and update the directory.
-3. Keep a forwarding row in the old cell.
-4. Send `hub-follow-set` again for each user that the account follows. The
-   limit is 5,000 follows. PST-TL-003 already requires this step.
+- The nine tables are `hub_relationships`, `hub_relationship_copies`,
+  `hub_timeline_entries`, `hub_user_mutes`, `hub_posts`, `hub_post_quotes`,
+  `hub_post_repeats`, `hub_reply_texts`, and `hub_post_replies`.
+- The three keys are in `hub_follow_log`, `hub_post_count_deltas`, and
+  `hub_user_count_deltas`.
+- Each shard key is random. The region's root key encrypts it. A move encrypts
+  the shard key again for the new region, and no row changes.
+- Admin accounts belong to the region. They do not move.
 
-## 7. Moving a shard
+### Writes name their shard
+
+Each write transaction names the shards that it changes. The database refuses:
+
+- a write to a shard that the transaction did not name;
+- a write to a shard that is not active in this database.
+
+The move tool uses the second rule to stop writes. The first rule finds code
+that forgets to name a shard.
+
+### Reads skip inactive shards
+
+During a move, one database holds a copy that it must not show. Each search,
+each lookup by handle, email, or domain, and each worker job must skip a shard
+that is not active in its database.
+
+### Files
+
+- Each object key starts with the shard number, so the tool can list France's
+  files.
+- Object IDs do not change in a move.
+
+## 7. Moving a country
+
+### Before the move
+
+The admin prepares these items. The tool checks them and refuses to start if
+one is missing.
+
+- The new region runs, with a standby database and a tested backup.
+- Both portals and all regions know the new region. The country table still
+  says France → `deu`.
+- Both databases have the same schema version. No schema change runs during
+  the move.
+- The new region offers every plan that French accounts have.
+- Users in France got an email that gives the date and tells them to sign in
+  again.
+
+### Steps
+
+| # | Who | Step | Effect on users in France |
+| --- | --- | --- | --- |
+| 1 | Admin | Starts the move: France, `deu` to `fra` | None |
+| 2 | Tool | Copies the rows and files, then sends each new change | None |
+| 3 | Tool | Compares both copies and reports the result | None |
+| 4 | Admin | Confirms the switch | None |
+| 5 | Tool | Stops signups, writes, and worker jobs for France in `deu` | They can read. They cannot write. |
+| 6 | Tool | Copies the last changes and compares the row counts | The same |
+| 7 | Tool | Changes the directory in one transaction: France → `fra` | The same |
+| 8 | Tool | Makes France's shards active in `fra` and inactive in `deu` | They sign in again and select France, as before |
+| 9 | Admin | Confirms the deletion | None |
+| 10 | Tool | Deletes France's rows, files, and shard keys from `deu` | None |
 
 ```mermaid
 sequenceDiagram
-  participant O as Operator tool
-  participant A as Source cell
-  participant B as Destination cell
+  participant A as Admin
+  participant T as Move tool
+  participant O as Region deu
+  participant N as Region fra
   participant D as Directory
-  O->>A: Check that both schema versions are equal
-  O->>B: Create the shard in state arriving
-  A->>B: Copy rows of the shard, then stream changes
-  Note over A,B: Users read and write at the source
-  O->>B: Copy the shard's files
-  O->>A: Stop worker claims for the shard
-  O->>A: Set state moving, wait for open writes
-  Note over A,B: Writes to this shard are blocked
-  O->>A: Write a marker row
-  A->>B: The marker row arrives last
-  O->>B: Compare row counts and checksums
-  O->>D: Set the new cell, increase the version
-  O->>B: Set state active
-  Note over A,B: Writes continue at the destination
-  O->>A: Set state moved, delete the rows later
+  A->>T: Move France from deu to fra
+  O->>N: Copy rows and files, then each change
+  T->>A: Both copies are equal
+  A->>T: Switch
+  T->>O: Stop writes for France
+  O->>N: Send the last changes
+  T->>D: France is in fra
+  T->>N: Make France active
+  T->>O: Make France inactive
+  A->>T: Delete the old copy
+  T->>O: Delete France's data
 ```
 
-### States of a shard in a cell
+- All shards of France switch together. Sign-in finds the region from the
+  country, so half of a country cannot be in another region.
+- Sessions are not copied. Every user in France signs in again.
+- In steps 5 to 8, a user of another country who acts on a French account, for
+  example by a follow, gets a "try again" answer. All their other work
+  continues.
+- A pending signup in France that is not complete at step 5 must start again.
+- Every admin step writes an audit event with the admin's name. Steps 4 and 9
+  require the admin to type the country name.
 
-```mermaid
-stateDiagram-v2
-  [*] --> arriving: destination created
-  arriving --> active: directory updated
-  [*] --> active: new shard
-  active --> moving: writes blocked
-  moving --> active: move cancelled
-  moving --> moved: directory updated
-  moved --> [*]: rows deleted
-```
+### When something fails
 
-### The write block
-
-Every write already inserts an audit event. The trigger on `audit_events` is
-therefore one place to check the shard:
-
-1. The trigger takes a shared advisory lock for the shard.
-2. It reads the shard's state. If the state is not `active`, the transaction
-   fails.
-3. The move tool sets `moving`, then takes the exclusive lock. The tool gets
-   the lock when the last open write ends.
-
-Tables that are exempt from the audit rule need the same check in their own
-trigger. Examples are `idempotency_ledger` and `federation_command_ledger`.
-
-### Test of the method
-
-A script moved one shard between two PostgreSQL 19.0 containers on one laptop.
-Eight clients wrote during the move, four for each of two shards.
-
-| Check | Result |
+| Moment | Result |
 | --- | --- |
-| Shard size | 200 users, 200,000 Timeline rows, about 19,000 posts |
-| First copy and catch-up | 1.9 s |
-| Writes blocked, total | 127 ms |
-| Counts and checksums of all five tables | Identical |
-| Rows of the other shard at the destination | 0 |
-| Write to the moved shard at the source | Refused |
-| Unaudited write at the destination | Refused |
-| Failed writes in the other shard | 0 |
+| Before step 7 | The admin cancels, or the tool does. `deu` accepts writes again, and the tool deletes the copy in `fra`. No data is lost. |
+| Steps 5 and 6 take more than 5 minutes | The tool cancels the switch. The admin tries again later. Five minutes is a starting value. |
+| After step 7 | The tool continues forward until step 8 is complete. It never goes back, because `fra` can have new writes. |
+| The admin wants France back in `deu` | Run a new move from `fra` to `deu` |
 
-The test did not include files, workers, the directory, encryption keys, or a
-network between hosts. The tool compared checksums after the 127 ms. A
-checksum of a large shard takes longer, so compare most rows before the block.
+### Messages during the move
 
-At the measured copy rate, 100 GB takes about 35 minutes. This is a
-straight-line estimate, and users keep writing during that time.
+- **Commands**, such as a job application, have an ID. The ledgers move with
+  the shard. A repeated command finds its stored answer in `fra`.
+- **Events** find the region of the destination shard at each attempt. An
+  event that waits during the switch then goes to `fra`.
+- **A new post** sends one event to each region that has followers. The event
+  lists the follower shards. A region refuses the shards that it does not
+  hold, and the sender sends those to the correct region.
+- **An old country table** in another service gives the answer `421
+  federation-authority-misdirected`, which exists today. The service loads the
+  new table and tries again.
 
-### Failure and return
+## 8. What a move does not cover
 
-- Before the directory update, cancel the move: set the source to `active` and
-  drop the copy. No data is lost.
-- After the directory update, the destination has new writes. To return, run a
-  new move in the opposite direction.
-- If the source fails during the copy, start again. The source stays the
-  authority until the directory update.
-- Move one small shard first. Then move the others one at a time.
+A policy can say "all data of our people". This table shows what France gets.
 
-### What users notice
+| Data | Moves to `fra`? | Reason |
+| --- | --- | --- |
+| French users: profile, posts, reply texts, Timeline, settings, files | Yes | They own it |
+| French Orgs: Openings, applications, interviews, offers, contacts, files | Yes | They own it. It includes applications from people of other countries. |
+| Audit events and ledgers of these accounts | Yes | They have the shard number |
+| A French user's application to an Org of another country | No | The Org owns it |
+| A copy of a French user's reply under a post from another country | No | The post's author owns the list of replies |
+| Messages between a French user and an agency of another country | No | The agency owns the conversation |
+| Handle, account ID, Org domains, and keyed email hash | No | The directory must keep them unique for the whole world |
+| Backups of `deu` made before the deletion | No | They contain France until they expire |
 
-| Move | Effect |
+- The move is complete for a policy only when the old backups are gone. The
+  backup retention period sets that date.
+- The application form must tell a French user that an Org of another country
+  stores the application in its own region.
+
+## 9. Backups and standbys
+
+- Each region has standby databases in the same region. A commit waits for one
+  of them.
+- Backups stay under the same law as the region, at a second site.
+- One backup contains the full region, with all its countries. To restore one
+  country, restore the backup to a temporary database and copy its shards.
+- Back up PostgreSQL, SeaweedFS, and the secrets from the same point in time.
+
+## 10. Costs and risks
+
+| Cost or risk | Response |
 | --- | --- |
-| Between cells of one region | A short write block. Sessions continue. |
-| To another region | A short write block. Users sign in again and select the new region. |
+| 109 tables and their foreign keys change | Do it before launch, while all data is disposable |
+| 307 of 688 queries insert rows and need a shard number | Take the column default from the shard that the transaction names |
+| A read can forget to skip an inactive shard, and show old French data in `deu` | A CI test moves a country and then calls every read route in the old region |
+| Each write has one more check | Measure it in the profiling environment |
+| The move tool connects to two databases in different regions | Create its database roles for one move, and delete them after it |
+| `deu` keeps changes on disk until `fra` reads them | The tool shows the disk use. The admin can cancel. |
+| A user cannot change the data country | Not in this design. It needs a tool that moves one account. |
+| A country splits, for example the United Kingdom | The accounts must move to new shards one at a time. Not in this design. |
 
-A new region also needs a new build of both portals first, because each portal
-compiles in its region table. Tell the users by email before the move.
-Sign-in never reveals an account's region today, and this design keeps that
-rule.
+## 11. Alternatives
 
-## 8. Files
-
-- Object IDs are opaque and stay the same, so no row changes.
-- Store the shard number with each object, for example as a key prefix. The
-  tool can then list a shard's files.
-- Cells in one region share SeaweedFS. A move between them copies no files.
-- Between regions, copy files before the write block. Files never change after
-  upload, so only new files remain for the end.
-
-## 9. Actions across regions
-
-No action needs a distributed transaction. Each business rule has one owner,
-and that owner commits in one local transaction. Example: a Hub user in France
-applies to an Opening in India.
-
-```mermaid
-sequenceDiagram
-  participant U as Hub user
-  participant F as User's cell
-  participant I as Org's cell
-  U->>F: Apply
-  F->>F: Commit the pending command and its ID
-  F->>I: Send the command
-  I->>I: One transaction: application, audit, result, event
-  I-->>F: Result
-  F->>F: Commit the result
-  F-->>U: Application submitted
-  I-->>F: Event: update the status copy
-  Note over F,I: After a lost reply, F sends the same ID.<br/>The Org's cell returns the stored result.
-```
-
-A distributed transaction would lock rows in both regions until both answer.
-If one region stops, the other keeps its locks. This design avoids that.
-
-The changes to the current protocol are small:
-
-- A command or event names a destination shard in place of a tenant.
-- Two shards use the same protocol when they are in the same cell. A later
-  move then changes no behavior.
-- Ledger rows move with their shard. A retry after a move finds the stored
-  result.
-
-## 10. Schema changes across cells
-
-- Each cell upgrades alone. An unreachable cell upgrades when it returns, and
-  before it serves traffic.
-- Make each change in two releases. The first adds the new form. The second
-  removes the old form after all cells run the first.
-- Each mesh contract accepts the current and the previous version. Cells with
-  different schemas can then exchange messages.
-- Do not change the schema of a cell during a move. Logical replication
-  [does not copy schema changes](https://www.postgresql.org/docs/19/logical-replication-restrictions.html).
-
-The number of upgrades equals the number of cells. It does not grow with the
-number of countries or shards.
-
-## 11. Capacity
-
-The Timeline is the largest table for each user that this review measured. A
-full Timeline has 1,000 entries. In the test it used 465 KB: 158 KB of rows
-and 307 KB of indexes.
-
-| Timeline data for each user | 1 billion users | Cells at 4 TB each |
-| --- | --- | --- |
-| 100 KB (assumed average) | 100 TB | 25 |
-| 465 KB (every Timeline full) | 465 TB | 117 |
-
-These numbers include Timeline data only, and no standbys. The 4 TB limit is
-an assumption. Test backup and restore time before you set it.
-
-## 12. Benefits
-
-| Benefit | Reason |
+| Option | Why not |
 | --- | --- |
-| A country move is a routine operation | It repeats one tested procedure for each shard |
-| Other regions do not change | They store shard numbers, and the numbers stay the same |
-| A merge of countries needs no copy | The country is a label |
-| Growth needs no redesign | Add a cell and move shards to it |
-| A failure affects fewer users | One cell fails, not a whole region |
-| Workers can run in parallel | Each worker takes different shards |
-| Fewer directory calls | The shard map is in memory |
-| The team keeps its tools | PostgreSQL, sqlc, the audit rule, and the command protocol stay |
+| The user selects the region | It breaks R1. One country is then in several regions. |
+| Move a country automatically at a limit | It breaks R4 |
+| Move one shard of a country at a time | Sign-in finds the region from the country. The country must switch at once. |
+| One database for each country | About 250 databases, and most are almost empty. Each one needs upgrades, backups, and connections. |
+| Stop France, copy, and start again | Simple, but users cannot work during the full copy. A large country can take hours. |
 
-## 13. Tradeoffs
-
-| Cost | Detail | Response |
-| --- | --- | --- |
-| Large schema change now | 109 tables get a column. Up to 161 foreign keys and 60 `ON CONFLICT` queries need review. | Do it before launch, while data is disposable |
-| Weaker uniqueness | A key with `shard_id` allows one DID in two shards | The directory stays the authority for DID, handle, email, and domain |
-| Slower writes | Each write takes one lock and reads one row more | Not measured alone. Measure it in profiling. |
-| More fan-out events | An author sends one event for each shard with followers. Today the maximum is four, one for each tenant. | Each batch call carries up to 100 events for a cell |
-| Region search reads several cells | Each cell answers, then the region merges the results | Add a search index for each region when measurements require it |
-| Account moves stay expensive | Section 6 | Prefer label changes when a country splits |
-| More systems to operate | Each cell needs standbys, backups, and monitoring | Automate cell creation before the second cell |
-| A new trust rule | A cell proves that it holds a shard. The receiver trusts it for the accounts in that shard. | The mesh already excludes attacks between Vetchium tenants |
-| Database access between regions | A move needs a PostgreSQL connection, and its role can read the whole source cell | First move the shard to an empty cell in the source region. Then connect only that cell. |
-
-### What this design does not solve
-
-A country move does not collect all data about the people of that country. An
-application to a German Org stays with that Org, and so does the profile
-snapshot. A reply copy stays with the post owner. Get legal advice on both.
-
-## 14. Alternatives
-
-| Option | Main benefit | Why not |
-| --- | --- | --- |
-| Keep one database for each tenant | No work | It has the problems in section 3 |
-| One database for each country | Simple to explain | About 250 databases, most almost empty. India still does not fit in one. |
-| PostgreSQL partitions by country | Built in | One primary still takes all writes. Each table needs about 250 partitions. |
-| SQLite, one file for each shard | A move copies one file | All processes must run on the file's host, there is no built-in failover, and each file needs its own migration. 289 queries write inside `WITH`, which SQLite does not support. The [other document](../storage-architecture/README.md) compares engines in detail. |
-| CockroachDB | Automatic placement | [Not open source since version 24.3](https://www.cockroachlabs.com/enterprise-license-update/) |
-| YugabyteDB | Placement by row, [Apache 2.0 core](https://github.com/yugabyte/yugabyte-db/blob/master/LICENSE.md) | Its documentation lists [constraint triggers as unsupported](https://docs.yugabyte.com/stable/reference/configuration/postgresql-compatibility/). The audit rule needs them. All countries share one schema. |
-| Citus | Moves shards between nodes | It [refuses triggers on tables distributed by a key](https://github.com/citusdata/citus/blob/main/src/backend/distributed/commands/trigger.c) by default. It has no rules for countries or regions. |
-
-Citus and YugabyteDB can change. Check them again before a cell needs to grow
-past one primary.
-
-## 15. Build order
+## 12. Build order
 
 | Step | When | Work | Done when |
 | --- | --- | --- | --- |
-| 1 | Before launch | Add `shard_id`, new keys, and shard data keys. Replace stored tenant IDs. | All tests pass with two shards in each tenant |
-| 2 | Before launch | Add the shard map to the directory. Address commands and events to shards. | Mesh tests pass with a stale map |
-| 3 | Before launch | Build the shard move tool | CI moves a shard under load and compares both copies |
-| 4 | Before launch | Add standbys and tested backups for each cell and the directory | A primary failure loses no committed data |
-| 5 | When a region nears one cell's limit | Add the region router and a second cell | A shard moves between cells, and its sessions continue |
-| 6 | When a country needs its own region | Build the region, then move its shards | The old region holds no shard with that label |
-| 7 | When a user relocates or a country splits | Build the account move tool | A moved user's Timeline misses no post |
+| 1 | Before launch | Country table. Signup and sign-in use the data country. | No screen shows a region choice for signup or sign-in |
+| 2 | Before launch | Shard numbers, new keys, shard keys, and object key prefixes | All tests pass with two countries in each region |
+| 3 | Before launch | Write and read rules of section 6 | A write without a named shard fails in every test |
+| 4 | Before launch | Standbys and tested backups | A failure of the primary loses no committed data |
+| 5 | Before launch | CI test: copy one country to an empty database and compare | Every row and file of the country arrives, and no other row |
+| 6 | Before the first country move | The move tool of section 7 | A test move works under load, and a cancel works at each step before 7 |
 
-Steps 1 to 3 change pre-launch schemas. After launch, the same change needs a
-migration of live data.
+Steps 1 to 3 change schemas and contracts. After launch, they need a migration
+of live data.
 
-## 16. Open decisions
+## 13. Decisions to confirm
 
-| # | Decision | Recommendation |
+| # | Question | Used in this document |
 | --- | --- | --- |
-| 1 | Does the data country come from the residence at signup? | Yes. Show it to the user. |
-| 2 | Must a user in France use a region that France permits? | Get legal advice. Today a user can select any region. |
-| 3 | When France gets a region, do French shards in `sgp` move too? | No. Those users selected `sgp`. |
-| 4 | Do sessions continue after a move to another region? | No. A new sign-in keeps each token in one region. |
-| 5 | How long does the source keep a moved shard? | 7 days, then delete it. Confirm the legal limit. |
-| 6 | Where do Admin tables live when a region has two cells? | Decide in step 5 |
+| 1 | Does an Org also select a data country? | Yes, with the same rules |
+| 2 | Can the data country differ from the country where the person lives? | Yes. The user selects it. |
+| 3 | Do applications to Orgs of other countries stay there after a policy move? | Yes. Get legal advice before the first policy move. |
+| 4 | How long does `deu` keep France's data after the switch? | Until the admin confirms the deletion |
+| 5 | How long are backups kept? | Not decided. It sets when a policy move is complete. |
 
-## 17. Not verified
+## 14. Tested and not tested
 
-- A move with real hosts, real shard sizes, files, and workers.
+A test on 2026-12-22 moved one shard between two PostgreSQL 19.0 containers on
+one laptop, while eight clients wrote.
+
+| Check | Result |
+| --- | --- |
+| Size | 200 users, 200,000 Timeline rows, about 19,000 posts |
+| First copy and catch-up | 1.9 s |
+| Writes stopped | 127 ms |
+| Counts and checksums of the five tables | Identical |
+| Rows of the other shard in the new database | 0 |
+
+Not tested:
+
+- A move between real regions, with files, workers, and the directory.
+- A country with several shards that switch together.
+- The time that writes stop for a real country.
 - The cost of the shard check on each write.
-- The average Timeline size for each user.
-- The effect of a long copy on disk use. The source keeps its change log until
-  the destination reads it.
+- A failure in the middle of a move.
