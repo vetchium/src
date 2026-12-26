@@ -393,10 +393,13 @@ func MarkConversationRead(s *orgsruntime.Server) http.HandlerFunc {
 			s.Problem(r.Context(), w, orgsproblem.ConversationNotFoundError)
 			return
 		}
-		if _, err := s.Queries.MarkOrgConversationRead(r.Context(), sqlc.MarkOrgConversationReadParams{
-			OrgDid: identity.OrgDID, HubUserDid: contact.HubUserDid,
-			TenantID: s.TenantID, ActorID: identity.UserID,
-		}); err != nil && !isNoRows(err) {
+		if _, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (int64, error) {
+				return q.MarkOrgConversationRead(r.Context(), sqlc.MarkOrgConversationReadParams{
+					OrgDid: identity.OrgDID, HubUserDid: contact.HubUserDid,
+					TenantID: s.TenantID, ActorID: identity.UserID,
+				})
+			}); err != nil && !isNoRows(err) {
 			s.InternalError(r.Context(), w, "mark conversation read", err)
 			return
 		}

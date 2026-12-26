@@ -337,15 +337,16 @@ func CancelInvitations(s *orgsruntime.Server) http.HandlerFunc {
 		for index, address := range request.EmailAddresses {
 			addresses[index] = string(address)
 		}
-		allFound, err := s.Queries.CancelOrgInvitations(
-			r.Context(), sqlc.CancelOrgInvitationsParams{
-				OrgDid:         identity.OrgDID,
-				EmailAddresses: addresses,
-				TenantID:       s.TenantID,
-				ActorOrgUserID: dbvalue.FormatUUID(identity.UserID),
-				IdempotencyKey: pgtype.Text{},
-			},
-		)
+		allFound, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (bool, error) {
+				return q.CancelOrgInvitations(r.Context(), sqlc.CancelOrgInvitationsParams{
+					OrgDid:         identity.OrgDID,
+					EmailAddresses: addresses,
+					TenantID:       s.TenantID,
+					ActorOrgUserID: dbvalue.FormatUUID(identity.UserID),
+					IdempotencyKey: pgtype.Text{},
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "cancel Org invitations", err)
 			return

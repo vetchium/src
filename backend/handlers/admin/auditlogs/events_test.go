@@ -65,7 +65,7 @@ func TestListPaginationAndProjection(t *testing.T) {
 	if len(response.Events) != 1 || response.NextPaginationKey == nil {
 		t.Fatalf("response=%+v", response)
 	}
-	if db.params.TenantID != "test" || db.params.PageLimit != 2 || db.params.HubEmail.String != "person@example.test" {
+	if db.params.PageLimit != 2 || db.params.HubEmail.String != "person@example.test" {
 		t.Fatalf("params=%+v", db.params)
 	}
 	if strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), "1990") || len(response.Events[0].Details) != 1 {

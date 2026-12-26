@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/vetchium/src/typespec/orgs"
@@ -87,15 +88,19 @@ func loginWithoutTOTP(
 		return
 	}
 	expiresAt := s.CurrentTime().Add(s.SessionTTL)
-	session, err := s.Queries.CreateOrgSession(
-		r.Context(), sqlc.CreateOrgSessionParams{
-			OrgUserID:            user.OrgUserID,
-			VerifiedPasswordHash: user.PasswordHash,
-			SessionTokenHash:     tokenHash,
-			ExpiresAt:            dbvalue.Timestamp(expiresAt),
-			TenantID:             s.TenantID,
-		},
-	)
+	// A password change holds this lock and writes another table than the
+	// user's row, so only a statement after the lock sees the new password.
+	session, err := handlerauth.WithCredentialLock(
+		s, r, user.CountryShardID, orgCredentialLocker(user.OrgUserID),
+		func(q sqlc.Querier) (sqlc.CreateOrgSessionRow, error) {
+			return q.CreateOrgSession(r.Context(), sqlc.CreateOrgSessionParams{
+				OrgUserID:            user.OrgUserID,
+				VerifiedPasswordHash: user.PasswordHash,
+				SessionTokenHash:     tokenHash,
+				ExpiresAt:            dbvalue.Timestamp(expiresAt),
+				TenantID:             s.TenantID,
+			})
+		})
 	if errors.Is(err, pgx.ErrNoRows) {
 		invalidCredentials(s, w, r)
 		return
@@ -187,14 +192,15 @@ func Reauthenticate(s *orgsruntime.Server) http.HandlerFunc {
 			s.Problem(r.Context(), w, orgsproblem.IncorrectPasswordError)
 			return
 		}
-		authenticatedAt, err := s.Queries.ReauthenticateOrgSession(
-			r.Context(), sqlc.ReauthenticateOrgSessionParams{
-				OrgSessionID:         identity.SessionID,
-				OrgUserID:            identity.UserID,
-				VerifiedPasswordHash: passwordHash,
-				TenantID:             s.TenantID,
-			},
-		)
+		authenticatedAt, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (pgtype.Timestamptz, error) {
+				return q.ReauthenticateOrgSession(r.Context(), sqlc.ReauthenticateOrgSessionParams{
+					OrgSessionID:         identity.SessionID,
+					OrgUserID:            identity.UserID,
+					VerifiedPasswordHash: passwordHash,
+					TenantID:             s.TenantID,
+				})
+			})
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.Problem(r.Context(), w, orgsproblem.IncorrectPasswordError)
 			return

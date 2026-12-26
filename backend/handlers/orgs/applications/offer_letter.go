@@ -26,6 +26,7 @@ import (
 	"backend/internal/handlerauth"
 	"backend/internal/middleware"
 	orgsruntime "backend/internal/orgs"
+	"backend/internal/shardtx"
 )
 
 const offerLetterUploadOperation = "orgs:upload-offer-letter"
@@ -178,7 +179,7 @@ func (u letterUpload) replayed(
 func (u letterUpload) prepare(
 	ctx context.Context, s *orgsruntime.Server,
 ) (bool, problem.Body, error) {
-	tx, err := s.DB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.DB, u.identity.CountryShardID)
 	if err != nil {
 		return false, nil, err
 	}
@@ -259,7 +260,7 @@ func (u letterUpload) prepare(
 func (u letterUpload) complete(
 	ctx context.Context, s *orgsruntime.Server,
 ) (problem.Body, error) {
-	tx, err := s.DB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.DB, u.identity.CountryShardID)
 	if err != nil {
 		return nil, err
 	}

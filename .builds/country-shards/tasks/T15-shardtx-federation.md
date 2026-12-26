@@ -38,3 +38,7 @@ From T12: `internal/namedshard` lists the packages still to convert, with the
 task beside each entry; remove this task's entries. A package function named
 `Begin` is not reported at its call. The mesh handlers have no entry because
 they begin and write nothing themselves, so search them by hand.
+
+From T14: the analyzer list has no handlers/orgs or handlers/admin entry left.
+`internal/orgs/domainverification` and `internal/orgs/signupcompletion` are
+still listed for this task.

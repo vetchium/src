@@ -28,6 +28,7 @@ import (
 	"backend/internal/imagesanitize"
 	"backend/internal/middleware"
 	orgsruntime "backend/internal/orgs"
+	"backend/internal/shardtx"
 )
 
 const logoUploadOperation = "orgs:logo:upload"
@@ -143,7 +144,7 @@ func prepareUpload(
 	objectID pgtype.UUID, key common.IdempotencyKey, digest [32]byte,
 	logo imagesanitize.Image,
 ) (bool, problem.Body, error) {
-	tx, err := s.DB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 	if err != nil {
 		return false, nil, err
 	}
@@ -241,7 +242,7 @@ func activateUpload(
 	ctx context.Context, s *orgsruntime.Server, identity middleware.OrgIdentity,
 	objectID pgtype.UUID, key common.IdempotencyKey, digest [32]byte,
 ) (problem.Body, error) {
-	tx, err := s.DB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 	if err != nil {
 		return nil, err
 	}

@@ -102,7 +102,7 @@ test("audit viewer requires an explicit permission, identity, UTC dates, and at 
   );
 });
 
-test("audit viewer matches actor and subject, AND filters, dates, pagination and tenant while excluding sensitive fields", async ({
+test("audit viewer matches actor and subject, AND filters, dates, pagination and events of every tenant while excluding sensitive fields", async ({
   adminAPI,
   managerToken,
   createAdmin,
@@ -168,8 +168,9 @@ test("audit viewer matches actor and subject, AND filters, dates, pagination and
       }
       key = body.next_pagination_key;
     } while (key);
-    expect(new Set(found).size).toBe(3);
-    expect(found.sort()).toEqual(eventIDs.slice(0, 3).sort());
+    // Event 3 occurred in another tenant and is listed (CS-TBL-004).
+    expect(new Set(found).size).toBe(4);
+    expect(found.sort()).toEqual(eventIDs.slice(0, 4).sort());
     const mismatch = await responseJSON<ListResponse>(
       await adminAPI.listAuditEvents(
         { ...request, hub_email: uniqueTestEmail("other") },

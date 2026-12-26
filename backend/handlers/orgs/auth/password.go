@@ -160,13 +160,18 @@ func ChangePassword(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		handlerauth.ChangePassword(
 			s, w, r, "change Org password", string(request.NewPassword),
+			// The lock is a statement of its own, so the change sees and
+			// deletes a session that a sign-in committed while it waited.
 			func(ctx context.Context, hash string) (bool, error) {
-				return s.Queries.ChangeOrgPassword(
-					ctx, sqlc.ChangeOrgPasswordParams{
-						PasswordHash:        hash,
-						OrgUserID:           identity.UserID,
-						CurrentOrgSessionID: identity.SessionID,
-						TenantID:            s.TenantID,
+				return handlerauth.WithCredentialLock(
+					s, r, identity.CountryShardID, orgCredentialLocker(identity.UserID),
+					func(q sqlc.Querier) (bool, error) {
+						return q.ChangeOrgPassword(ctx, sqlc.ChangeOrgPasswordParams{
+							PasswordHash:        hash,
+							OrgUserID:           identity.UserID,
+							CurrentOrgSessionID: identity.SessionID,
+							TenantID:            s.TenantID,
+						})
 					},
 				)
 			},

@@ -317,6 +317,12 @@ WHERE s.session_token_hash = $1
   AND u.org_user_state = 'active'
   AND o.org_state IN ('active', 'suspended');
 
+-- name: GetOrgSessionShard :one
+-- Signing out names the number of the session that it ends, expired or not.
+SELECT country_shard_id
+FROM vetchium.org_sessions
+WHERE session_token_hash = $1;
+
 -- name: DeleteOrgSessionByTokenHash :exec
 WITH deleted AS (
     DELETE FROM vetchium.org_sessions

@@ -19,11 +19,6 @@ var exempt = []string{
 // unconverted lists the packages that still write without naming a number.
 // The task beside each entry removes it; the list is empty after T17.
 var unconverted = []string{
-	"backend/handlers/admin/aiusage",           // T14
-	"backend/handlers/admin/auth",              // T14
-	"backend/handlers/admin/authorization",     // T14
-	"backend/handlers/admin/hubsignupdomains",  // T14
-	"backend/handlers/admin/users",             // T14
 	"backend/handlers/hub/auth",                // T13
 	"backend/handlers/hub/blocks",              // T13
 	"backend/handlers/hub/follows",             // T13
@@ -31,12 +26,6 @@ var unconverted = []string{
 	"backend/handlers/hub/posts",               // T13
 	"backend/handlers/hub/profile",             // T13
 	"backend/handlers/hub/users",               // T13
-	"backend/handlers/orgs/ai",                 // T14
-	"backend/handlers/orgs/applications",       // T14
-	"backend/handlers/orgs/auth",               // T14
-	"backend/handlers/orgs/contacts",           // T14
-	"backend/handlers/orgs/settings",           // T14
-	"backend/handlers/orgs/users",              // T14
 	"backend/internal/federation/commands",     // T15
 	"backend/internal/federation/events",       // T15
 	"backend/internal/handlerauth",             // T13

@@ -495,7 +495,7 @@ WITH expired AS (
 SELECT (SELECT count(*) FROM deleted)::integer AS deleted_count;
 
 -- name: GetOrgDIDForClaimedDomain :one
-SELECT org_did
+SELECT org_did, country_shard_id
 FROM vetchium.org_domains
 WHERE domain = sqlc.arg(domain) AND domain_state <> 'released';
 

@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T14
+current: T15
 phase: implement
 
 ## Tasks
@@ -27,7 +27,7 @@ T10 done Database: Add country_shard_id to the Org tables and their keys
 T11 done Database: Add country_shard_id to ledgers, outboxes, and signup tables
 T12 done Backend: Add transactions that name a country_shard
 T13 done Backend: Name the country_shard of every write in hub-api
-T14 todo Backend: Open tenant transactions by country_shard in orgs-api and admin-api
+T14 done Backend: Open tenant transactions by country_shard in orgs-api and admin-api
 T15 todo Federation: Open tenant transactions by country_shard
 T16 todo Backend: Name the country_shard in the shared domain packages
 T17 todo Workers: Use one transaction for each country_shard
