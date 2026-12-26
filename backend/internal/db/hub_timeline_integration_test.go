@@ -10,6 +10,8 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/postid"
+
+	"backend/internal/shardtest"
 )
 
 // timelineEntry inserts one entry for the reader and returns its post ID.
@@ -192,7 +194,7 @@ func TestHubTimelineOldRowDeletesStopAtTheLimit(t *testing.T) {
 	}
 	fresh := h.timelineEntry(reader, author, time.Now().UTC())
 	cutoff := pgtype.Timestamptz{Time: time.Now().UTC().Add(-90 * 24 * time.Hour), Valid: true}
-	deleted, err := h.q.DeleteOldHubTimelineEntries(h.ctx, sqlc.DeleteOldHubTimelineEntriesParams{CountryShardID: 1, Before: cutoff, Batch: 3})
+	deleted, err := h.q.DeleteOldHubTimelineEntries(h.ctx, sqlc.DeleteOldHubTimelineEntriesParams{CountryShardID: shardtest.Number, Before: cutoff, Batch: 3})
 	if err != nil || deleted != 3 {
 		t.Fatalf("first batch deleted %d, %v", deleted, err)
 	}
@@ -201,7 +203,7 @@ func TestHubTimelineOldRowDeletesStopAtTheLimit(t *testing.T) {
 		t.Fatalf("count = %d", n)
 	}
 	for i := 0; i < 5; i++ {
-		if _, err := h.q.DeleteOldHubTimelineEntries(h.ctx, sqlc.DeleteOldHubTimelineEntriesParams{CountryShardID: 1, Before: cutoff, Batch: 1000}); err != nil {
+		if _, err := h.q.DeleteOldHubTimelineEntries(h.ctx, sqlc.DeleteOldHubTimelineEntriesParams{CountryShardID: shardtest.Number, Before: cutoff, Batch: 1000}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -226,11 +228,11 @@ func TestHubFollowLogOldRowDeletesStopAtTheLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	cutoff := pgtype.Timestamptz{Time: time.Now().UTC().Add(-24 * time.Hour), Valid: true}
-	if deleted, err := h.q.DeleteOldHubFollowLog(h.ctx, sqlc.DeleteOldHubFollowLogParams{CountryShardID: 1, Before: cutoff, Batch: 2}); err != nil || deleted > 2 {
+	if deleted, err := h.q.DeleteOldHubFollowLog(h.ctx, sqlc.DeleteOldHubFollowLogParams{CountryShardID: shardtest.Number, Before: cutoff, Batch: 2}); err != nil || deleted > 2 {
 		t.Fatalf("first batch deleted %d, %v", deleted, err)
 	}
 	for i := 0; i < 5; i++ {
-		if _, err := h.q.DeleteOldHubFollowLog(h.ctx, sqlc.DeleteOldHubFollowLogParams{CountryShardID: 1, Before: cutoff, Batch: 1000}); err != nil {
+		if _, err := h.q.DeleteOldHubFollowLog(h.ctx, sqlc.DeleteOldHubFollowLogParams{CountryShardID: shardtest.Number, Before: cutoff, Batch: 1000}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -252,7 +254,7 @@ func TestHubPostFanOutQueues(t *testing.T) {
 
 	mine := func() []sqlc.ListHubPostsToFanOutRow {
 		rows, err := h.q.ListHubPostsToFanOut(h.ctx,
-			sqlc.ListHubPostsToFanOutParams{CountryShardID: 1, OldestLimit: 1000, NewestLimit: 1000})
+			sqlc.ListHubPostsToFanOutParams{CountryShardID: shardtest.Number, OldestLimit: 1000, NewestLimit: 1000})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -338,7 +340,7 @@ func (h *postsHarness) repeatEntry(reader, author, repeater pgtype.UUID, id stri
 	h.followCopy(reader, repeater, "following")
 	rows, err := h.q.InsertHubTimelineRepeatEntriesForReaders(h.ctx,
 		sqlc.InsertHubTimelineRepeatEntriesForReadersParams{
-			CountryShardID:   1,
+			CountryShardID:   shardtest.Number,
 			AuthorHubUserDid: author, AuthorHandle: "author-handle",
 			AuthorTenantID: "tenant-b", PostID: id,
 			EntryAt:            pgtype.Timestamptz{Time: at, Valid: true},
@@ -507,7 +509,7 @@ func (h *postsHarness) entriesForReaders(author pgtype.UUID, id string, at time.
 	h.t.Helper()
 	rows, err := h.q.InsertHubTimelineEntriesForReaders(h.ctx,
 		sqlc.InsertHubTimelineEntriesForReadersParams{
-			CountryShardID:   1,
+			CountryShardID:   shardtest.Number,
 			AuthorHubUserDid: author, AuthorHandle: "author-handle",
 			AuthorTenantID: "tenant-b", PostID: id,
 			EntryAt: pgtype.Timestamptz{Time: at, Valid: true},
@@ -604,7 +606,7 @@ func TestHubTimelineRepeatEntriesForReadersApplyRepeatRules(t *testing.T) {
 
 	rows, err := h.q.InsertHubTimelineRepeatEntriesForReaders(h.ctx,
 		sqlc.InsertHubTimelineRepeatEntriesForReadersParams{
-			CountryShardID:     1,
+			CountryShardID:     shardtest.Number,
 			RepeaterHubUserDid: repeater, AuthorHubUserDid: owner,
 			AuthorHandle: "owner", AuthorTenantID: "tenantb", PostID: id,
 			EntryAt:          pgtype.Timestamptz{Time: repeatedAt, Valid: true},

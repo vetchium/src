@@ -32,3 +32,5 @@ BRIEF "Common rules".
 - No signup, sign-in, or forgot-password screen asks for a tenant.
 
 ## Carried over
+
+From T18: the signup request form of orgs-ui already has a required data country Select (`SignupRequestForm.tsx`, filtered by the region's countries); the completion form asks no country.

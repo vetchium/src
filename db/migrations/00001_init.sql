@@ -88,10 +88,9 @@ RETURNS integer
 LANGUAGE sql
 STABLE
 AS $$
-    -- TEMPORARY(T18): the fallback to 1 goes when every write names a number.
-    SELECT COALESCE(NULLIF(pg_catalog.current_setting(
+    SELECT NULLIF(pg_catalog.current_setting(
         'vetchium.country_shard_id', true
-    ), '')::integer, 1);
+    ), '')::integer;
 $$;
 -- +goose StatementEnd
 
@@ -1255,7 +1254,7 @@ CREATE TABLE vetchium.hub_signup_requests (
     email_address text NOT NULL,
     display_name text NOT NULL,
     preferred_language vetchium.hub_frontend_locale NOT NULL,
-    resident_country text NOT NULL,
+    data_country text NOT NULL,
     token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
@@ -1270,7 +1269,7 @@ CREATE TABLE vetchium.hub_signup_requests (
         length(btrim(display_name)) BETWEEN 1 AND 200
     ),
     CONSTRAINT hub_signup_requests_country_check CHECK (
-        resident_country ~ '^[A-Z]{2}$'
+        data_country ~ '^[A-Z]{2}$'
     ),
     CONSTRAINT hub_signup_requests_expiry_check CHECK (
         expires_at > created_at
@@ -2376,6 +2375,7 @@ CREATE TABLE vetchium.org_signup_requests (
     email_address text NOT NULL,
     domain vetchium.org_domain NOT NULL,
     preferred_language vetchium.org_frontend_locale NOT NULL,
+    data_country text NOT NULL,
     verification_token text NOT NULL
         CHECK (verification_token ~ '^[a-z2-7]{26}$'),
     token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
@@ -2387,6 +2387,9 @@ CREATE TABLE vetchium.org_signup_requests (
         email_address = lower(btrim(email_address)) AND
         char_length(email_address) BETWEEN 3 AND 254 AND
         split_part(email_address, '@', 2) = domain
+    ),
+    CONSTRAINT org_signup_requests_country_check CHECK (
+        data_country ~ '^[A-Z]{2}$'
     ),
     CONSTRAINT org_signup_requests_expiry_check CHECK (
         expires_at > created_at

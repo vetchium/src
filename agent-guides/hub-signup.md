@@ -6,7 +6,7 @@ which owns the directory commands, digest key, and claim protocol.
 
 ## Signup ownership
 
-- Signup is one form at `/signup`: display name, email, resident country, and
+- Signup is one form at `/signup`: display name, email, data country, and
   the region. The country selects the first eligible region the country table
   lists for it, shown as a summary with Change when there is another. The preferred
   language is the header's language at submit; never ask for it again.
@@ -28,6 +28,9 @@ which owns the directory commands, digest key, and claim protocol.
   `{reason: signup_completion_in_progress}`, sends no mail, and never replaces
   it — that would strand the reservation and local user.
 - No user row exists unless its completion reaches `local_created`.
+- The request carries `data_country`, which becomes the resident country. It
+  is checked at request and at completion (CS-SGN-002 and CS-SGN-003 in
+  [`country-shards.md`](country-shards.md)).
 - A policy refusal creates no Hub user. A replay of a completed idempotent
   request keeps its original result rather than applying current policy.
 - `get-signup-details` resolves a link's token to its address while the link
@@ -55,7 +58,7 @@ which owns the directory commands, digest key, and claim protocol.
   idempotent transaction opens. When it names another tenant in the region
   catalog, create no signup request; in the same statement queue a
   `signup-registered-elsewhere` email and audit `hub.signup.rejected`
-  `{reason: email_registered_elsewhere, home_tenant_id, resident_country}`.
+  `{reason: email_registered_elsewhere, home_tenant_id, data_country}`.
   Not found, this tenant, an unknown tenant, or an error take the normal path —
   completion fails closed anyway.
 - **GU-SIG-003** The `signup-registered-elsewhere` email names the home region

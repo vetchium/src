@@ -4,7 +4,6 @@ import { useIdempotencyKey } from "@vetchium/portal-ui/idempotency";
 import { localized } from "@vetchium/portal-ui/localized";
 import { useHoldNavigation } from "@vetchium/portal-ui/pending-operations";
 import { regionFromSearchParams } from "@vetchium/portal-ui/region-selection";
-import { countryTenants } from "@vetchium/portal-ui/regions";
 import {
   Alert,
   App,
@@ -15,7 +14,6 @@ import {
   Flex,
   Form,
   Input,
-  Select,
   Spin,
   Typography,
 } from "antd";
@@ -24,7 +22,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { isNewPassword } from "typespec/common/authentication";
 import type { IdempotencyKey } from "typespec/common/idempotency";
-import { type CountryCode, isDisplayName } from "typespec/common/localization";
+import { isDisplayName } from "typespec/common/localization";
 import {
   type CompleteSignupRequest,
   currentTermsVersion,
@@ -41,13 +39,11 @@ import { orgsAPI } from "../api/orgs";
 import { loginPath, paths } from "../app/paths";
 import { regionStore, regionTable } from "../app/regions";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
-import { countryOptions } from "../features/account/countryOptions";
 import { DnsRecord } from "../features/domain/DnsRecord";
 import { SignupRecordCheck } from "../features/signup/SignupRecordCheck";
 
 interface CompleteValues {
   org_display_name: string;
-  org_country: CountryCode;
   accept_terms: boolean;
   password: string;
   confirm_password: string;
@@ -83,7 +79,7 @@ function predicateRule(
 }
 
 export function CompleteSignupPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { message } = App.useApp();
   const { dateTime: formatDateTime } = useDateTimeFormat();
@@ -150,7 +146,6 @@ export function CompleteSignupPage() {
     const request = normalizeCompleteSignupRequest({
       signup_token: token,
       org_display_name: values.org_display_name,
-      org_country: values.org_country,
       accepted_terms_version: currentTermsVersion,
       password: values.password,
     });
@@ -296,25 +291,6 @@ export function CompleteSignupPage() {
                   ]}
                 >
                   <Input autoComplete="organization" maxLength={200} />
-                </Form.Item>
-                <Form.Item
-                  name="org_country"
-                  label={t("fields.orgCountry")}
-                  extra={t("completeSignup.countryHelp")}
-                  rules={[
-                    {
-                      required: true,
-                      message: localized("validation.required"),
-                    },
-                  ]}
-                >
-                  <Select
-                    showSearch
-                    optionFilterProp="label"
-                    options={countryOptions(i18n.language).filter(({ value }) =>
-                      countryTenants(regionTable, value).includes(region ?? ""),
-                    )}
-                  />
                 </Form.Item>
                 <Form.Item
                   name="password"

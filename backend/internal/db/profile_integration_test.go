@@ -10,10 +10,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtest"
 )
 
 // Run against a migrated disposable tenant database. The transaction leaves
@@ -24,11 +24,7 @@ func TestHubProfileQueryLifecycleIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := shardtest.OwnerPool(t, databaseURL)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -395,7 +391,7 @@ func TestHubProfileQueryLifecycleIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if count, err := q.QueueExpiredHubProfilePictureUploads(ctx,
-		sqlc.QueueExpiredHubProfilePictureUploadsParams{CountryShardID: 1, TenantID: "sgp"}); err != nil || count < 1 {
+		sqlc.QueueExpiredHubProfilePictureUploadsParams{CountryShardID: shardtest.Number, TenantID: "sgp"}); err != nil || count < 1 {
 		t.Fatalf("expired uploads queued = %d, %v", count, err)
 	}
 	var expiredAuditCount int
@@ -460,7 +456,7 @@ func TestHubProfileQueryLifecycleIntegration(t *testing.T) {
 		t.Fatalf("pending alias releases = %d, %v", pendingAliasReleases, err)
 	}
 	releases, err := q.ListRecoverableHubAliasReleases(ctx,
-		sqlc.ListRecoverableHubAliasReleasesParams{CountryShardID: 1, BatchSize: 100})
+		sqlc.ListRecoverableHubAliasReleasesParams{CountryShardID: shardtest.Number, BatchSize: 100})
 	if err != nil || len(releases) != 1 ||
 		releases[0].AggregateID != dbvalue.FormatUUID(did) {
 		t.Fatalf("recoverable alias releases = %+v, %v", releases, err)
@@ -484,7 +480,7 @@ func TestHubProfileQueryLifecycleIntegration(t *testing.T) {
 		(!deletedPictures[objectID] || !deletedPictures[replacementID]); i++ {
 		leaseToken := profileTestUUID(t)
 		claimed, err := q.ClaimHubProfilePictureDeletion(ctx,
-			sqlc.ClaimHubProfilePictureDeletionParams{CountryShardID: 1,
+			sqlc.ClaimHubProfilePictureDeletionParams{CountryShardID: shardtest.Number,
 				LeaseToken: leaseToken, TenantID: "sgp",
 			})
 		if err != nil {
@@ -532,11 +528,7 @@ func TestHubAliasMutationLifecycleIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := shardtest.OwnerPool(t, databaseURL)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -608,7 +600,7 @@ func TestHubAliasMutationLifecycleIntegration(t *testing.T) {
 		t.Fatalf("pending alias mutation state = %+v, %v", state, err)
 	}
 	changes, err := q.ListRecoverableHubAliasChanges(ctx,
-		sqlc.ListRecoverableHubAliasChangesParams{CountryShardID: 1, BatchSize: 100})
+		sqlc.ListRecoverableHubAliasChangesParams{CountryShardID: shardtest.Number, BatchSize: 100})
 	if err != nil || len(changes) != 1 || changes[0].OperationID != operationID {
 		t.Fatalf("recoverable alias changes = %+v, %v", changes, err)
 	}
@@ -685,11 +677,7 @@ func TestHubProfileFederationRecoveryIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := shardtest.OwnerPool(t, databaseURL)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -801,11 +789,7 @@ func TestHubProfileConstraintsIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := shardtest.OwnerPool(t, databaseURL)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)

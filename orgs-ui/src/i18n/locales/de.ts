@@ -132,6 +132,8 @@ export const de = {
       "Zu viele Versuche. Warten Sie einen Moment und versuchen Sie es erneut.",
     idempotencyConflict:
       "Diese Aktion wurde bereits mit anderen Angaben gesendet. Laden Sie die Seite neu und versuchen Sie es erneut.",
+    signupCountryNotAvailable:
+      "Diese Region nimmt für dieses Land keine Registrierungen an. Wählen Sie eine andere Region.",
     signupUnavailable:
       "Diese Region nimmt derzeit keine Registrierungen von Organisationen an.",
     signupDomainBlocked:
@@ -195,6 +197,8 @@ export const de = {
       "Diese Einrichtung ist abgelaufen. Beginnen Sie sie erneut.",
   },
   signup: {
+    countryHelp:
+      "Wo die Organisation ihren Sitz hat. Neue Stellenanzeigen übernehmen es als Land der Beschäftigung.",
     regionDescription:
       "Wählen Sie, wo die Daten Ihrer Organisation gespeichert werden. Geben Sie anschließend Ihre Domain und E-Mail-Adresse ein.",
     selectRegion: "Region auswählen",
@@ -284,8 +288,6 @@ export const de = {
     expires: "Link läuft ab",
     displayNameHelp:
       "Wird auf Vetchium angezeigt. Der Name muss nicht eindeutig sein.",
-    countryHelp:
-      "Wo die Organisation ihren Sitz hat. Neue Stellenanzeigen übernehmen es als Land der Beschäftigung.",
     acceptTerms:
       "Ich akzeptiere die Bedingungen für Organisationen im Namen dieser Organisation.",
     readTerms: "Bedingungen für Organisationen lesen (öffnet in neuem Tab)",

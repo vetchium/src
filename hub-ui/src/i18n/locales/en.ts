@@ -222,6 +222,8 @@ export const en = {
     orgNotFound: "This organization no longer exists on Vetchium.",
     openingNotFound:
       "This Opening was not found. It may have been closed or removed.",
+    signupCountryNotAvailable:
+      "This region does not accept signup for that country. Choose another region.",
     signupUnavailable:
       "This region is not accepting signup for your country. Choose another region.",
     generic: "Something went wrong. Please try again.",

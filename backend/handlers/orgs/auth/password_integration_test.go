@@ -21,6 +21,7 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/middleware"
 	orgsruntime "backend/internal/orgs"
+	"backend/internal/shardtest"
 )
 
 const oldPassword = "Old-password-of-the-owner!1"
@@ -44,11 +45,7 @@ func newPasswordRace(t *testing.T) *passwordRace {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := shardtest.OwnerPool(t, databaseURL)
 	f := &passwordRace{t: t, ctx: ctx, pool: pool,
 		server: &orgsruntime.Server{
 			Runtime: apiserver.New(
@@ -61,6 +58,7 @@ func newPasswordRace(t *testing.T) *passwordRace {
 	f.userID = userID
 	f.domain = "race-" + text[len(text)-12:] + ".example"
 	f.token = "session-" + text
+	var err error
 	if f.hash, err = credentials.HashPassword(oldPassword); err != nil {
 		t.Fatal(err)
 	}

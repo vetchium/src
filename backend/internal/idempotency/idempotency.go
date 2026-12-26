@@ -3,6 +3,7 @@ package idempotency
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -76,12 +77,33 @@ func Key(
 	return key, true
 }
 
+// Restart is an error that work returns when another transaction must commit
+// first. Run rolls back, so nothing that work wrote or locked stays, calls
+// Between, and starts again. Work may return it only once.
+type Restart struct {
+	Between func(context.Context) error
+}
+
+func (*Restart) Error() string { return "idempotent operation must restart" }
+
 // Run executes work once and replays its persisted response for matching
 // requests made with the same operation, binding, and idempotency key.
 func Run[T any](
 	s *apiserver.Runtime, w http.ResponseWriter, r *http.Request,
 	request Request, cipher Cipher,
 	work func(*sqlc.Queries) (Result[T], *APIProblem, error),
+) {
+	run(s, w, r, request, cipher, work, false)
+}
+
+// The analyzer counts the transaction that a restart rolls back as a commit.
+//
+//vetchium:multiple-commits a restart begins again only after it rolled back
+func run[T any](
+	s *apiserver.Runtime, w http.ResponseWriter, r *http.Request,
+	request Request, cipher Cipher,
+	work func(*sqlc.Queries) (Result[T], *APIProblem, error),
+	restarted bool,
 ) {
 	requestJSON, err := json.Marshal(request.Payload)
 	if err != nil {
@@ -174,6 +196,19 @@ func Run[T any](
 		return
 	}
 	result, apiError, err := work(queries)
+	var restart *Restart
+	if errors.As(err, &restart) && !restarted {
+		if err := tx.Rollback(r.Context()); err != nil {
+			s.InternalError(r.Context(), w, "roll back to restart", err)
+			return
+		}
+		if err := restart.Between(r.Context()); err != nil {
+			s.InternalError(r.Context(), w, request.Operation, err)
+			return
+		}
+		run(s, w, r, request, cipher, work, true)
+		return
+	}
 	if err != nil {
 		s.InternalError(r.Context(), w, request.Operation, err)
 		return

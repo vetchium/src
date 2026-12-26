@@ -14,7 +14,7 @@ WITH allowed_domain AS (
         email_address,
         display_name,
         preferred_language,
-        resident_country,
+        data_country,
         token_hash,
         expires_at
     )
@@ -23,7 +23,7 @@ WITH allowed_domain AS (
         sqlc.arg(email_address),
         sqlc.arg(display_name),
         sqlc.arg(preferred_language),
-        sqlc.arg(resident_country),
+        sqlc.arg(data_country),
         sqlc.arg(token_hash),
         sqlc.arg(expires_at)
     WHERE EXISTS (SELECT 1 FROM allowed_domain)
@@ -39,11 +39,14 @@ WITH allowed_domain AS (
     SET hub_signup_request_id = EXCLUDED.hub_signup_request_id,
         display_name = EXCLUDED.display_name,
         preferred_language = EXCLUDED.preferred_language,
-        resident_country = EXCLUDED.resident_country,
+        data_country = EXCLUDED.data_country,
         token_hash = EXCLUDED.token_hash,
         created_at = now(),
         expires_at = EXCLUDED.expires_at
+    -- A row of another number stays. The caller ends it in a transaction
+    -- with that number and repeats (CS-SGN-003).
     WHERE hub_signup_requests.consumed_at IS NULL
+      AND hub_signup_requests.country_shard_id = EXCLUDED.country_shard_id
     RETURNING hub_signup_request_id
 ), outbox AS (
     INSERT INTO vetchium.hub_email_outbox (
@@ -101,7 +104,7 @@ WITH allowed_domain AS (
         jsonb_build_object(
             'reason', 'email_registered_elsewhere',
             'home_tenant_id', sqlc.narg(registered_elsewhere_tenant_id)::text,
-            'resident_country', sqlc.arg(resident_country)::text
+            'data_country', sqlc.arg(data_country)::text
         )
     WHERE EXISTS (SELECT 1 FROM allowed_domain)
       AND NOT EXISTS (SELECT 1 FROM existing_user)
@@ -127,7 +130,7 @@ WITH allowed_domain AS (
         sqlc.arg(idempotency_key),
         jsonb_build_object(
             'preferred_language', sqlc.arg(preferred_language)::text,
-            'resident_country', sqlc.arg(resident_country)::text,
+            'data_country', sqlc.arg(data_country)::text,
             'email_queued', EXISTS (SELECT 1 FROM outbox)
         )
     FROM upserted
@@ -157,7 +160,7 @@ existing_account_audit AS (
         sqlc.arg(idempotency_key),
         jsonb_build_object(
             'reason', 'email_already_registered',
-            'resident_country', sqlc.arg(resident_country)::text
+            'data_country', sqlc.arg(data_country)::text
         )
     WHERE EXISTS (SELECT 1 FROM allowed_domain)
       AND EXISTS (SELECT 1 FROM existing_user)
@@ -183,7 +186,7 @@ existing_account_audit AS (
         sqlc.arg(idempotency_key),
         jsonb_build_object(
             'reason', 'signup_completion_in_progress',
-            'resident_country', sqlc.arg(resident_country)::text
+            'data_country', sqlc.arg(data_country)::text
         )
     WHERE EXISTS (SELECT 1 FROM allowed_domain)
       AND NOT EXISTS (SELECT 1 FROM existing_user)
@@ -192,8 +195,42 @@ existing_account_audit AS (
 )
 SELECT CASE
     WHEN NOT EXISTS (SELECT 1 FROM allowed_domain) THEN 'domain_not_allowed'
+    WHEN NOT EXISTS (SELECT 1 FROM existing_user)
+        AND sqlc.narg(registered_elsewhere_tenant_id)::text IS NULL
+        AND NOT EXISTS (SELECT 1 FROM upserted) THEN 'not_stored'
     ELSE 'accepted'
 END::text AS result;
+
+-- name: FindHubSignupRequestShard :one
+-- The number of the request that a new one for the address would replace.
+SELECT country_shard_id
+FROM vetchium.hub_signup_requests
+WHERE email_address = sqlc.arg(email_address)
+  AND active
+  AND consumed_at IS NULL;
+
+-- name: SupersedeHubSignupRequest :exec
+-- Ends a request of another data country (CS-SGN-003). A request whose
+-- completion has started stays.
+WITH ended AS (
+    UPDATE vetchium.hub_signup_requests AS request
+    SET active = false
+    WHERE request.email_address = sqlc.arg(email_address)
+      AND request.country_shard_id = sqlc.arg(country_shard_id)
+      AND active
+      AND consumed_at IS NULL
+    RETURNING hub_signup_request_id, data_country
+)
+INSERT INTO vetchium.audit_events (
+    tenant_id, action, entity_type, entity_id, actor_type, source,
+    idempotency_key, payload
+)
+SELECT
+    sqlc.arg(tenant_id), 'hub.signup.superseded', 'hub_signup_request',
+    hub_signup_request_id::text, 'anonymous', 'hub-api',
+    sqlc.arg(idempotency_key),
+    jsonb_build_object('data_country', data_country)
+FROM ended;
 
 -- name: ResolveHubSignupForCompletion :one
 SELECT
@@ -201,7 +238,7 @@ SELECT
     email_address,
     display_name,
     preferred_language,
-    resident_country
+    data_country
 FROM vetchium.hub_signup_requests
 WHERE token_hash = sqlc.arg(token_hash)
   AND active
@@ -215,7 +252,7 @@ SELECT
     email_address,
     display_name,
     preferred_language,
-    resident_country,
+    data_country,
     country_shard_id
 FROM vetchium.hub_signup_requests
 WHERE token_hash = sqlc.arg(token_hash)
@@ -934,7 +971,7 @@ SELECT deleted_count FROM summary;
 -- name: CompleteHubSignup :one
 WITH eligible_signup AS (
     SELECT s.hub_signup_request_id, s.email_address, s.display_name,
-        s.preferred_language, s.resident_country
+        s.preferred_language, s.data_country
     FROM vetchium.hub_signup_requests AS s
     WHERE s.hub_signup_request_id = sqlc.arg(hub_signup_request_id)
       AND s.active
@@ -974,8 +1011,8 @@ inserted_user AS (
         display_name,
         sqlc.arg(password_hash),
         preferred_language,
-        resident_country,
-        ARRAY[resident_country],
+        data_country,
+        ARRAY[data_country],
         sqlc.arg(default_hub_plan_oid)
     FROM eligible_signup
     ON CONFLICT DO NOTHING

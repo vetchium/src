@@ -17,6 +17,7 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/postid"
+	"backend/internal/shardtest"
 )
 
 // The tests here need two connections that see each other's commits, so their
@@ -35,11 +36,7 @@ func newLockFixture(t *testing.T) *lockFixture {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := shardtest.OwnerPool(t, databaseURL)
 	return &lockFixture{t: t, ctx: ctx, pool: pool}
 }
 

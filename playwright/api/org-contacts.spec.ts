@@ -17,6 +17,7 @@ import type {
 import { expectProblem } from "../lib/admin-api.ts";
 import { sqlLiteral, sqlScalarForTenant } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
+import { orgShardSQL } from "../lib/country-shard-sql.ts";
 import {
   cleanupApplicant,
   seedApplicant,
@@ -476,8 +477,10 @@ test("contact retention worker removes contacts inactive for 730 days and prunes
 
       // Seed an old creation row older than yesterday to test pruning
       orgSQL(
-        `INSERT INTO vetchium.org_contact_creations (org_did, created_on, created)
-         VALUES ('${orgDid}', (now() AT TIME ZONE 'UTC')::date - 5, 10)
+        `INSERT INTO vetchium.org_contact_creations (org_did, created_on, created,
+           country_shard_id)
+         VALUES ('${orgDid}', (now() AT TIME ZONE 'UTC')::date - 5, 10,
+           ${orgShardSQL(`'${orgDid}'`)})
          ON CONFLICT DO NOTHING`,
         provider.tenant,
       );

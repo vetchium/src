@@ -45,7 +45,7 @@ func TestHubSignupDetailsFollowTheLinkIntegration(t *testing.T) {
 		params := sqlc.CreateHubSignupRequestParams{
 			EmailDomain: domain, EmailAddress: name + "@" + domain,
 			HubSignupRequestID: orgTestUUID(t), DisplayName: "Asha",
-			PreferredLanguage: "en-US", ResidentCountry: "SG",
+			PreferredLanguage: "en-US", DataCountry: "SG",
 			TokenHash:                  orgTestHash(domain + name + token),
 			ExpiresAt:                  dbvalue.Timestamp(time.Now().Add(time.Hour)),
 			PayloadCiphertext:          []byte("link"),

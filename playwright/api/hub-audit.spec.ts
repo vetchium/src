@@ -124,7 +124,7 @@ test("Hub signup, sign-in, and password writes have atomic audit events", async 
       email_address: emailAddress,
       display_name: "Audit Person",
       preferred_language: "en-US" as const,
-      resident_country: "SG",
+      data_country: "SG",
     };
     removeAuditFailure = installHubAuditInsertFailure({
       action: "hub.signup.requested",
@@ -181,7 +181,7 @@ test("Hub signup, sign-in, and password writes have atomic audit events", async 
         idempotency_key: signupKey,
         payload: {
           preferred_language: "en-US",
-          resident_country: "SG",
+          data_country: "SG",
           email_queued: true,
         },
       },

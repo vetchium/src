@@ -233,6 +233,8 @@ export const de = {
     orgNotFound: "Diese Organisation gibt es auf Vetchium nicht mehr.",
     openingNotFound:
       "Diese Stelle wurde nicht gefunden. Sie wurde möglicherweise geschlossen oder entfernt.",
+    signupCountryNotAvailable:
+      "Diese Region nimmt für dieses Land keine Registrierungen an. Wählen Sie eine andere Region.",
     signupUnavailable:
       "Diese Region nimmt derzeit keine Registrierungen aus Ihrem Land an. Wählen Sie eine andere Region.",
     generic: "Ein Fehler ist aufgetreten. Versuchen Sie es erneut.",

@@ -8,10 +8,12 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	directoryspec "github.com/vetchium/src/typespec/directory"
 
 	"backend/internal/countryshards"
+	"backend/internal/shardtx"
 )
 
 func tenantPool(t *testing.T) *pgxpool.Pool {
@@ -91,6 +93,51 @@ func TestCopySurvivesARestartWithoutTheDirectoryIntegration(t *testing.T) {
 	if _, known, err := accounts.Number(
 		t.Context(), directoryspec.PrincipalOrg, did); err != nil || known {
 		t.Fatalf("an Org lookup found a Hub user: %t, %v", known, err)
+	}
+}
+
+// A local account needs no directory answer: its own row has the number.
+func TestNumberReadsLocalAccountsIntegration(t *testing.T) {
+	pool := tenantPool(t)
+	did := newDID(t)
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(),
+			`DELETE FROM vetchium.orgs WHERE org_did = $1`, did); err != nil {
+			t.Error(err)
+		}
+	})
+	insert := func(number int32, sql string) {
+		t.Helper()
+		if err := shardtx.Run(t.Context(), pool, number,
+			func(tx pgx.Tx) error {
+				_, err := tx.Exec(t.Context(), sql, did)
+				return err
+			}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(900002, `INSERT INTO vetchium.orgs (
+            org_did, display_name, country, default_language, org_plan_oid,
+            org_state
+        ) VALUES ($1, 'Local Org', 'SG', 'en-US', 'org-free-tier',
+            'provisioning')`)
+	accounts := countryshards.NewAccounts(pool)
+	number := func() (countryshards.ID, bool) {
+		t.Helper()
+		id, known, err := accounts.Number(
+			t.Context(), directoryspec.PrincipalOrg, did)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, known
+	}
+	if id, known := number(); known {
+		t.Fatalf("a provisioning Org has number %d", id)
+	}
+	insert(900002, `UPDATE vetchium.orgs SET org_state = 'active'
+        WHERE org_did = $1`)
+	if id, known := number(); !known || id != 900002 {
+		t.Fatalf("local Org number = %d, %t", id, known)
 	}
 }
 

@@ -9,6 +9,7 @@ import type {
 } from "typespec/orgs/marketplace/work/work";
 import { expectProblem } from "../lib/admin-api.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
+import { orgShardSQL } from "../lib/country-shard-sql.ts";
 import { meshPeerRequest } from "../lib/mesh.ts";
 import {
   addOrgMember,
@@ -263,10 +264,12 @@ test("a Job owner is an active agency user who can work on engagements, within t
     const worker = await agent(provider, "busy", ["org:fulfil_engagements"]);
     orgSQL(
       `INSERT INTO vetchium.org_job_owners
-         (engagement_id, opening_number, org_did, owner_org_user_id, version)
+         (engagement_id, opening_number, org_did, owner_org_user_id, version,
+          country_shard_id)
        SELECT '${job.engagement_id}', number,
          '${orgDID(provider.org.domain, provider.tenant)}',
-         '${orgUserID(worker.emailAddress, provider.tenant)}', 1
+         '${orgUserID(worker.emailAddress, provider.tenant)}', 1,
+         ${orgShardSQL(`'${orgDID(provider.org.domain, provider.tenant)}'`)}
        FROM generate_series(100001, 100200) AS number`,
       provider.tenant,
     );

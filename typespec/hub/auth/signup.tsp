@@ -22,7 +22,10 @@ model RequestSignupRequest {
   email_address: EmailAddress;
   display_name: DisplayName;
   preferred_language: FrontendLocale;
-  resident_country: CountryCode;
+
+  /** Where the account's data is stored. The profile's resident country
+   * starts with it, and a later edit moves no data. */
+  data_country: CountryCode;
 }
 
 model GetSignupDetailsRequest {
@@ -75,6 +78,7 @@ interface SignupOperations {
     | Vetchium.Problem.HubSignupDomainNotAllowedErrorResponse
     | Vetchium.Problem.IdempotencyKeyConflictErrorResponse
     | Vetchium.Problem.HubSignupUnavailableErrorResponse
+    | Vetchium.Problem.SignupCountryNotAvailableErrorResponse
     | Vetchium.Problem.RateLimitExceededErrorResponse
     | Vetchium.Problem.InternalServerErrorResponse;
 

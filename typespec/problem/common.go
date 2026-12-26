@@ -9,6 +9,13 @@ var RateLimitExceededError = Details{
 	Detail: "Too many requests have been made",
 }
 
+var SignupCountryNotAvailableError = Details{
+	Type:   "vetchium-problem-details/signup-country-not-available",
+	Title:  "Signup country not available",
+	Status: 403,
+	Detail: "This location does not accept signup for that country. Choose another location.",
+}
+
 var InvalidPaginationKeyError = Details{
 	Type:   "vetchium-problem-details/invalid-pagination-key",
 	Title:  "Invalid pagination key",

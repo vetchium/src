@@ -1,17 +1,20 @@
 import { useMutation } from "@tanstack/react-query";
 import { useIdempotencyKey } from "@vetchium/portal-ui/idempotency";
 import { localized } from "@vetchium/portal-ui/localized";
+import { countryTenants } from "@vetchium/portal-ui/regions";
 import {
   Alert,
   Button,
   Flex,
   Form,
   Input,
+  Select,
   Space,
   Steps,
   Typography,
 } from "antd";
 import { useTranslation } from "react-i18next";
+import type { CountryCode } from "typespec/common/localization";
 import {
   normalizeRequestSignupRequest,
   type RequestSignupRequest,
@@ -26,12 +29,14 @@ import {
 import { isDefiniteRefusal } from "../../api/client";
 import { orgsAPI } from "../../api/orgs";
 import { usePreferences } from "../../app/preferences";
-import { orgRegionSettings } from "../../app/regions";
+import { orgRegionSettings, regionTable } from "../../app/regions";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
+import { countryOptions } from "../account/countryOptions";
 
 interface RequestValues {
   domain: string;
   local_part: string;
+  data_country: CountryCode;
 }
 
 const localPartID = "signup-local-part";
@@ -84,6 +89,7 @@ export function SignupRequestForm({
     normalizeRequestSignupRequest({
       email_address: `${values.local_part.trim()}@${normalizeOrgDomain(values.domain)}`,
       preferred_language: language,
+      data_country: values.data_country,
     });
 
   if (signup.isSuccess && signup.variables !== undefined) {
@@ -179,7 +185,11 @@ export function SignupRequestForm({
                     // An invalid domain is reported on its own field.
                     if (current === null) return Promise.resolve();
                     const fields = validateRequestSignupRequest(
-                      request({ domain: current, local_part: value }),
+                      request({
+                        domain: current,
+                        local_part: value,
+                        data_country: getFieldValue("data_country"),
+                      }),
                     );
                     return fields.includes("email_address")
                       ? Promise.reject(localized("validation.email"))
@@ -198,6 +208,21 @@ export function SignupRequestForm({
               @{shownDomain}
             </Space.Addon>
           </Space.Compact>
+        </Form.Item>
+        <Form.Item
+          name="data_country"
+          label={t("fields.orgCountry")}
+          extra={t("signup.countryHelp")}
+          rules={[
+            { required: true, message: localized("validation.required") },
+          ]}
+        >
+          <Select
+            showSearch={{ optionFilterProp: "label" }}
+            options={countryOptions(language).filter(({ value }) =>
+              countryTenants(regionTable, value).includes(tenantId ?? ""),
+            )}
+          />
         </Form.Item>
         <Typography.Paragraph strong>
           {t("signup.steps.title")}

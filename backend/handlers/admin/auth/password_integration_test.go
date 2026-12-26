@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"backend/handlers/admin/auth"
 	adminruntime "backend/internal/admin"
 	"backend/internal/apiserver"
@@ -20,6 +18,7 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/middleware"
+	"backend/internal/shardtest"
 )
 
 // The sign-in is open, as its statement is, when the change starts.
@@ -30,11 +29,7 @@ func TestPasswordChangeEndsASessionThatRacesItIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := shardtest.OwnerPool(t, databaseURL)
 	id, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
 		t.Fatal(err)

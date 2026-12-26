@@ -1982,16 +1982,19 @@ for (const scenario of scenarios) {
         400,
         InvalidJSONError.type,
       );
-      // A region that does not answer.
-      setHubHome(w.owner.did, "gone");
-      try {
-        await expectProblem(
-          await locate(top.reply_id),
-          503,
-          HubPostUnavailableError.type,
-        );
-      } finally {
-        setHubHome(w.owner.did, w.owner.tenant);
+      // A region that does not answer. A local owner is answered from its
+      // own row, so only a remote one can be made unreachable.
+      if (scenario.owner !== scenario.replier) {
+        setHubHome(w.owner.did, "gone");
+        try {
+          await expectProblem(
+            await locate(top.reply_id),
+            503,
+            HubPostUnavailableError.type,
+          );
+        } finally {
+          setHubHome(w.owner.did, w.owner.tenant);
+        }
       }
     } finally {
       cast.cleanup();

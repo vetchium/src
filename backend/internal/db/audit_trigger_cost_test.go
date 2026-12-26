@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"backend/internal/postid"
+	"backend/internal/shardtest"
 )
 
 // TestAuditTriggerCost measures what the deferred audit_required constraint
@@ -43,11 +44,7 @@ func TestAuditTriggerCost(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	appURL, err := url.Parse(databaseURL)
 	if err != nil {
 		t.Fatal(err)

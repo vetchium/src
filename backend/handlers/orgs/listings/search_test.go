@@ -130,6 +130,12 @@ type directoryStub struct {
 	err     error
 }
 
+func (d directoryStub) CountryShardID(
+	context.Context, common.CountryCode, directoryspec.TenantID,
+) (directoryspec.CountryShardID, error) {
+	return 0, d.err
+}
+
 func (d directoryStub) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
 ) (directoryclient.PrincipalRoute, *problem.Details, error) {

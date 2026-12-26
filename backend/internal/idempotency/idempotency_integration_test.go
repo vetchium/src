@@ -11,11 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtest"
 )
 
 func TestRunKeysTheLedgerByNumberIntegration(t *testing.T) {
@@ -24,11 +23,7 @@ func TestRunKeysTheLedgerByNumberIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := shardtest.OwnerPool(t, databaseURL)
 	id, err := dbvalue.NewUUID()
 	if err != nil {
 		t.Fatal(err)

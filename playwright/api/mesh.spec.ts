@@ -40,6 +40,7 @@ import {
   sqlScalarForTenant,
 } from "../lib/admin-db.ts";
 import { type APIObservation, expect, test } from "../lib/admin-fixtures.ts";
+import { tenantShardSQL } from "../lib/country-shard-sql.ts";
 import { signup } from "../lib/hub-signup.ts";
 import type { MeshResponse } from "../lib/mesh.ts";
 import {
@@ -1359,12 +1360,13 @@ function seedCommandResult(
     tenant,
     `INSERT INTO vetchium.federation_command_ledger (
        command_id, source_tenant_id, kind, aggregate_id, request_digest,
-       response_status, response_body
+       response_status, response_body, country_shard_id
      ) VALUES (
        ${sqlLiteral(request.command_id)}, ${sqlLiteral(source)},
        ${sqlLiteral(request.kind)}, ${sqlLiteral(request.aggregate_id)},
        decode(${sqlLiteral(commandDigest(request))}, 'hex'), 201,
-       convert_to(${sqlLiteral(responseBody)}, 'UTF8')
+       convert_to(${sqlLiteral(responseBody)}, 'UTF8'),
+       ${tenantShardSQL(tenant)}
      )`,
   );
 }
@@ -1681,12 +1683,13 @@ function seedEventReceipt(
     tenant,
     `INSERT INTO vetchium.federation_inbox (
        event_id, source_tenant_id, kind, aggregate_type, aggregate_id,
-       aggregate_version, payload_digest, applied
+       aggregate_version, payload_digest, applied, country_shard_id
      ) VALUES (
        ${sqlLiteral(request.event_id)}, ${sqlLiteral(source)},
        ${sqlLiteral(request.kind)}, ${sqlLiteral(request.aggregate_type)},
        ${sqlLiteral(request.aggregate_id)}, ${request.aggregate_version},
-       decode(${sqlLiteral(eventDigest(request))}, 'hex'), true
+       decode(${sqlLiteral(eventDigest(request))}, 'hex'), true,
+       ${tenantShardSQL(tenant)}
      )`,
   );
 }

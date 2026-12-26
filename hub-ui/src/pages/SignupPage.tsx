@@ -20,6 +20,7 @@ import {
   normalizeRequestSignupRequest,
   type RequestSignupRequest,
 } from "typespec/hub/auth/signup";
+import { SignupCountryNotAvailableError } from "typespec/problem/common";
 import {
   SignupDomainNotAllowedError,
   SignupUnavailableError,
@@ -38,7 +39,7 @@ import { countryOptions } from "../i18n/countries";
 
 type SignupValues = Pick<
   RequestSignupRequest,
-  "display_name" | "email_address" | "resident_country"
+  "display_name" | "email_address" | "data_country"
 >;
 
 interface Submission {
@@ -54,7 +55,7 @@ export function SignupPage() {
   const emailID = useId();
   const countryID = useId();
   const emailInput = useRef<InputRef>(null);
-  const country = Form.useWatch("resident_country", form);
+  const country = Form.useWatch("data_country", form);
   const [chosen, setChosen] = useState<string>();
   const [choosing, setChoosing] = useState(false);
   const [sent, setSent] = useState<Submission>();
@@ -92,7 +93,12 @@ export function SignupPage() {
     },
     onError: (error) => {
       if (sent !== undefined) return;
-      if (isProblem(error, SignupUnavailableError.type)) setChoosing(true);
+      if (
+        isProblem(error, SignupUnavailableError.type) ||
+        isProblem(error, SignupCountryNotAvailableError.type)
+      ) {
+        setChoosing(true);
+      }
       if (!isProblem(error, SignupDomainNotAllowedError.type)) return;
       form.setFields([
         {
@@ -212,7 +218,7 @@ export function SignupPage() {
               help={t("signup.countryHelp")}
             />
             <Form.Item
-              name="resident_country"
+              name="data_country"
               required
               rules={[
                 {

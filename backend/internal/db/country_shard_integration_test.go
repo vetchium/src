@@ -69,10 +69,10 @@ func TestCountryShardNumberEndsWithItsTransaction(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// TEMPORARY(T18): without the fallback this is a not-null violation.
-	_, shard, err = insertShardHubUser(ctx, conn, label+"b-0123456789a")
-	if err != nil || shard != 1 {
-		t.Fatalf("unnamed insert = %d, %v", shard, err)
+	_, _, err = insertShardHubUser(ctx, conn, label+"b-0123456789a")
+	var failure *pgconn.PgError
+	if !errors.As(err, &failure) || failure.Code != "23502" {
+		t.Fatalf("unnamed insert: error = %v, want a not-null violation", err)
 	}
 }
 
@@ -86,6 +86,10 @@ func TestChildRowCannotHaveAnotherCountryShard(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx,
+		`SELECT vetchium.use_country_shard(101)`); err != nil {
+		t.Fatal(err)
+	}
 	did, _, err := insertShardHubUser(ctx, tx, "shardkid-0123456789a")
 	if err != nil {
 		t.Fatal(err)

@@ -72,12 +72,10 @@ func (s *postgresStore) Save(
 	})
 }
 
-// Accounts is the stored numbers of accounts of other tenants. Only a
-// directory answer may be given to Remember: a number named by a message or by
-// a peer tenant is not evidence of where an account is.
-//
-// TEMPORARY(T18): the local account tables have no valid number yet, so a
-// local account is asked of the directory and not stored here.
+// Accounts is the numbers of accounts: of local accounts from their own rows,
+// and of looked-up accounts of other tenants. Only a directory answer may be
+// given to Remember: a number named by a message or by a peer tenant is not
+// evidence of where an account is.
 type Accounts struct {
 	db      Database
 	queries *sqlc.Queries
@@ -87,7 +85,7 @@ func NewAccounts(db Database) *Accounts {
 	return &Accounts{db: db, queries: sqlc.New(db)}
 }
 
-// Number returns the stored number of an account.
+// Number returns the number of an account that this tenant knows.
 func (a *Accounts) Number(
 	ctx context.Context, principalType directoryspec.PrincipalType,
 	did string,

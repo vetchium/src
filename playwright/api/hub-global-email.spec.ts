@@ -62,7 +62,7 @@ function requestSignupBody(
     email_address: email,
     display_name: "Race Signer",
     preferred_language: "en-US",
-    resident_country: DEFAULT_COUNTRY[tenant],
+    data_country: DEFAULT_COUNTRY[tenant],
   };
 }
 

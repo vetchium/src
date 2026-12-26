@@ -59,9 +59,6 @@ func (e *ErrRegisteredElsewhere) Error() string {
 }
 
 type Directory interface {
-	CountryShardID(
-		context.Context, common.CountryCode, directoryspec.TenantID,
-	) (directoryspec.CountryShardID, error)
 	ReserveHubPrincipal(
 		context.Context, directoryspec.ReserveHubPrincipalRequest,
 	) (directoryclient.Outcome, error)
@@ -101,7 +98,7 @@ type payload struct {
 	DisplayName       string `json:"display_name"`
 	PasswordHash      string `json:"password_hash"`
 	PreferredLanguage string `json:"preferred_language"`
-	ResidentCountry   string `json:"resident_country"`
+	DataCountry       string `json:"data_country"`
 }
 
 type Result struct {
@@ -154,7 +151,7 @@ func (s *Service) Start(
 	if err != nil {
 		return Result{}, fmt.Errorf("find signup request: %w", err)
 	}
-	if !eligible(common.CountryCode(signup.ResidentCountry)) {
+	if !eligible(common.CountryCode(signup.DataCountry)) {
 		return Result{}, ErrInvalidToken
 	}
 	passwordHash, err := credentials.HashPassword(string(request.Password))
@@ -185,7 +182,7 @@ func (s *Service) Start(
 	plaintext, err := json.Marshal(payload{
 		EmailAddress: signup.EmailAddress, DisplayName: signup.DisplayName,
 		PasswordHash: passwordHash, PreferredLanguage: signup.PreferredLanguage,
-		ResidentCountry: signup.ResidentCountry,
+		DataCountry: signup.DataCountry,
 	})
 	if err != nil {
 		return Result{}, err
@@ -261,18 +258,13 @@ func (s *Service) Advance(
 		}
 		switch operation.State {
 		case sqlc.VetchiumHubSignupCompletionStatePrepared:
-			shardID, err := s.countryShard(ctx, operation)
-			if err != nil {
-				return s.directoryUnreachable(
-					ctx, operation, "reserve", err, source,
-				)
-			}
 			outcome, err := s.directory.ReserveHubPrincipal(
 				ctx, directoryspec.ReserveHubPrincipalRequest{
-					CommandID:             directoryspec.CommandID(dbvalue.FormatUUID(operation.ReserveCommandID)),
-					HubUserDID:            hubspec.HubUserDID(dbvalue.FormatUUID(operation.HubUserDid)),
-					Handle:                hubspec.HubHandle(operation.Handle),
-					CountryShardID:        shardID,
+					CommandID:  directoryspec.CommandID(dbvalue.FormatUUID(operation.ReserveCommandID)),
+					HubUserDID: hubspec.HubUserDID(dbvalue.FormatUUID(operation.HubUserDid)),
+					Handle:     hubspec.HubHandle(operation.Handle),
+					CountryShardID: directoryspec.CountryShardID(
+						operation.CountryShardID),
 					ProvisioningExpiresAt: operation.ProvisioningExpiresAt.Time,
 					AccountEmailDigest: directoryspec.EmailDigest(
 						hex.EncodeToString(operation.AccountEmailDigest),
@@ -549,19 +541,6 @@ func (s *Service) openPayload(
 	return data, nil
 }
 
-// countryShard is the number of the signup's resident country in this tenant.
-func (s *Service) countryShard(
-	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
-) (directoryspec.CountryShardID, error) {
-	data, err := s.openPayload(operation)
-	if err != nil {
-		return 0, err
-	}
-	return s.directory.CountryShardID(ctx,
-		common.CountryCode(data.ResidentCountry),
-		directoryspec.TenantID(s.tenantID))
-}
-
 func (s *Service) createLocal(
 	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
 	source string,
@@ -578,7 +557,7 @@ func (s *Service) createLocal(
 					EmailAddress: data.EmailAddress, DisplayName: data.DisplayName,
 					PasswordHash:      data.PasswordHash,
 					PreferredLanguage: data.PreferredLanguage,
-					ResidentCountry:   data.ResidentCountry,
+					ResidentCountry:   data.DataCountry,
 					DefaultHubPlanOid: string(subscriptionspec.DefaultPlan),
 					TenantID:          s.tenantID, Source: source,
 				},

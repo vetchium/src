@@ -19,6 +19,7 @@ const CurrentTermsVersion OrgTermsVersion = "2026-10-16-placeholder"
 type RequestSignupRequest struct {
 	EmailAddress      common.EmailAddress `json:"email_address"`
 	PreferredLanguage orgs.FrontendLocale `json:"preferred_language"`
+	DataCountry       common.CountryCode  `json:"data_country"`
 }
 
 func (r *RequestSignupRequest) Normalize() {
@@ -28,13 +29,16 @@ func (r *RequestSignupRequest) Normalize() {
 // Validate also requires the address's domain to be a claimable Org domain,
 // since that domain is what the signup claims.
 func (r RequestSignupRequest) Validate() []string {
-	fields := make([]string, 0, 2)
+	fields := make([]string, 0, 3)
 	if !common.IsEmailAddress(r.EmailAddress) ||
 		!orgs.IsOrgDomain(r.Domain()) {
 		fields = append(fields, "email_address")
 	}
 	if !orgs.IsFrontendLocale(r.PreferredLanguage) {
 		fields = append(fields, "preferred_language")
+	}
+	if !common.IsCountryCode(r.DataCountry) {
+		fields = append(fields, "data_country")
 	}
 	return fields
 }
@@ -68,7 +72,6 @@ type SignupDetailsResponse struct {
 type CompleteSignupRequest struct {
 	SignupToken    OrgSignupToken     `json:"signup_token"`
 	OrgDisplayName common.DisplayName `json:"org_display_name"`
-	OrgCountry     common.CountryCode `json:"org_country"`
 	// AcceptedTermsVersion must be CurrentTermsVersion.
 	AcceptedTermsVersion OrgTermsVersion    `json:"accepted_terms_version"`
 	Password             common.NewPassword `json:"password"`
@@ -79,15 +82,12 @@ func (r *CompleteSignupRequest) Normalize() {
 }
 
 func (r CompleteSignupRequest) Validate() []string {
-	fields := make([]string, 0, 5)
+	fields := make([]string, 0, 4)
 	if !common.IsOpaqueToken(string(r.SignupToken)) {
 		fields = append(fields, "signup_token")
 	}
 	if !common.IsDisplayName(r.OrgDisplayName) {
 		fields = append(fields, "org_display_name")
-	}
-	if !common.IsCountryCode(r.OrgCountry) {
-		fields = append(fields, "org_country")
 	}
 	if r.AcceptedTermsVersion != CurrentTermsVersion {
 		fields = append(fields, "accepted_terms_version")

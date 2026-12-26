@@ -54,9 +54,6 @@ var (
 )
 
 type Directory interface {
-	CountryShardID(
-		context.Context, common.CountryCode, directoryspec.TenantID,
-	) (directoryspec.CountryShardID, error)
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
 	) (directoryclient.OrgDomainRoute, *problem.Details, error)
@@ -174,7 +171,7 @@ func (s *Service) Start(
 	}
 	plaintext, err := json.Marshal(payload{
 		DisplayName:       string(request.OrgDisplayName),
-		Country:           string(request.OrgCountry),
+		Country:           signup.DataCountry,
 		TermsVersion:      string(request.AcceptedTermsVersion),
 		EmailAddress:      signup.EmailAddress,
 		PasswordHash:      passwordHash,
@@ -334,17 +331,13 @@ func (s *Service) reserve(
 	ctx context.Context, operation sqlc.VetchiumOrgSignupCompletion,
 	source string,
 ) (sqlc.VetchiumOrgSignupCompletion, error) {
-	shardID, err := s.countryShard(ctx, operation)
-	if err != nil {
-		s.recordRetry(ctx, operation, err, source)
-		return operation, ErrPending
-	}
 	outcome, err := s.directory.ReserveOrgPrincipal(
 		ctx, directoryspec.ReserveOrgPrincipalRequest{
-			CommandID:             commandID(operation.ReserveCommandID),
-			OrgDID:                orgDID(operation.OrgDid),
-			Domain:                orgs.OrgDomain(operation.Domain),
-			CountryShardID:        shardID,
+			CommandID: commandID(operation.ReserveCommandID),
+			OrgDID:    orgDID(operation.OrgDid),
+			Domain:    orgs.OrgDomain(operation.Domain),
+			CountryShardID: directoryspec.CountryShardID(
+				operation.CountryShardID),
 			ProvisioningExpiresAt: operation.ProvisioningExpiresAt.Time,
 		},
 	)
@@ -534,19 +527,6 @@ func (s *Service) openPayload(
 		return payload{}, err
 	}
 	return data, nil
-}
-
-// countryShard is the number of the signup's Org country in this tenant.
-func (s *Service) countryShard(
-	ctx context.Context, operation sqlc.VetchiumOrgSignupCompletion,
-) (directoryspec.CountryShardID, error) {
-	data, err := s.openPayload(operation)
-	if err != nil {
-		return 0, err
-	}
-	return s.directory.CountryShardID(ctx,
-		common.CountryCode(data.Country),
-		directoryspec.TenantID(s.tenantID))
 }
 
 func (s *Service) createLocal(

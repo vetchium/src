@@ -11,7 +11,7 @@ type RequestSignupRequest struct {
 	EmailAddress      common.EmailAddress `json:"email_address"`
 	DisplayName       common.DisplayName  `json:"display_name"`
 	PreferredLanguage hub.FrontendLocale  `json:"preferred_language"`
-	ResidentCountry   common.CountryCode  `json:"resident_country"`
+	DataCountry       common.CountryCode  `json:"data_country"`
 }
 
 func (r *RequestSignupRequest) Normalize() {
@@ -30,8 +30,8 @@ func (r RequestSignupRequest) Validate() []string {
 	if !hub.IsFrontendLocale(r.PreferredLanguage) {
 		fields = append(fields, "preferred_language")
 	}
-	if !common.IsCountryCode(r.ResidentCountry) {
-		fields = append(fields, "resident_country")
+	if !common.IsCountryCode(r.DataCountry) {
+		fields = append(fields, "data_country")
 	}
 	return fields
 }

@@ -24,6 +24,18 @@ alias RateLimitExceededErrorResponse = {
   @body body: typeof RateLimitExceededError;
 };
 
+const SignupCountryNotAvailableError = #{
+  type: "vetchium-problem-details/signup-country-not-available",
+  title: "Signup country not available",
+  status: 403,
+  detail: "This location does not accept signup for that country. Choose another location.",
+};
+
+alias SignupCountryNotAvailableErrorResponse = Response<
+  403,
+  typeof SignupCountryNotAvailableError
+>;
+
 const InvalidPaginationKeyError = #{
   type: "vetchium-problem-details/invalid-pagination-key",
   title: "Invalid pagination key",

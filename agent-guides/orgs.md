@@ -34,8 +34,8 @@ invariant).
 - The Orgs portal is one global site; signup lists eligible regions on the
   same page as the domain and email fields. Require a region selection before
   entering the domain and email ([`ui.md`](ui.md)).
-- A tenant accepts an Org only for a country that the country table gives it;
-  it checks this at completion (`org-signup-unavailable`).
+- A tenant accepts an Org only for a data country that the country table gives
+  it; it checks this at request (`signup-country-not-available`).
 - The region table's `orgSignupEnabled` is advisory. The destination tenant's
   `orgsAPIServer.signup.enabled` is authoritative; check it at request and at
   completion (`org-signup-unavailable`).
@@ -58,8 +58,8 @@ invariant).
 
 ## Signup
 
-- The request takes an email address and the portal's current UI language. The
-  claimed domain is exactly the address's domain.
+- The request takes an email address, the portal's current UI language, and the
+  data country. The claimed domain is exactly the address's domain.
 - A request creates a pending signup with two independent random values: the
   DNS token and a secret link token, stored only as a hash.
 - Queue two emails in the requested language: DNS instructions written to be
@@ -69,7 +69,8 @@ invariant).
   or not the address already has an Org user or pending signup; only the
   admission refusals above differ.
 - Many pending signups may exist for one domain from different addresses. A new
-  request from the same address supersedes that address's pending signup.
+  request from the same address supersedes that address's pending signup, also
+  one for another data country (CS-SGN-003).
 - A pending signup expires after `orgsAPIServer.signupTTL` (`168h`), long
   enough for a separate DNS team to act.
 - The link page (`get-signup-details`) shows the domain, the record, and the
@@ -80,17 +81,17 @@ invariant).
   in development and CI), sending no credentials and no referrer. It warns
   when the record is absent and never blocks submission: completion's own
   lookup decides.
-- Completion takes the link token, the Org display name, the Org's country,
-  the accepted Org terms version, and a new password. Collect no personal
+- Completion takes the link token, the Org display name, the accepted Org terms
+  version, and a new password. Collect no personal
   name; identify an Org user by email address.
 - The accepted version must equal `OrgTermsVersion` in
   `typespec/orgs/auth/signup.*`, the version the portal's `/terms` page shows.
   Provisioning records it in `org_terms_acceptances` with the requester and
   the completion time, in the same statement that creates the Org. Changing
   the terms text means a new version.
-- The Org's country (`CountryCode`) is where it is based. Ask for it; never
-  derive it from the region, the domain, or the browser: a region hosts Orgs
-  from many countries.
+- The Org's country (`CountryCode`) is where it is based, and starts as the
+  data country of the request. Ask for it; never derive it from the region,
+  the domain, or the browser: a region hosts Orgs from many countries.
 - The Org's default language is the signup request's `preferred_language`.
 - The Org display name follows the Hub display-name rules (1 to 200 code points
   after trimming) and is not unique.
@@ -229,8 +230,9 @@ by the `workers` schedule and check-now.
 
 ## Portal
 
-- The signup request form asks for the domain first, then only the address's
-  local part with that domain fixed, and explains the two emails, the TXT
+- The signup request form asks for the data country, among those the region
+  holds, the domain, and then only the address's local part with that domain
+  fixed, and explains the two emails, the TXT
   record, and the private link before submission. The sent state offers no
   way to change the address.
 - `orgs-ui` provides region choice, signup request, the private-link

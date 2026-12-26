@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"backend/internal/directoryclient"
+	"backend/internal/shardtest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -46,11 +47,7 @@ func integrationPools(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -765,7 +762,7 @@ func TestExpiredLeaseIsClaimedAgain(t *testing.T) {
 	}
 	moved, err := sqlc.New(h.app).CompleteFederationOutboxEvents(ctx,
 		sqlc.CompleteFederationOutboxEventsParams{
-			CountryShardID: 1,
+			CountryShardID: shardtest.Number,
 			EventIds:       []pgtype.UUID{eventID}, Outcomes: []string{"applied"},
 			LeaseToken: otherLease,
 		})

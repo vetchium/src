@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import {
   IdempotencyKeyConflictError,
   RateLimitExceededError,
+  SignupCountryNotAvailableError,
 } from "typespec/problem/common";
 import { ValidationFailedError } from "typespec/problem/details";
 import {
@@ -65,6 +66,7 @@ export const problemKeys: Readonly<Record<string, string>> = {
   [RateLimitExceededError.type]: "errors.rateLimited",
   [IdempotencyKeyConflictError.type]: "errors.idempotencyConflict",
   [SignupUnavailableError.type]: "errors.signupUnavailable",
+  [SignupCountryNotAvailableError.type]: "errors.signupCountryNotAvailable",
   [SignupDomainBlockedError.type]: "errors.signupDomainBlocked",
   [DomainAlreadyOwnedError.type]: "errors.domainAlreadyOwned",
   [InvalidSignupTokenError.type]: "errors.invalidSignupToken",

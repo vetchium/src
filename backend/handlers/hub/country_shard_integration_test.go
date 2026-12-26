@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"backend/handlers/hub/auth"
 	"backend/handlers/hub/blocks"
 	"backend/handlers/hub/follows"
@@ -28,6 +26,7 @@ import (
 	hubruntime "backend/internal/hub"
 	"backend/internal/middleware"
 	"backend/internal/postid"
+	"backend/internal/shardtest"
 )
 
 // Every handler package writes for one account whose number is not the column
@@ -39,11 +38,7 @@ func TestHandlersNameTheAccountsNumberIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := shardtest.OwnerPool(t, databaseURL)
 
 	const number = 71
 	newUUID := func() string {

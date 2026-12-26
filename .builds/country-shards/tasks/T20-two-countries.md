@@ -31,3 +31,7 @@ BRIEF "Common rules", and all of `make test`.
 - `make test` passes.
 
 ## Carried over
+
+From T18: `make test` stops at `video-demos-check-ready`: `video-demos/setup.ts`
+still sends no `data_country` and sends `org_country`. It must not be changed.
+Run the steps of `make test` one by one, `test-static-ready` with `make -k`.

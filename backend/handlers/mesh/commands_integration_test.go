@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"backend/internal/directoryclient/directorytest"
+	"backend/internal/shardtest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -105,11 +106,7 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer owner.Close()
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +220,7 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 		},
 		AggregateID: text,
 		Owner: commands.Owner{
-			CountryShardID: 1,
+			CountryShardID: shardtest.Number,
 			Type:           commands.OwnerOrgUser, ID: hex.EncodeToString(digest[:8]),
 		},
 		IdempotencyKey: "mesh-command-idempotency-key-1",

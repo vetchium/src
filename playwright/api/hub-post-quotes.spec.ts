@@ -409,12 +409,19 @@ for (const scenario of scenarios) {
         HubPostNotFoundError.type,
       );
 
-      // A region that does not answer.
-      setHubHome(w.owner.did, "gone");
-      try {
-        await expectProblem(await attempt(), 503, HubPostUnavailableError.type);
-      } finally {
-        setHubHome(w.owner.did, w.owner.tenant);
+      // A region that does not answer. A local owner is answered from its
+      // own row, so only a remote one can be made unreachable.
+      if (scenario.owner !== scenario.quoter) {
+        setHubHome(w.owner.did, "gone");
+        try {
+          await expectProblem(
+            await attempt(),
+            503,
+            HubPostUnavailableError.type,
+          );
+        } finally {
+          setHubHome(w.owner.did, w.owner.tenant);
+        }
       }
 
       // A removed target.
@@ -823,32 +830,36 @@ for (const scenario of scenarios) {
     }
   });
 
-  test(`list-quotes (${scenario.name}) answers 503 hub-post-unavailable when the owner's region does not answer`, async ({
-    request,
-  }) => {
-    const cast = new Cast(request);
-    let owner: PostUser | undefined;
-    try {
-      const w = await world(cast, request, scenario);
-      owner = w.owner;
-      setHubHome(w.owner.did, "gone");
+  // A local owner is answered from its own row, so only a remote one can be
+  // made unreachable.
+  if (scenario.owner !== scenario.quoter) {
+    test(`list-quotes (${scenario.name}) answers 503 hub-post-unavailable when the owner's region does not answer`, async ({
+      request,
+    }) => {
+      const cast = new Cast(request);
+      let owner: PostUser | undefined;
       try {
-        await expectProblem(
-          await w.from.quotes.list(
-            { owner: w.owner.handle, post_id: w.post.post_id },
-            w.quoter.token,
-          ),
-          503,
-          HubPostUnavailableError.type,
-        );
+        const w = await world(cast, request, scenario);
+        owner = w.owner;
+        setHubHome(w.owner.did, "gone");
+        try {
+          await expectProblem(
+            await w.from.quotes.list(
+              { owner: w.owner.handle, post_id: w.post.post_id },
+              w.quoter.token,
+            ),
+            503,
+            HubPostUnavailableError.type,
+          );
+        } finally {
+          setHubHome(w.owner.did, w.owner.tenant);
+        }
       } finally {
-        setHubHome(w.owner.did, w.owner.tenant);
+        if (owner !== undefined) setHubHome(owner.did, owner.tenant);
+        cast.cleanup();
       }
-    } finally {
-      if (owner !== undefined) setHubHome(owner.did, owner.tenant);
-      cast.cleanup();
-    }
-  });
+    });
+  }
 
   test(`a fresh quote embeds before hub-post-quoted arrives while the target is quotable, and a blocked or removed target stays unavailable (${scenario.name})`, async ({
     request,

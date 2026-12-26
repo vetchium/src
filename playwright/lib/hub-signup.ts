@@ -33,7 +33,7 @@ export const DEFAULT_COUNTRY: Record<TestTenant, string> = {
  * for the message they expect rather than trusting the latest one. Mailpit is
  * called with plain fetch so API-coverage tracking ignores it.
  */
-async function mailTexts(email: string): Promise<string[]> {
+export async function mailTexts(email: string): Promise<string[]> {
   const search = await fetch(
     `${MAILPIT_ORIGIN}/api/v1/search?query=${encodeURIComponent(`to:${email}`)}`,
   );
@@ -71,7 +71,7 @@ export async function signup(
       email_address: email,
       display_name: displayName,
       preferred_language: language,
-      resident_country: residentCountry,
+      data_country: residentCountry,
     },
   });
   expect(response.status(), await response.text()).toBe(202);

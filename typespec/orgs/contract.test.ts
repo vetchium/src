@@ -62,6 +62,7 @@ test("Org signup claims exactly the email address's domain", () => {
     validateRequestSignupRequest({
       email_address: "it@example.com",
       preferred_language: "ta",
+      data_country: "IN",
     }),
     [],
   );
@@ -69,24 +70,18 @@ test("Org signup claims exactly the email address's domain", () => {
     validateRequestSignupRequest({
       email_address: "it@localhost",
       preferred_language: "fr-FR",
+      data_country: "ZZ",
     }),
-    ["email_address", "preferred_language"],
+    ["email_address", "preferred_language", "data_country"],
   );
   assert.deepEqual(
     validateCompleteSignupRequest({
       signup_token: "short",
       org_display_name: "  ",
-      org_country: "ZZ",
       accepted_terms_version: "2020-01-01" as typeof currentTermsVersion,
       password: "short",
     }),
-    [
-      "signup_token",
-      "org_display_name",
-      "org_country",
-      "accepted_terms_version",
-      "password",
-    ],
+    ["signup_token", "org_display_name", "accepted_terms_version", "password"],
   );
 });
 

@@ -27,6 +27,7 @@ import {
   sqlScalarForTenant,
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
+import { hubShardSQL, orgShardSQL } from "../lib/country-shard-sql.ts";
 import { hubIdempotencyKey } from "../lib/hub-api.ts";
 import type { Applicant } from "../lib/hub-applicant.ts";
 import { meshPeerDeliverEvent } from "../lib/mesh.ts";
@@ -292,8 +293,9 @@ function presetHubCount(person: Applicant, created: number): void {
   sqlScalarForTenant(
     person.tenant,
     `INSERT INTO vetchium.hub_chat_request_creations
-       (hub_user_did, created_on, created)
-     VALUES (${sqlLiteral(person.did)}::uuid, '${today}'::date, ${created})
+       (hub_user_did, created_on, created, country_shard_id)
+     VALUES (${sqlLiteral(person.did)}::uuid, '${today}'::date, ${created},
+       ${hubShardSQL(`${sqlLiteral(person.did)}::uuid`)})
      ON CONFLICT (hub_user_did, created_on, country_shard_id) DO UPDATE SET created = ${created}`,
   );
 }
@@ -1049,8 +1051,10 @@ test("MKT-CON-005: a Contact a Hub user's request creates does not count toward 
     const today = new Date().toISOString().slice(0, 10);
     sqlScalarForTenant(
       provider.tenant,
-      `INSERT INTO vetchium.org_contact_creations (org_did, created_on, created)
-       VALUES (${sqlLiteral(agency.did)}::uuid, '${today}'::date, 200)
+      `INSERT INTO vetchium.org_contact_creations (org_did, created_on, created,
+         country_shard_id)
+       VALUES (${sqlLiteral(agency.did)}::uuid, '${today}'::date, 200,
+         ${orgShardSQL(`${sqlLiteral(agency.did)}::uuid`)})
        ON CONFLICT (org_did, created_on, country_shard_id) DO UPDATE SET created = 200`,
     );
     const person = agency.person("sgp");

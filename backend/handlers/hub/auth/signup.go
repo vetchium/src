@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	hubruntime "backend/internal/hub"
 	hubauthn "backend/internal/hub/auth"
 	"backend/internal/hub/signupcompletion"
+	"backend/internal/shardtx"
 )
 
 const signupTTL = 24 * time.Hour
@@ -44,6 +46,7 @@ type signupRegisteredElsewhereEmailPayload struct {
 	SignInURL   string `json:"sign_in_url"`
 }
 
+//vetchium:multiple-commits ends a request of another country_shard before it creates the new one
 func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request hubauth.RequestSignupRequest
@@ -101,14 +104,32 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 			}
 		}
 
+		// The number of a country that the tenant does not hold is 0: the
+		// request is refused inside the operation, so a replay keeps its answer.
+		admitted := s.Countries.AllowsHubSignup(s.TenantID, request.DataCountry)
+		var shardID int32
+		if admitted {
+			id, err := s.Directory.CountryShardID(r.Context(),
+				request.DataCountry, directoryspec.TenantID(s.TenantID))
+			if err != nil {
+				s.InternalError(r.Context(), w, "find signup country_shard", err)
+				return
+			}
+			shardID = int32(id)
+		}
+		restarted := false
+
 		handlerauth.RunIdempotent(
-			s, w, r, handlerauth.SignupCountryShard, "hub:request-signup", emailAddress, key, request,
+			s, w, r, shardID, "hub:request-signup", emailAddress, key, request,
 			now.Add(signupTTL),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,
 			) {
-				if !s.Signup.Enabled || !s.Countries.AllowsHubSignup(s.TenantID, request.ResidentCountry) {
+				if !s.Signup.Enabled || !s.Countries.HubSignupEnabled(s.TenantID) {
 					return handlerauth.Failure[struct{}](hubproblem.SignupUnavailableError)
+				}
+				if !admitted {
+					return handlerauth.Failure[struct{}](problem.SignupCountryNotAvailableError)
 				}
 				token, tokenHash, err := credentials.NewToken()
 				if err != nil {
@@ -142,7 +163,7 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 						HubSignupRequestID: requestID,
 						DisplayName:        string(request.DisplayName),
 						PreferredLanguage:  string(request.PreferredLanguage),
-						ResidentCountry:    string(request.ResidentCountry),
+						DataCountry:        string(request.DataCountry),
 						TokenHash:          tokenHash,
 						ExpiresAt:          dbvalue.Timestamp(expiresAt),
 						RegisteredElsewhereTenantID: dbvalue.NullText(
@@ -157,6 +178,18 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[struct{}]{}, nil, err
 				}
+				if result == "not_stored" && !restarted {
+					restart, err := supersedeOtherCountry(
+						s, r, q, emailAddress, shardID, string(key),
+					)
+					if err != nil {
+						return handlerauth.Result[struct{}]{}, nil, err
+					}
+					if restart != nil {
+						restarted = true
+						return handlerauth.Result[struct{}]{}, nil, restart
+					}
+				}
 				if result == "domain_not_allowed" {
 					return handlerauth.Result[struct{}]{}, &handlerauth.Problem{
 						Details: hubproblem.SignupDomainNotAllowedError,
@@ -168,6 +201,31 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 			},
 		)
 	}
+}
+
+// supersedeOtherCountry answers a restart when the request that blocked the
+// new one is of another data country: it ends in a transaction with its own
+// number (CS-SGN-003). It answers nil when a completion holds the request.
+func supersedeOtherCountry(
+	s *hubruntime.Server, r *http.Request, q *sqlc.Queries,
+	emailAddress string, shardID int32, key string,
+) (*handlerauth.Restart, error) {
+	other, err := q.FindHubSignupRequestShard(r.Context(), emailAddress)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && other == shardID) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &handlerauth.Restart{Between: func(ctx context.Context) error {
+		return shardtx.Run(ctx, s.DB, other, func(tx pgx.Tx) error {
+			return sqlc.New(tx).SupersedeHubSignupRequest(ctx,
+				sqlc.SupersedeHubSignupRequestParams{
+					EmailAddress: emailAddress, CountryShardID: other,
+					TenantID: s.TenantID, IdempotencyKey: dbvalue.Text(key),
+				})
+		})
+	}}, nil
 }
 
 func encryptElsewherePayload(

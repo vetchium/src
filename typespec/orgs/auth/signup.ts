@@ -24,6 +24,7 @@ export type OrgTermsVersion = typeof currentTermsVersion;
 export interface RequestSignupRequest {
   email_address: EmailAddress;
   preferred_language: FrontendLocale;
+  data_country: CountryCode;
 }
 
 export function normalizeRequestSignupRequest(
@@ -55,6 +56,7 @@ export function validateRequestSignupRequest(
   if (!isFrontendLocale(normalized.preferred_language)) {
     fields.push("preferred_language");
   }
+  if (!isCountryCode(normalized.data_country)) fields.push("data_country");
   return fields;
 }
 
@@ -78,7 +80,6 @@ export interface SignupDetailsResponse {
 export interface CompleteSignupRequest {
   signup_token: OrgSignupToken;
   org_display_name: DisplayName;
-  org_country: CountryCode;
   accepted_terms_version: OrgTermsVersion;
   password: NewPassword;
 }
@@ -101,7 +102,6 @@ export function validateCompleteSignupRequest(
   if (!isDisplayName(normalized.org_display_name)) {
     fields.push("org_display_name");
   }
-  if (!isCountryCode(normalized.org_country)) fields.push("org_country");
   if (normalized.accepted_terms_version !== currentTermsVersion) {
     fields.push("accepted_terms_version");
   }

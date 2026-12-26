@@ -200,8 +200,10 @@ test("create-opening returns a numbered draft and its reads stay consistent", as
       "org-opening-version-conflict",
     );
     orgSQL(`INSERT INTO vetchium.org_opening_requests
-      (org_opening_request_id, org_opening_id, request_kind, requested_by)
-      SELECT gen_random_uuid(), org_opening_id, 'publish', created_by
+      (org_opening_request_id, org_opening_id, request_kind, requested_by,
+       country_shard_id)
+      SELECT gen_random_uuid(), org_opening_id, 'publish', created_by,
+        country_shard_id
       FROM vetchium.org_openings
       WHERE org_did = (SELECT org_did FROM vetchium.org_domains
         WHERE domain = '${org.domain}') AND opening_number = 1`);
@@ -433,8 +435,10 @@ test("revision copies can be saved and discarded without changing live content",
     );
 
     orgSQL(`INSERT INTO vetchium.org_opening_requests
-      (org_opening_request_id, org_opening_id, request_kind, requested_by)
-      SELECT gen_random_uuid(), org_opening_id, 'revise', created_by
+      (org_opening_request_id, org_opening_id, request_kind, requested_by,
+       country_shard_id)
+      SELECT gen_random_uuid(), org_opening_id, 'revise', created_by,
+        country_shard_id
       FROM vetchium.org_openings
       WHERE org_did = (SELECT org_did FROM vetchium.org_domains
         WHERE domain = '${org.domain}') AND opening_number = 1`);
@@ -631,8 +635,8 @@ test("the Free quota admits one concurrent final draft and replays use no slot",
   try {
     const owner = await loginOrg(api, org);
     orgSQL(`INSERT INTO vetchium.org_openings
-      (org_opening_id, org_did, opening_number, created_by)
-      SELECT gen_random_uuid(), o.org_did, n, u.org_user_id
+      (org_opening_id, org_did, opening_number, created_by, country_shard_id)
+      SELECT gen_random_uuid(), o.org_did, n, u.org_user_id, o.country_shard_id
       FROM vetchium.orgs AS o
       JOIN vetchium.org_domains AS d ON d.org_did = o.org_did
       JOIN vetchium.org_users AS u ON u.org_did = o.org_did

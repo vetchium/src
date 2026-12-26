@@ -125,6 +125,8 @@ export const en = {
     rateLimited: "Too many attempts. Wait a moment and try again.",
     idempotencyConflict:
       "This action was already submitted with different details. Reload the page and try again.",
+    signupCountryNotAvailable:
+      "This region does not accept signup for that country. Choose another region.",
     signupUnavailable:
       "This region is not accepting organization signups right now.",
     signupDomainBlocked:
@@ -186,6 +188,8 @@ export const en = {
     invalidEnrollment: "This setup has expired. Start it again.",
   },
   signup: {
+    countryHelp:
+      "Where the organization is based. New Openings start with it as the employing country.",
     regionDescription:
       "Choose where your organization's data will be kept, then enter your domain and email address.",
     selectRegion: "Select a region",
@@ -274,8 +278,6 @@ export const en = {
     expires: "Link expires",
     displayNameHelp:
       "Shown to people on Vetchium. It does not have to be unique.",
-    countryHelp:
-      "Where the organization is based. New Openings start with it as the employing country.",
     acceptTerms:
       "I accept the terms for organizations on this organization's behalf.",
     readTerms: "Read the terms for organizations (opens in a new tab)",

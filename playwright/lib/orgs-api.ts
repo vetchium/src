@@ -1531,7 +1531,11 @@ export async function requestOrgSignup(
   const emailAddress = `${local}@${domain}`;
   const response = await api.post(
     "/request-signup",
-    { email_address: emailAddress, preferred_language: "en-US" },
+    {
+      email_address: emailAddress,
+      preferred_language: "en-US",
+      data_country: DEFAULT_COUNTRY[api.tenant],
+    },
     { idempotencyKey: orgsIdempotencyKey() },
   );
   expect(response.status(), await response.text()).toBe(202);
@@ -1565,7 +1569,6 @@ export async function signupOrg(
     {
       signup_token: pending.token,
       org_display_name: "Playwright Org",
-      org_country: DEFAULT_COUNTRY[api.tenant],
       accepted_terms_version: currentTermsVersion,
       password,
     },

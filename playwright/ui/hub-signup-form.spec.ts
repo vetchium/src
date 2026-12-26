@@ -199,7 +199,7 @@ test("the header's language when sent is the email's language, with no second la
     display_name: "Example Person",
     email_address: "person@example.com",
     preferred_language: "de-DE",
-    resident_country: "SG",
+    data_country: "SG",
   });
 });
 

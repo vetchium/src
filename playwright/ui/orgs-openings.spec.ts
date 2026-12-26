@@ -151,8 +151,8 @@ test("list filters and keyset pagination show only requested states", async ({
       });
       expect(response.status()).toBe(201);
     }
-    orgSQL(`INSERT INTO vetchium.org_openings (org_opening_id, org_did, opening_number, created_by)
-      SELECT gen_random_uuid(), o.org_did, 26, u.org_user_id FROM vetchium.orgs AS o
+    orgSQL(`INSERT INTO vetchium.org_openings (org_opening_id, org_did, opening_number, created_by, country_shard_id)
+      SELECT gen_random_uuid(), o.org_did, 26, u.org_user_id, o.country_shard_id FROM vetchium.orgs AS o
       JOIN vetchium.org_domains AS d ON d.org_did = o.org_did
       JOIN vetchium.org_users AS u ON u.org_did = o.org_did
       WHERE d.domain = '${org.domain}' AND u.email_address = '${org.emailAddress}'`);
@@ -465,8 +465,8 @@ test("invalid team addresses and a full quota get specific messages", async ({
     await expect(
       page.getByRole("heading", { name: "Hiring team and notes", level: 3 }),
     ).toBeVisible();
-    orgSQL(`INSERT INTO vetchium.org_openings (org_opening_id, org_did, opening_number, created_by)
-      SELECT gen_random_uuid(), o.org_did, n, u.org_user_id FROM vetchium.orgs AS o
+    orgSQL(`INSERT INTO vetchium.org_openings (org_opening_id, org_did, opening_number, created_by, country_shard_id)
+      SELECT gen_random_uuid(), o.org_did, n, u.org_user_id, o.country_shard_id FROM vetchium.orgs AS o
       JOIN vetchium.org_domains AS d ON d.org_did = o.org_did
       JOIN vetchium.org_users AS u ON u.org_did = o.org_did
       CROSS JOIN generate_series(1, 25) AS n WHERE d.domain = '${org.domain}' AND u.email_address = '${org.emailAddress}'`);

@@ -142,6 +142,7 @@ func (s *orgSeeder) signupOrg(
 		ctx, origin, "/api/orgs/request-signup", orgsauth.RequestSignupRequest{
 			EmailAddress:      common.EmailAddress(email),
 			PreferredLanguage: orgs.EnglishUnitedStates,
+			DataCountry:       country,
 		}, "", http.StatusAccepted, nil,
 	); err != nil {
 		return "", fmt.Errorf("request Org signup: %w", err)
@@ -158,7 +159,6 @@ func (s *orgSeeder) signupOrg(
 		ctx, origin, "/api/orgs/complete-signup", orgsauth.CompleteSignupRequest{
 			SignupToken:          orgsauth.OrgSignupToken(token[1]),
 			OrgDisplayName:       common.DisplayName(displayName),
-			OrgCountry:           country,
 			AcceptedTermsVersion: orgsauth.CurrentTermsVersion,
 			Password:             common.NewPassword(devSeedHubUserPassword),
 		}, "", http.StatusCreated, nil,

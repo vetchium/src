@@ -10,6 +10,8 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+
+	"backend/internal/shardtest"
 )
 
 type repeatsHarness struct {
@@ -74,7 +76,7 @@ func (h *repeatsHarness) remove(author pgtype.UUID, targetID string) (sqlc.Remov
 func (h *repeatsHarness) repeatCount(postID string) int32 {
 	h.t.Helper()
 	if _, err := h.q.ApplyHubPostCountDeltas(h.ctx,
-		sqlc.ApplyHubPostCountDeltasParams{CountryShardID: 1, Batch: 1000}); err != nil {
+		sqlc.ApplyHubPostCountDeltasParams{CountryShardID: shardtest.Number, Batch: 1000}); err != nil {
 		h.t.Fatal(err)
 	}
 	var n int32

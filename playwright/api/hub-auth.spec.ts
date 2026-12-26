@@ -87,7 +87,7 @@ test("Hub signup, sessions, profile, passwords, and TFA work together", async ({
       email_address: emailAddress,
       display_name: "Ada Lovelace",
       preferred_language: "de-DE" as const,
-      resident_country: "SG",
+      data_country: "SG",
     };
     const requested = await hub.post("/request-signup", signupRequest, {
       idempotencyKey: signupKey,
@@ -941,7 +941,7 @@ test("Hub signup enforces the tenant domain and validates locale and country", a
           email_address: emailAddress,
           display_name: "Not Allowed",
           preferred_language: "en-US",
-          resident_country: "SG",
+          data_country: "SG",
         },
         { idempotencyKey: hubIdempotencyKey() },
       ),
@@ -955,13 +955,13 @@ test("Hub signup enforces the tenant domain and validates locale and country", a
           email_address: emailAddress,
           display_name: " ",
           preferred_language: "fr-FR",
-          resident_country: "ZZ",
+          data_country: "ZZ",
         },
         { idempotencyKey: hubIdempotencyKey() },
       ),
       400,
       "vetchium-problem-details/validation-failed",
-      ["display_name", "preferred_language", "resident_country"],
+      ["display_name", "preferred_language", "data_country"],
     );
   } finally {
     cleanupHubUser(emailAddress);
@@ -994,7 +994,7 @@ test("signup completion rechecks a revoked email domain", async ({
             email_address: email,
             display_name: "Pending User",
             preferred_language: "en-US",
-            resident_country: "SG",
+            data_country: "SG",
           },
           { idempotencyKey: hubIdempotencyKey() },
         )

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"backend/handlers/admin/aiusage"
 	adminruntime "backend/internal/admin"
@@ -21,6 +20,7 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/middleware"
+	"backend/internal/shardtest"
 )
 
 // An admin's read of an Org's prompt is filed under the Org's number.
@@ -31,11 +31,7 @@ func TestAdminReadOfOrgTextNamesTheOrgsNumberIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := shardtest.OwnerPool(t, databaseURL)
 	uuid := func() pgtype.UUID {
 		t.Helper()
 		id, err := dbvalue.NewUUIDv7(time.Now())

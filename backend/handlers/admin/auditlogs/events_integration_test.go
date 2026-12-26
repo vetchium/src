@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	auditlogs "github.com/vetchium/src/typespec/admin/audit-logs"
 	"github.com/vetchium/src/typespec/common"
 
@@ -18,6 +17,7 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtest"
 )
 
 // The list shows an event wherever it occurred (CS-TBL-004).
@@ -28,11 +28,7 @@ func TestListShowsEventsOfAnotherTenantIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := shardtest.OwnerPool(t, databaseURL)
 	id, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
 		t.Fatal(err)

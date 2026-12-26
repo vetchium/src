@@ -23,6 +23,7 @@ type IdempotencyServer interface {
 }
 
 type Problem = idempotency.APIProblem
+type Restart = idempotency.Restart
 type Result[T any] = idempotency.Result[T]
 
 func IdempotencyKey(
@@ -53,11 +54,6 @@ func AuthenticationFailure[T any](
 func CommittedFailure[T any](details problem.Body) Result[T] {
 	return Result[T]{CommittedProblem: &Problem{Details: details}}
 }
-
-// SignupCountryShard is the number of the rows of a signup, which the column
-// default gives them today. TEMPORARY(T18): a signup names the number of its
-// data country.
-const SignupCountryShard int32 = 1
 
 // ShardOrZero reads the number of the account that a request without a session
 // is about, from the result of a lookup by address or token. A request that

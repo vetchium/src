@@ -189,7 +189,7 @@ func (c *hubProfileClient) requestSignup(
 		EmailAddress:      common.EmailAddress(user.Email),
 		DisplayName:       common.DisplayName(user.DisplayName),
 		PreferredLanguage: hub.FrontendLocale(user.PreferredLanguage),
-		ResidentCountry:   common.CountryCode(user.ResidentCountry),
+		DataCountry:       common.CountryCode(user.ResidentCountry),
 	}
 	status, body, err := c.post(
 		ctx, "/api/hub/request-signup", "", newIdempotencyKey(), request,

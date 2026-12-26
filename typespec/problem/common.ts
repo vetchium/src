@@ -9,6 +9,14 @@ export const RateLimitExceededError: Readonly<Details> = {
   detail: "Too many requests have been made",
 };
 
+export const SignupCountryNotAvailableError: Readonly<Details> = {
+  type: "vetchium-problem-details/signup-country-not-available",
+  title: "Signup country not available",
+  status: 403,
+  detail:
+    "This location does not accept signup for that country. Choose another location.",
+};
+
 export const InvalidPaginationKeyError: Readonly<Details> = {
   type: "vetchium-problem-details/invalid-pagination-key",
   title: "Invalid pagination key",

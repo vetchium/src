@@ -36,10 +36,25 @@ FROM changed
 HAVING count(*) > 0;
 
 -- name: GetAccountCountryShard :one
+-- A local account answers from its own row, a looked-up account from the
+-- stored directory answer.
+SELECT country_shard_id
+FROM vetchium.hub_users
+WHERE sqlc.arg(principal_type)::text = 'hub_user'
+  AND hub_user_did = sqlc.arg(account_did)
+  AND hub_user_state <> 'provisioning'
+UNION ALL
+SELECT country_shard_id
+FROM vetchium.orgs
+WHERE sqlc.arg(principal_type)::text = 'org'
+  AND org_did = sqlc.arg(account_did)
+  AND org_state <> 'provisioning'
+UNION ALL
 SELECT country_shard_id
 FROM vetchium.account_country_shards
 WHERE account_did = sqlc.arg(account_did)
-  AND principal_type = sqlc.arg(principal_type);
+  AND principal_type = sqlc.arg(principal_type)::text
+LIMIT 1;
 
 -- name: RememberAccountCountryShard :exec
 -- Only an answer of the directory may reach this.

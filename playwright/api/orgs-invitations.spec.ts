@@ -74,10 +74,12 @@ function expireInvitation(emailAddress: string): void {
 function fillSeats(org: SignedUpOrg, count: number): void {
   orgSQL(
     `INSERT INTO vetchium.org_users (
-       org_user_id, org_did, email_address, org_user_state, preferred_language
+       org_user_id, org_did, email_address, org_user_state, preferred_language,
+       country_shard_id
      )
      SELECT gen_random_uuid(), d.org_did,
-            'filler-' || n || '@${org.domain}', 'active', 'en-US'
+            'filler-' || n || '@${org.domain}', 'active', 'en-US',
+            d.country_shard_id
      FROM vetchium.org_domains AS d, generate_series(1, ${count}) AS n
      WHERE d.domain = '${org.domain}'`,
   );
@@ -878,9 +880,11 @@ test.describe("get-invitation-details and accept-invitation", () => {
       const takenToken = await invitationToken(request, taken);
       orgSQL(
         `INSERT INTO vetchium.org_users (
-           org_user_id, org_did, email_address, org_user_state, preferred_language
+           org_user_id, org_did, email_address, org_user_state, preferred_language,
+           country_shard_id
          )
-         SELECT gen_random_uuid(), org_did, '${taken}', 'active', 'en-US'
+         SELECT gen_random_uuid(), org_did, '${taken}', 'active', 'en-US',
+           country_shard_id
          FROM vetchium.org_domains WHERE domain = '${org.domain}'`,
       );
       await expectProblem(

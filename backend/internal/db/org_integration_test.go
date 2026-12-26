@@ -17,6 +17,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtest"
 
 	"github.com/vetchium/src/typespec/orgs/hiring"
 	"github.com/vetchium/src/typespec/orgs/marketplace"
@@ -50,6 +51,7 @@ func TestOrgSignupAndDomainLifecycleIntegration(t *testing.T) {
 			LinkPayloadCiphertext: []byte("link"),
 			TenantID:              "sgp",
 			IdempotencyKey:        dbvalue.Text("key-" + token),
+			DataCountry:           "SG",
 		})
 		if err != nil {
 			t.Fatalf("request signup for %s: %v", address, err)
@@ -363,7 +365,7 @@ func TestOrgSignupCompletionPruneIsAuditedIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if deleted, err := q.PruneExpiredOrgSignupCompletions(ctx,
-		sqlc.PruneExpiredOrgSignupCompletionsParams{TenantID: "sgp", CountryShardID: 1}); err != nil || deleted != 0 {
+		sqlc.PruneExpiredOrgSignupCompletionsParams{TenantID: "sgp", CountryShardID: shardtest.Number}); err != nil || deleted != 0 {
 		t.Fatalf("empty prune = %d, %v", deleted, err)
 	}
 	did, _ := dbvalue.NewUUIDv7(time.Now())
@@ -382,7 +384,7 @@ func TestOrgSignupCompletionPruneIsAuditedIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	deleted, err := q.PruneExpiredOrgSignupCompletions(ctx,
-		sqlc.PruneExpiredOrgSignupCompletionsParams{TenantID: "sgp", CountryShardID: 1})
+		sqlc.PruneExpiredOrgSignupCompletionsParams{TenantID: "sgp", CountryShardID: shardtest.Number})
 	if err != nil || deleted != 1 {
 		t.Fatalf("prune = %d, %v", deleted, err)
 	}
@@ -401,10 +403,10 @@ func TestOrgSchemaConstraintsIntegration(t *testing.T) {
 		"email domain must equal the claimed domain": `INSERT INTO
             vetchium.org_signup_requests (org_signup_request_id,
             email_address, domain, preferred_language, verification_token,
-            token_hash, expires_at)
+            token_hash, expires_at, data_country)
             VALUES (gen_random_uuid(), 'it@other.example.com',
             'example.com', 'en-US', 'aaaaaaaaaaaaaaaaaaaaaaaaaa',
-            decode(repeat('00', 32), 'hex'), now() + interval '1 hour')`,
+            decode(repeat('00', 32), 'hex'), now() + interval '1 hour', 'SG')`,
 		"numeric last label is not a domain": `INSERT INTO
             vetchium.org_signup_blocked_domains (domain)
             VALUES ('example.123')`,
@@ -450,12 +452,7 @@ func orgTestPool(t *testing.T) *pgxpool.Pool {
 	if databaseURL == "" {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
-	pool, err := pgxpool.New(context.Background(), databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return shardtest.OwnerPool(t, databaseURL)
 }
 
 func orgTestUUID(t *testing.T) pgtype.UUID {

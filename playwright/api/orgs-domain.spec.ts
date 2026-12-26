@@ -191,7 +191,6 @@ test("a released domain claimed by another Org cannot be restored", async ({
       {
         signup_token: rival.token,
         org_display_name: "New Owner",
-        org_country: "DE",
         accepted_terms_version: currentTermsVersion,
         password: first.password,
       },

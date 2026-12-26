@@ -24,6 +24,7 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/directoryclient"
+	"backend/internal/shardtest"
 )
 
 // fakeDigester lets the test compute the exact same digest the service
@@ -112,13 +113,7 @@ func newTestPool(t *testing.T) *pgxpool.Pool {
 	if databaseURL == "" {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return shardtest.OwnerPool(t, databaseURL)
 }
 
 func testCodeKey() [32]byte   { return sha256.Sum256([]byte("emailchange-test-code-key")) }
@@ -221,7 +216,7 @@ func TestStartRejectsWrongCode(t *testing.T) {
 
 	key := common.IdempotencyKey("emailchange-test-key-wrong-code-0001")
 	_, err := service.Start(
-		context.Background(), did, sessionID, 1,
+		context.Background(), did, sessionID, shardtest.Number,
 		confirmRequest(challengeID, "999999"), key,
 	)
 	if !errors.Is(err, ErrCodeRejected) {
@@ -262,7 +257,7 @@ func TestStartSucceedsThroughToSucceeded(t *testing.T) {
 
 	key := common.IdempotencyKey("emailchange-test-key-happy-path-0001")
 	result, err := service.Start(
-		context.Background(), did, sessionID, 1,
+		context.Background(), did, sessionID, shardtest.Number,
 		confirmRequest(challengeID, "424242"), key,
 	)
 	if err != nil || !result.Completed {
@@ -311,7 +306,7 @@ func TestStartFailsAddressUnavailableAtReserve(t *testing.T) {
 
 	key := common.IdempotencyKey("emailchange-test-key-reserve-conflict-01")
 	_, err := service.Start(
-		context.Background(), did, sessionID, 1,
+		context.Background(), did, sessionID, shardtest.Number,
 		confirmRequest(challengeID, "111111"), key,
 	)
 	if !errors.Is(err, ErrAddressUnavailable) {
@@ -348,7 +343,7 @@ func TestStartCancelsOnReservationExpiredAtReserve(t *testing.T) {
 
 	key := common.IdempotencyKey("emailchange-test-key-reservation-expired-1")
 	_, err := service.Start(
-		context.Background(), did, sessionID, 1,
+		context.Background(), did, sessionID, shardtest.Number,
 		confirmRequest(challengeID, "222222"), key,
 	)
 	if !errors.Is(err, ErrUnavailable) {
@@ -378,7 +373,7 @@ func TestStartReplaysSameIdempotencyKeyAfterTransientFailure(t *testing.T) {
 
 	key := common.IdempotencyKey("emailchange-test-key-replay-0001")
 	request := confirmRequest(challengeID, "333333")
-	first, err := service.Start(context.Background(), did, sessionID, 1, request, key)
+	first, err := service.Start(context.Background(), did, sessionID, shardtest.Number, request, key)
 	if !errors.Is(err, ErrPending) || first.OperationID == "" {
 		t.Fatalf("Start() = %+v, err = %v, want a pending result", first, err)
 	}
@@ -387,7 +382,7 @@ func TestStartReplaysSameIdempotencyKeyAfterTransientFailure(t *testing.T) {
 	// picks the same durable change back up and finishes it, rather than
 	// re-accepting the (already consumed) challenge.
 	directory.finalizeErr = nil
-	second, err := service.Start(context.Background(), did, sessionID, 1, request, key)
+	second, err := service.Start(context.Background(), did, sessionID, shardtest.Number, request, key)
 	if err != nil || !second.Completed {
 		t.Fatalf("replayed Start() = %+v, err = %v, want completed", second, err)
 	}
@@ -415,7 +410,7 @@ func TestFinalizeRefusalStaysAppliedAndLogsAnError(t *testing.T) {
 	)
 
 	result, err := service.Start(
-		context.Background(), did, sessionID, 1, confirmRequest(challengeID, "444444"),
+		context.Background(), did, sessionID, shardtest.Number, confirmRequest(challengeID, "444444"),
 		common.IdempotencyKey("emailchange-test-key-finalize-refused"),
 	)
 	if !errors.Is(err, ErrPending) || result.Completed {
@@ -448,7 +443,7 @@ func TestStartRejectsWhileAnotherChangeIsLive(t *testing.T) {
 	)
 	key := common.IdempotencyKey("emailchange-test-key-in-progress-0001")
 	if _, err := service.Start(
-		context.Background(), did, sessionID, 1,
+		context.Background(), did, sessionID, shardtest.Number,
 		confirmRequest(firstChallenge, "444444"), key,
 	); !errors.Is(err, ErrPending) {
 		t.Fatalf("first Start() error = %v, want ErrPending", err)
@@ -459,7 +454,7 @@ func TestStartRejectsWhileAnotherChangeIsLive(t *testing.T) {
 	)
 	secondKey := common.IdempotencyKey("emailchange-test-key-in-progress-0002")
 	_, err := service.Start(
-		context.Background(), did, sessionID, 1,
+		context.Background(), did, sessionID, shardtest.Number,
 		confirmRequest(secondChallenge, "555555"), secondKey,
 	)
 	if !errors.Is(err, ErrInProgress) {
@@ -611,7 +606,7 @@ func TestRecoverBacksOffAStalledChange(t *testing.T) {
 			t, pool, service, did, sessionID, label+"-new@example.com", "616161",
 		)
 		result, err := service.Start(
-			ctx, did, sessionID, 1, confirmRequest(challengeID, "616161"),
+			ctx, did, sessionID, shardtest.Number, confirmRequest(challengeID, "616161"),
 			common.IdempotencyKey("emailchange-test-key-"+label+"-0001"),
 		)
 		if !errors.Is(err, ErrPending) {

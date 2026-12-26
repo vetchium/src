@@ -197,6 +197,7 @@ SQL
     expect_refused "$database" "an audit event rolled back to a savepoint" <<'SQL'
 BEGIN;
 INSERT INTO vetchium.hub_signup_domains (domain) VALUES ('savepoint.example');
+SELECT vetchium.use_country_shard(0);
 SAVEPOINT audit;
 INSERT INTO vetchium.audit_events (
     tenant_id, action, entity_type, entity_id, actor_type, source
@@ -207,6 +208,7 @@ SQL
     expect_accepted "$database" "an audited write" <<'SQL'
 BEGIN;
 INSERT INTO vetchium.hub_signup_domains (domain) VALUES ('audited.example');
+SELECT vetchium.use_country_shard(0);
 INSERT INTO vetchium.audit_events (
     tenant_id, action, entity_type, entity_id, actor_type, source
 ) VALUES ('check', 'check', 'check', 'check', 'check', 'check');
@@ -222,11 +224,14 @@ SQL
 UPDATE vetchium.hub_signup_domains SET updated_at = now() WHERE false;
 SQL
     expect_accepted "$database" "an idempotency ledger write" <<'SQL'
+BEGIN;
+SELECT vetchium.use_country_shard(0);
 INSERT INTO vetchium.idempotency_ledger (
     operation, binding_id, idempotency_key, request_digest, expires_at
 ) VALUES (
     'check', 'check', 'check', sha256('check'), now() + interval '1 hour'
 );
+COMMIT;
 SQL
 }
 
@@ -235,7 +240,25 @@ SQL
 check_tenant_outbox() {
     database="$run_id-migrations"
     echo "==> migrations: federation outbox and history"
+    if output=$(as_app "$database" 2>&1 <<'SQL'
+INSERT INTO vetchium.audit_events (
+    tenant_id, action, entity_type, entity_id, actor_type, source
+) VALUES ('check', 'check', 'check', 'check', 'check', 'check');
+SQL
+    ); then
+        echo "app role check: a write without a country_shard was accepted" >&2
+        exit 1
+    fi
+    case "$output" in
+    *'null value in column "country_shard_id"'*) ;;
+    *)
+        echo "app role check: a write without a country_shard failed for another reason: $output" >&2
+        exit 1
+        ;;
+    esac
     expect_refused "$database" "an unaudited outbox insert" <<'SQL'
+BEGIN;
+SELECT vetchium.use_country_shard(1);
 INSERT INTO vetchium.federation_outbox (
     event_id, kind, destination_principal_type, destination_principal_did,
     aggregate_type, aggregate_id, aggregate_version, payload_bytes
@@ -243,9 +266,11 @@ INSERT INTO vetchium.federation_outbox (
     gen_random_uuid(), 'check', 'org', gen_random_uuid(), 'check', 'check', 1,
     '\x7b7d'
 );
+COMMIT;
 SQL
     expect_accepted "$database" "an audited outbox insert" <<'SQL'
 BEGIN;
+SELECT vetchium.use_country_shard(1);
 INSERT INTO vetchium.federation_outbox (
     event_id, kind, destination_principal_type, destination_principal_did,
     aggregate_type, aggregate_id, aggregate_version, payload_bytes

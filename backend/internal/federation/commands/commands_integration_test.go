@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"backend/internal/directoryclient"
+	"backend/internal/shardtest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -42,11 +43,7 @@ func integrationPools(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -244,7 +241,7 @@ func renameRequest(principal Principal, name, key string) Request {
 		Kind: testKind, Authority: principal,
 		AggregateID: dbvalue.FormatUUID(principal.DID),
 		Owner: Owner{
-			CountryShardID: 1,
+			CountryShardID: shardtest.Number,
 			Type:           OwnerHubUser, ID: dbvalue.FormatUUID(principal.DID),
 		},
 		IdempotencyKey: common.IdempotencyKey(key),

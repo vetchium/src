@@ -7,10 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtest"
 )
 
 func TestSetHubAgencyPointerAnsweredRequestIntegration(t *testing.T) {
@@ -19,11 +18,7 @@ func TestSetHubAgencyPointerAnsweredRequestIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := shardtest.OwnerPool(t, databaseURL)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -134,11 +129,7 @@ func TestRecordHubSentChatRequestIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := shardtest.OwnerPool(t, databaseURL)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)

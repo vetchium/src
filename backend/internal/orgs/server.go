@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/vetchium/src/typespec/common"
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	subscriptionspec "github.com/vetchium/src/typespec/orgs/subscriptions"
 	"github.com/vetchium/src/typespec/problem"
@@ -32,6 +33,9 @@ import (
 // Directory is the part of the global directory orgs-api reads directly;
 // commands go through the signup and domain-verification services.
 type Directory interface {
+	CountryShardID(
+		context.Context, common.CountryCode, directoryspec.TenantID,
+	) (directoryspec.CountryShardID, error)
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
 	) (directoryclient.OrgDomainRoute, *problem.Details, error)

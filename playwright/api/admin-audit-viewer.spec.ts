@@ -19,6 +19,7 @@ import {
   sqlScalar,
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
+import { hubShardSQL, orgShardSQL } from "../lib/country-shard-sql.ts";
 import {
   deleteOrgVerificationRecord,
   uniqueOrgDomain,
@@ -122,8 +123,8 @@ test("audit viewer matches actor and subject, AND filters, dates, pagination and
   try {
     const user = seedActiveHubUser("sgp", email, "Audit Person");
     for (let i = 0; i < eventIDs.length; i++) {
-      sqlScalar(`INSERT INTO vetchium.audit_events (audit_event_id,tenant_id,action,entity_type,entity_id,actor_type,actor_id,source,payload,created_at,subject_hub_user_did)
-    VALUES (${sqlLiteral(eventIDs[i] as string)}::uuid,${sqlLiteral(i === 3 ? "usa1" : "sgp")},${sqlLiteral(i === 4 ? "admin.user.changed" : i === 6 ? "hub.email.sent" : "hub.profile.changed")},${sqlLiteral(i === 6 ? "hub_email" : "hub_user")},${sqlLiteral(user.hubUserDID)},${sqlLiteral(i === 1 ? "worker" : "hub_user")},${i === 1 ? "NULL" : sqlLiteral(user.hubUserDID)},'hub-api',${sqlLiteral(JSON.stringify({ display_name: "Audit Person", email_address: email, date_of_birth: "1990-01-01", password: "secret", profile_version: 2 }))}::jsonb,${sqlLiteral(i === 5 ? "2025-12-31T23:59:59Z" : "2026-01-15T12:00:00Z")}::timestamptz,${sqlLiteral(user.hubUserDID)}::uuid);`);
+      sqlScalar(`INSERT INTO vetchium.audit_events (audit_event_id,tenant_id,action,entity_type,entity_id,actor_type,actor_id,source,payload,created_at,subject_hub_user_did,country_shard_id)
+    VALUES (${sqlLiteral(eventIDs[i] as string)}::uuid,${sqlLiteral(i === 3 ? "usa1" : "sgp")},${sqlLiteral(i === 4 ? "admin.user.changed" : i === 6 ? "hub.email.sent" : "hub.profile.changed")},${sqlLiteral(i === 6 ? "hub_email" : "hub_user")},${sqlLiteral(user.hubUserDID)},${sqlLiteral(i === 1 ? "worker" : "hub_user")},${i === 1 ? "NULL" : sqlLiteral(user.hubUserDID)},'hub-api',${sqlLiteral(JSON.stringify({ display_name: "Audit Person", email_address: email, date_of_birth: "1990-01-01", password: "secret", profile_version: 2 }))}::jsonb,${sqlLiteral(i === 5 ? "2025-12-31T23:59:59Z" : "2026-01-15T12:00:00Z")}::timestamptz,${sqlLiteral(user.hubUserDID)}::uuid,${hubShardSQL(`${sqlLiteral(user.hubUserDID)}::uuid`)});`);
     }
     const request: ListRequest = {
       ...range,
@@ -216,7 +217,7 @@ test("audit viewer finds Org domain, acting user, affected bulk user and anonymo
     const otherEmail = `member@${domain}`;
     const otherID = randomUUID();
     orgSQL(
-      `INSERT INTO vetchium.org_users (org_user_id,org_did,email_address,org_user_state,preferred_language) VALUES (${sqlLiteral(otherID)}::uuid,${sqlLiteral(orgDID(domain))}::uuid,${sqlLiteral(otherEmail)},'active','en-US');`,
+      `INSERT INTO vetchium.org_users (org_user_id,org_did,email_address,org_user_state,preferred_language,country_shard_id) VALUES (${sqlLiteral(otherID)}::uuid,${sqlLiteral(orgDID(domain))}::uuid,${sqlLiteral(otherEmail)},'active','en-US',${orgShardSQL(`${sqlLiteral(orgDID(domain))}::uuid`)});`,
     );
     const disabled = await api.post(
       "/bulk-disable-users",

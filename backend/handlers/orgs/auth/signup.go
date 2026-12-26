@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -23,10 +24,12 @@ import (
 	orgsauthn "backend/internal/orgs/auth"
 	"backend/internal/orgs/orgmail"
 	"backend/internal/orgs/signupcompletion"
+	"backend/internal/shardtx"
 )
 
 const requestSignupOperation = "orgs:request-signup"
 
+//vetchium:multiple-commits ends a request of another country_shard before it creates the new one
 func RequestSignup(s *orgsruntime.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request orgsauth.RequestSignupRequest
@@ -72,21 +75,61 @@ func RequestSignup(s *orgsruntime.Server) http.HandlerFunc {
 			return
 		}
 
+		// The number of a country that the tenant does not hold is 0: the
+		// request is refused inside the operation, so a replay keeps its answer.
+		admitted := s.Countries.Holds(s.TenantID, request.DataCountry)
+		var shardID int32
+		if admitted {
+			id, err := s.Directory.CountryShardID(r.Context(),
+				request.DataCountry, directoryspec.TenantID(s.TenantID))
+			if err != nil {
+				s.WarnContext(
+					r.Context(), "global directory unavailable",
+					"event", "org_directory_unavailable", "error", err,
+				)
+				s.Problem(r.Context(), w, orgsproblem.DirectoryUnavailableError)
+				return
+			}
+			shardID = int32(id)
+		}
+
 		now := s.CurrentTime()
+		restarted := false
 		handlerauth.RunIdempotent(
-			s, w, r, handlerauth.SignupCountryShard, requestSignupOperation, emailAddress, key, request,
+			s, w, r, shardID, requestSignupOperation, emailAddress, key, request,
 			now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,
 			) {
+				if !admitted {
+					return handlerauth.Failure[struct{}](
+						problem.SignupCountryNotAvailableError,
+					)
+				}
 				if ownedElsewhere {
 					return handlerauth.Failure[struct{}](
 						orgsproblem.DomainAlreadyOwnedError,
 					)
 				}
-				return createSignupRequest(
+				result, stored, err := createSignupRequest(
 					s, r, q, request, string(key), now,
 				)
+				if err != nil {
+					return handlerauth.Result[struct{}]{}, nil, err
+				}
+				if !stored && !restarted {
+					restart, err := supersedeOtherCountry(
+						s, r, q, emailAddress, shardID, string(key),
+					)
+					if err != nil {
+						return handlerauth.Result[struct{}]{}, nil, err
+					}
+					if restart != nil {
+						restarted = true
+						return handlerauth.Result[struct{}]{}, nil, restart
+					}
+				}
+				return result.answer()
 			},
 		)
 	}
@@ -95,20 +138,20 @@ func RequestSignup(s *orgsruntime.Server) http.HandlerFunc {
 func createSignupRequest(
 	s *orgsruntime.Server, r *http.Request, q *sqlc.Queries,
 	request orgsauth.RequestSignupRequest, key string, now time.Time,
-) (handlerauth.Result[struct{}], *handlerauth.Problem, error) {
+) (signupOutcome, bool, error) {
 	emailAddress := string(request.EmailAddress)
 	domain := string(request.Domain())
 	linkToken, linkHash, err := credentials.NewToken()
 	if err != nil {
-		return handlerauth.Result[struct{}]{}, nil, err
+		return "", false, err
 	}
 	dnsToken, err := dnsverify.NewToken()
 	if err != nil {
-		return handlerauth.Result[struct{}]{}, nil, err
+		return "", false, err
 	}
 	requestID, err := dbvalue.NewUUID()
 	if err != nil {
-		return handlerauth.Result[struct{}]{}, nil, err
+		return "", false, err
 	}
 	expiresAt := now.Add(s.SignupTTL)
 	outboxKey := s.CredentialSubkey("outbox")
@@ -119,7 +162,7 @@ func createSignupRequest(
 		ExpiresAt:   expiresAt,
 	})
 	if err != nil {
-		return handlerauth.Result[struct{}]{}, nil, err
+		return "", false, err
 	}
 	linkPayload, err := orgmail.Encrypt(outboxKey, orgmail.Payload{
 		Domain: domain,
@@ -129,7 +172,7 @@ func createSignupRequest(
 		ExpiresAt: expiresAt,
 	})
 	if err != nil {
-		return handlerauth.Result[struct{}]{}, nil, err
+		return "", false, err
 	}
 	result, err := q.CreateOrgSignupRequest(
 		r.Context(), sqlc.CreateOrgSignupRequestParams{
@@ -137,6 +180,7 @@ func createSignupRequest(
 			EmailAddress:          emailAddress,
 			Domain:                domain,
 			PreferredLanguage:     string(request.PreferredLanguage),
+			DataCountry:           string(request.DataCountry),
 			VerificationToken:     dnsToken,
 			TokenHash:             linkHash,
 			ExpiresAt:             dbvalue.Timestamp(expiresAt),
@@ -147,9 +191,20 @@ func createSignupRequest(
 		},
 	)
 	if err != nil {
-		return handlerauth.Result[struct{}]{}, nil, err
+		return "", false, err
 	}
-	switch result {
+	return signupOutcome(result), result != "not_stored", nil
+}
+
+// signupOutcome is what the create query did with a request.
+type signupOutcome string
+
+// answer is the response. A request that stored nothing, and that no other
+// request blocks, is answered like any accepted one.
+func (o signupOutcome) answer() (
+	handlerauth.Result[struct{}], *handlerauth.Problem, error,
+) {
+	switch o {
 	case "blocked":
 		return handlerauth.Failure[struct{}](
 			orgsproblem.SignupDomainBlockedError,
@@ -162,6 +217,31 @@ func createSignupRequest(
 	return handlerauth.Result[struct{}]{
 		Status: http.StatusAccepted, Body: struct{}{},
 	}, nil, nil
+}
+
+// supersedeOtherCountry answers a restart when the request that blocked the
+// new one is of another data country: it ends in a transaction with its own
+// number (CS-SGN-003).
+func supersedeOtherCountry(
+	s *orgsruntime.Server, r *http.Request, q *sqlc.Queries,
+	emailAddress string, shardID int32, key string,
+) (*handlerauth.Restart, error) {
+	other, err := q.FindOrgSignupRequestShard(r.Context(), emailAddress)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && other == shardID) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &handlerauth.Restart{Between: func(ctx context.Context) error {
+		return shardtx.Run(ctx, s.DB, other, func(tx pgx.Tx) error {
+			return sqlc.New(tx).SupersedeOrgSignupRequest(ctx,
+				sqlc.SupersedeOrgSignupRequestParams{
+					EmailAddress: emailAddress, CountryShardID: other,
+					TenantID: s.TenantID, IdempotencyKey: dbvalue.Text(key),
+				})
+		})
+	}}, nil
 }
 
 // resolveDomainOwner reports whether an active Org in any tenant owns the
@@ -236,7 +316,7 @@ func CompleteSignup(s *orgsruntime.Server) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		if !s.Signup.Enabled || !s.Countries.Holds(s.TenantID, request.OrgCountry) {
+		if !s.Signup.Enabled {
 			s.Problem(r.Context(), w, orgsproblem.SignupUnavailableError)
 			return
 		}
