@@ -88,7 +88,7 @@ WITH target AS (
                   AND u.hub_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[])
             )
         )
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), kept AS (
     INSERT INTO vetchium.hub_post_revisions (post_id, revision, body, tag_oids)
     SELECT target.post_id, target.revision, target.body, target.tag_oids
@@ -140,7 +140,7 @@ WITH target AS (
       AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
       AND p.kind <> 'repeat'
       AND p.state = 'live'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), removed AS (
     UPDATE vetchium.hub_posts AS p
     SET state = 'removed', body = NULL, removed_at = now(),

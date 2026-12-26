@@ -25,7 +25,7 @@ WITH owner AS (
     FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), inserted AS (
     INSERT INTO vetchium.hub_professional_emails (
         professional_email_id, hub_user_did, email_address, domain
@@ -64,7 +64,7 @@ WITH deleted AS (
           SELECT 1 FROM vetchium.hub_users AS u
           WHERE u.hub_user_did = sqlc.arg(hub_user_did)
             AND u.hub_user_state = 'active'
-          FOR UPDATE
+          FOR NO KEY UPDATE
       )
     RETURNING professional_email_id, hub_user_did, domain,
         first_verified_at IS NOT NULL AS was_verified
@@ -96,7 +96,7 @@ WHERE old.professional_email_id = sqlc.arg(professional_email_id)
       WHERE e.professional_email_id = old.professional_email_id
         AND e.hub_user_did = sqlc.arg(hub_user_did)
         AND u.hub_user_state = 'active'
-      FOR UPDATE OF e, u
+      FOR UPDATE OF e FOR NO KEY UPDATE OF u
   )
   AND old.consumed_at IS NULL
   AND old.superseded_at IS NULL
@@ -131,7 +131,7 @@ WITH eligible AS (
           WHERE hourly.professional_email_id = e.professional_email_id
             AND hourly.created_at > now() - interval '1 hour'
       ) < 5
-    FOR UPDATE OF e, u
+    FOR UPDATE OF e FOR NO KEY UPDATE OF u
 ), inserted AS (
     INSERT INTO vetchium.hub_professional_email_challenges (
         challenge_id, professional_email_id, code_hash, expires_at
@@ -233,7 +233,7 @@ WITH owner AS (
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
       AND u.hub_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[])
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), inserted AS (
     INSERT INTO vetchium.hub_profile_picture_objects (
         object_id, hub_user_did, format, byte_size, width, height,
@@ -275,7 +275,7 @@ FROM inserted;
 SELECT 1
 FROM vetchium.hub_users
 WHERE hub_user_did = sqlc.arg(hub_user_did)
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: GetHubProfilePictureUpload :one
 WITH owner AS MATERIALIZED (
@@ -283,7 +283,7 @@ WITH owner AS MATERIALIZED (
     FROM vetchium.hub_users
     WHERE hub_user_did = sqlc.arg(hub_user_did)
       AND hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 )
 SELECT p.state, p.content_sha256, p.upload_expires_at, u.hub_plan_oid
 FROM vetchium.hub_profile_picture_objects AS p
@@ -301,7 +301,7 @@ WITH owner AS (
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
       AND u.hub_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[])
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), retired AS (
     UPDATE vetchium.hub_profile_picture_objects AS p
     SET state = 'pending_delete', upload_expires_at = NULL,
@@ -335,7 +335,7 @@ WITH owner AS (
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
       AND u.hub_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[])
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), candidate AS (
     SELECT p.object_id, p.hub_user_did
     FROM vetchium.hub_profile_picture_objects AS p
@@ -358,7 +358,7 @@ WITH owner AS (
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
       AND u.hub_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[])
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), candidate AS (
     SELECT p.object_id, p.hub_user_did
     FROM vetchium.hub_profile_picture_objects AS p
@@ -408,7 +408,7 @@ WITH owner AS (
     FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), removed AS (
     UPDATE vetchium.hub_profile_picture_objects AS p
     SET state = 'pending_delete', delete_requested_at = now(),

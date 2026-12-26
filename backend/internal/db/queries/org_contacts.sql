@@ -5,7 +5,7 @@
 SELECT o.org_did
 FROM vetchium.orgs AS o
 WHERE o.org_did = sqlc.arg(org_did) AND o.org_state = 'active'
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- An agency is an Org whose `sourcing` Listing is listed (MKT-CNV).
 -- name: OrgHasListedSourcingListing :one

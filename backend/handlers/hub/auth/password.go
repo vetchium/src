@@ -157,13 +157,22 @@ func ChangePassword(s *hubruntime.Server) http.HandlerFunc {
 		handlerauth.ChangePassword(
 			s, w, r, "change Hub password",
 			string(request.NewPassword),
+			// The lock is a statement of its own, so the change sees and
+			// deletes a session that a sign-in committed while it waited.
 			func(ctx context.Context, hash string) (bool, error) {
-				return s.Queries.ChangeHubPassword(
-					ctx, sqlc.ChangeHubPasswordParams{
-						PasswordHash:        hash,
-						HubUserDid:          identity.UserDID,
-						CurrentHubSessionID: identity.SessionID,
-						TenantID:            s.TenantID,
+				return handlerauth.WithCredentialLock(
+					s, r, hubCredentialLocker(hubCredentialLock{
+						userDID: identity.UserDID,
+					}),
+					func(q sqlc.Querier) (bool, error) {
+						return q.ChangeHubPassword(
+							ctx, sqlc.ChangeHubPasswordParams{
+								PasswordHash:        hash,
+								HubUserDid:          identity.UserDID,
+								CurrentHubSessionID: identity.SessionID,
+								TenantID:            s.TenantID,
+							},
+						)
 					},
 				)
 			},

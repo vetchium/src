@@ -44,7 +44,7 @@ WITH account AS (
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND s.hub_session_id = sqlc.arg(hub_session_id)
       AND u.hub_user_state = 'active'
-    FOR UPDATE OF u
+    FOR NO KEY UPDATE OF u
 ), existing_user AS (
     SELECT 1
     FROM vetchium.hub_users AS taken
@@ -141,7 +141,7 @@ WITH candidate AS (
       AND c.superseded_at IS NULL
       AND c.expires_at > now()
       AND c.attempt_count < 5
-    FOR UPDATE OF c, u
+    FOR UPDATE OF c FOR NO KEY UPDATE OF u
 ), attempted AS (
     UPDATE vetchium.hub_email_change_challenges AS c
     SET attempt_count = c.attempt_count + 1,

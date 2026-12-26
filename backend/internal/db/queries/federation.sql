@@ -548,6 +548,7 @@ SELECT sqlc.arg(tenant_id), 'federation.event.received', 'federation_event',
     )
 FROM received;
 
+-- FOR UPDATE: the update changes profile_alias, which has a unique key.
 -- name: ApplyHubProfileAlias :one
 WITH previous AS (
     SELECT u.hub_user_did, u.profile_alias, u.alias_last_changed_at
@@ -603,7 +604,7 @@ WHERE u.hub_user_did = sqlc.arg(hub_user_did)
   AND session.hub_session_id = sqlc.arg(hub_session_id)
   AND session.expires_at > now()
   AND u.hub_user_state = 'active'
-FOR UPDATE OF u;
+FOR NO KEY UPDATE OF u;
 
 -- name: HubAliasOperationPreflight :one
 SELECT EXISTS (

@@ -34,7 +34,7 @@ WITH doomed AS (
       AND p.state = 'live'
     ORDER BY p.created_at, p.post_id
     LIMIT sqlc.arg(batch)::int
-    FOR UPDATE SKIP LOCKED
+    FOR NO KEY UPDATE SKIP LOCKED
 )
 UPDATE vetchium.hub_posts AS p
 SET state = 'removed', body = NULL, removed_at = now(),
@@ -46,7 +46,8 @@ RETURNING p.post_id, p.author_hub_user_did, p.kind, p.version,
     p.quote_target_id;
 
 -- Deletes posts past the cutoff whose cleanup finished. Cleanup deleted their
--- structure and quote rows, so nothing cascades.
+-- structure and quote rows, so nothing cascades. FOR UPDATE: the delete takes
+-- that lock anyway.
 -- name: PurgeHubPosts :execrows
 WITH doomed AS (
     SELECT p.post_id

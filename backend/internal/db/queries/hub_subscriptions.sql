@@ -50,6 +50,7 @@ ORDER BY subscription_period_end, hub_user_did
 LIMIT sqlc.arg(batch_size)
 FOR NO KEY UPDATE SKIP LOCKED;
 
+-- FOR UPDATE: a downgrade clears profile_alias, which has a unique key.
 -- name: SaveHubSubscriptionStates :one
 -- The single write statement shared by the set-plan handler and the worker.
 -- A jsonb array with explicit `->>`/`->` field extraction lets one statement

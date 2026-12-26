@@ -4,7 +4,7 @@
 SELECT o.org_did
 FROM vetchium.orgs AS o
 WHERE o.org_did = sqlc.arg(org_did) AND o.org_state = 'active'
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: ListOrgPipelineTemplates :many
 SELECT t.org_pipeline_template_id, t.name, lower(t.name)::text AS sort_name,

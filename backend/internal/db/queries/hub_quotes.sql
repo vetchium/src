@@ -70,7 +70,7 @@ WHERE p.post_id = sqlc.arg(post_id)
   AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.kind <> 'repeat'
   AND p.state = 'live'
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- ---------------------------------------------------------------------------
 -- Target owner side

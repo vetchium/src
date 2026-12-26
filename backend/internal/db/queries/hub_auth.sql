@@ -105,7 +105,7 @@ WITH eligible_user AS (
       AND u.password_hash = sqlc.arg(verified_password_hash)
       AND u.hub_user_state = 'active'
       AND u.totp_enabled
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), challenge AS (
     INSERT INTO vetchium.hub_login_challenges (
         hub_user_did,

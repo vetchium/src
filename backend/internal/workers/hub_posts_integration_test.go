@@ -367,3 +367,62 @@ func TestCleanRemovedHubPostsDeletesRepeatRowsIntegration(t *testing.T) {
 		t.Fatalf("repeat cleanup commits = %s", got)
 	}
 }
+
+// A reply that was in flight when its post was removed commits afterwards,
+// since removal takes no lock that the reply's insert waits for; the cleanup
+// still removes it (PST-RPL-013).
+func TestCleanupRemovesAReplyCommittedAfterTheRemovalIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	owner, author := f.newUser(), f.newUser()
+	post := f.newPost(owner, false)
+	replyID, err := postid.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	replying, err := f.app.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = replying.Rollback(f.ctx) }()
+	q := sqlc.New(replying)
+	row, err := q.InsertHubPostReply(f.ctx, sqlc.InsertHubPostReplyParams{
+		PostID: post, ReplyID: replyID, AuthorHubUserDid: author,
+		AuthorHandle: "abcdefgh-12345678901", AuthorTenantID: "sgp",
+		Body: pgtype.Text{String: "late", Valid: true},
+	})
+	if err != nil || row.Inserted != 1 {
+		t.Fatalf("reply = %+v, %v", row, err)
+	}
+	if err := q.InsertHubPostAuditEvent(f.ctx, sqlc.InsertHubPostAuditEventParams{
+		TenantID: "sgp", Action: "hub.post.reply-registered",
+		EntityType: "hub_post", EntityID: post, ActorType: "hub_user",
+		ActorID: dbvalue.FormatUUID(author), SubjectHubUserDid: owner,
+		Source: "hub-api", Payload: []byte(`{}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := sqlc.New(f.app).RemoveHubPost(f.ctx, sqlc.RemoveHubPostParams{
+		PostID: post, AuthorHubUserDid: owner, TenantID: "sgp",
+	})
+	if err != nil || removed.RemovedRows != 1 {
+		t.Fatalf("removal = %+v, %v", removed, err)
+	}
+	if err := replying.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`UPDATE vetchium.hub_posts SET removed_at = now() - interval '2 minutes'
+        WHERE post_id = $1`, post)
+
+	if err := f.worker().cleanRemovedHubPosts(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_post_replies
+        WHERE post_id = $1`, post); got != "0" {
+		t.Fatalf("replies left = %s", got)
+	}
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.federation_outbox
+        WHERE aggregate_id = $1 AND destination_principal_did = $2`,
+		post, author); got != "1" {
+		t.Fatalf("hub-post-removed events = %s", got)
+	}
+}

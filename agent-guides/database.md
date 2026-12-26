@@ -46,6 +46,10 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   other's rows. Never let two of them write the same key: to replace a set,
   delete only the rows that go and insert only the new ones
   (`ON CONFLICT DO NOTHING`), never delete-all and reinsert.
+- Lock a parent row that only guards non-key changes or counts
+  `FOR NO KEY UPDATE`: an insert of a child row runs, and a second holder
+  waits. `FOR UPDATE` is for a delete or a change of a column with a unique
+  key, and the query comment says which.
 - A statement that waits on `FOR UPDATE` re-reads only the locked rows;
   whatever else it joins stays as it was before the wait. When a decision
   reads other tables, lock in one statement and read in the next.

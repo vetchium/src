@@ -562,7 +562,7 @@ BEGIN
     PERFORM 1
     FROM vetchium.hub_users
     WHERE hub_user_did = NEW.hub_user_did
-    FOR UPDATE;
+    FOR NO KEY UPDATE;
 
     IF TG_NARGS = 2 AND TG_ARGV[1] = 'ability' THEN
         EXECUTE format(
@@ -1959,8 +1959,8 @@ CREATE INDEX org_logo_objects_deletion_idx
 
 -- The single definition of a seat: an active user, or an invitation that has
 -- not expired. Disabled users and expired invitations hold none. Callers hold
--- the Org row lock (SELECT ... FOR UPDATE) so the count and the statement that
--- consumes a seat see one serialized history.
+-- the Org row lock (SELECT ... FOR NO KEY UPDATE) so the count and the
+-- statement that consumes a seat see one serialized history.
 CREATE FUNCTION vetchium.org_seats_in_use(p_org_did uuid) RETURNS bigint
 LANGUAGE sql STABLE AS $$
     SELECT

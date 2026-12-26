@@ -7,7 +7,7 @@ FROM vetchium.orgs AS o
 JOIN vetchium.org_domains AS d ON d.org_did = o.org_did
 WHERE o.org_did = sqlc.arg(org_did)
   AND o.org_state = 'active'
-FOR UPDATE OF o;
+FOR NO KEY UPDATE OF o;
 
 -- One outcome per supplied address, in request order. When the new
 -- invitations would exceed seat_limit none is created
@@ -310,7 +310,7 @@ WHERE i.token_hash = sqlc.arg(token_hash)
   AND i.consumed_at IS NULL
   AND i.expires_at > now()
   AND o.org_state = 'active'
-FOR UPDATE OF o;
+FOR NO KEY UPDATE OF o;
 
 -- name: AcceptOrgInvitation :one
 WITH invitation AS (

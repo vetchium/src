@@ -84,7 +84,7 @@ WITH target AS (
       AND p.quote_target_id = sqlc.arg(quote_target_id)::text
       AND p.kind = 'repeat'
       AND p.state = 'live'
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), removed AS (
     UPDATE vetchium.hub_posts AS p
     SET state = 'removed', removed_at = now(), version = p.version + 1
