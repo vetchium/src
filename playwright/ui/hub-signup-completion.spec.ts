@@ -90,7 +90,7 @@ test.beforeEach(({ page }) => stubSignupDetails(page));
 
 /**
  * Drives CompleteSignupPage directly with a mocked API response, mirroring
- * signup-regions.spec.ts's mocked-network style rather than a real signup:
+ * country-table.spec.ts's mocked-network style rather than a real signup:
  * the homed-elsewhere response is a coordinator-driven edge case that is far
  * cheaper to exercise this way than through a second real tenant signup.
  */

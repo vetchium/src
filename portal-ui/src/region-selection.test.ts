@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { countryCodeValues } from "typespec/common/countries";
 import { createPortalAPIClient } from "./api.ts";
 import {
   createRegionalSessionStorage,
@@ -13,14 +14,17 @@ import { parseRegionTable } from "./regions.ts";
 const table = parseRegionTable(
   {
     defaultTenant: "sgp",
-    recommendations: { IN: "ind1", DE: "deu" },
-    regions: ["sgp", "ind1", "deu"].map((tenantId, index) => ({
+    tenants: ["sgp", "ind1", "deu"].map((tenantId, index) => ({
       tenantId,
+      location: ["singapore", "india", "germany"][index],
       hostingCountry: ["SG", "IN", "DE"][index],
       apiOrigin: `https://${tenantId}.api.example.com`,
-      signupEnabled: true,
+      hubSignupEnabled: true,
       orgSignupEnabled: true,
-      allowedCountries: [],
+    })),
+    countries: countryCodeValues.map((country) => ({
+      country,
+      tenants: [{ IN: "ind1", DE: "deu" }[country as string] ?? "sgp"],
     })),
   },
   "production",

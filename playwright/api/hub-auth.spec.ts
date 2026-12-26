@@ -84,7 +84,7 @@ test("Hub signup, sessions, profile, passwords, and TFA work together", async ({
       email_address: emailAddress,
       display_name: "Ada Lovelace",
       preferred_language: "de-DE" as const,
-      resident_country: "DE",
+      resident_country: "SG",
     };
     const requested = await hub.post("/request-signup", signupRequest, {
       idempotencyKey: signupKey,
@@ -265,7 +265,7 @@ test("Hub signup, sessions, profile, passwords, and TFA work together", async ({
       handle: completed.handle,
       email_address: emailAddress,
       preferred_language: "de-DE",
-      resident_country: "DE",
+      resident_country: "SG",
       totp_enabled: false,
     });
     await expectProblem(
@@ -308,7 +308,7 @@ test("Hub signup, sessions, profile, passwords, and TFA work together", async ({
     ).toBe(204);
 
     const jobPath = "/set-preferred-job-countries";
-    expect(info.preferred_job_countries).toEqual(["DE"]);
+    expect(info.preferred_job_countries).toEqual(["SG"]);
     for (const countries of [
       ["ZZ"],
       ["IN", "IN"],
@@ -909,7 +909,7 @@ test("Hub signup enforces the tenant domain and validates locale and country", a
           email_address: emailAddress,
           display_name: "Not Allowed",
           preferred_language: "en-US",
-          resident_country: "US",
+          resident_country: "SG",
         },
         { idempotencyKey: hubIdempotencyKey() },
       ),

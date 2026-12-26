@@ -5,7 +5,7 @@ import type { FrontendLocale } from "typespec/hub/types";
 import { regionTable } from "../../app/regions";
 import { countryName } from "../../i18n/countries";
 
-const { regions } = regionTable;
+const { tenants: regions } = regionTable;
 
 // A hosting country names its region until two regions share one.
 export const regionOptionKey =

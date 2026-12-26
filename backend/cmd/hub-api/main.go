@@ -11,6 +11,7 @@ import (
 	"backend/internal/appconfig"
 	"backend/internal/blocksclient"
 	"backend/internal/conversationclient"
+	"backend/internal/countrytable"
 	"backend/internal/db"
 	dbsqlc "backend/internal/db/sqlc"
 	"backend/internal/directoryclient"
@@ -30,7 +31,6 @@ import (
 	"backend/internal/profileclient"
 	"backend/internal/publicopeningclient"
 	"backend/internal/publicopenings"
-	"backend/internal/regions"
 	"backend/internal/routes"
 	"backend/internal/service"
 )
@@ -57,18 +57,18 @@ func run(log *slog.Logger, address string) error {
 		return err
 	}
 	digestKey := identitydigest.NewKey(digestSecret)
-	catalog, err := regions.Load(cfg.SignupRegionsFile)
+	countries, err := countrytable.Load(cfg.CountryTableFile)
 	if err != nil {
 		return err
 	}
-	// The catalog, mirrored in the portals' region table, decides which
-	// regions are offered; this setting decides whether signup is actually
-	// served. Disagreement would send visitors to a region that then refuses
-	// them, so refuse to start instead.
-	if catalog.SignupEnabled(cfg.TenantID) != cfg.HubAPIServer.Signup.Enabled {
+	// The country table, mirrored in the portals, decides which regions are
+	// offered; this setting decides whether signup is actually served.
+	// Disagreement would send visitors to a region that then refuses them, so
+	// refuse to start instead.
+	if countries.HubSignupEnabled(cfg.TenantID) != cfg.HubAPIServer.Signup.Enabled {
 		return fmt.Errorf(
-			"signup catalog says enabled=%t for %q but hubAPIServer.signup.enabled is %t",
-			catalog.SignupEnabled(cfg.TenantID), cfg.TenantID,
+			"country table says enabled=%t for %q but hubAPIServer.signup.enabled is %t",
+			countries.HubSignupEnabled(cfg.TenantID), cfg.TenantID,
 			cfg.HubAPIServer.Signup.Enabled,
 		)
 	}
@@ -182,7 +182,7 @@ func run(log *slog.Logger, address string) error {
 		EmailChange:      emailChange,
 		Commands:         federationCommands,
 		DigestKey:        digestKey,
-		Regions:          catalog,
+		Countries:        countries,
 		Signup:           cfg.HubAPIServer.Signup,
 		TenantID:         cfg.TenantID,
 		SessionDurations: apiserver.SessionDurations{

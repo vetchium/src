@@ -1,5 +1,5 @@
 {
-  "signupRegionsFile": "/etc/vetchium/signup-regions.json",
+  "countryTableFile": "/etc/vetchium/country-table.json",
   "tenantId": "sgp",
   "env": "profiling",
   "database": {

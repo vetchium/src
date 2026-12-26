@@ -65,27 +65,30 @@ test("signup fills the region from the resident country and offers only the regi
   await expect(regionSummary(page)).toHaveCount(0);
   await expect(accountRegion(page)).toHaveCount(0);
 
-  // deu recommends itself for Germany but keeps Hub signup closed in CI.
+  // Only deu holds Germany, and CI keeps its Hub signup closed.
   await chooseResidentCountry(page, "Germany");
-  await expect(regionSummary(page)).toHaveText("India");
-  await changeRegion(page);
-  await expectOfferedRegions(page, ["India", "Singapore", "United States"]);
-  await chooseOption(page, accountRegion(page), "United States");
+  await expect(
+    page.getByText("Signup isn't open in this country yet."),
+  ).toBeVisible();
+  await expect(regionSummary(page)).toHaveCount(0);
 
-  // Another country starts again from its own recommendation.
-  await chooseResidentCountry(page, "Singapore");
-  await expect(accountRegion(page)).toHaveCount(0);
-  await expect(regionSummary(page)).toHaveText("Singapore");
+  // Two regions hold Canada in CI; the table lists the recommended one first.
+  await chooseResidentCountry(page, "Canada");
+  await expect(regionSummary(page)).toHaveText("United States");
   await changeRegion(page);
   await expectOfferedRegions(page, [
-    "India",
-    "Singapore (recommended)",
-    "United States",
+    "United States (recommended)",
+    "Singapore",
   ]);
+  await chooseOption(page, accountRegion(page), "Singapore");
 
-  // A country without a recommendation gets the table default.
-  await chooseResidentCountry(page, "Brazil");
-  await expect(regionSummary(page)).toHaveText("Singapore");
+  // A country in one region starts again there, with nothing to change.
+  await chooseResidentCountry(page, "India");
+  await expect(accountRegion(page)).toHaveCount(0);
+  await expect(regionSummary(page)).toHaveText("India");
+  await expect(
+    page.getByRole("button", { name: "Change account region" }),
+  ).toHaveCount(0);
   expect(hosts).toEqual([]);
 });
 
@@ -121,16 +124,16 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
   const completionKeys: string[] = [];
   let token: string | undefined;
   try {
-    seedHubSignupDomain(domain, "usa1");
+    seedHubSignupDomain(domain, "sgp");
     await page.goto(`${HUB_PORTAL}/signup`);
     const hosts = recordRegionalAPIHosts(page);
     await page
       .getByRole("textbox", { name: "Your name" })
       .fill("Region Signup");
     await page.getByRole("textbox", { name: "Email", exact: true }).fill(email);
-    await chooseResidentCountry(page, "Germany");
+    await chooseResidentCountry(page, "Canada");
     await changeRegion(page);
-    await chooseOption(page, accountRegion(page), "United States");
+    await chooseOption(page, accountRegion(page), "Singapore");
     // Nothing typed is sent, or put in the URL, before submit.
     expect(hosts).toEqual([]);
     await expect(page).toHaveURL(`${HUB_PORTAL}/signup`);
@@ -140,15 +143,15 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
     const signupRequest = await sent;
     signupKeys.push(signupRequest.headers()["idempotency-key"] ?? "");
     expect(signupRequest.url()).toBe(
-      "http://usa1.api.vetchium.localhost/api/hub/request-signup",
+      "http://sgp.api.vetchium.localhost/api/hub/request-signup",
     );
     await expect(
       page.getByRole("heading", { name: "Check your email" }),
     ).toBeFocused();
     await expect(
-      page.getByText("Account region: United States", { exact: true }),
+      page.getByText("Account region: Singapore", { exact: true }),
     ).toBeVisible();
-    expect(new Set(hosts)).toEqual(new Set(["usa1.api.vetchium.localhost"]));
+    expect(new Set(hosts)).toEqual(new Set(["sgp.api.vetchium.localhost"]));
 
     const mailbox = `${MAILPIT_ORIGIN}/view/latest.txt?query=${encodeURIComponent(
       `to:${email}`,
@@ -159,14 +162,14 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
         async () => {
           const mail = await request.get(mailbox);
           text = mail.ok() ? await mail.text() : "";
-          return emailedLinkToken(text, "/complete-signup", "usa1");
+          return emailedLinkToken(text, "/complete-signup", "sgp");
         },
         { timeout: 15_000 },
       )
       .toMatch(/^[0-9a-f]{64}$/);
-    token = emailedLinkToken(text, "/complete-signup", "usa1");
+    token = emailedLinkToken(text, "/complete-signup", "sgp");
     expect(text).toContain(
-      `${HUB_PORTAL}/complete-signup?region=usa1&token=${token}`,
+      `${HUB_PORTAL}/complete-signup?region=sgp&token=${token}`,
     );
 
     // The emailed link alone decides the completion and sign-in region,
@@ -178,10 +181,10 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
         completionKeys.push(sentRequest.headers()["idempotency-key"] ?? "");
       }
     });
-    await link.goto(`${HUB_PORTAL}/complete-signup?region=usa1&token=${token}`);
+    await link.goto(`${HUB_PORTAL}/complete-signup?region=sgp&token=${token}`);
     await expect(
       link.getByText(
-        "Account region: United States. You'll be signed in right away.",
+        "Account region: Singapore. You'll be signed in right away.",
       ),
     ).toBeVisible();
     await expect(
@@ -199,26 +202,24 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
       link.getByRole("heading", { name: "Welcome, Region Signup" }),
     ).toBeVisible({ timeout: 15_000 });
     await expect(link).toHaveURL(`${HUB_PORTAL}/`);
-    expect(new Set(linkHosts)).toEqual(
-      new Set(["usa1.api.vetchium.localhost"]),
-    );
+    expect(new Set(linkHosts)).toEqual(new Set(["sgp.api.vetchium.localhost"]));
 
     // Signup's own sign-in does not preselect the next sign-in's region.
     const other = await context.newPage();
     await other.goto(`${HUB_PORTAL}/login`);
     await expect(other.getByRole("button", { name: "Sign in" })).toBeDisabled();
   } finally {
-    cleanupBrowserIdempotency("usa1", "hub:request-signup", signupKeys);
+    cleanupBrowserIdempotency("sgp", "hub:request-signup", signupKeys);
     if (token !== undefined) {
       const hash = createHash("sha256").update(token).digest("hex");
       cleanupBrowserIdempotency(
-        "usa1",
+        "sgp",
         `hub:complete-signup:${hash}`,
         completionKeys,
       );
     }
-    cleanupHubUser(email, "usa1");
-    cleanupHubSignupDomain(domain, "usa1");
+    cleanupHubUser(email, "sgp");
+    cleanupHubSignupDomain(domain, "sgp");
   }
 });
 

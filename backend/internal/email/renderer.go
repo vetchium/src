@@ -217,3 +217,25 @@ func parseTemplateSet(
 	}
 	return templateSet{subject: subject, text: textBody, html: htmlBody}, nil
 }
+
+// A location is the slug of a tenant in the country table.
+var locationNames = map[string]map[string]string{
+	"en-US": {
+		"germany": "Germany", "india": "India",
+		"singapore": "Singapore", "us-east": "US East",
+	},
+	"de-DE": {
+		"germany": "Deutschland", "india": "Indien",
+		"singapore": "Singapur", "us-east": "USA Ost",
+	},
+	"ta": {
+		"germany": "ஜெர்மனி", "india": "இந்தியா",
+		"singapore": "சிங்கப்பூர்", "us-east": "அமெரிக்கா கிழக்கு",
+	},
+}
+
+// LocationName returns the display name of a location in an email's locale.
+func LocationName(locale, location string) (string, bool) {
+	name, ok := locationNames[locale][location]
+	return name, ok
+}

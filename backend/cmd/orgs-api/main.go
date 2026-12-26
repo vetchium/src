@@ -8,6 +8,7 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/appconfig"
 	"backend/internal/chatmodel"
+	"backend/internal/countrytable"
 	"backend/internal/db"
 	dbsqlc "backend/internal/db/sqlc"
 	"backend/internal/directoryclient"
@@ -28,7 +29,6 @@ import (
 	"backend/internal/orgs/workfanout"
 	"backend/internal/profileclient"
 	"backend/internal/publicopeningclient"
-	"backend/internal/regions"
 	"backend/internal/routes"
 	"backend/internal/service"
 	"backend/internal/workclient"
@@ -51,18 +51,18 @@ func run(log *slog.Logger, address string) error {
 	if err != nil {
 		return err
 	}
-	catalog, err := regions.Load(cfg.SignupRegionsFile)
+	countries, err := countrytable.Load(cfg.CountryTableFile)
 	if err != nil {
 		return err
 	}
-	// The portals' region table offers what the catalog says; this setting
+	// The portals offer what the country table says; this setting
 	// decides whether Org signup is served. Refuse to start when they
 	// disagree.
-	if catalog.OrgSignupEnabled(cfg.TenantID) !=
+	if countries.OrgSignupEnabled(cfg.TenantID) !=
 		cfg.OrgsAPIServer.Signup.Enabled {
 		return fmt.Errorf(
-			"signup catalog says orgSignupEnabled=%t for %q but orgsAPIServer.signup.enabled is %t",
-			catalog.OrgSignupEnabled(cfg.TenantID), cfg.TenantID,
+			"country table says orgSignupEnabled=%t for %q but orgsAPIServer.signup.enabled is %t",
+			countries.OrgSignupEnabled(cfg.TenantID), cfg.TenantID,
 			cfg.OrgsAPIServer.Signup.Enabled,
 		)
 	}
@@ -148,7 +148,7 @@ func run(log *slog.Logger, address string) error {
 		Runtime:   apiserver.New(pool, log),
 		Queries:   queries,
 		Directory: globalDirectory,
-		Regions:   catalog,
+		Countries: countries,
 		SignupCompletion: signupcompletion.New(
 			pool, globalDirectory, checker, cfg.TenantID,
 			cfg.OrgsAPIServer.AllowSpecialUseDomains,
@@ -169,7 +169,7 @@ func run(log *slog.Logger, address string) error {
 			TenantID: cfg.TenantID, Log: log,
 		},
 		ListingSearch: listingsearch.Searcher{
-			Peers: listings, Tenants: catalog.TenantIDs(),
+			Peers: listings, Tenants: countries.TenantIDs(),
 			Deadline: cfg.MeshAPIServer.RequestTimeout,
 		},
 		ListingDeadline: cfg.MeshAPIServer.RequestTimeout,
@@ -177,7 +177,7 @@ func run(log *slog.Logger, address string) error {
 		Profiles:        profiles,
 		Openings:        openings,
 		WorkFanout: workfanout.Fanout{
-			Peers: workRelay, Tenants: catalog.TenantIDs(),
+			Peers: workRelay, Tenants: countries.TenantIDs(),
 			Deadline: cfg.MeshAPIServer.RequestTimeout,
 		},
 		Signup:                 cfg.OrgsAPIServer.Signup,

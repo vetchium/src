@@ -230,7 +230,7 @@ render:
 			done; \
 		else \
 			cp region.json $$dir/compose.json; \
-			cp traefik.json signup-regions.json $$dir/; \
+			cp traefik.json country-table.json $$dir/; \
 			cp ../../dev/seaweedfs-entrypoint.sh $$dir/seaweedfs-entrypoint.sh; \
 			sed "s/@TENANT_IP@/$$ip/g" $$h/config.json > $$dir/config.json; \
 			for n in postgres_password app_postgres_password admin_credential_key \

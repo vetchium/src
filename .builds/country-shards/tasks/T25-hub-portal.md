@@ -32,3 +32,4 @@ BRIEF "Common rules".
 - Screenshots of each changed screen in three locales and on a phone width, checked by `ux.md`.
 
 ## Carried over
+From T04: portal tables now hold `tenants` and `countries` (`countryTenants` in `portal-ui/src/regions.ts`); TS names `RegionTable`/`PortalRegion` were kept. `location.*` strings exist in hub-ui and orgs-ui locales, `email.LocationName` in the backend; nothing renders them yet.

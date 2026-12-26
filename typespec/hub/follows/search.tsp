@@ -19,7 +19,7 @@ namespace Vetchium.Hub.Follows;
 
 /** Finds Hub users in one region (PST-SRC-001). */
 model SearchUsersRequest {
-  /** A tenant in the region catalog. */
+  /** A tenant in the country table. */
   region: Vetchium.Directory.TenantID;
 
   /** 2 to 64 Unicode code points after trimming, without U+0000. */

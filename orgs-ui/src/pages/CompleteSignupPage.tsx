@@ -4,6 +4,7 @@ import { useIdempotencyKey } from "@vetchium/portal-ui/idempotency";
 import { localized } from "@vetchium/portal-ui/localized";
 import { useHoldNavigation } from "@vetchium/portal-ui/pending-operations";
 import { regionFromSearchParams } from "@vetchium/portal-ui/region-selection";
+import { countryTenants } from "@vetchium/portal-ui/regions";
 import {
   Alert,
   App,
@@ -310,7 +311,9 @@ export function CompleteSignupPage() {
                   <Select
                     showSearch
                     optionFilterProp="label"
-                    options={countryOptions(i18n.language)}
+                    options={countryOptions(i18n.language).filter(({ value }) =>
+                      countryTenants(regionTable, value).includes(region ?? ""),
+                    )}
                   />
                 </Form.Item>
                 <Form.Item

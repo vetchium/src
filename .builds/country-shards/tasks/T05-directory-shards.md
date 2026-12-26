@@ -33,3 +33,4 @@ BRIEF "Common rules".
 - A fresh CI stack has one row for each (country, tenant) pair of its table.
 
 ## Carried over
+From T04: table loader is `backend/internal/countrytable` (`Load`, `Tenants`, `Countries`, ordered). CI has `CA` in usa1 and sgp and `NP` in ind1. `deploy/profiling` has its own table (deu, sgp).

@@ -311,6 +311,12 @@ export const en = {
     name: "Name",
     value: "Value",
   },
+  location: {
+    germany: "Germany",
+    india: "India",
+    singapore: "Singapore",
+    "us-east": "US East",
+  },
   region: {
     label: "Region",
     help: "Your organization's account lives in one region. Choose the region where it signed up.",

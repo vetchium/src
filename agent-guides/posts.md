@@ -384,8 +384,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   takes `region` (a tenant ID), `query`, an optional `limit` (default 20,
   maximum 50), and an optional `pagination_key`. `query` holds 2 to 64
   Unicode code points after trimming. Refuse U+0000 as `validation-failed`.
-- **PST-SRC-002** A `region` that is not in the region catalog
-  (`signupRegionsFile`) returns `validation-failed` naming `region`.
+- **PST-SRC-002** A `region` that is not in the country table
+  (`countryTableFile`) returns `validation-failed` naming `region`.
 - **PST-SRC-003** The region's tenant matches its `active` Hub users whose
   display name, handle, or active alias contains the query, ignoring case.
   `%`, `_`, and `\` in the query match only themselves. It leaves out the

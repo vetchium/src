@@ -35,3 +35,4 @@ BRIEF "Common rules".
 - `git grep "TEMPORARY(T18)"` finds nothing.
 
 ## Carried over
+From T04: admission already checks the table (Hub: `AllowsHubSignup` at request and completion; Org: `Holds` in the complete-signup handler) and answers `signup-unavailable`. Playwright `DEFAULT_COUNTRY` is in `lib/hub-signup.ts`; `lib/orgs-api.ts` `signupOrg` uses it.

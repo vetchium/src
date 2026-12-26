@@ -60,11 +60,15 @@ const country = (page: Page) =>
 const send = (page: Page) =>
   page.getByRole("button", { name: "Email me a link" }).click();
 
-async function fillForm(page: Page, address = "person@example.com") {
+async function fillForm(
+  page: Page,
+  address = "person@example.com",
+  residence = "Singapore",
+) {
   await page.goto(`${HUB_PORTAL}/signup`);
   await name(page).fill(" Example Person ");
   await email(page).fill(address);
-  await searchAndChooseOption(page, country(page), "Singapore");
+  await searchAndChooseOption(page, country(page), residence);
 }
 
 test("signup explains every missing or invalid field and sends nothing", async ({
@@ -266,7 +270,8 @@ test("a region that refuses signup opens the region choice", async ({
   page,
 }) => {
   const requests = await stubSignup(page, refused(SignupUnavailableError));
-  await fillForm(page);
+  // Two regions hold Canada in CI, so there is another one to choose.
+  await fillForm(page, "person@example.com", "Canada");
   await send(page);
   await expect(page.getByRole("alert")).toContainText(
     "This region is not accepting signup for your country. Choose another region.",
@@ -274,14 +279,14 @@ test("a region that refuses signup opens the region choice", async ({
   await chooseOption(
     page,
     page.getByRole("combobox", { name: "Account region" }),
-    "India",
+    "Singapore",
   );
   await send(page);
   await expect(
-    page.getByText("Account region: India", { exact: true }),
+    page.getByText("Account region: Singapore", { exact: true }),
   ).toBeVisible();
   expect(new URL(requests[1]?.url() ?? "").host).toBe(
-    "ind1.api.vetchium.localhost",
+    "sgp.api.vetchium.localhost",
   );
   expect(key(requests[1])).not.toBe(key(requests[0]));
 });

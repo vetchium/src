@@ -20,7 +20,7 @@ import {
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { HubAPI, hubIdempotencyKey, MAILPIT_ORIGIN } from "../lib/hub-api.ts";
-import { signup } from "../lib/hub-signup.ts";
+import { DEFAULT_COUNTRY, signup } from "../lib/hub-signup.ts";
 import { emailedLinkToken, HUB_PORTAL } from "../lib/portals.ts";
 
 /** Each test owns an allowlisted domain and removes everything it created. */
@@ -54,12 +54,15 @@ async function latestMail(
   return text;
 }
 
-function requestSignupBody(email: string): RequestSignupRequest {
+function requestSignupBody(
+  email: string,
+  tenant: TestTenant,
+): RequestSignupRequest {
   return {
     email_address: email,
     display_name: "Race Signer",
     preferred_language: "en-US",
-    resident_country: "US",
+    resident_country: DEFAULT_COUNTRY[tenant],
   };
 }
 
@@ -76,7 +79,7 @@ async function requestSignupAndGetToken(
 ): Promise<string> {
   const requested = await hub.post(
     "/request-signup",
-    requestSignupBody(email),
+    requestSignupBody(email, tenant),
     {
       idempotencyKey: key,
     },
@@ -111,7 +114,7 @@ test("a signup request for an address already registered elsewhere sends no link
     usa1Keys.push(requestKey);
     const requested = await usa1.post(
       "/request-signup",
-      requestSignupBody(email),
+      requestSignupBody(email, "usa1"),
       { idempotencyKey: requestKey },
     );
     expect(requested.status(), await requested.text()).toBe(202);

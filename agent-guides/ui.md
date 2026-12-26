@@ -101,13 +101,14 @@ design (layout, saving, states, copy) is in [`ux.md`](ux.md).
   indexing, if ever, renders in the home region.
 - Portals call `<region>.api` hosts cross-origin ([`backend.md`](backend.md)).
 - Region tables are compiled in: `portal-ui/src/regions/<env>.json` (API
-  origin, signup flags, allowed countries, recommendations, default) and
+  origin, location, signup flags, countries, default) and
   `hub-ui/src/app/regions/<env>.json` (media origin, offered plans).
   `VITE_VETCHIUM_ENVIRONMENT` (`dev`, `ci`, `staging`, `production`) selects
   them; the build fails without it. Staging and production require HTTPS
   (`servesHTTPS`). `TestPortalRegionTablesMatchCheckedInConfiguration`
-  ties them to tenant configs, `signup-regions.json`, and Traefik hosts and
-  CORS. Adding a region means rebuilding both portals.
+  ties them to tenant configs, `country-table.json`, and Traefik hosts and
+  CORS. Each location has a display name in every portal and email locale.
+  Adding a region means rebuilding both portals.
 - Hub and Orgs read no runtime config; the fallback locale is build-time
   `en-US`.
 - No personal data leaves the browser before submit, and then only to the
@@ -119,7 +120,7 @@ design (layout, saving, states, copy) is in [`ux.md`](ux.md).
   sign-in that ends Hub signup, at the emailed link's region. Hub shows a
   region by its hosting country, adding the tenant id only when two regions
   share one. Forgot-password preselects the remembered region, else the
-  browser-country recommendation, else the table default.
+  first region of the browser's country, else the table default.
 - Sign-in failures name invalid credentials or a possibly wrong region together;
   never identify or suggest the account's home region.
 - A session token belongs to the region that issued it; the stored and

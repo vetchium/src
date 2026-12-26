@@ -7,8 +7,8 @@ SeaweedFS (one container: master, volume, filer, S3 gateway), Traefik, the Admin
 PostgreSQL. The Hub and Orgs portals are static sites on a static-file host
 ([Global portals](#global-portals)).
 
-Images come from the registry; nothing is built here. `signup-regions.json` is
-the region catalog, mounted into `hub-api` and `orgs-api` for signup admission.
+Images come from the registry; nothing is built here. `country-table.json` is
+the country table, mounted into `hub-api` and `orgs-api` for signup admission.
 
 ## Layout
 
@@ -17,7 +17,7 @@ Run every command in this directory, `deploy/production/`.
 | Path | Holds |
 | --- | --- |
 | `Makefile`, `.env.example` | the deploy targets and the host's settings |
-| `signup-regions.json` | the region catalog |
+| `country-table.json` | the country table |
 | `<region>/` | one region's Swarm stack, `config.json`, and `traefik.json` |
 | `global-coordinator/` | the coordinator's Swarm stack and `config.json` |
 
@@ -112,12 +112,13 @@ TLS; there is no VPN. The deploy targets do not check the items below.
 
 ## Configuration that must agree
 
-- `hubAPIServer.signup.enabled` with the region's `signupEnabled` in
-  `signup-regions.json`, and `orgsAPIServer.signup.enabled` with
+- `hubAPIServer.signup.enabled` with the region's `hubSignupEnabled` in
+  `country-table.json`, and `orgsAPIServer.signup.enabled` with
   `orgSignupEnabled`. The APIs refuse to start on a mismatch. Change both, and
   republish the portals, whose region table carries the same flags.
 - `hubAPIServer.offeredPlans` and `objectStorage.mediaBaseURL` with the
-  region's entry in `hub-ui/src/app/regions/production.json`; the catalog with
+  region's entry in `hub-ui/src/app/regions/production.json`; the country
+  table with
   `portal-ui/src/regions/production.json`. The repository test
   `TestPortalRegionTablesMatchCheckedInConfiguration` checks this.
 - `hubAPIServer.publicBaseURL` is `https://vetchium.com` and

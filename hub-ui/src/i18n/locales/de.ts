@@ -63,6 +63,12 @@ export const de = {
     twoFactor: "Zwei-Faktor-Authentifizierung",
     recoveryCodes: "Verbleibende Wiederherstellungscodes",
   },
+  location: {
+    germany: "Deutschland",
+    india: "Indien",
+    singapore: "Singapur",
+    "us-east": "USA Ost",
+  },
   region: {
     label: "Region",
     help: "Die Region, in der Sie sich registriert haben.",

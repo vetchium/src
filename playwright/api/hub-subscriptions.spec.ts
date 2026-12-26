@@ -184,7 +184,7 @@ test("signup rollback on subscription audit failure leaves no user", async ({
         email_address: email,
         display_name: "Rollback User",
         preferred_language: "en-US",
-        resident_country: "FR",
+        resident_country: "SG",
       },
       { idempotencyKey: signupKey },
     );

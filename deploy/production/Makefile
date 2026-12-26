@@ -204,11 +204,11 @@ deploy:
 	@set -e; \
 	traefik_hash=$$(sha256sum $(REGION)/traefik.json | cut -c1-12); \
 	app_config_hash=$$(sha256sum $(REGION)/config.json | cut -c1-12); \
-	signup_regions_hash=$$(sha256sum signup-regions.json | cut -c1-12); \
+	country_table_hash=$$(sha256sum country-table.json | cut -c1-12); \
 	seaweedfs_entrypoint_hash=$$(sha256sum ../../dev/seaweedfs-entrypoint.sh | cut -c1-12); \
 	deploy_stack() { \
 		TRAEFIK_HASH=$$traefik_hash APP_CONFIG_HASH=$$app_config_hash \
-		SIGNUP_REGIONS_HASH=$$signup_regions_hash \
+		COUNTRY_TABLE_HASH=$$country_table_hash \
 		SEAWEEDFS_ENTRYPOINT_HASH=$$seaweedfs_entrypoint_hash \
 		REGISTRY=$(REGISTRY) TAG=$(TAG) PGSSLMODE=$(PGSSLMODE) \
 		POSTGRES_USER=$(POSTGRES_USER) POSTGRES_DB=$(POSTGRES_DB) \

@@ -187,5 +187,5 @@
     "deletedPartyConversationRetention": "8760h",
     "conversationWindow": "2160h"
   },
-  "signupRegionsFile": "/etc/vetchium/signup-regions.json"
+  "countryTableFile": "/etc/vetchium/country-table.json"
 }

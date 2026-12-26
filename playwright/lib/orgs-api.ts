@@ -157,6 +157,7 @@ import {
 } from "./admin-db.ts";
 import { setOrgVerificationRecord, uniqueOrgDomain } from "./dev-dns.ts";
 import { MAILPIT_ORIGIN } from "./hub-api.ts";
+import { DEFAULT_COUNTRY } from "./hub-signup.ts";
 import { apiOrigin, emailedLinkToken } from "./portals.ts";
 
 export function orgsIdempotencyKey(): string {
@@ -1564,7 +1565,7 @@ export async function signupOrg(
     {
       signup_token: pending.token,
       org_display_name: "Playwright Org",
-      org_country: "SG",
+      org_country: DEFAULT_COUNTRY[api.tenant],
       accepted_terms_version: currentTermsVersion,
       password,
     },

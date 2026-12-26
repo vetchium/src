@@ -236,7 +236,7 @@ func CompleteSignup(s *orgsruntime.Server) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		if !s.Signup.Enabled {
+		if !s.Signup.Enabled || !s.Countries.Holds(s.TenantID, request.OrgCountry) {
 			s.Problem(r.Context(), w, orgsproblem.SignupUnavailableError)
 			return
 		}

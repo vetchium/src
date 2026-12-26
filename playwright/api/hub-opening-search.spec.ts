@@ -31,7 +31,7 @@ import {
 } from "../lib/orgs-api.ts";
 
 const problemBase = "vetchium-problem-details/";
-// A well-formed tenant id that no region catalog names and no peer answers.
+// A well-formed tenant id that no country table names and no peer answers.
 const unknownRegion = "gone";
 
 interface TestOrg {
@@ -675,7 +675,7 @@ test("search-openings and suggest-opening-orgs read another region through the m
         org: {
           domain: remote.org.domain,
           display_name: `Remote ${word}`,
-          country: "SG",
+          country: "US",
         },
         opening: {
           opening_number: opening.opening_number,
@@ -728,7 +728,7 @@ test("search-openings and suggest-opening-orgs read another region through the m
       {
         domain: remote.org.domain,
         display_name: `Remote ${word}`,
-        country: "SG",
+        country: "US",
       },
     ]);
     expect((await suggest(hub, sessionToken, { query: word })).orgs).toEqual(
@@ -792,7 +792,7 @@ test("search-openings and suggest-opening-orgs read another region through the m
       {
         domain: remote.org.domain,
         display_name: `Remote ${word}`,
-        country: "SG",
+        country: "US",
       },
     ]);
     const relaySuggest = meshRelayRequest(

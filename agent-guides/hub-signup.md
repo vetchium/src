@@ -7,9 +7,8 @@ which owns the directory commands, digest key, and claim protocol.
 ## Signup ownership
 
 - Signup is one form at `/signup`: display name, email, resident country, and
-  the region. The country selects its recommended region (the table default
-  when none is), or the first eligible one when that is not eligible, shown as
-  a summary with Change; a recommendation never forces placement. The preferred
+  the region. The country selects the first eligible region the country table
+  lists for it, shown as a summary with Change when there is another. The preferred
   language is the header's language at submit; never ask for it again.
 - Nothing typed leaves the browser, or enters a URL, before submit.
 - Send email, display name, and every later signup request only to the chosen
@@ -172,16 +171,15 @@ which owns the directory commands, digest key, and claim protocol.
 The Hub portal is one global site, so the visitor picks the region in the
 browser before entering anything personal; see `ui.md` for the mechanism.
 
-- Eligible regions come from the portal's compiled-in region table, kept equal
-  to each environment's `signup-regions.json` by a repository test. There is no
-  discovery API; the browser never asks any region which regions exist.
-- Eligible means `signupEnabled` and an empty or matching `allowedCountries`.
-  The country's recommendation preselects a region and never forces placement.
-- The table and catalog are deployment configuration, not live policy. A stale
-  portal may offer a region that then refuses signup; destination admission
-  stays authoritative and rechecks the catalog and its own setting.
-- `allowedCountries: []` means every country. Reject unknown tenant ids at
-  admission, and keep tenant ids open strings, not a four-tenant enum.
+- Eligible regions are the tenants that the compiled-in country table lists for
+  the country ([`country-shards.md`](country-shards.md), CS-TAB) with
+  `hubSignupEnabled`. There is no discovery API; the browser never asks any
+  region which regions exist.
+- The table is deployment configuration, not live policy. A stale portal may
+  offer a region that then refuses signup; destination admission stays
+  authoritative and rechecks the table and its own setting.
+- Reject unknown tenant ids at admission, and keep tenant ids open strings, not
+  a four-tenant enum.
 - Wrong-region sign-in fails exactly like a wrong password. The chosen region
   never consults another region or the coordinator to redirect a Hub login.
 

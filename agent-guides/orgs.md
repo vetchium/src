@@ -34,7 +34,8 @@ invariant).
 - The Orgs portal is one global site; signup lists eligible regions on the
   same page as the domain and email fields. Require a region selection before
   entering the domain and email ([`ui.md`](ui.md)).
-- Org signup ignores `allowedCountries` (Hub residency policy).
+- A tenant accepts an Org only for a country that the country table gives it;
+  it checks this at completion (`org-signup-unavailable`).
 - The region table's `orgSignupEnabled` is advisory. The destination tenant's
   `orgsAPIServer.signup.enabled` is authoritative; check it at request and at
   completion (`org-signup-unavailable`).

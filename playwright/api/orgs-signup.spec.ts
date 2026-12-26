@@ -348,7 +348,7 @@ test.describe("Org signup completion", () => {
           {
             signup_token: rival.token,
             org_display_name: "Rival",
-            org_country: "SG",
+            org_country: "DE",
             accepted_terms_version: currentTermsVersion,
             password: orgPassword(),
           },
@@ -456,7 +456,7 @@ test("signup fails closed while login stays local when the directory is unreacha
         {
           signup_token: token,
           org_display_name: "Offline",
-          org_country: "SG",
+          org_country: "IN",
           accepted_terms_version: currentTermsVersion,
           password: orgPassword(),
         },
@@ -501,4 +501,24 @@ test("completion rechecks whether the requested domain has been blocked", async 
     await deleteOrgVerificationRecord(domain);
     cleanupOrg(domain);
   }
+});
+
+test("a tenant refuses an Org of a country that it does not hold", async ({
+  request,
+}) => {
+  await expectProblem(
+    await new OrgsAPI(request, "sgp").post(
+      "/complete-signup",
+      {
+        signup_token: randomBytes(32).toString("hex"),
+        org_display_name: "Elsewhere",
+        org_country: "IN",
+        accepted_terms_version: currentTermsVersion,
+        password: orgPassword(),
+      },
+      { idempotencyKey: orgsIdempotencyKey() },
+    ),
+    403,
+    "vetchium-problem-details/org-signup-unavailable",
+  );
 });

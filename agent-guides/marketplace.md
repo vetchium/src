@@ -203,7 +203,7 @@ Seeded Capability OIDs, identical in every tenant:
   cursor (at most 50). A tenant that does not answer is omitted and the
   response names it as unavailable, so the portal can say results are
   incomplete. Never cache another tenant's Listings. Every tenant on the
-  mesh is a tenant in the region catalog (`signupRegionsFile`) that each
+  mesh is a tenant in the country table (`countryTableFile`) that each
   tenant program already loads, whether or not it accepts signups.
 - **MKT-DIR-003** Listing detail shows the provider's display name, domain,
   logo (when its plan allows one), country, and the Listing fields.
@@ -283,7 +283,7 @@ An engagement links a consumer Org to a provider's Listing.
   item, jobs, job) only to a caller that homes the provider Org the request
   names, and executes the `work-*` commands as the consumer Org's authority
   with the provider Org as initiator. The provider's orgs-api merges the lists
-  from every catalog tenant under one deadline and names the tenants that did
+  from every tenant of the country table under one deadline and names the tenants that did
   not answer (`unavailable_tenants`); a get or write goes to the tenant that
   homes the client Org.
 - **MKT-ACC-006** Provider work is stored beside the Org's own: interviews with

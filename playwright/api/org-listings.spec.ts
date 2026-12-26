@@ -6,6 +6,7 @@ import type {
 } from "typespec/orgs/marketplace/listings";
 import { expectProblem } from "../lib/admin-api.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
+import { DEFAULT_COUNTRY } from "../lib/hub-signup.ts";
 import { makePNG } from "../lib/logo-fixtures.ts";
 import { meshPeerRequest, meshRelayRequest } from "../lib/mesh.ts";
 import {
@@ -36,7 +37,7 @@ import {
   withProvider,
 } from "../lib/orgs-marketplace.ts";
 
-// A second sgp API process whose region catalog also names `gone`, a tenant
+// A second sgp API process whose country table also names `gone`, a tenant
 // that never answers.
 const unavailableOrigin = "http://127.0.0.1:18084";
 
@@ -1135,7 +1136,7 @@ test("Listing detail reads local and remote providers", async ({ request }) => {
               provider: {
                 domain: target.org.domain,
                 display_name: `${token} ${target === local ? "Local" : "Remote"}`,
-                country: "SG",
+                country: DEFAULT_COUNTRY[target.api.tenant],
               },
               capability: "background_check",
               description: "We run **structured** interviews.",

@@ -1,8 +1,8 @@
 {
   "name": "vetchium",
   "configs": {
-    "signup_regions": {
-      "file": "./config/ci/signup-regions.json"
+    "country_table": {
+      "file": "./config/ci/country-table.json"
     },
     "global_coordinator_config": {
       "file": "./config/ci/global-coordinator.json"
@@ -19,8 +19,8 @@
     "app_config_usa1": {
       "file": "./config/ci/usa1.json"
     },
-    "orgs_unavailable_regions": {
-      "file": "./config/ci/fixtures/orgs-unavailable-regions.json"
+    "orgs_unavailable_country_table": {
+      "file": "./config/ci/fixtures/orgs-unavailable-country-table.json"
     },
     "orgs_unavailable_config": {
       "file": "./config/ci/fixtures/orgs-unavailable.json"
@@ -1502,8 +1502,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_deu",
@@ -1570,8 +1570,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_ind1",
@@ -1638,8 +1638,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_sgp",
@@ -1706,8 +1706,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_usa1",
@@ -2441,8 +2441,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_deu",
@@ -2513,8 +2513,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_ind1",
@@ -2585,8 +2585,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_sgp",
@@ -2657,8 +2657,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_usa1",
@@ -3487,8 +3487,8 @@
       },
       "configs": [
         {
-          "source": "orgs_unavailable_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "orgs_unavailable_country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "orgs_unavailable_config",

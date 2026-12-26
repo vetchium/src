@@ -11,7 +11,7 @@ import {
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { hubIdempotencyKey, MAILPIT_ORIGIN } from "../lib/hub-api.ts";
-import { signup } from "../lib/hub-signup.ts";
+import { DEFAULT_COUNTRY, signup } from "../lib/hub-signup.ts";
 import { apiOrigin, emailedLinkToken, HUB_PORTAL } from "../lib/portals.ts";
 
 // Destination admission and global handle claims. The destination region is
@@ -33,7 +33,7 @@ async function requestSignupToken(
       email_address: email,
       display_name: "Independent User",
       preferred_language: "en-US",
-      resident_country: "FR",
+      resident_country: DEFAULT_COUNTRY[tenant],
     },
   });
   expect(response.status(), await response.text()).toBe(202);
@@ -291,5 +291,34 @@ test("India requires its own allowlist at signup initiation and completion", asy
     for (const tenant of ["sgp", "usa1", "deu", "ind1"] as const) {
       cleanupHubSignupDomain(domain, tenant);
     }
+  }
+});
+
+test("a tenant refuses a resident of a country that it does not hold", async ({
+  request,
+}) => {
+  const email = `e2e+${randomUUID()}@test.test`;
+  const key = hubIdempotencyKey();
+  try {
+    const response = await request.post(
+      `${apiOrigin("sgp")}/api/hub/request-signup`,
+      {
+        headers: { "Idempotency-Key": key },
+        data: {
+          email_address: email,
+          display_name: "Elsewhere",
+          preferred_language: "en-US",
+          resident_country: "IN",
+        },
+      },
+    );
+    expect(response.status()).toBe(403);
+    expect(await response.json()).toMatchObject({
+      type: "vetchium-problem-details/hub-signup-unavailable",
+      status: 403,
+    });
+  } finally {
+    cleanupHubUser(email, "sgp");
+    cleanupHubIdempotency([key], "sgp");
   }
 });

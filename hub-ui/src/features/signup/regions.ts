@@ -1,31 +1,21 @@
-import type { PortalRegion } from "@vetchium/portal-ui/regions";
-import { isCountryCode } from "typespec/common/countries";
-import type { CountryCode } from "typespec/common/localization";
+import { findRegion } from "@vetchium/portal-ui/region-selection";
+import { countryTenants, type PortalRegion } from "@vetchium/portal-ui/regions";
 import { regionTable } from "../../app/regions";
 
-/** Regions accepting Hub signup from residents of `country`. The destination
- * region still decides admission; this only avoids offering a region whose
- * compiled-in policy would refuse. */
+/** Regions that hold the data of `country` and accept Hub signup, the
+ * preferred one first. The destination region still decides admission; this
+ * only avoids offering a region whose compiled-in policy would refuse. */
 export function eligibleRegions(
   country: string | undefined,
 ): readonly PortalRegion[] {
-  if (country === undefined || !isCountryCode(country)) return [];
-  return regionTable.regions.filter(
-    (region) =>
-      region.signupEnabled &&
-      (region.allowedCountries.length === 0 ||
-        region.allowedCountries.includes(country)),
-  );
+  return countryTenants(regionTable, country).flatMap((tenantId) => {
+    const region = findRegion(regionTable, tenantId);
+    return region?.hubSignupEnabled ? [region] : [];
+  });
 }
 
-/** The country's recommendation, else the table default, when eligible. */
 export function recommendedRegion(
   country: string | undefined,
 ): PortalRegion | undefined {
-  const preferred =
-    regionTable.recommendations[country as CountryCode] ??
-    regionTable.defaultTenant;
-  return eligibleRegions(country).find(
-    (region) => region.tenantId === preferred,
-  );
+  return eligibleRegions(country)[0];
 }
