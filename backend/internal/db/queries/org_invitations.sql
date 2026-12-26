@@ -298,6 +298,19 @@ WHERE i.token_hash = sqlc.arg(token_hash)
   AND i.expires_at > now()
   AND o.org_state = 'active';
 
+-- Reports whether an invitation token can still be accepted, without a lock,
+-- so that the slow password hash runs before LockOrgForInvitation checks the
+-- token again.
+-- name: CheckOrgInvitationToken :one
+SELECT i.org_invitation_id
+FROM vetchium.org_user_invitations AS i
+JOIN vetchium.orgs AS o ON o.org_did = i.org_did
+WHERE i.token_hash = sqlc.arg(token_hash)
+  AND i.active
+  AND i.consumed_at IS NULL
+  AND i.expires_at > now()
+  AND o.org_state = 'active';
+
 -- Locks the invitation's Org so acceptance is serialized with every other
 -- seat-consuming statement, and returns the plan the cap derives from.
 -- name: LockOrgForInvitation :one
