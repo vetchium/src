@@ -702,15 +702,18 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `hub_post_fanouts` row (`post_id`, `created_at`) in the statement that
   creates it. The `fan-out-hub-posts` job runs every minute and keeps
   committing while rows are pending and its time budget (3/4 of the timer)
-  lasts. Each commit claims with `SKIP LOCKED` the oldest 50 pending rows and
-  the newest 50 of the rest, so one account's backlog cannot hold back the
-  newer posts of other authors. For each live post it reads the distinct
+  lasts. Each page takes the oldest 50 pending rows and the newest 50 of the
+  rest, so one account's backlog cannot hold back the newer posts of other
+  authors, and the job finishes a page before it checks the budget. Each post
+  has a transaction of its own, which claims its row with `SKIP LOCKED`; a
+  post that fails stays pending and the others continue. For each live post it
+  reads the distinct
   `remote_country_shard_id` of the author's `hub_relationships` rows with
   `is_follower` (a skip scan over `hub_relationships_followers_idx`, so the
   cost follows the number of numbers, not of followers), inserts the entries
   of the author's own number as PST-TL-005 does, enqueues one
   `hub-timeline-post-added` event for each other number, deletes the post's
-  row, and audits it, all in the commit. A post that is no longer live deletes
+  row, and audits it, all in that commit. A post that is no longer live deletes
   the row without enqueuing. The job locks only `hub_post_fanouts` rows and
   reads `hub_posts` without a lock, so it never blocks a reply or a removal.
   - The authority stores `remote_country_shard_id` from the number of the
@@ -745,9 +748,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
   of one author in one `country_shard` it takes about 1.5 s
   (`EXPLAIN ANALYZE` on a scratch database, index scan), so the 30 s
   statement timeout allows about 1.5 million. The fan-out runs it for the
-  author's own number inside its commit of up to 100 posts, which holds the
-  share locks until the end. Batch it through a local queue before one number
-  can hold that many readers of one author.
+  author's own number in the post's commit, which holds the share locks until
+  it ends. It locks the copies before the entries, as an unfollow and a block
+  do. Batch it through a local queue before one number can hold that many
+  readers of one author.
 - **PST-TL-006** `/api/hub/timeline/list` reads the reader's entries, then
   reads the posts from each author's tenant in parallel through the fan-out
   helper (PST-RD-001) with `/mesh/posts/get-many`. A post that is removed or

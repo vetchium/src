@@ -148,8 +148,52 @@ func (f *postsFixture) fanOutDone(post string) string {
         WHERE post_id = $1))::text`, post)
 }
 
+// Each post commits alone: one that fails stays pending and the posts around it
+// are done.
+func TestFanOutHubPostsCommitsEachPostAloneIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	f.clearFanOutAudit()
+	t.Cleanup(f.clearFanOutAudit)
+	author := f.newUser()
+	f.followersIn(author, 101, 1)
+	before, failing, after := f.newPost(author, false),
+		f.newPost(author, false), f.newPost(author, false)
+	drop := func() {
+		f.exec(`DROP TRIGGER IF EXISTS test_fail_fan_out ON vetchium.hub_post_fanouts`)
+		f.exec(`DROP FUNCTION IF EXISTS vetchium.test_fail_fan_out()`)
+	}
+	drop()
+	t.Cleanup(func() {
+		drop()
+		f.exec(`DELETE FROM vetchium.federation_outbox WHERE aggregate_id = ANY($1)`,
+			[]string{before, failing, after})
+	})
+	f.exec(`CREATE FUNCTION vetchium.test_fail_fan_out() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$`)
+	f.exec(`CREATE TRIGGER test_fail_fan_out
+        BEFORE DELETE ON vetchium.hub_post_fanouts FOR EACH ROW
+        WHEN (OLD.post_id = '` + failing + `')
+        EXECUTE FUNCTION vetchium.test_fail_fan_out()`)
+
+	if found, err := f.worker().fanOutHubPostPage(
+		f.ctx, shardtest.Number,
+	); err == nil || !found {
+		t.Fatalf("page = %v, %v", found, err)
+	}
+	for post, want := range map[string]string{
+		before: "true", failing: "false", after: "true",
+	} {
+		if got := f.fanOutDone(post); got != want {
+			t.Errorf("post %s done = %s, want %s", post, got, want)
+		}
+	}
+	if got := f.fanOutEvents(failing); got != "0" {
+		t.Errorf("events of the failed post = %s", got)
+	}
+}
+
 // A run keeps committing while work remains and its budget lasts, with no cap
-// on commits, and always makes one commit of at most 100 posts. The budget
+// on pages, and always finishes one page of at most 100 posts. The budget
 // bounds the run.
 func TestFanOutHubPostsRunKeepsCommittingWithinItsBudgetIntegration(t *testing.T) {
 	f := newPostsFixture(t)

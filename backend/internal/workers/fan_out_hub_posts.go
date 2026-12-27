@@ -3,10 +3,13 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/federation/events"
@@ -15,8 +18,8 @@ import (
 )
 
 const (
-	// hubFanOutOldestPosts and hubFanOutNewestPosts bound the posts one
-	// commit claims: the oldest pending posts, so none waits forever, and the
+	// hubFanOutOldestPosts and hubFanOutNewestPosts bound the posts of one
+	// page: the oldest pending posts, so none waits forever, and the
 	// newest pending posts, so one account's backlog cannot hold back the
 	// posts of other authors.
 	hubFanOutOldestPosts = 50
@@ -36,7 +39,7 @@ func fanOutBudget(timer time.Duration) time.Duration {
 // the readers who have the author's number, and sends hub-timeline-post-added
 // to each other number that has followers of the author (PST-TL-003). It keeps
 // committing while posts are pending and its time budget lasts, and always
-// makes one commit. Each commit claims at most 100 posts.
+// makes one page. A page is at most 100 posts, each in a commit of its own.
 func (w *Worker) fanOutHubPosts(ctx context.Context) error {
 	budget := w.fanOutBudget
 	if budget <= 0 {
@@ -57,8 +60,46 @@ func (w *Worker) fanOutHubPosts(ctx context.Context) error {
 		})
 }
 
+// fanOutHubPostPage reports whether it finished a post. A failing post stays
+// pending and does not stop the rest of the page. The budget is not checked
+// inside a page, so the newest posts of a page are never left behind its
+// oldest.
 func (w *Worker) fanOutHubPostPage(
 	ctx context.Context, number int32,
+) (bool, error) {
+	candidates, err := shardtx.Statement(ctx, w.hubPostDB, number,
+		func(q *sqlc.Queries) ([]sqlc.ListHubPostsToFanOutRow, error) {
+			return q.ListHubPostsToFanOut(ctx, sqlc.ListHubPostsToFanOutParams{
+				CountryShardID: number,
+				OldestLimit:    hubFanOutOldestPosts,
+				NewestLimit:    hubFanOutNewestPosts,
+			})
+		})
+	if err != nil {
+		return false, err
+	}
+	finished := false
+	var failures []error
+	for _, candidate := range candidates {
+		done, err := w.fanOutHubPost(ctx, number, candidate.PostID)
+		finished = finished || done
+		if err != nil {
+			failures = append(failures,
+				fmt.Errorf("post %s: %w", candidate.PostID, err))
+			if ctx.Err() != nil {
+				break
+			}
+		}
+	}
+	return finished, errors.Join(failures...)
+}
+
+// fanOutHubPost commits one post's entries, events, progress row, and audit
+// event together. One post per transaction keeps the share locks on copies
+// short and ordered before the entries, as in settle, so it cannot deadlock
+// with an unfollow or block.
+func (w *Worker) fanOutHubPost(
+	ctx context.Context, number int32, postID string,
 ) (bool, error) {
 	tx, err := shardtx.Begin(ctx, w.hubPostDB, number)
 	if err != nil {
@@ -66,29 +107,23 @@ func (w *Worker) fanOutHubPostPage(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
-	posts, err := q.ListHubPostsToFanOut(ctx, sqlc.ListHubPostsToFanOutParams{
-		CountryShardID: number,
-		OldestLimit:    hubFanOutOldestPosts, NewestLimit: hubFanOutNewestPosts,
+	claimed, err := q.ClaimHubPostFanout(ctx, sqlc.ClaimHubPostFanoutParams{
+		PostID: postID, CountryShardID: number,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	if len(posts) == 0 {
-		return false, nil
-	}
-	postIDs := make([]string, len(posts))
-	numberCounts := make([]int, len(posts))
-	var outgoing []events.Outgoing
-	for index, post := range posts {
-		postIDs[index] = post.PostID
-		if post.State != sqlc.VetchiumHubPostStateLive {
-			continue
-		}
+	post := sqlc.ListHubPostsToFanOutRow(claimed)
+	followers := 0
+	if post.State == sqlc.VetchiumHubPostStateLive {
 		numbers, err := q.ListHubFollowerShards(ctx, post.AuthorHubUserDid)
 		if err != nil {
 			return false, err
 		}
-		numberCounts[index] = len(numbers)
+		followers = len(numbers)
 		timelinePost := timelinePost(number, post)
 		// The author's own number needs no event. It is written even before it
 		// has a follower: a pending copy may already be there (PST-TL-005).
@@ -100,32 +135,32 @@ func (w *Worker) fanOutHubPostPage(
 		numbers = slices.DeleteFunc(numbers, func(follower int32) bool {
 			return follower == number
 		})
-		outgoing = append(outgoing,
-			hubfollows.TimelinePostEvents(timelinePost, numbers)...)
-	}
-	if err := events.EnqueueAll(ctx, q, outgoing); err != nil {
-		return false, err
-	}
-	if _, err := q.DeleteHubPostFanouts(ctx, postIDs); err != nil {
-		return false, err
-	}
-	for index, post := range posts {
-		payload, err := json.Marshal(map[string]any{
-			"schema_version": 2, "count": numberCounts[index],
-		})
-		if err != nil {
-			return false, err
-		}
-		if err := q.InsertHubPostAuditEvent(ctx, sqlc.InsertHubPostAuditEventParams{
-			TenantID: w.tenantID, Action: "hub.post.fanned-out",
-			EntityType: "hub_post", EntityID: post.PostID, ActorType: "worker",
-			ActorID: "workers", SubjectHubUserDid: post.AuthorHubUserDid,
-			Source: "workers", Payload: payload,
-		}); err != nil {
+		if err := events.EnqueueAll(ctx, q,
+			hubfollows.TimelinePostEvents(timelinePost, numbers)); err != nil {
 			return false, err
 		}
 	}
-	return true, tx.Commit(ctx)
+	if _, err := q.DeleteHubPostFanouts(ctx, []string{postID}); err != nil {
+		return false, err
+	}
+	payload, err := json.Marshal(map[string]any{
+		"schema_version": 2, "count": followers,
+	})
+	if err != nil {
+		return false, err
+	}
+	if err := q.InsertHubPostAuditEvent(ctx, sqlc.InsertHubPostAuditEventParams{
+		TenantID: w.tenantID, Action: "hub.post.fanned-out",
+		EntityType: "hub_post", EntityID: postID, ActorType: "worker",
+		ActorID: "workers", SubjectHubUserDid: post.AuthorHubUserDid,
+		Source: "workers", Payload: payload,
+	}); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // timelinePost shapes a post of number, which is its author's number.

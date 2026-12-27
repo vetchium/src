@@ -216,9 +216,8 @@ WHERE l.follow_log_id = picked.follow_log_id;
 
 -- Posts whose fan-out is pending (PST-TL-003): the oldest oldest_limit, then
 -- the newest newest_limit of the rest, so a backlog of one account's posts
--- never holds back the newer posts of other authors. The lock is on the
--- progress row only and keeps two workers off one post; hub_posts is read
--- without a lock.
+-- never holds back the newer posts of other authors. These are candidates:
+-- ClaimHubPostFanout takes each one in its own transaction.
 -- name: ListHubPostsToFanOut :many
 WITH oldest AS (
     SELECT o.post_id
@@ -246,7 +245,20 @@ WHERE f.post_id IN (
     SELECT newest.post_id FROM newest
 )
   AND f.country_shard_id = sqlc.arg(country_shard_id)
-ORDER BY f.created_at, f.post_id
+ORDER BY f.created_at, f.post_id;
+
+-- The lock is on the progress row only and keeps two workers off one post;
+-- hub_posts is read without a lock. No row means that another worker has the
+-- post or finished it.
+-- name: ClaimHubPostFanout :one
+SELECT p.post_id, p.author_hub_user_did, u.handle AS author_handle, p.state,
+    p.version, p.created_at, p.kind, p.quote_owner_did,
+    p.quote_owner_address, p.quote_owner_country_shard_id, p.quote_target_id
+FROM vetchium.hub_post_fanouts AS f
+JOIN vetchium.hub_posts AS p ON p.post_id = f.post_id
+JOIN vetchium.hub_users AS u ON u.hub_user_did = p.author_hub_user_did
+WHERE f.post_id = sqlc.arg(post_id)
+  AND f.country_shard_id = sqlc.arg(country_shard_id)
 FOR UPDATE OF f SKIP LOCKED;
 
 -- The distinct numbers of the author's followers (PST-TL-003), found by

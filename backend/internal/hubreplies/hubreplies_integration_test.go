@@ -1120,15 +1120,13 @@ func TestParallelRepliesWithAFanOutCommitDoNotDeadlockIntegration(t *testing.T) 
 				return
 			}
 			q := sqlc.New(tx)
-			rows, err := q.ListHubPostsToFanOut(f.ctx, sqlc.ListHubPostsToFanOutParams{CountryShardID: shardtest.Number,
-				OldestLimit: 100, NewestLimit: 100,
+			_, err = q.ClaimHubPostFanout(f.ctx, sqlc.ClaimHubPostFanoutParams{
+				PostID: post, CountryShardID: shardtest.Number,
 			})
 			if err == nil {
-				for _, row := range rows {
-					if row.PostID == post {
-						_, err = q.DeleteHubPostFanouts(f.ctx, []string{post})
-					}
-				}
+				_, err = q.DeleteHubPostFanouts(f.ctx, []string{post})
+			} else if errors.Is(err, pgx.ErrNoRows) {
+				err = nil
 			}
 			if err != nil {
 				_ = tx.Rollback(f.ctx)
