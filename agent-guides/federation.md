@@ -377,8 +377,12 @@ command-result ledger at the authority; no per-feature reliability protocol.
     `workers.deliverFederationEventsConcurrency` (1 to 16, 4 in the shipped
     configs) loops run at once; each repeats without a pause while its batch
     is full. A local destination is applied in process, each event in a
-    transaction of its own that also moves its outbox row to the history, so
-    one failing event never blocks another. The rest go in one relay
+    transaction of its own that names the destination's number, so one failing
+    event never blocks another. The delivered rows then move to the history in
+    one transaction for each sender number; a stop between the two redelivers
+    the event, and the receipt makes it a no-op. A handler writes the rows of
+    the destination's number only, also when another account it concerns is in
+    this tenant. The rest go in one relay
     `POST /mesh/events/deliver-batch` (at most 100 events, answering one
     result for each, in order). The relay resolves each distinct destination
     principal once, adds its number to the event, and resolves no number

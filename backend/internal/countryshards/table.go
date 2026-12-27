@@ -222,10 +222,15 @@ func (t *Table) merge(shards []directoryspec.CountryShard) {
 	}
 }
 
+// all returns the rows in ID order: every process locks the stored rows in the
+// order given, so two concurrent saves cannot deadlock.
 func (t *Table) all() []directoryspec.CountryShard {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	return slices.Collect(maps.Values(t.rows))
+	return slices.SortedFunc(maps.Values(t.rows),
+		func(a, b directoryspec.CountryShard) int {
+			return cmp.Compare(a.CountryShardID, b.CountryShardID)
+		})
 }
 
 const emptyRetry = 2 * time.Second

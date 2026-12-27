@@ -1661,8 +1661,8 @@ func (h *harness) rowNumbers(query string, args ...any) string {
 	return numbers
 }
 
-// A local event writes the destination's rows with its number and moves the
-// sender's outbox row with the sender's.
+// A local event writes the destination's rows with its number, then moves the
+// sender's outbox row with the sender's, each in a transaction of its own.
 func TestLocalEventBetweenTwoNumbers(t *testing.T) {
 	h := newHarness(t)
 	destination := seedHubUserIn(t, h.owner, 3)
@@ -1698,6 +1698,14 @@ func TestLocalEventBetweenTwoNumbers(t *testing.T) {
 			t.Errorf("%s has number %q, want %s", name, got, check.want)
 		}
 	}
+	shardtest.RequireWritten(t, h.owner, 3,
+		[]string{"federation_inbox", "federation_event_watermarks", "audit_events"},
+		`SELECT xmin::text FROM vetchium.federation_inbox
+        WHERE event_id = $1`, eventID)
+	shardtest.RequireWritten(t, h.owner, 2,
+		[]string{"federation_outbox_history"},
+		`SELECT xmin::text FROM vetchium.federation_outbox_history
+        WHERE event_id = $1`, eventID)
 }
 
 // The events of two sender numbers leave in one relay call, and each row

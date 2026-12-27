@@ -254,6 +254,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
     operation ID, in one commit. It keeps committing while a batch is full and
     its budget (3/4 of the timer) lasts. A sum never takes a count below 0, and
     a parent reply gains only the positive part of the child row sums.
+    It locks a post (`KEY SHARE`, `SKIP LOCKED`) before its counter and reply
+    rows, as the post's delete does; the deltas of a post being deleted wait for
+    a later run.
   - Counts live in `hub_post_counters` (`reply_count`, `quote_count`,
     `repeat_count`) and `hub_user_counters` (`follower_count`); a missing row
     reads 0. `child_count` and `child_row_count` stay on the structure row,

@@ -17,16 +17,32 @@ SELECT pg_try_advisory_xact_lock(
 -- row count of a parent reply adds only the positive part (PST-RPL-014).
 -- name: ApplyHubPostCountDeltas :one
 WITH picked AS MATERIALIZED (
-    SELECT t.delta_id
+    SELECT t.delta_id, t.post_id
     FROM vetchium.hub_post_count_deltas AS t
     WHERE t.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY t.delta_id
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
+), locked AS MATERIALIZED (
+    -- Taken before any counter or reply row. A post's delete takes the post
+    -- first and cascades to those rows, so the two cannot deadlock. SKIP
+    -- LOCKED leaves a post that is being deleted to a later run.
+    SELECT p.post_id
+    FROM vetchium.hub_posts AS p
+    WHERE p.country_shard_id = sqlc.arg(country_shard_id)
+      AND p.post_id IN (SELECT picked.post_id FROM picked)
+    FOR KEY SHARE SKIP LOCKED
 ), taken AS (
     DELETE FROM vetchium.hub_post_count_deltas AS d
     USING picked
     WHERE d.delta_id = picked.delta_id
+      AND (
+          picked.post_id IN (SELECT locked.post_id FROM locked)
+          OR NOT EXISTS (
+              SELECT 1 FROM vetchium.hub_posts AS gone
+              WHERE gone.post_id = picked.post_id
+          )
+      )
     RETURNING d.post_id, d.parent_reply_id, d.reply_delta, d.child_delta,
         d.child_row_delta, d.quote_delta, d.repeat_delta
 ), per_post AS (

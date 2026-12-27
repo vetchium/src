@@ -196,7 +196,8 @@ func (r *Receiver) receive(
 		if err != nil {
 			return "", fmt.Errorf("locate federation event destination: %w", err)
 		}
-	} else if r.HoldsShard(event.DestinationCountryShardID) {
+	} else if (proved != nil && proved.destinationHeld) ||
+		(proved == nil && r.HoldsShard(event.DestinationCountryShardID)) {
 		number = event.DestinationCountryShardID
 	}
 	tx, err := shardtx.Begin(ctx, r.config.Pool, number)
@@ -261,10 +262,8 @@ func (r *Receiver) originNumbered(
 	return nil
 }
 
-// receiveInTx writes nothing when it returns an error or a duplicate, so a
-// caller may keep tx for its own writes or route the event elsewhere. proved is
-// nil for an event from this tenant. After an apply it leaves tx naming the
-// destination's number.
+// receiveInTx writes only rows of the destination's number, which tx must name.
+// proved is nil for an event from this tenant.
 func (r *Receiver) receiveInTx(
 	ctx context.Context, tx pgx.Tx, event Event, proved *proof,
 ) (federationspec.EventDeliveryOutcome, error) {
@@ -343,10 +342,6 @@ func (r *Receiver) receiveInTx(
 	if err := r.originNumbered(ctx, q, event, entry, proved); err != nil {
 		return "", err
 	}
-	// TEMPORARY(T33): a local delivery may share tx with the sender's rows.
-	if err := shardtx.Use(ctx, tx, number); err != nil {
-		return "", err
-	}
 	applied := true
 	if err := r.advanceWatermark(ctx, q, event, entry); errors.Is(err, pgx.ErrNoRows) {
 		applied = false
@@ -357,11 +352,6 @@ func (r *Receiver) receiveInTx(
 		if err := entry.handler(ctx, tx, event); err != nil {
 			return "", fmt.Errorf("federation event %s: %w", event.Kind, err)
 		}
-	}
-	// TEMPORARY(T33): a handler that wrote a second local account's rows left
-	// its number named.
-	if err := shardtx.Use(ctx, tx, number); err != nil {
-		return "", err
 	}
 	if err := q.RecordFederationInboxReceipt(ctx,
 		sqlc.RecordFederationInboxReceiptParams{

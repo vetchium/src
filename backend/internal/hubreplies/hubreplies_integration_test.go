@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1227,5 +1228,53 @@ func TestReplyInsertRefusesAPostOrParentRemovedAfterTheReadIntegration(t *testin
 	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_post_replies
         WHERE post_id = $1`, post); got != "2" {
 		t.Fatalf("replies of the post = %s, want the 2 from before", got)
+	}
+}
+
+// The count job locks a post before its counter rows, as a post's delete does,
+// and leaves a post that is being deleted to a later run, so the two cannot
+// deadlock.
+func TestCountJobSkipsAPostBeingDeleted(t *testing.T) {
+	f := newFixture(t)
+	owner := f.newUser()
+	postID := f.newPost(owner, "")
+	f.exec(`INSERT INTO vetchium.hub_post_counters (post_id, reply_count)
+        VALUES ($1, 1)`, postID)
+	f.exec(`INSERT INTO vetchium.hub_post_count_deltas (post_id, reply_delta)
+        VALUES ($1, 1)`, postID)
+	deltas := `SELECT count(*)::text FROM vetchium.hub_post_count_deltas
+        WHERE post_id = $1`
+
+	deletion, err := f.owner.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = deletion.Rollback(f.ctx) }()
+	if _, err := deletion.Exec(f.ctx, `DELETE FROM vetchium.hub_posts
+        WHERE post_id = $1`, postID); err != nil {
+		t.Fatal(err)
+	}
+	number, err := strconv.Atoi(f.scalar(`SELECT country_shard_id::text
+        FROM vetchium.hub_post_count_deltas WHERE post_id = $1`, postID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	if _, err := sqlc.New(f.owner).ApplyHubPostCountDeltas(ctx,
+		sqlc.ApplyHubPostCountDeltasParams{
+			CountryShardID: int32(number), Batch: 1000,
+		}); err != nil {
+		t.Fatalf("apply beside a delete: %v", err)
+	}
+	if got := f.scalar(deltas, postID); got != "1" {
+		t.Fatalf("deltas of a post being deleted = %s", got)
+	}
+	if err := deletion.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.applyCounts()
+	if got := f.scalar(deltas, postID); got != "0" {
+		t.Fatalf("deltas of a deleted post = %s", got)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
 
+	"backend/internal/dbvalue"
 	"backend/internal/shardtest"
 )
 
@@ -144,4 +145,66 @@ func TestABatchRefusesOnlyItsMisdirectedEvent(t *testing.T) {
 	if table.refreshes.Load() != 1 || h.receipts(batch[1].EventID) != 0 {
 		t.Fatalf("refreshes = %d", table.refreshes.Load())
 	}
+}
+
+// A stop between the apply and the completion of the outbox row leaves the
+// event pending; the redelivery finds the receipt and applies nothing.
+func TestAStopBeforeCompletionAppliesOnce(t *testing.T) {
+	for name, origin := range map[string]int32{"same number": 101, "two numbers": 2} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.origin = seedHubUserIn(t, h.owner, origin)
+			destination := seedHubUser(t, h.owner)
+			eventID := h.enqueueFrom(origin, destination,
+				dbvalue.FormatUUID(destination.DID), 1,
+				namePayload{DisplayName: "Once"})
+			stop := h.stopCompletion(eventID)
+			d := h.deliverer(h.receiver("sgp", DatabaseLocator{}),
+				failingRelay(t), nil)
+			h.makeDue(eventID)
+			if _, err := d.Deliver(context.Background()); err == nil {
+				t.Fatal("the completion did not fail")
+			}
+			if h.outbox(eventID).delivered || h.receipts(eventID) != 1 ||
+				h.calls.Load() != 1 {
+				t.Fatalf("after the stop: %d receipts, %d calls",
+					h.receipts(eventID), h.calls.Load())
+			}
+			stop()
+			if state := h.deliver(d, eventID); !state.delivered {
+				t.Fatalf("outbox = %+v", state)
+			}
+			if h.calls.Load() != 1 ||
+				h.historyOutcome(eventID) != string(federationspec.EventDuplicate) {
+				t.Fatalf("calls = %d, outcome = %q",
+					h.calls.Load(), h.historyOutcome(eventID))
+			}
+		})
+	}
+}
+
+// stopCompletion makes moving eventID to the history fail until the returned
+// function is called.
+func (h *harness) stopCompletion(eventID pgtype.UUID) func() {
+	h.t.Helper()
+	exec := func(sql string) {
+		h.t.Helper()
+		if _, err := h.owner.Exec(context.Background(), sql); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	remove := func() {
+		exec(`DROP TRIGGER IF EXISTS test_stop_completion
+            ON vetchium.federation_outbox_history`)
+		exec(`DROP FUNCTION IF EXISTS vetchium.test_stop_completion()`)
+	}
+	h.t.Cleanup(remove)
+	exec(`CREATE FUNCTION vetchium.test_stop_completion() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'stopped before completion'; END $$`)
+	exec(`CREATE TRIGGER test_stop_completion
+        BEFORE INSERT ON vetchium.federation_outbox_history
+        FOR EACH ROW WHEN (NEW.event_id = '` + dbvalue.FormatUUID(eventID) + `')
+        EXECUTE FUNCTION vetchium.test_stop_completion()`)
+	return remove
 }

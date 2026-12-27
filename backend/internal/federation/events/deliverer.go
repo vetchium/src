@@ -42,8 +42,7 @@ const (
 type DelivererConfig struct {
 	Pool     *pgxpool.Pool
 	TenantID string
-	// Receiver applies events whose destination this tenant homes, in the
-	// transaction that completes them.
+	// Receiver applies events whose destination this tenant homes.
 	Receiver *Receiver
 	Relay    Relay
 	Log      *slog.Logger
@@ -102,9 +101,6 @@ type batchResult struct {
 // disposition is what became of one claimed event.
 type disposition struct {
 	outcome federationspec.EventDeliveryOutcome
-	// moved is set for a local event whose row already left the outbox in
-	// the transaction that applied it.
-	moved bool
 	// fail stops delivery for good, for the reason; otherwise a blank outcome
 	// schedules a retry for the reason.
 	fail   bool
@@ -123,7 +119,7 @@ type claimedEvent struct {
 
 // deliverBatch claims one batch and settles every claimed event.
 //
-//vetchium:multiple-commits commits the claim before contacting destination tenants, then each local event and the batch outcomes
+//vetchium:multiple-commits commits the claim, then each local event with its destination's number, then the outcomes with the senders' numbers
 func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 	leaseToken, err := dbvalue.NewUUID()
 	if err != nil {
@@ -166,12 +162,9 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 			settled[i] = disposition{fail: true, reason: "event older than the delivery age limit"}
 		}
 	}
-	remote, err := d.deliverLocally(
-		ctx, claims, leaseToken, settled, now.Add(d.config.LeaseTTL/3),
+	remote := d.deliverLocally(
+		ctx, claims, settled, now.Add(d.config.LeaseTTL/3),
 	)
-	if err != nil {
-		return result, err
-	}
 	if len(remote) > 0 {
 		d.deliverRemotely(ctx, claims, remote, settled)
 	}
@@ -180,9 +173,7 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 	for i, outcome := range settled {
 		switch {
 		case outcome.delivered():
-			if !outcome.moved {
-				completed = append(completed, i)
-			}
+			completed = append(completed, i)
 			result.delivered++
 		case outcome.deferred:
 		case outcome.fail:
@@ -195,7 +186,7 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 			result.retried++
 		}
 	}
-	if err := d.completeRemote(ctx, claims, completed, settled, leaseToken); err != nil {
+	if err := d.completeDelivered(ctx, claims, completed, settled, leaseToken); err != nil {
 		return result, err
 	}
 	if err := d.retry(ctx, claims, retried, settled, leaseToken); err != nil {
@@ -260,14 +251,14 @@ func byNumber(claims []claimedEvent, indexes []int) map[int32][]int {
 }
 
 // deliverLocally applies each event this tenant homes in a transaction of its
-// own that also completes it, so one failing event never rolls back another.
+// own, so one failing event never rolls back another.
 // It returns the indexes of the events homed elsewhere, which settled leaves
 // for deliverRemotely; every local event is settled, or deferred once applyUntil
 // has passed so the relay call and the settling commits fit in the lease.
 func (d *Deliverer) deliverLocally(
-	ctx context.Context, claims []claimedEvent, leaseToken pgtype.UUID,
+	ctx context.Context, claims []claimedEvent,
 	settled []disposition, applyUntil time.Time,
-) ([]int, error) {
+) []int {
 	type destination struct {
 		principal Principal
 		number    int32
@@ -305,62 +296,34 @@ func (d *Deliverer) deliverLocally(
 			continue
 		}
 		claim.event.DestinationCountryShardID = number
-		outcome, err := d.applyLocally(ctx, claim, number, leaseToken)
-		if err != nil {
-			return nil, err
-		}
-		settled[i] = outcome
+		settled[i] = d.applyLocally(ctx, claim.event)
 	}
-	return remote, nil
+	return remote
 }
 
-// applyLocally receives claim in a transaction that also moves its outbox row
-// to the history. A refusal or a handler error is the event's disposition; an
-// error is a database failure.
+// applyLocally applies claim in a transaction that names the destination's
+// number. Its outbox row, which has the sender's number, is completed in a
+// later transaction; a redelivery after a stop between the two finds the inbox
+// receipt and applies nothing. A refusal or an error is the event's
+// disposition.
 func (d *Deliverer) applyLocally(
-	ctx context.Context, claim claimedEvent, number int32,
-	leaseToken pgtype.UUID,
-) (disposition, error) {
-	tx, err := shardtx.Begin(ctx, d.config.Pool, number)
-	if err != nil {
-		return disposition{}, fmt.Errorf("begin federation event: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	outcome, err := d.config.Receiver.receiveInTx(ctx, tx, claim.event, nil)
+	ctx context.Context, event Event,
+) disposition {
+	outcome, err := d.config.Receiver.receive(ctx, event, nil)
 	switch {
 	case errors.Is(err, ErrMisdirected):
 		// The principal moved after it was located.
-		return disposition{reason: err.Error()}, nil
+		return disposition{reason: err.Error()}
 	case errors.Is(err, ErrEventConflict):
-		return disposition{fail: true, reason: "event id conflict at destination"}, nil
+		return disposition{fail: true, reason: "event id conflict at destination"}
 	case errors.Is(err, ErrOriginMismatch):
-		return disposition{fail: true, reason: "event origin not homed here"}, nil
+		return disposition{fail: true, reason: "event origin not homed here"}
 	case errors.Is(err, ErrWrongDestinationForm):
-		return disposition{fail: true, reason: err.Error()}, nil
+		return disposition{fail: true, reason: err.Error()}
 	case err != nil:
-		return disposition{reason: err.Error()}, nil
+		return disposition{reason: err.Error()}
 	}
-	// TEMPORARY(T33): the outbox row has the sender's number.
-	if err := shardtx.Use(ctx, tx, claim.row.CountryShardID); err != nil {
-		return disposition{}, err
-	}
-	moved, err := sqlc.New(tx).CompleteFederationOutboxEvents(ctx,
-		sqlc.CompleteFederationOutboxEventsParams{
-			CountryShardID: claim.row.CountryShardID,
-			EventIds:       []pgtype.UUID{claim.row.EventID},
-			Outcomes:       []string{string(outcome)},
-			LeaseToken:     leaseToken,
-		})
-	if err != nil {
-		return disposition{}, fmt.Errorf("complete federation event: %w", err)
-	}
-	if moved != 1 {
-		d.leaseLost(ctx, 1-int(moved))
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return disposition{}, fmt.Errorf("commit federation event: %w", err)
-	}
-	return disposition{outcome: outcome, moved: true}, nil
+	return disposition{outcome: outcome}
 }
 
 // claimedDestination is the principal of a claimed row, or the zero value for
@@ -418,11 +381,11 @@ func answer(delivery Delivery) disposition {
 	}
 }
 
-// completeRemote moves the delivered remote events to the history, in one
+// completeDelivered moves the delivered events to the history, in one
 // statement for each sender number.
 //
 //vetchium:multiple-commits commits the outcomes of each sender number
-func (d *Deliverer) completeRemote(
+func (d *Deliverer) completeDelivered(
 	ctx context.Context, claims []claimedEvent, indexes []int,
 	settled []disposition, leaseToken pgtype.UUID,
 ) error {

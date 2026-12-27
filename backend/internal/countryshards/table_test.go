@@ -131,3 +131,35 @@ func TestConcurrentRefreshesAreOneRequest(t *testing.T) {
 		t.Fatalf("calls = %d", calls)
 	}
 }
+
+type recordingStore struct{ saved []directoryspec.CountryShard }
+
+func (s *recordingStore) Load(context.Context) ([]directoryspec.CountryShard, error) {
+	return nil, nil
+}
+
+func (s *recordingStore) Save(_ context.Context, shards []directoryspec.CountryShard) error {
+	s.saved = shards
+	return nil
+}
+
+// Every process locks the stored rows in the order saved.
+func TestSaveIsInIDOrder(t *testing.T) {
+	var shards []directoryspec.CountryShard
+	for id := countryshards.ID(20); id > 0; id-- {
+		shards = append(shards, shard(id, "usa1", 1))
+	}
+	store := &recordingStore{}
+	table := countryshards.NewTable(&source{shards: shards}, store, "sgp")
+	if err := table.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for i, saved := range store.saved {
+		if saved.CountryShardID != countryshards.ID(i+1) {
+			t.Fatalf("saved[%d] = %d", i, saved.CountryShardID)
+		}
+	}
+	if len(store.saved) != len(shards) {
+		t.Fatalf("saved %d rows", len(store.saved))
+	}
+}
