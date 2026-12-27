@@ -44,7 +44,7 @@ func (w *Worker) reapHubRelationships(ctx context.Context) error {
 	for _, step := range steps {
 		numbers, err := step.shards(ctx)
 		if err == nil {
-			err = eachCountryShard(ctx, numbers, maxDrainBatches,
+			err = eachCountryShard(ctx, numbers, drainShards,
 				func(number int32) (bool, error) {
 					count, err := w.reapHubRelationshipBatch(ctx, step, number)
 					return count >= hubRelationshipReapBatch, err

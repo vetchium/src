@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,11 @@ import (
 
 // noAccountShard is the country_shard of the rows that belong to no account.
 const noAccountShard int32 = 0
+
+// drainShards is the maxBatches of a job that runs until no number has more
+// due rows. Such a job's batches remove or change the rows that they select,
+// so it ends.
+const drainShards = math.MaxInt32
 
 // shardWrite runs work with queries bound to a transaction that names number,
 // and commits unless work fails.

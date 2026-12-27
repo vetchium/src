@@ -120,7 +120,7 @@ func (w *Worker) pruneFederationHistory(ctx context.Context) error {
 	for _, step := range steps {
 		numbers, err := step.shards(ctx)
 		if err == nil {
-			err = eachCountryShard(ctx, numbers, maxDrainBatches,
+			err = eachCountryShard(ctx, numbers, drainShards,
 				func(number int32) (bool, error) {
 					count, err := w.pruneBatch(ctx, step, number, keep)
 					return count >= retentionBatch, err

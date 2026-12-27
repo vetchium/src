@@ -13,17 +13,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// hubTimelineReaderPage is how many over-limit readers one lookup returns.
+// hubTimelineReaderPage is how many over-limit readers one lookup returns when
+// the worker sets no other size.
 const hubTimelineReaderPage = 100
 
 // hubTimelineTrimBatch bounds the rows one commit deletes (PST-TL-008).
 const hubTimelineTrimBatch = 1000
 
 // trimStep deletes one batch of one table and returns the rows deleted.
-// maxDrainBatches bounds the batches of one step of a run; a larger backlog
-// completes over later runs.
-const maxDrainBatches = 100
-
 type trimStep struct {
 	table string
 	// shards lists the country_shards that have rows for run.
@@ -76,7 +73,7 @@ func (w *Worker) trimHubTimelines(ctx context.Context) error {
 		} else {
 			var numbers []int32
 			if numbers, err = step.shards(ctx); err == nil {
-				err = eachCountryShard(ctx, numbers, maxDrainBatches,
+				err = eachCountryShard(ctx, numbers, drainShards,
 					func(number int32) (bool, error) {
 						count, err := w.trimHubTimelineBatch(ctx, step, number)
 						return count >= hubTimelineTrimBatch, err
@@ -124,39 +121,46 @@ func (w *Worker) trimHubTimelineBatch(
 
 // trimOverLimitTimelines trims each Timeline with more than
 // hubfollows.MaxTimelineEntries entries to its newest entries by (entry_at,
-// post_id). One ordered pass over the list index finds the readers a page at
-// a time, so a run costs a scan of the index and no per-reader probes.
+// post_id). One ordered pass in reader order finds the readers of all numbers
+// a page at a time, so a run costs one scan of an index and no per-reader
+// probes. The cursor only advances, so the pass ends. A number that fails is
+// left for a later run and the others continue (CS-WRT-005).
 func (w *Worker) trimOverLimitTimelines(ctx context.Context) error {
-	numbers, err := w.queries.ListOverLimitHubTimelineShards(
-		ctx, hubfollows.MaxTimelineEntries)
-	if err != nil {
-		return fmt.Errorf("list country shards with long timelines: %w", err)
+	page := w.timelineReaderPage
+	if page <= 0 {
+		page = hubTimelineReaderPage
 	}
-	// Each number pages over its own readers.
-	after := make(map[int32]pgtype.UUID, len(numbers))
-	for _, number := range numbers {
-		after[number] = pgtype.UUID{Valid: true}
+	after := pgtype.UUID{Valid: true}
+	failed := map[int32]bool{}
+	var failures []error
+	for {
+		readers, err := w.queries.ListOverLimitHubTimelineReaders(ctx,
+			sqlc.ListOverLimitHubTimelineReadersParams{
+				AfterReader: after, Keep: hubfollows.MaxTimelineEntries,
+				PageLimit: int32(page),
+			})
+		if err != nil {
+			failures = append(failures,
+				fmt.Errorf("list over-limit timelines: %w", err))
+			return errors.Join(failures...)
+		}
+		for _, row := range readers {
+			after = row.ReaderHubUserDid
+			if failed[row.CountryShardID] {
+				continue
+			}
+			if err := w.trimReaderTimeline(
+				ctx, row.CountryShardID, row.ReaderHubUserDid,
+			); err != nil {
+				failed[row.CountryShardID] = true
+				failures = append(failures, fmt.Errorf(
+					"country shard %d: %w", row.CountryShardID, err))
+			}
+		}
+		if len(readers) < page || ctx.Err() != nil {
+			return errors.Join(failures...)
+		}
 	}
-	return eachCountryShard(ctx, numbers, maxDrainBatches,
-		func(number int32) (bool, error) {
-			readers, err := w.queries.ListOverLimitHubTimelineReaders(ctx,
-				sqlc.ListOverLimitHubTimelineReadersParams{
-					CountryShardID: number, AfterReader: after[number],
-					Keep: hubfollows.MaxTimelineEntries, PageLimit: hubTimelineReaderPage,
-				})
-			if err != nil {
-				return false, fmt.Errorf("list over-limit timelines: %w", err)
-			}
-			for _, row := range readers {
-				after[number] = row.ReaderHubUserDid
-				if err := w.trimReaderTimeline(
-					ctx, number, row.ReaderHubUserDid,
-				); err != nil {
-					return false, err
-				}
-			}
-			return len(readers) >= hubTimelineReaderPage, nil
-		})
 }
 
 func (w *Worker) trimReaderTimeline(
@@ -170,14 +174,10 @@ func (w *Worker) trimReaderTimeline(
 					Batch: hubTimelineTrimBatch,
 				})
 		}}
-	for range maxDrainBatches {
+	for {
 		count, err := w.trimHubTimelineBatch(ctx, step, number)
-		if err != nil {
+		if err != nil || count < hubTimelineTrimBatch {
 			return err
 		}
-		if count < hubTimelineTrimBatch {
-			break
-		}
 	}
-	return nil
 }

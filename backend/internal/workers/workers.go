@@ -89,6 +89,7 @@ type Worker struct {
 	chatRequestExpiryDB               *pgxpool.Pool
 	hubPostDB                         *pgxpool.Pool
 	fanOutBudget                      time.Duration
+	timelineReaderPage                int
 	countBudget                       time.Duration
 	orgQueries                        orgEmailQueries
 	orgWrite                          shardWrite[orgEmailQueries]

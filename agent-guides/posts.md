@@ -763,8 +763,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `entry_at` more than 90 days old, each Timeline's entries beyond its newest
   1,000 by `(entry_at, post_id)`, and `hub_follow_log` rows more than 24 hours
   old, at most 1,000 rows of one table in each commit, and audits each
-  commit. It finds over-limit readers with one grouped count in an
-  index-only scan, 100 readers at a time (about 100 ms for 1 million entries).
+  commit. It finds the over-limit readers of all numbers with one ordered
+  grouped count over an index, 100 readers at a time. A run continues until no
+  due row and no over-limit reader is left. A number that fails waits for the
+  next run; the others continue.
 - **PST-TL-009** Fan-out sends one event for each post and `country_shard`,
   not for each follower, and none for the author's own number (CS-MSG-006). A
   new post reaches every follower's Timeline within 2 minutes at p99 while the

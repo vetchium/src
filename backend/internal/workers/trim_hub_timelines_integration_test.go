@@ -112,7 +112,10 @@ func TestTrimHubTimelinesKeepsTheNewest1000OfEachReaderIntegration(t *testing.T)
 	}
 	bigNewest, bigKeptOldest := newestOf(big), oldestOf(big)
 
-	if err := f.worker().trimHubTimelines(f.ctx); err != nil {
+	// A page of one reader: the second over-limit reader is on the next page.
+	worker := f.worker()
+	worker.timelineReaderPage = 1
+	if err := worker.trimHubTimelines(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	count := func(reader any) string {

@@ -128,13 +128,12 @@ WHERE vetchium.hub_timeline_entries.repeater_hub_user_did IS NOT NULL
       = EXCLUDED.author_hub_user_did;
 
 -- Readers with more than `keep` entries after `after_reader`, in reader order,
--- found by one ordered index-only pass that stops at page_limit hits
--- (PST-TL-008).
+-- found by one ordered index-only pass that stops at page_limit hits. A reader
+-- has one number, so reader order alone is a complete keyset (PST-TL-008).
 -- name: ListOverLimitHubTimelineReaders :many
 SELECT e.reader_hub_user_did, e.country_shard_id
 FROM vetchium.hub_timeline_entries AS e
 WHERE e.reader_hub_user_did > sqlc.arg(after_reader)::uuid
-  AND e.country_shard_id = sqlc.arg(country_shard_id)
 GROUP BY e.reader_hub_user_did, e.country_shard_id
 HAVING count(*) > sqlc.arg(keep)::int
 ORDER BY e.reader_hub_user_did
@@ -306,9 +305,3 @@ WHERE entry_at < sqlc.arg(before)::timestamptz;
 SELECT DISTINCT country_shard_id
 FROM vetchium.hub_follow_log
 WHERE followed_at < sqlc.arg(before)::timestamptz;
-
--- name: ListOverLimitHubTimelineShards :many
-SELECT DISTINCT e.country_shard_id
-FROM vetchium.hub_timeline_entries AS e
-GROUP BY e.reader_hub_user_did, e.country_shard_id
-HAVING count(*) > sqlc.arg(keep)::int;
