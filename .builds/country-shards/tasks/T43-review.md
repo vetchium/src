@@ -33,9 +33,29 @@ BRIEF "Common rules", and all of `make test`.
 
 ## Notes
 
-Round 1 is finished: all five reviewers reported. Every finding of A, B and C
-is fixed.
-Next: run the full suite, then start round 2 with new Opus reviewers.
+Round 1 (A, B, C) is fixed and the full suite passed on `afc6961c`. Round 2 is
+finished: four reviewers, nothing important, the minor findings of section D.
+Next: fix D, run the full suite, then round 3 with new reviewers.
+
+### D. Round 2, all minor
+
+1. `workers/warn_hub_subscription_expiry.go:76`: 10 batches are shared by all numbers and the query returns warned users again, so a busy number never gets past its first rows. Leave out in SQL the users whose notice for the due lead is recorded, and drain. Correct the comment there and at `drainShards`.
+2. CS-WRT-005: seven recovery lists read all numbers under one limit: `ListRecoverableHubSignupCompletions`, `ListRecoverableOrgSignupCompletions`, `ListDueOrgDomains`, `ListOrgDomainsPastGrace`, `ListPendingOrgDomainCommands`, `ListRecoverableHubAccountEmailChanges`, `ListRecoverableFederationCommands`. List the due numbers, then a bounded batch for each.
+3. `openingsearch/search.go` `merge` and `publicopeningclient/search.go`: another tenant's answer with a publication time in the far future sorts first and replaces the real Opening. Refuse a time in the future (allow clock skew). State in the design, section 9, that search trusts each tenant to answer only for its own Orgs.
+4. `OpeningSearchPage.tsx:145`: the focus is lost when the error's own retry succeeds but a location is missing. Decide by whether the pressed button is gone. Test it.
+5. `otherRegion` in the Hub locales (en, de, ta), shown by `ApplicationsPage.tsx:255`: tells the user to sign in to a region. Say that the link belongs to another account and to sign in with its email address.
+6. Delete `regionNameOf` in `hub-ui/src/features/regions/names.ts`.
+7. `typespec/problem/hub/signup.tsp:52`: drop "and selects it for sign-in".
+8. Design line 364 against line 361 and CS-CPY-003: a profile page and a card are read by handle, so they need the directory. Decision: keep the code, correct the design. Posts work.
+9. `degraded/directory-down.spec.ts:454,502,503`: assert the exact answers, no active account, and the unchanged address.
+10. `degraded/message-numbers.spec.ts:70`: assert `EventOriginMismatchError`, here and at the last `deliver("sgp")`.
+11. CS-TBL-005 and design line 594: say "is a UUID, never an identity column".
+12. `shardtest/shardtest.go`, comment on `Number`: there is no default 1.
+13. CS-GEN-004 has no test: add a contract test that no Hub, Orgs, or Admin operation or browser problem carries a `country_shard` member.
+14. `countrytable/table.go:43` accepts tenant ids that the database refuses. Use the database's pattern.
+15. Add to `docs/todo.md` (on `main`, not fixed here), shortly: `OwnerHandle` of block and unfollow events is not checked and unfollow reads by it; `validGetMany` does not compare the owner handle; the domains in agency pointer and engagement payloads are not checked against the sending Org; `hub-timeline-post-added` does not prove the post's author; a mail server's refusal can put a recipient address into the worker log (`email/smtp.go:83`); `ListPendingOrgDomainCommands` orders by a time that a failure does not change.
+
+### Round 1
 
 "Read" means that the main session also confirmed the code path by reading.
 Nothing was reproduced in a running stack, except A8's JSON decoding, which a
