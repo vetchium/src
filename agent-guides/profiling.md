@@ -160,7 +160,8 @@ code, targets, or text: it can be any Linux or macOS machine.
   count, before any write when a database holds more than a target, holds
   numbers other than 1..n, has a tenant and global count that differ, or holds
   an Org whose user count is not `ORG_USERS`. The same totals again insert
-  nothing. Hub user `n` of region `r`
+  nothing. A user who accepted a seeded invitation is not counted. Hub user
+  `n` of region `r`
   has handle `prf<r>00-<n>` (`<n>` as 11 digits, because the handle shape
   is 8 characters, a hyphen, and 11 characters) and email
   `user<n>@<r>.profiling.test`. Org `n`
@@ -174,12 +175,24 @@ code, targets, or text: it can be any Linux or macOS machine.
   `deploy/profiling/.secrets/profiling_session_key`, of region, kind (`hub` or
   `org`), account number, and Org user number, in hex: the 64-character shape
   the login API issues. The row stores its SHA-256. Each run writes
-  `deploy/profiling/.state/accounts.json` with each region's base URLs, Hub
-  users (handle, token), and Orgs (domain, users with email and token) for
-  every account, old and new.
+  `deploy/profiling/.state/accounts.json` with the shared password, each
+  region's base URLs, Hub users (handle, token), and Orgs (domain, users with
+  email and token; the invitation tokens of each region's Org 1) for every
+  account, old and new.
 - **PRF-SEED-008** The `seed` goal runs the seeder on the control host
   through SSH local forwards to each host's PostgreSQL, which binds
   `127.0.0.1:5432` only.
+- **PRF-SEED-009** Each tenant holds two country shard numbers: `sgp` SG and
+  MY, `deu` DE and AT. Account `n` takes the first country when `n` is odd and
+  the second when it is even, and one transaction writes one number. The
+  deploy's `country-shards apply` comes first. The services create the key of
+  each number (CS-KEY-001); the seeder writes none.
+- **PRF-SEED-010** Each tenant's `account_country_shards` gets the number of
+  every seeded Hub user and Org of the other tenant, as a directory lookup
+  would leave it.
+- **PRF-SEED-011** Org 1 of each region has 100 pending invitations,
+  `invitee<m>@org1.<r>.profiling.test`, sent by its first user, with no
+  permission and no email.
 
 ## Load
 
@@ -235,8 +248,20 @@ code, targets, or text: it can be any Linux or macOS machine.
 - **PRF-LOAD-009** `mixed` runs the Timeline, Openings, and pipeline workloads
   together at 60%, 30%, and 10% of `RATE`. Its `setup()` logs
   `PROFILING_HOLD_START=<unix>` and `PROFILING_HOLD_END=<unix>`, `WARMUP` and
-  `HOLD` after the start of the scenarios. There are no standalone workload
-  scenarios.
+  `HOLD` after the start of the scenarios. The Timeline, Openings, and
+  pipeline workloads run only inside `mixed`.
+- **PRF-LOAD-015** `contention` runs the pairs of `docs/query-locking.md`
+  section 5 at fixed rates a minute for `HOLD` (default 5m) in one region,
+  `CONTENTION_REGION` (default the first): 120 applications to one Opening, 6
+  new Openings of its Org, 120 chat requests to one agency, 30 sign-ins with a
+  second factor, 6 posts of an author with 100 followers, and 12 invitation
+  acceptances. It also runs 12 sign-in lookups and 60 Opening searches of each
+  kind: fixed filters, answered for the other tenants from the cache, and a
+  keyword, which asks them. Its `setup()` builds the Listing, the engagement,
+  the Opening, the second factors of the last 20 Hub users, and the follows.
+  Those 20 lose their seeded sessions and the invitations are used, so
+  `make -C deploy/profiling contention` runs it once, after the last sizing of a
+  deploy. No verdict reads it.
 - **PRF-LOAD-010** Thresholds report `http_req_failed` below 1% and
   `http_req_duration` `p(99)` below 1000 ms without aborting the run. A crossed
   threshold makes k6 exit 99; the run for `mixed` goes on and the evaluator

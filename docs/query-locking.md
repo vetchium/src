@@ -16,7 +16,8 @@ valid. The inventory needs a new count after that change.
 
 Not verified:
 
-- No load test ran. Q5 holds the only measurement.
+- No sizing ran on the profiling environment. Section 5 holds a small run on
+  one laptop, and Q5 a benchmark.
 - Lock tests cover `orgs`, `hub_users`, and `hub_posts`
   (`backend/internal/db/lock_modes_integration_test.go`). Other conflicts in
   section 1 come from the PostgreSQL row-lock rules.
@@ -190,6 +191,47 @@ deployment file sets them.
 | Many Hub users send chat requests to one agency | Q4 |
 | Users sign in with TOTP while an author with many followers posts | Q3 |
 | Users accept invitations to one Org while others apply to it | Q1, Q2 |
+
+The k6 scenario `contention` runs the four together
+(`make -C deploy/profiling contention`, after `make profiling`).
+
+### Measured on one laptop, 2026-12-27
+
+Not a sizing. The CI stack of four tenants on one Apple M3 Pro (12 cores, 36 GB;
+Docker had 12 CPUs and 17.5 GiB), so no network latency. `sgp` and `deu` each
+held 300 Hub users, 10 Orgs, and the content of the three seeding phases, under
+two country shard numbers each.
+
+`contention` in `sgp` for 3 minutes, about 7 requests each second. No sample of
+`pg_blocking_pids`, taken 793 times, showed a waiting query, and PostgreSQL
+counted no deadlock. Times are in milliseconds.
+
+| Request | Each minute | Median | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Apply to the one Opening | 120 | 10.9 | 23.2 | 29.0 |
+| Chat request to the one agency | 120 | 12.9 | 30.5 | 36.7 |
+| Sign-in: password, then second factor | 30 | 31.4 | 83.4 | 86.8 |
+| Post of an author with 100 followers | 6 | 10.8 | 21.0 | 24.9 |
+| Sign-in lookup (`find-hub-account`, `find-org`) | 24 | 10.1 | 15.7 | 20.7 |
+| Opening search with fixed filters: other tenants' answers from the cache | 60 | 4.6 | 14.3 | 17.7 |
+| Opening search with a keyword: every tenant asked, no cache | 60 | 18.6 | 33.4 | 39.8 |
+
+The cache keeps an answer for 5 minutes, so the first search of the run filled
+it. All four tenants answered.
+
+Requests between two accounts of one tenant, one client, 40 of each, median
+and p95 in milliseconds. Between two numbers, each takes several commits.
+
+| Request | Same number | Two numbers |
+| --- | ---: | ---: |
+| Follow | 14.5 / 24.0 | 15.5 / 25.0 |
+| Reply | 6 / 11.2 | 7 / 9 |
+| Apply | 6 / 7.0 | 6 / 8 |
+
+One run of `fan-out-hub-posts` over 100 queued posts, 60 of them by one author,
+wrote 3,300 entries for readers of the authors' own numbers. It committed once
+for each number, after 19 ms and 119 ms. Readers' rows stay share-locked until
+that commit (PST-TL-005). No query was seen waiting.
 
 To test one conflict by hand, hold the first statement in one `psql` session and
 run the second in another. The second waits with `FOR UPDATE` and runs with

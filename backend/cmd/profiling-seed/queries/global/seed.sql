@@ -147,3 +147,18 @@ FROM (
         unnest(sqlc.arg(activated_payloads)::text[]) AS activated_payload
 ) AS seed
 WHERE seed.org_did IN (SELECT org_did FROM domain);
+
+-- The number of every seeded Hub user and Org of one tenant.
+-- name: ListSeededAccountShards :many
+SELECT p.hub_user_did AS account_did, 'hub_user'::text AS principal_type,
+    p.country_shard_id
+FROM vetchium.hub_principals AS p
+JOIN vetchium.hub_profile_slugs AS s ON s.hub_user_did = p.hub_user_did
+WHERE s.kind = 'handle'
+  AND starts_with(s.slug, sqlc.arg(handle_prefix)::text)
+UNION ALL
+SELECT p.org_did, 'org'::text, p.country_shard_id
+FROM vetchium.org_principals AS p
+JOIN vetchium.org_domains AS d ON d.org_did = p.org_did
+WHERE right(d.domain, length(sqlc.arg(domain_suffix)::text))
+    = sqlc.arg(domain_suffix)::text;

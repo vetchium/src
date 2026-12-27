@@ -109,7 +109,7 @@ endef
 
 
 .PHONY: check-hosts secrets render deploy monitoring seed sizings-check \
-	sizings info clean
+	sizings contention info clean
 
 # Stops at the first host that the deploy cannot use, before anything is
 # removed: SSH, the clock, and Docker. It installs nothing. The snap Docker passes `docker version` but
@@ -465,6 +465,18 @@ sizings:
 	echo; echo "Selected sizings: $$selection"; \
 	awk '/^## /{exit} {print}' "$$dir/report.md"; \
 	echo "Report: $$dir/report.md"
+
+# The contention scenario against the data of the last sizing (PRF-LOAD-015).
+# It ends the sessions of some users and takes the seeded invitations, so it
+# runs last on a deploy.
+contention:
+	$(require_hosts)
+	@LOAD_HOSTS='$(LOAD_HOSTS)' PROFILING_RUN='$(PROFILING_RUN)' \
+		PROFILING_SSH_USER='$(PROFILING_SSH_USER)' PROFILING_SSH_OPTS='$(PROFILING_SSH_OPTS)' \
+		PROFILING_REMOTE_DIR='$(PROFILING_REMOTE_DIR)' STATE='$(STATE)' REPORTS='$(REPORTS)' \
+		MONITORING_NETWORK='$(MONITORING_NETWORK)' HOLD='$(HOLD)' \
+		CONTENTION_REGION='$(CONTENTION_REGION)' \
+		SCENARIO=contention SIZING=contention ./load.sh
 
 # Names secret files rather than printing their contents.
 info:

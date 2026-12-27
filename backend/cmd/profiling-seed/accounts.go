@@ -8,7 +8,9 @@ import (
 
 // accountsFile is the document the k6 scenarios read (PRF-SEED-007).
 type accountsFile struct {
-	Regions map[string]*regionAccounts `json:"regions"`
+	// Password is what every seeded user signs in with.
+	Password string                     `json:"password"`
+	Regions  map[string]*regionAccounts `json:"regions"`
 }
 
 type regionAccounts struct {
@@ -25,6 +27,9 @@ type hubAccount struct {
 type orgAccount struct {
 	Domain string           `json:"domain"`
 	Users  []orgUserAccount `json:"users"`
+	// Invitations are the tokens of the pending invitations; only the first
+	// Org of a tenant has them.
+	Invitations []string `json:"invitations,omitempty"`
 }
 
 type orgUserAccount struct {

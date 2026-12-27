@@ -757,3 +757,21 @@ The times are medians.
 
 The difference is within the noise of the test. A row with the correct number
 starts no function: the condition of the trigger is all that runs.
+
+A run on 2026-12-27 put load on four tenants on one laptop, without network
+latency. It is not a sizing. [`query-locking.md`](../query-locking.md) section 5
+has the machine, the data, and the figures.
+
+| Path | Median | p95 |
+| --- | ---: | ---: |
+| Sign-in lookup | 10.1 ms | 15.7 ms |
+| Opening search, other tenants' answers from the cache | 4.6 ms | 14.3 ms |
+| Opening search, no cache, four tenants | 18.6 ms | 33.4 ms |
+| Follow between two numbers of one tenant (same number: 14.5 ms) | 15.5 ms | 25.0 ms |
+
+Not measured:
+
+- The smallest sizing, and so any capacity figure. It needs three Linux hosts
+  reachable by SSH and published images of the build.
+- Opening search between real locations.
+- Events between tenants for one post, when followers are in many countries.

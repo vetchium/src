@@ -74,7 +74,8 @@ export class Api {
     const name = `/api/${this.role}/${operation}`;
     const response = http.post(`${baseURL(this.region)}${name}`, payload, {
       headers: {
-        Authorization: `Bearer ${this.token}`,
+        // An empty token is a request without a session, such as a sign-in.
+        ...(this.token !== "" && { Authorization: `Bearer ${this.token}` }),
         "Content-Type": contentType,
         "Idempotency-Key": idempotencyKey(),
       },

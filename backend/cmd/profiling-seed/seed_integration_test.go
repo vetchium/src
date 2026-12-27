@@ -38,26 +38,47 @@ func scratchPool(t *testing.T, variable string) *pgxpool.Pool {
 	return pool
 }
 
-// removeSeeded deletes what the seeder wrote. The scratch databases are
-// shared, and the owner role is exempt from the audit trigger.
-// addCountryShards gives the directory the rows that country-shards apply
-// adds before a profiling seed.
-func addCountryShards(t *testing.T, global *pgxpool.Pool) {
+// addCountryShards gives the directory and the tenant the rows that
+// country-shards apply adds before a profiling seed.
+func addCountryShards(t *testing.T, tenant, global *pgxpool.Pool) {
 	t.Helper()
+	ctx := context.Background()
 	for _, region := range regionTable {
-		if _, err := global.Exec(context.Background(), `
-            INSERT INTO vetchium.country_shards (data_country, tenant_id)
-            VALUES ($1, $2)
-            ON CONFLICT DO NOTHING`, region.country, region.id); err != nil {
-			t.Fatal(err)
+		for _, country := range region.countries {
+			if _, err := global.Exec(ctx, `
+				INSERT INTO vetchium.country_shards (data_country, tenant_id)
+				VALUES ($1, $2)
+				ON CONFLICT DO NOTHING`, country, region.id); err != nil {
+				t.Fatal(err)
+			}
+			var number int32
+			if err := global.QueryRow(ctx, `
+				SELECT country_shard_id FROM vetchium.country_shards
+				WHERE data_country = $1 AND tenant_id = $2`,
+				country, region.id).Scan(&number); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tenant.Exec(ctx, `
+				INSERT INTO vetchium.country_shards (
+					country_shard_id, data_country, tenant_id, version
+				) VALUES ($1, $2, $3, 1)
+				ON CONFLICT DO NOTHING`, number, country, region.id); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }
 
+// removeSeeded deletes what the seeder wrote. The scratch databases are
+// shared, and the owner role is exempt from the audit trigger.
 func removeSeeded(t *testing.T, tenant, global *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background()
 	for _, statement := range []string{
+		`DELETE FROM vetchium.account_country_shards WHERE account_did IN (
+			SELECT hub_user_did FROM vetchium.hub_users WHERE handle LIKE 'prf%00-%'
+			UNION ALL
+			SELECT org_did FROM vetchium.orgs WHERE display_name LIKE 'Profiling Org %')`,
 		`DELETE FROM vetchium.hub_users WHERE handle LIKE 'prf%00-%'`,
 		`DELETE FROM vetchium.orgs WHERE display_name LIKE 'Profiling Org %'`,
 		`DELETE FROM vetchium.audit_events WHERE source = 'profiling-seed'`,
@@ -135,7 +156,7 @@ func quietLog() *slog.Logger {
 func TestSeedIsAdditive(t *testing.T) {
 	tenantPool := scratchPool(t, "TENANT_DATABASE_URL")
 	globalPool := scratchPool(t, "GLOBAL_DATABASE_URL")
-	addCountryShards(t, globalPool)
+	addCountryShards(t, tenantPool, globalPool)
 	removeSeeded(t, tenantPool, globalPool)
 	t.Cleanup(func() { removeSeeded(t, tenantPool, globalPool) })
 	load, accountsPath := seedEnvironment(t)
@@ -235,7 +256,7 @@ func TestSeedIsAdditive(t *testing.T) {
 func TestSeedProducesAccountsThatSignIn(t *testing.T) {
 	tenantPool := scratchPool(t, "TENANT_DATABASE_URL")
 	globalPool := scratchPool(t, "GLOBAL_DATABASE_URL")
-	addCountryShards(t, globalPool)
+	addCountryShards(t, tenantPool, globalPool)
 	removeSeeded(t, tenantPool, globalPool)
 	t.Cleanup(func() { removeSeeded(t, tenantPool, globalPool) })
 
@@ -358,6 +379,58 @@ func TestSeedProducesAccountsThatSignIn(t *testing.T) {
 		}
 	}
 	checkOrgRows(t, tenantPool)
+	checkCountryShards(t, tenantPool)
+
+	if accounts.Password != testPassword {
+		t.Fatal("accounts.json does not hold the password of the seeded users")
+	}
+	for region, home := range accounts.Regions {
+		first, second := home.Orgs[0], home.Orgs[1]
+		if len(first.Invitations) != invitations || len(second.Invitations) != 0 {
+			t.Fatalf("%s: %d and %d invitations, want %d and 0", region,
+				len(first.Invitations), len(second.Invitations), invitations)
+		}
+		if _, err := tenantQueries.LockOrgForInvitation(
+			ctx, credentials.TokenHash(first.Invitations[0]),
+		); err != nil {
+			t.Fatalf("%s: the invitation cannot be accepted: %v", region, err)
+		}
+	}
+}
+
+// checkCountryShards requires two numbers in each tenant's accounts, and the
+// number of each account among those that another tenant looked up.
+func checkCountryShards(t *testing.T, tenant *pgxpool.Pool) {
+	t.Helper()
+	ctx := context.Background()
+	for _, region := range regionTable {
+		var numbers int
+		if err := tenant.QueryRow(ctx, `
+			SELECT count(DISTINCT country_shard_id) FROM vetchium.hub_users
+			WHERE starts_with(handle, $1)`, handlePrefix(region.id),
+		).Scan(&numbers); err != nil {
+			t.Fatal(err)
+		}
+		if numbers != 2 {
+			t.Fatalf("%s: Hub users have %d numbers, want 2", region.id, numbers)
+		}
+	}
+	var remembered int
+	if err := tenant.QueryRow(ctx, `
+		SELECT count(*) FROM vetchium.account_country_shards AS r
+		JOIN (
+			SELECT hub_user_did AS did, country_shard_id FROM vetchium.hub_users
+			UNION ALL
+			SELECT org_did, country_shard_id FROM vetchium.orgs
+		) AS a ON a.did = r.account_did
+			AND a.country_shard_id = r.country_shard_id`,
+	).Scan(&remembered); err != nil {
+		t.Fatal(err)
+	}
+	// 3 Hub users and 2 Orgs of each of the two tenants.
+	if remembered != 10 {
+		t.Fatalf("%d remembered numbers, want 10", remembered)
+	}
 }
 
 func checkOrgRows(t *testing.T, tenant *pgxpool.Pool) {

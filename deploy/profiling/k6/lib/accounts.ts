@@ -15,6 +15,8 @@ export interface OrgUser {
 }
 
 export interface OrgAccount {
+  // Pending invitation tokens of a tenant's first Org; absent elsewhere.
+  invitations?: string[];
   domain: string;
   users: OrgUser[];
 }
@@ -26,6 +28,7 @@ interface RegionAccounts {
 }
 
 interface AccountsFile {
+  password: string;
   regions: Record<string, RegionAccounts>;
 }
 
@@ -118,4 +121,16 @@ export function pickRegion(home: string, crossShare: number): string {
   if (regions.length < 2 || Math.random() >= crossShare) return home;
   const others = regions.filter((region) => region !== home);
   return others[Math.floor(Math.random() * others.length)] as string;
+}
+
+const passwords = new SharedArray("password", () => [load().password]);
+
+/** What every seeded user signs in with. */
+export function password(): string {
+  return passwords[0] ?? "";
+}
+
+/** The address a seeded Hub user signs in with, by position in its region. */
+export function hubEmail(region: string, index: number): string {
+  return `user${index + 1}@${region}.profiling.test`;
 }
