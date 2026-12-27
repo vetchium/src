@@ -29,7 +29,7 @@ const HubSignupUnavailableError = #{
   type: "vetchium-problem-details/hub-signup-unavailable",
   title: "Hub signup unavailable",
   status: 403,
-  detail: "This region is not accepting signup for your resident country. Choose another region.",
+  detail: "This location is not accepting signup for your country. Choose another location or try again later.",
 };
 alias HubSignupUnavailableErrorResponse = Response<
   403,
@@ -42,9 +42,9 @@ alias HubSignupUnavailableErrorResponse = Response<
  */
 model HubAccountHomedElsewhereDetails {
   type: "vetchium-problem-details/hub-account-homed-elsewhere";
-  title: "Hub account homed in another region";
+  title: "Hub account stored in another location";
   status: 409;
-  detail: "This Hub account signs in at another region";
+  detail: "This email address has a Hub account in another location";
 
   /** The data country of the account. */
   data_country: Vetchium.CountryCode;

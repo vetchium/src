@@ -230,9 +230,9 @@ test("a completion homed elsewhere links to sign-in there", async ({
       contentType: "application/problem+json",
       json: {
         type: HubAccountHomedElsewhereErrorType,
-        title: "Hub account homed in another region",
+        title: "Hub account stored in another location",
         status: 409,
-        detail: "This Hub account signs in at another region",
+        detail: "This email address has a Hub account in another location",
         data_country: "DE",
         location: "germany",
       } satisfies HubAccountHomedElsewhereDetails,

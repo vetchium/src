@@ -23,7 +23,7 @@ var SignupUnavailableError = problem.Details{
 	Type:   "vetchium-problem-details/hub-signup-unavailable",
 	Title:  "Hub signup unavailable",
 	Status: 403,
-	Detail: "This region is not accepting signup for your resident country. Choose another region.",
+	Detail: "This location is not accepting signup for your country. Choose another location or try again later.",
 }
 
 // HubAccountHomedElsewhereDetails.
@@ -39,9 +39,9 @@ func HubAccountHomedElsewhereError(
 	return HubAccountHomedElsewhereDetails{
 		Details: problem.Details{
 			Type:   "vetchium-problem-details/hub-account-homed-elsewhere",
-			Title:  "Hub account homed in another region",
+			Title:  "Hub account stored in another location",
 			Status: 409,
-			Detail: "This Hub account signs in at another region",
+			Detail: "This email address has a Hub account in another location",
 		},
 		DataCountry: dataCountry, Location: location,
 	}

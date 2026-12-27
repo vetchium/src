@@ -6,7 +6,7 @@ var SignupUnavailableError = problem.Details{
 	Type:   "vetchium-problem-details/org-signup-unavailable",
 	Title:  "Org signup unavailable",
 	Status: 403,
-	Detail: "This region is not accepting Org signup. Choose another region.",
+	Detail: "This location is not accepting Org signup right now.",
 }
 
 var SignupDomainBlockedError = problem.Details{

@@ -248,9 +248,9 @@ test("Hub email change normalizes without mutating and validates each field", ()
 test("the homed-elsewhere guard requires every extension member", () => {
   const problem = {
     type: "vetchium-problem-details/hub-account-homed-elsewhere",
-    title: "Hub account homed in another region",
+    title: "Hub account stored in another location",
     status: 409,
-    detail: "This Hub account signs in at another region",
+    detail: "This email address has a Hub account in another location",
     data_country: "US",
     location: "us-east",
   };
