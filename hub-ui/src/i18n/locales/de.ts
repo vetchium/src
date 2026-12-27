@@ -1093,12 +1093,11 @@ export const de = {
     documentTitle: "Stellen | Vetchium",
     title: "Stellen",
     description:
-      "Finden Sie Stellen bei Organisationen jeweils einer Region, beginnend mit Ihrer eigenen.",
+      "Finden Sie Stellen bei Organisationen in allen Ländern, in denen Vetchium verfügbar ist.",
     keyword: "Suchbegriff",
     keywordPlaceholder: "Stellentitel oder Unternehmen",
     keywordLength: "Geben Sie 2 bis 200 Zeichen ein.",
     search: "Suchen",
-    region: "Region",
     moreFilters: "Weitere Filter",
     any: "Beliebig",
     anyTime: "Beliebiger Zeitraum",
@@ -1129,8 +1128,6 @@ export const de = {
     loading: "Stellen werden geladen",
     empty: "Keine Stellen entsprechen dieser Suche.",
     clearFilters: "Filter zurücksetzen",
-    regionUnavailable:
-      "Die Region {{region}} antwortet nicht. Versuchen Sie es später erneut oder wählen Sie eine andere Region.",
     sortBy: "Sortieren nach",
     sortNewest: "Neueste",
     sortMatch: "Beste Übereinstimmung mit meinem idealen Job",

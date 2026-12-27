@@ -76,12 +76,6 @@ model OpeningSearchFilters {
   /** `true` limits to Openings with a salary; `false` does not filter. */
   salary_disclosed?: boolean;
 
-  /**
-   * Binds every filter, the sort, a digest of any ideal-job text, and the
-   * answering tenant (OPN-SRCH-005).
-   */
-  pagination_key?: Vetchium.PaginationKey;
-
   /** Defaults to 20. */
   limit?: OpeningSearchPageSize = 20;
 }
@@ -92,13 +86,38 @@ union OpeningSearchSort {
   "ideal_job_match",
 }
 
+/** `home` searches only the caller's home tenant (OPN-SRCH-001). */
+union OpeningSearchScope {
+  "all",
+  "home",
+}
+
+/**
+ * The key of a merged search. It holds one position for each tenant, so it can
+ * be longer than other pagination keys.
+ */
+@minLength(1)
+@maxLength(8192)
+scalar OpeningSearchPaginationKey extends string;
+
+/** A location slug of the country table, such as `us-east`. */
+@pattern("^[a-z][a-z0-9-]*$")
+scalar OpeningSearchLocation extends string;
+
 /** The browser never sends ideal-job text; hub-api reads it (OPN-SRCH-013). */
 model SearchOpeningsRequest {
   ...OpeningSearchFilters;
   sort?: OpeningSearchSort = "newest";
+  scope?: OpeningSearchScope = "all";
 
-  /** Defaults to the caller's home region (OPN-SRCH-001). */
-  region?: Vetchium.Directory.TenantID;
+  /** Asks also the tenants that are in a pause (OPN-SRCH-017). */
+  retry_unavailable?: boolean;
+
+  /**
+   * Binds every filter, the sort, a digest of any ideal-job text, and the
+   * scope (OPN-SRCH-005).
+   */
+  pagination_key?: OpeningSearchPaginationKey;
 }
 
 /**
@@ -115,6 +134,9 @@ model OpeningSearchQuery {
    * audited (OPN-SRCH-014).
    */
   ideal_job_text?: Vetchium.Hub.IdealJob;
+
+  /** Answers the results that follow this position. */
+  after?: OpeningSearchPosition;
 }
 
 model OpeningSearchResult {
@@ -124,7 +146,13 @@ model OpeningSearchResult {
 
 model SearchOpeningsResponse {
   openings: OpeningSearchResult[];
-  next_pagination_key?: Vetchium.PaginationKey;
+  next_pagination_key?: OpeningSearchPaginationKey;
+
+  /**
+   * Locations whose tenant did not answer. Their Openings can be missing
+   * (OPN-SRCH-002).
+   */
+  unavailable_locations: OpeningSearchLocation[];
 }
 
 model SuggestOpeningOrgsQuery {
@@ -133,14 +161,15 @@ model SuggestOpeningOrgsQuery {
 
 model SuggestOpeningOrgsRequest {
   ...SuggestOpeningOrgsQuery;
-
-  /** Defaults to the caller's home region. */
-  region?: Vetchium.Directory.TenantID;
+  scope?: OpeningSearchScope = "all";
+  retry_unavailable?: boolean;
 }
 
 model SuggestOpeningOrgsResponse {
   @maxItems(10)
   orgs: PublicOrg[];
+
+  unavailable_locations: OpeningSearchLocation[];
 }
 
 /**
@@ -185,10 +214,22 @@ model TenantSuggestedOrg {
   sort_name: string;
 }
 
+/** One tenant's page, at most `limit` results. */
+model TenantSearchOpeningsResponse {
+  results: TenantOpeningSearchResult[];
+
+  /** True only for a full page that more results follow. */
+  has_more: boolean;
+}
+
+model TenantSuggestOpeningOrgsResponse {
+  @maxItems(10)
+  orgs: TenantSuggestedOrg[];
+}
+
 alias OpeningSearchErrors =
   | Vetchium.Problem.InvalidJSONErrorResponse
   | Vetchium.Problem.ValidationFailedErrorResponse
-  | Vetchium.Problem.HubRegionUnavailableErrorResponse
   | Vetchium.Problem.InternalServerErrorResponse;
 
 alias SearchOpeningsResult =
@@ -211,7 +252,7 @@ alias SuggestOpeningOrgsResult =
 @route("/api/hub")
 @tag("Hub Opening Search")
 interface OpeningSearchOperations {
-  /** Searches one region's published Openings (OPN-SRCH-001). */
+  /** Searches the published Openings of every tenant (OPN-SRCH-001). */
   @route("/search-openings")
   @post
   @useAuth(BearerAuth)
@@ -266,13 +307,25 @@ interface OpeningSearchRelayOperations {
   @route("/search")
   @post
   search(@body request: RelaySearchOpeningsRequest):
-    | SearchOpeningsResult
+    | {
+        @statusCode status_code: 200;
+        @header("Cache-Control") cache_control: "no-store";
+        @body body: TenantSearchOpeningsResponse;
+      }
+    | OpeningSearchErrors
+    | Vetchium.Problem.HubRegionUnavailableErrorResponse
     | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse;
 
   @route("/suggest-orgs")
   @post
   suggestOrgs(@body request: RelaySuggestOpeningOrgsRequest):
-    | SuggestOpeningOrgsResult
+    | {
+        @statusCode status_code: 200;
+        @header("Cache-Control") cache_control: "no-store";
+        @body body: TenantSuggestOpeningOrgsResponse;
+      }
+    | OpeningSearchErrors
+    | Vetchium.Problem.HubRegionUnavailableErrorResponse
     | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse;
 }
 
@@ -286,10 +339,9 @@ interface OpeningSearchPeerOperations {
     | {
         @statusCode status_code: 200;
         @header("Cache-Control") cache_control: "no-store";
-        @body body: SearchOpeningsResponse;
+        @body body: TenantSearchOpeningsResponse;
       }
-    | PeerOpeningSearchErrors
-    | Vetchium.Problem.InvalidPaginationKeyErrorResponse;
+    | PeerOpeningSearchErrors;
 
   @route("/suggest-orgs")
   @post
@@ -297,7 +349,7 @@ interface OpeningSearchPeerOperations {
     | {
         @statusCode status_code: 200;
         @header("Cache-Control") cache_control: "no-store";
-        @body body: SuggestOpeningOrgsResponse;
+        @body body: TenantSuggestOpeningOrgsResponse;
       }
     | PeerOpeningSearchErrors;
 }

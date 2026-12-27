@@ -13,14 +13,8 @@ import {
 
 export type OpeningSearchFilters = Omit<
   SearchOpeningsRequest,
-  "region" | "pagination_key" | "limit"
+  "scope" | "retry_unavailable" | "pagination_key" | "limit"
 >;
-
-export interface OpeningSearchState {
-  /** Absent when the URL names no region the portal knows. */
-  region?: string;
-  filters: OpeningSearchFilters;
-}
 
 function keepValid<T>(
   field: string,
@@ -86,16 +80,10 @@ function number(params: URLSearchParams, name: string): number | undefined {
 /** Reads a search from the URL; a hand-edited value the API would refuse is
  * dropped instead of sent. `sort=match` needs a saved ideal job, so it is
  * dropped without one (OPN-SRCH-016); newest is the absent sort. */
-export function searchStateFromParams(
+export function filtersFromParams(
   params: URLSearchParams,
-  isRegion: (tenantId: string) => boolean,
   idealJobSaved: boolean,
-): OpeningSearchState {
-  const regions = params.getAll("region");
-  const region =
-    regions.length === 1 && regions[0] !== undefined && isRegion(regions[0])
-      ? regions[0]
-      : undefined;
+): OpeningSearchFilters {
   const filters = normalizeSearchOpeningsRequest(
     compact({
       keyword: params.get("q") ?? undefined,
@@ -118,23 +106,18 @@ export function searchStateFromParams(
           : undefined,
     }),
   );
-  return {
-    ...(region !== undefined && { region }),
-    filters: withoutRefused(filters),
-  };
+  return withoutRefused(filters);
 }
 
 /** The URL of a search, in the order OPN-SRCH-009 lists its parameters. */
-export function paramsFromSearchState({
-  region,
-  filters,
-}: OpeningSearchState): URLSearchParams {
+export function paramsFromFilters(
+  filters: OpeningSearchFilters,
+): URLSearchParams {
   const params = new URLSearchParams();
   const add = (name: string, value: string | number | undefined) => {
     if (value !== undefined) params.append(name, String(value));
   };
   add("q", filters.keyword);
-  add("region", region);
   add("org", filters.org_domain);
   for (const value of filters.tag_oids ?? []) add("tag", value);
   for (const value of filters.work_countries ?? []) add("country", value);

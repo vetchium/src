@@ -66,8 +66,9 @@ type Server struct {
 	Applications   *hubapplicationclient.Client
 	Conversations  *conversationclient.Client
 	PublicOpenings publicopenings.Reader
-	OpeningSearch  openingsearch.Reader
-	Pictures       PictureStorage
+	// OpeningSearch asks every tenant; it needs no directory.
+	OpeningSearch openingsearch.Searcher
+	Pictures      PictureStorage
 	// PictureURLs signs read URLs for the cards of users this tenant homes.
 	PictureURLs postread.PictureSigner
 	// OfferLetters signs the letters of local Orgs' offers to this tenant's

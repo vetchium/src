@@ -26,7 +26,7 @@ export function IdealJobMatches({ hasIdealJob }: { hasIdealJob: boolean }) {
   const { language } = usePreferences();
   const { token } = theme.useToken();
   const matches = useOpeningSearchQuery(
-    { sort: SortIdealJobMatch },
+    { sort: SortIdealJobMatch, scope: "home" },
     hasIdealJob,
   );
   // Another tab may have cleared the ideal job since my-info was read.

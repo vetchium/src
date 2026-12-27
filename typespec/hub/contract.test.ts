@@ -367,15 +367,21 @@ test("Opening search validation matches the Go companion", () => {
     ["limit 50", { limit: 50 }, []],
     ["limit 0", { limit: 0 }, ["limit"]],
     ["limit 51", { limit: 51 }, ["limit"]],
-    ["region", { region: "usa1" }, []],
-    ["malformed region", { region: "USA 1" }, ["region"]],
+    ["home scope", { scope: "home" }, []],
+    ["unknown scope", { scope: "usa1" as "home" }, ["scope"]],
+    ["long pagination key", { pagination_key: "k".repeat(8192) }, []],
+    [
+      "too long pagination key",
+      { pagination_key: "k".repeat(8193) },
+      ["pagination_key"],
+    ],
     ["sort newest", { sort: "newest" }, []],
     ["sort ideal job match", { sort: "ideal_job_match" }, []],
     ["unknown sort", { sort: "relevance" as OpeningSearchSort }, ["sort"]],
     [
       "several fields at once",
-      { keyword: "g", limit: 0, region: "X" },
-      ["keyword", "limit", "region"],
+      { keyword: "g", limit: 0, scope: "x" as "home" },
+      ["keyword", "limit", "scope"],
     ],
   ];
   for (const [name, request, want] of cases) {
@@ -461,7 +467,7 @@ test("Opening search query binds ideal-job text to the match sort", () => {
   );
 });
 
-test("Opening Org suggestions validate the query and region", () => {
+test("Opening Org suggestions validate the query and scope", () => {
   assert.deepEqual(validateSuggestOpeningOrgsRequest({ query: "a" }), [
     "query",
   ]);
@@ -478,8 +484,8 @@ test("Opening Org suggestions validate the query and region", () => {
     "query",
   ]);
   assert.deepEqual(
-    validateSuggestOpeningOrgsRequest({ query: "ab", region: "1x" }),
-    ["region"],
+    validateSuggestOpeningOrgsRequest({ query: "ab", scope: "1x" as "home" }),
+    ["scope"],
   );
   assert.equal(
     normalizeSuggestOpeningOrgsRequest({ query: "  ab " }).query,

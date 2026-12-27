@@ -127,7 +127,7 @@ test("everyday Home previews the first three matches of the home region", async 
     page.getByText("Northwind · Singapore · Remote").first(),
   ).toBeVisible();
   // The home region, and never the ideal job's text.
-  expect(searches).toEqual([{ sort: "ideal_job_match" }]);
+  expect(searches).toEqual([{ sort: "ideal_job_match", scope: "home" }]);
   await page.getByRole("link", { name: "See all" }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/openings?sort=match`);
 });

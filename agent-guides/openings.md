@@ -356,20 +356,22 @@ transition takes or returns one.
 ## Hub search
 
 - **OPN-SRCH-001** Any signed-in Hub user, on any plan, may search the
-  `published`, unexpired Openings of every Org homed in one region (tenant)
-  per request. `search-openings` takes an optional `region` (`TenantID`)
-  defaulting to the caller's home tenant. Never fan out to or merge several
-  regions.
-- **OPN-SRCH-002** hub-api answers its own region from its own database. For
-  another region it calls its mesh relay (`/mesh/opening-search/search` with
-  `{tenant_id, query}`), and the relay calls that tenant's peer
-  (`/api/mesh/opening-search/search` with the query), which answers from its
-  own database and never forwards. No viewer identity crosses the mesh
-  (OPN-HUB-006); the only viewer data that may is `ideal_job_text`
-  (OPN-SRCH-014). A local and a peer search build results with one function in
-  `backend/internal/openingsearch`. A transport failure, deadline, unknown
-  region, or undeclared peer problem is `hub-region-unavailable`; never return
-  a partial or cached answer.
+  `published`, unexpired Openings of every Org in every tenant. The browser
+  never names a tenant. `scope` is `all` (default) or `home`, the home tenant
+  only.
+- **OPN-SRCH-002** hub-api searches its own database and, at the same time,
+  asks every other tenant of the country table through its mesh relay
+  (`/mesh/opening-search/search` with `{tenant_id, query}`), which calls that
+  tenant's peer (`/api/mesh/opening-search/search` with the query). The peer
+  answers from its own database and never forwards. No viewer identity crosses
+  the mesh (OPN-HUB-006); the only viewer data that may is `ideal_job_text`
+  (OPN-SRCH-014). Home and peer build results with one function in
+  `backend/internal/openingsearch`, which also merges them; no directory call.
+  A tenant gives no answer on a transport failure, the 2 second deadline
+  (`backend/internal/fanout`), an invalid answer, or a problem: the response
+  holds the other results and names its location in `unavailable_locations`.
+  A failure of the home database fails the request. A cancelled request is no
+  failure of a tenant.
 - **OPN-SRCH-003** An Org qualifies only under OPN-HUB-004 (active, holding
   its domain as `verified`, `failing`, or `releasing`). Results name it by
   that domain.
@@ -394,41 +396,50 @@ transition takes or returns one.
   whatever their database locale. With `tag_oids`, order
   first by how many requested tags the Opening holds, descending. With `sort`
   `ideal_job_match`, order first by match rank (OPN-SRCH-015). Keyset
-  pagination, `limit` 1–50, default 20. The key is opaque and binds every
-  filter, the `sort`, a SHA-256 digest of `ideal_job_text` when present, and
-  the answering tenant; a mismatch is `invalid-pagination-key`. Index the
-  order without tags.
+  pagination, `limit` 1–50, default 20. Index the order without tags.
+  - Between tenants a query resumes `after` a position (rank, matched tags,
+    first publication, domain, number), and each result carries its `rank` and
+    `matched_tags` with a `has_more` for the list. Those sort values never
+    reach the browser. `rank` is a `float32` in every layer.
+  - hub-api merges by that order and shows one copy of a (domain, number) that
+    two tenants hold, moving both past it.
+  - The browser's key holds one position or end mark per tenant and a SHA-256
+    digest of every filter, the `sort`, `ideal_job_text`, and `scope`. A tenant
+    that did not answer keeps its position. Refuse a key with another digest, a
+    tenant outside the search, or a bad position as `invalid-pagination-key`;
+    at most 8192 characters. No next key once every tenant that answered has
+    no more.
 - **OPN-SRCH-006** A result is `{org: PublicOrg, opening:
   PublicOpeningSummary}` and nothing else (OPN-HUB-003). Sign each Org's logo
   once per page.
-- **OPN-SRCH-007** `suggest-opening-orgs` takes an optional `region` and a
+- **OPN-SRCH-007** `suggest-opening-orgs` takes an optional `scope` and a
   `query` of 2–100 code points without U+0000, and returns at most 10
   `PublicOrg`s: Orgs that qualify (OPN-SRCH-003) and hold an Opening search
   could return, whose display name contains the query case-insensitively or
   whose domain starts with it, ordered by lower-cased display name, then
   domain, both by bytes; lower-case the name with the `pg_c_utf8` collation.
-  Region routing
-  and failures follow OPN-SRCH-002, through `/mesh/opening-search/suggest-orgs`
-  and `/api/mesh/opening-search/suggest-orgs`.
+  Tenants and
+  failures follow OPN-SRCH-002, through `/mesh/opening-search/suggest-orgs`
+  and `/api/mesh/opening-search/suggest-orgs`; between tenants each Org carries
+  its `sort_name`, by which hub-api merges.
 - **OPN-SRCH-008** Neither operation stores, logs, or audits the query, the
   ideal-job text, or the viewer, at hub-api, the relay, or the peer.
 - **OPN-SRCH-009** hub-ui `/openings`, with a navigation entry "Openings"
-  after Home, offers every OPN-SRCH-004 filter: a keyword box; a region picker
-  over every compiled region, starting at the session's region; a one-Org
-  typeahead from `suggest-opening-orgs` (at least two characters, debounced),
-  cleared when the region changes; a tag multi-select of catalog tags not
+  after Home, offers every OPN-SRCH-004 filter: a keyword box; no region
+  picker; a one-Org typeahead from `suggest-opening-orgs` (at least two
+  characters, debounced); a tag multi-select of catalog tags not
   deprecated (at most five); a country multi-select (at most ten, starting
   empty); arrangement and employment-type multi-selects; date posted;
   experience years; education; and a salary-disclosed switch. Keep every filter
-  in the URL (`q`, `region`, `org`, repeated `tag`, `country`, `arrangement`,
+  in the URL (`q`, `org`, repeated `tag`, `country`, `arrangement`,
   `employment`, then `posted`, `experience`, `education`, `salary`,
   `sort`), drop a hand-edited value the API would refuse instead of sending
   it, and restart paging on any change. Keep `NoIndex`.
 - **OPN-SRCH-010** A result card shows the Org logo and display name (linking
   `/org/<domain>`), the title (linking `/org/<domain>/openings/<number>`),
   employing country, work arrangement, employment type, salary when disclosed,
-  tags, and first publication date. The page shows loading, no results, and
-  region-unavailable states, and every other failure through `APIErrorAlert`.
+  tags, and first publication date. The page shows loading and no results
+  states, and every failure through `APIErrorAlert`.
 - **OPN-SRCH-011** The Hub Home page shows a keyword box that opens
   `/openings?q=<keyword>`, or `/openings` when empty.
 - **OPN-SRCH-012** Ship every string in every `hub-ui` locale.
@@ -436,8 +447,8 @@ transition takes or returns one.
   OPN-SRCH-005) or `ideal_job_match`. For `ideal_job_match`, hub-api reads the
   caller's saved `ideal_job` (PROF-JOB-001) from its own database; the browser
   never sends the text. With none saved the answer is `hub-ideal-job-missing`,
-  for every region. Every OPN-SRCH-004 filter still applies.
-- **OPN-SRCH-014** For another region, hub-api sends the text as the query's
+  for every scope. Every OPN-SRCH-004 filter still applies.
+- **OPN-SRCH-014** To every other tenant, hub-api sends the text as the query's
   `ideal_job_text`, and only when the user chose `ideal_job_match` for that
   search; never with a viewer identity. The peer uses it only to match and
   rank, and never logs, stores, or audits it. Any other Hub-user attribute
@@ -473,7 +484,7 @@ transition takes or returns one.
 | `hub-org-not-found` | 404 | no active Org holds the domain |
 | `hub-opening-not-found` | 404 | no published or formerly published Opening has the number |
 | `hub-org-unavailable` | 503 | the Org's home tenant or the directory did not answer |
-| `hub-region-unavailable` | 503 | the searched region did not answer or is unknown |
+| `hub-region-unavailable` | 503 | mesh relay only: the asked tenant did not answer or is unknown |
 | `hub-ideal-job-missing` | 422 | `ideal_job_match` sort without a saved ideal job |
 
 ## Tests and fixtures
@@ -498,17 +509,17 @@ transition takes or returns one.
 - **OPN-TST-005** Cover search in `playwright/api/`: each filter on both sides
   of its boundary (date posted, experience bounds, education order, remote
   eligibility `worldwide` and `countries`, on-site and hybrid countries), tag
-  ranking, ordering, pagination and a key reused under changed filters, a
-  remote region (`usa1`) through the mesh, a region no peer answers as
-  `hub-region-unavailable` (CI `ind1` lacks only the coordinator, which
-  search never calls), exclusion of drafts, paused, closed, and expired
+  ranking, ordering, pagination and a key reused under changed filters,
+  Openings of two tenants merged and paged, a tenant no peer answers as
+  `hub-region-unavailable` at the relay (CI `ind1` lacks only the coordinator,
+  which search never calls), exclusion of drafts, paused, closed, and expired
   Openings, suspended Orgs, and released domains, `suggest-opening-orgs`, and
   no internal field in any Hub or mesh response. Cover `ideal_job_match`:
   title, tag, and description matches ranked in that order, no shared word
   excluded, other filters still applied, an apostrophe and a backslash in the
   text, punctuation-only text matching nothing, `hub-ideal-job-missing`, a
-  key reused after the ideal job changed, and a `usa1` search through the
-  mesh. Other tests publish in the same tenants at once, so assert within
+  key reused after the ideal job changed, and matches of two tenants paged one
+  at a time. Other tests publish in the same tenants at once, so assert within
   unique titles or `org_domain`.
 - **OPN-TST-003** `make dev-seed` gives each seeded Org Openings in every state
   except `expired` (only time reaches it, and fixtures go through the portal

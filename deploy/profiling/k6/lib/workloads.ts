@@ -126,26 +126,35 @@ function remember(entry: KnownOpening): void {
   }
 }
 
-// Lists or searches Openings, 30% of them in the other region.
+// A search result names no region; the seeded Org with its domain does.
+let orgRegions: Map<string, string> | undefined;
+
+function regionOfDomain(domain: string, home: string): string {
+  orgRegions ??= new Map(
+    regions.flatMap((region) =>
+      orgs(region).map((org): [string, string] => [org.domain, region]),
+    ),
+  );
+  return orgRegions.get(domain) ?? home;
+}
+
+// Searches the Openings of every region, or lists an Org's Openings, 30% of
+// those in the other region.
 function browseOpenings(home: string, api: ReturnType<typeof hub>): void {
-  const targetRegion = pickRegion(home, crossRegionShare);
   if (Math.random() < 0.5) {
-    const request: SearchOpeningsRequest = {
-      limit: 20,
-      ...(targetRegion === home ? {} : { region: targetRegion }),
-    };
-    const found = api.post<SearchOpeningsResponse>("search-openings", request, {
-      target: targetRegion,
-    }).body?.openings;
+    const request: SearchOpeningsRequest = { limit: 20 };
+    const found = api.post<SearchOpeningsResponse>("search-openings", request)
+      .body?.openings;
     for (const result of found ?? []) {
       remember({
-        region: targetRegion,
+        region: regionOfDomain(result.org.domain, home),
         domain: result.org.domain,
         opening: result.opening.opening_number,
       });
     }
     return;
   }
+  const targetRegion = pickRegion(home, crossRegionShare);
   const candidates = orgs(targetRegion);
   const org = candidates[randomIndex(candidates.length)] as { domain: string };
   const request: ListOrgOpeningsRequest = { domain: org.domain, limit: 20 };

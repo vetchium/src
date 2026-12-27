@@ -1,6 +1,7 @@
 package openings
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -51,6 +52,27 @@ func effectiveSort(sort *OpeningSearchSort) OpeningSearchSort {
 	return *sort
 }
 
+// OpeningSearchScope `home` searches only the caller's home tenant.
+type OpeningSearchScope string
+
+const (
+	ScopeAll  OpeningSearchScope = "all"
+	ScopeHome OpeningSearchScope = "home"
+)
+
+func isOpeningSearchScope(value OpeningSearchScope) bool {
+	return value == ScopeAll || value == ScopeHome
+}
+
+// MaxOpeningSearchPaginationKey bounds a key that holds one position for each
+// tenant.
+const MaxOpeningSearchPaginationKey = 8192
+
+// IsOpeningSearchPaginationKey checks only the size; hub-api checks the rest.
+func IsOpeningSearchPaginationKey(value common.PaginationKey) bool {
+	return len(value) >= 1 && len(value) <= MaxOpeningSearchPaginationKey
+}
+
 // OpeningSearchFilters holds the filters of one search (OPN-SRCH-004).
 type OpeningSearchFilters struct {
 	Keyword          *OpeningSearchKeyword           `json:"keyword,omitempty"`
@@ -63,7 +85,6 @@ type OpeningSearchFilters struct {
 	ExperienceYears  *OpeningSearchExperienceYears   `json:"experience_years,omitempty"`
 	EducationLevel   *common.OpeningEducation        `json:"education_level,omitempty"`
 	SalaryDisclosed  *bool                           `json:"salary_disclosed,omitempty"`
-	PaginationKey    *common.PaginationKey           `json:"pagination_key,omitempty"`
 	Limit            *OpeningSearchPageSize          `json:"limit,omitempty"`
 }
 
@@ -120,9 +141,6 @@ func (q OpeningSearchFilters) Validate() []string {
 	if q.EducationLevel != nil && !isEducation(*q.EducationLevel) {
 		fields = append(fields, "education_level")
 	}
-	if q.PaginationKey != nil && !common.IsPaginationKey(*q.PaginationKey) {
-		fields = append(fields, "pagination_key")
-	}
 	if limit := q.EffectiveLimit(); limit < 1 || limit > MaxOpeningSearchLimit {
 		fields = append(fields, "limit")
 	}
@@ -175,6 +193,8 @@ type OpeningSearchQuery struct {
 	// IdealJobText is present exactly under SortIdealJobMatch. Use it only to
 	// match and rank; never log, store, or audit it (OPN-SRCH-014).
 	IdealJobText *hub.IdealJob `json:"ideal_job_text,omitempty"`
+	// After asks for the results that follow this position.
+	After *OpeningSearchPosition `json:"after,omitempty"`
 }
 
 func (q *OpeningSearchQuery) Normalize() {
@@ -202,6 +222,9 @@ func (q OpeningSearchQuery) Validate() []string {
 			fields = append(fields, "ideal_job_text")
 		}
 	}
+	if q.After != nil && !q.After.Valid() {
+		fields = append(fields, "after")
+	}
 	return fields
 }
 
@@ -209,8 +232,10 @@ func (q OpeningSearchQuery) Validate() []string {
 // own (OPN-SRCH-013), and the strict decoder refuses one.
 type SearchOpeningsRequest struct {
 	OpeningSearchFilters
-	Sort   *OpeningSearchSort  `json:"sort,omitempty"`
-	Region *directory.TenantID `json:"region,omitempty"`
+	Sort             *OpeningSearchSort    `json:"sort,omitempty"`
+	Scope            *OpeningSearchScope   `json:"scope,omitempty"`
+	RetryUnavailable *bool                 `json:"retry_unavailable,omitempty"`
+	PaginationKey    *common.PaginationKey `json:"pagination_key,omitempty"`
 }
 
 func (r *SearchOpeningsRequest) Normalize() { r.OpeningSearchFilters.Normalize() }
@@ -222,8 +247,11 @@ func (r SearchOpeningsRequest) Validate() []string {
 	if r.Sort != nil && !isOpeningSearchSort(*r.Sort) {
 		fields = append(fields, "sort")
 	}
-	if r.Region != nil && !directory.IsTenantID(*r.Region) {
-		fields = append(fields, "region")
+	if r.Scope != nil && !isOpeningSearchScope(*r.Scope) {
+		fields = append(fields, "scope")
+	}
+	if r.PaginationKey != nil && !IsOpeningSearchPaginationKey(*r.PaginationKey) {
+		fields = append(fields, "pagination_key")
 	}
 	return fields
 }
@@ -234,14 +262,18 @@ type OpeningSearchResult struct {
 }
 
 type SearchOpeningsResponse struct {
-	Openings          []OpeningSearchResult `json:"openings"`
-	NextPaginationKey *common.PaginationKey `json:"next_pagination_key,omitempty"`
+	Openings             []OpeningSearchResult `json:"openings"`
+	NextPaginationKey    *common.PaginationKey `json:"next_pagination_key,omitempty"`
+	UnavailableLocations []string              `json:"unavailable_locations"`
 }
 
 func (r SearchOpeningsResponse) MarshalJSON() ([]byte, error) {
 	type plain SearchOpeningsResponse
 	if r.Openings == nil {
 		r.Openings = []OpeningSearchResult{}
+	}
+	if r.UnavailableLocations == nil {
+		r.UnavailableLocations = []string{}
 	}
 	return json.Marshal(plain(r))
 }
@@ -267,12 +299,33 @@ func (p OpeningSearchPosition) Valid() bool {
 		orgs.IsOrgDomain(p.Domain) && p.OpeningNumber >= 1
 }
 
+// Compare orders positions as the search queries do (OPN-SRCH-005): negative
+// when p comes first. Domains compare by bytes, as COLLATE "C" does.
+func (p OpeningSearchPosition) Compare(q OpeningSearchPosition) int {
+	return cmp.Or(
+		cmp.Compare(q.Rank, p.Rank),
+		cmp.Compare(q.MatchedTags, p.MatchedTags),
+		q.FirstPublishedAt.Compare(p.FirstPublishedAt),
+		cmp.Compare(p.Domain, q.Domain),
+		cmp.Compare(q.OpeningNumber, p.OpeningNumber),
+	)
+}
+
 // TenantOpeningSearchResult is a result between tenants, with the sort values
 // that the browser never gets.
 type TenantOpeningSearchResult struct {
 	OpeningSearchResult
 	Rank        float32 `json:"rank"`
 	MatchedTags int32   `json:"matched_tags"`
+}
+
+// Position is the place of the result: a search continues after it.
+func (r TenantOpeningSearchResult) Position() OpeningSearchPosition {
+	return OpeningSearchPosition{
+		Rank: r.Rank, MatchedTags: r.MatchedTags,
+		FirstPublishedAt: r.Opening.FirstPublishedAt,
+		Domain:           r.Org.Domain, OpeningNumber: r.Opening.OpeningNumber,
+	}
 }
 
 // TenantSuggestedOrg is a suggestion between tenants. SortName is the
@@ -300,27 +353,59 @@ func (q SuggestOpeningOrgsQuery) Validate() []string {
 
 type SuggestOpeningOrgsRequest struct {
 	SuggestOpeningOrgsQuery
-	Region *directory.TenantID `json:"region,omitempty"`
+	Scope            *OpeningSearchScope `json:"scope,omitempty"`
+	RetryUnavailable *bool               `json:"retry_unavailable,omitempty"`
 }
 
 func (r *SuggestOpeningOrgsRequest) Normalize() { r.SuggestOpeningOrgsQuery.Normalize() }
 
 func (r SuggestOpeningOrgsRequest) Validate() []string {
 	fields := r.SuggestOpeningOrgsQuery.Validate()
-	if r.Region != nil && !directory.IsTenantID(*r.Region) {
-		fields = append(fields, "region")
+	if r.Scope != nil && !isOpeningSearchScope(*r.Scope) {
+		fields = append(fields, "scope")
 	}
 	return fields
 }
 
 type SuggestOpeningOrgsResponse struct {
-	Orgs []PublicOrg `json:"orgs"`
+	Orgs                 []PublicOrg `json:"orgs"`
+	UnavailableLocations []string    `json:"unavailable_locations"`
 }
 
 func (r SuggestOpeningOrgsResponse) MarshalJSON() ([]byte, error) {
 	type plain SuggestOpeningOrgsResponse
 	if r.Orgs == nil {
 		r.Orgs = []PublicOrg{}
+	}
+	if r.UnavailableLocations == nil {
+		r.UnavailableLocations = []string{}
+	}
+	return json.Marshal(plain(r))
+}
+
+// TenantSearchOpeningsResponse is one tenant's page. HasMore is true only for
+// a full page that more results follow.
+type TenantSearchOpeningsResponse struct {
+	Results []TenantOpeningSearchResult `json:"results"`
+	HasMore bool                        `json:"has_more"`
+}
+
+func (r TenantSearchOpeningsResponse) MarshalJSON() ([]byte, error) {
+	type plain TenantSearchOpeningsResponse
+	if r.Results == nil {
+		r.Results = []TenantOpeningSearchResult{}
+	}
+	return json.Marshal(plain(r))
+}
+
+type TenantSuggestOpeningOrgsResponse struct {
+	Orgs []TenantSuggestedOrg `json:"orgs"`
+}
+
+func (r TenantSuggestOpeningOrgsResponse) MarshalJSON() ([]byte, error) {
+	type plain TenantSuggestOpeningOrgsResponse
+	if r.Orgs == nil {
+		r.Orgs = []TenantSuggestedOrg{}
 	}
 	return json.Marshal(plain(r))
 }

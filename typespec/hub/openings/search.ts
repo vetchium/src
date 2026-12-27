@@ -9,11 +9,8 @@ import type {
   OpeningEmploymentType,
   OpeningWorkArrangement,
 } from "../../common/openings.ts";
-import {
-  isPaginationKey,
-  type PaginationKey,
-} from "../../common/pagination.ts";
-import { isTenantID, type TenantID } from "../../directory/directory.ts";
+import type { PaginationKey } from "../../common/pagination.ts";
+import type { TenantID } from "../../directory/directory.ts";
 import {
   isOrgDomain,
   normalizeOrgDomain,
@@ -31,6 +28,18 @@ export type OpeningSearchPostedWithinDays = 1 | 7 | 30;
 export const DefaultOpeningSearchLimit = 20;
 export const MaxOpeningSearchLimit = 50;
 export const MaxOpeningOrgSuggestions = 10;
+export const MaxOpeningSearchPaginationKey = 8192;
+
+/** `home` searches only the caller's home tenant. */
+export type OpeningSearchScope = "all" | "home";
+
+export const ScopeAll: OpeningSearchScope = "all";
+export const ScopeHome: OpeningSearchScope = "home";
+const openingSearchScopes: readonly string[] = [ScopeAll, ScopeHome];
+
+/** A location slug of the country table, such as `us-east`. */
+export type OpeningSearchLocation = string;
+
 export const OpeningSearchPostedWithinDaysValues: readonly OpeningSearchPostedWithinDays[] =
   [1, 7, 30];
 
@@ -56,7 +65,6 @@ export interface OpeningSearchFilters {
   experience_years?: OpeningSearchExperienceYears;
   education_level?: OpeningEducation;
   salary_disclosed?: boolean;
-  pagination_key?: PaginationKey;
   limit?: OpeningSearchPageSize;
 }
 
@@ -71,12 +79,16 @@ export interface OpeningSearchQuery extends OpeningSearchFilters {
    * never logged, stored, or audited (OPN-SRCH-014).
    */
   ideal_job_text?: IdealJob;
+  /** Answers the results that follow this position. */
+  after?: OpeningSearchPosition;
 }
 
 /** The browser never sends ideal-job text; hub-api reads it (OPN-SRCH-013). */
 export interface SearchOpeningsRequest extends OpeningSearchFilters {
   sort?: OpeningSearchSort;
-  region?: TenantID;
+  scope?: OpeningSearchScope;
+  retry_unavailable?: boolean;
+  pagination_key?: PaginationKey;
 }
 
 export interface OpeningSearchResult {
@@ -87,6 +99,17 @@ export interface OpeningSearchResult {
 export interface SearchOpeningsResponse {
   openings: OpeningSearchResult[];
   next_pagination_key?: PaginationKey;
+  /** Their Openings can be missing (OPN-SRCH-002). */
+  unavailable_locations: OpeningSearchLocation[];
+}
+
+export interface TenantSearchOpeningsResponse {
+  results: TenantOpeningSearchResult[];
+  has_more: boolean;
+}
+
+export interface TenantSuggestOpeningOrgsResponse {
+  orgs: TenantSuggestedOrg[];
 }
 
 /** A place in the order of OPN-SRCH-005, made from one result. */
@@ -114,11 +137,13 @@ export interface SuggestOpeningOrgsQuery {
 }
 
 export interface SuggestOpeningOrgsRequest extends SuggestOpeningOrgsQuery {
-  region?: TenantID;
+  scope?: OpeningSearchScope;
+  retry_unavailable?: boolean;
 }
 
 export interface SuggestOpeningOrgsResponse {
   orgs: PublicOrg[];
+  unavailable_locations: OpeningSearchLocation[];
 }
 
 /** No viewer identity crosses the mesh. */
@@ -240,11 +265,6 @@ function validateOpeningSearchFilters(request: OpeningSearchFilters): string[] {
     !educationLevels.includes(request.education_level)
   )
     fields.push("education_level");
-  if (
-    request.pagination_key !== undefined &&
-    !isPaginationKey(request.pagination_key)
-  )
-    fields.push("pagination_key");
   const limit = request.limit ?? DefaultOpeningSearchLimit;
   if (!Number.isInteger(limit) || limit < 1 || limit > MaxOpeningSearchLimit)
     fields.push("limit");
@@ -276,7 +296,26 @@ export function validateOpeningSearchQuery(
   if ((query.sort ?? SortNewest) === SortIdealJobMatch) {
     if (text === undefined || !isIdealJob(text)) fields.push("ideal_job_text");
   } else if (text !== undefined) fields.push("ideal_job_text");
+  if (query.after !== undefined && !isOpeningSearchPosition(query.after))
+    fields.push("after");
   return fields;
+}
+
+/** A position that PostgreSQL can compare. */
+function isOpeningSearchPosition(position: OpeningSearchPosition): boolean {
+  const year = new Date(position.first_published_at).getUTCFullYear();
+  return (
+    Number.isFinite(position.rank) &&
+    position.rank >= 0 &&
+    Number.isInteger(position.matched_tags) &&
+    position.matched_tags >= 0 &&
+    position.matched_tags <= 5 &&
+    year >= 1970 &&
+    year <= 9999 &&
+    isOrgDomain(position.domain) &&
+    Number.isInteger(position.opening_number) &&
+    position.opening_number >= 1
+  );
 }
 
 export function normalizeSearchOpeningsRequest(
@@ -291,8 +330,17 @@ export function validateSearchOpeningsRequest(
   const fields = validateOpeningSearchFilters(request);
   if (request.sort !== undefined && !isOpeningSearchSort(request.sort))
     fields.push("sort");
-  if (request.region !== undefined && !isTenantID(request.region))
-    fields.push("region");
+  if (
+    request.scope !== undefined &&
+    !openingSearchScopes.includes(request.scope)
+  )
+    fields.push("scope");
+  const key = request.pagination_key;
+  if (
+    key !== undefined &&
+    (key.length < 1 || key.length > MaxOpeningSearchPaginationKey)
+  )
+    fields.push("pagination_key");
   return fields;
 }
 
@@ -308,7 +356,10 @@ export function validateSuggestOpeningOrgsRequest(
   const fields: string[] = [];
   const size = codePoints(request.query);
   if (size < 2 || size > 100 || hasNUL(request.query)) fields.push("query");
-  if (request.region !== undefined && !isTenantID(request.region))
-    fields.push("region");
+  if (
+    request.scope !== undefined &&
+    !openingSearchScopes.includes(request.scope)
+  )
+    fields.push("scope");
   return fields;
 }

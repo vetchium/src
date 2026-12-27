@@ -1,6 +1,5 @@
-import { FilterOutlined, GlobalOutlined } from "@ant-design/icons";
+import { FilterOutlined } from "@ant-design/icons";
 import { OpeningTagSelect } from "@vetchium/portal-ui/opening-tags";
-import { findRegion } from "@vetchium/portal-ui/region-selection";
 import { matchingSuggestions } from "@vetchium/portal-ui/suggestions";
 import {
   Alert,
@@ -38,13 +37,8 @@ import {
   SortNewest,
 } from "typespec/hub/openings/search";
 import type { FrontendLocale } from "typespec/hub/types";
-import {
-  IdealJobMissingError,
-  RegionUnavailableError,
-} from "typespec/problem/hub/openings";
+import { IdealJobMissingError } from "typespec/problem/hub/openings";
 import { isProblem } from "../api/client";
-import { regionTable } from "../app/regions";
-import { useAuth } from "../auth/AuthContext";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { NoIndex } from "../components/common/NoIndex";
 import { OpeningCard } from "../features/openings/OpeningCard";
@@ -54,12 +48,11 @@ import {
   useOpeningTags,
 } from "../features/openings/queries";
 import {
+  filtersFromParams,
   type OpeningSearchFilters,
-  paramsFromSearchState,
-  searchStateFromParams,
+  paramsFromFilters,
 } from "../features/openings/searchParams";
 import { useMyInfoQuery } from "../features/profile/queries";
-import { regionNameOf } from "../features/regions/names";
 import { countryOptions } from "../i18n/countries";
 
 const workArrangements: readonly OpeningWorkArrangement[] = [
@@ -80,10 +73,7 @@ const educationLevels: readonly OpeningEducation[] = [
   "doctorate",
 ];
 
-const isRegion = (tenantId: string) =>
-  findRegion(regionTable, tenantId) !== undefined;
-
-// Filters behind "More filters"; keyword and region stay in view.
+// Filters behind "More filters"; the keyword stays in view.
 function moreFiltersCount(filters: OpeningSearchFilters): number {
   return [
     filters.org_domain,
@@ -99,27 +89,15 @@ function moreFiltersCount(filters: OpeningSearchFilters): number {
 }
 
 export function OpeningSearchPage() {
-  const session = useAuth().session;
-  if (session === null) return null;
-  return <OpeningSearch sessionRegion={session.tenantId} />;
-}
-
-function OpeningSearch({ sessionRegion }: { sessionRegion: string }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language as FrontendLocale;
   const [search, setSearch] = useSearchParams();
   const myInfo = useMyInfoQuery();
   const idealJobSaved = myInfo.data?.ideal_job !== undefined;
   // Until my-info answers, a match sort in the URL is kept but not sent.
-  const state = searchStateFromParams(
-    search,
-    isRegion,
-    idealJobSaved || myInfo.isPending,
-  );
-  const region = state.region ?? sessionRegion;
-  const filters = state.filters;
+  const filters = filtersFromParams(search, idealJobSaved || myInfo.isPending);
   // Paging restarts whenever the search changes, however the URL changed.
-  const searchKey = paramsFromSearchState(state).toString();
+  const searchKey = paramsFromFilters(filters).toString();
   const [paging, setPaging] = useState({
     searchKey,
     pages: [undefined] as (string | undefined)[],
@@ -138,21 +116,11 @@ function OpeningSearch({ sessionRegion }: { sessionRegion: string }) {
   const [keywordTooShort, setKeywordTooShort] = useState(false);
   const [showMore, setShowMore] = useState(moreFiltersCount(filters) > 0);
 
-  const change = (
-    next: Partial<OpeningSearchFilters>,
-    nextRegion: string = region,
-  ) =>
-    setSearch(
-      paramsFromSearchState({
-        ...(nextRegion !== sessionRegion && { region: nextRegion }),
-        filters: { ...filters, ...next },
-      }),
-      { replace: true },
-    );
+  const change = (next: Partial<OpeningSearchFilters>) =>
+    setSearch(paramsFromFilters({ ...filters, ...next }), { replace: true });
 
   const request: SearchOpeningsRequest = {
     ...filters,
-    ...(region !== sessionRegion && { region }),
     ...(pageKey !== undefined && { pagination_key: pageKey }),
   };
   const result = useOpeningSearchQuery(
@@ -161,7 +129,6 @@ function OpeningSearch({ sessionRegion }: { sessionRegion: string }) {
   );
   const tags = useOpeningTags();
   const countries = countryOptions(locale);
-  const regionLabel = (tenantId: string) => regionNameOf(t, tenantId, locale);
   const filtered = Object.keys(filters).some((field) => field !== "sort");
   const hiddenCount = moreFiltersCount(filters);
 
@@ -206,20 +173,6 @@ function OpeningSearch({ sessionRegion }: { sessionRegion: string }) {
                 </Typography.Text>
               )}
             </Flex>
-            <Select
-              aria-label={t("openingSearch.region")}
-              prefix={<GlobalOutlined aria-hidden />}
-              value={region}
-              onChange={(value: string) =>
-                change({ org_domain: undefined }, value)
-              }
-              options={regionTable.tenants.map((entry) => ({
-                value: entry.tenantId,
-                label: regionLabel(entry.tenantId),
-              }))}
-              popupMatchSelectWidth={false}
-              style={{ minWidth: 200 }}
-            />
             <Badge count={hiddenCount} size="small">
               <Button
                 icon={<FilterOutlined aria-hidden />}
@@ -240,7 +193,6 @@ function OpeningSearch({ sessionRegion }: { sessionRegion: string }) {
                   >
                     <OrgPicker
                       id="opening-search-org"
-                      region={region === sessionRegion ? undefined : region}
                       value={filters.org_domain}
                       onChange={(value) => change({ org_domain: value })}
                       known={result.data?.openings.map((entry) => entry.org)}
@@ -465,15 +417,7 @@ function OpeningSearch({ sessionRegion }: { sessionRegion: string }) {
           </Typography.Text>
         </Flex>
       ) : result.isError ? (
-        isProblem(result.error, RegionUnavailableError.type) ? (
-          <Alert
-            type="warning"
-            showIcon
-            title={t("openingSearch.regionUnavailable", {
-              region: regionLabel(region),
-            })}
-          />
-        ) : isProblem(result.error, IdealJobMissingError.type) ? (
+        isProblem(result.error, IdealJobMissingError.type) ? (
           <Alert
             type="info"
             showIcon
@@ -493,11 +437,9 @@ function OpeningSearch({ sessionRegion }: { sessionRegion: string }) {
             <Button
               onClick={() =>
                 setSearch(
-                  paramsFromSearchState({
-                    ...(region !== sessionRegion && { region }),
-                    filters:
-                      filters.sort === undefined ? {} : { sort: filters.sort },
-                  }),
+                  paramsFromFilters(
+                    filters.sort === undefined ? {} : { sort: filters.sort },
+                  ),
                   { replace: true },
                 )
               }
@@ -541,25 +483,23 @@ function OpeningSearch({ sessionRegion }: { sessionRegion: string }) {
 }
 
 /**
- * One Org of the searched region, suggested as the user types. The URL keeps
- * only the domain, so a chosen Org is named from what the page has seen.
+ * One Org, suggested as the user types. The URL keeps only the domain, so a
+ * chosen Org is named from what the page has seen.
  */
 function OrgPicker({
   id,
-  region,
   value,
   onChange,
   known,
 }: {
   id: string;
-  region: string | undefined;
   value: string | undefined;
   onChange: (domain: string | undefined) => void;
   known: PublicOrg[] | undefined;
 }) {
   const { t } = useTranslation();
   const [typed, setTyped] = useState("");
-  const { suggestions, settled } = useOpeningOrgSuggestions(region, typed);
+  const { suggestions, settled } = useOpeningOrgSuggestions(typed);
   const label = (org: PublicOrg) =>
     t("openingSearch.orgOption", {
       name: org.display_name,

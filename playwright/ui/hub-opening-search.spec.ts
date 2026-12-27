@@ -3,17 +3,12 @@ import type { Page } from "@playwright/test";
 import type { OpeningContent } from "typespec/common/openings";
 import type { SearchOpeningsRequest } from "typespec/hub/openings/search";
 import type { OrgOpening } from "typespec/orgs/openings/types";
-import {
-  IdealJobMissingError,
-  RegionUnavailableError,
-} from "typespec/problem/hub/openings";
+import { IdealJobMissingError } from "typespec/problem/hub/openings";
 import { loginOrg, OrgsAPI } from "../lib/orgs-api.ts";
 import { HUB_PORTAL } from "../lib/portals.ts";
 import {
   chooseOption,
-  chooseRegion,
   expect,
-  expectSelectedRegion,
   type OrgTestOrg,
   searchAndChooseOption,
   test,
@@ -94,7 +89,7 @@ function opening(page: Page, title: string) {
 
 test.describe.configure({ timeout: 90_000 });
 
-test("the Openings navigation entry opens the search in the session's region", async ({
+test("the Openings navigation entry opens the search, which asks for no region", async ({
   hubUser,
   page,
 }) => {
@@ -109,7 +104,7 @@ test("the Openings navigation entry opens the search in the session's region", a
     "content",
     "noindex",
   );
-  await expectSelectedRegion(page, "sgp");
+  await expect(page.getByRole("combobox", { name: "Region" })).toHaveCount(0);
 });
 
 test("keyword, tag, country, arrangement, and salary filters narrow results and survive reload and back", async ({
@@ -243,10 +238,9 @@ test("hand-edited values the API would refuse are dropped, not sent", async ({
   );
   await expect(opening(page, `${word} Plain role`)).toBeVisible();
   expect(searches).toEqual([{ keyword: word }]);
-  await expectSelectedRegion(page, "sgp");
 });
 
-test("the Org typeahead suggests and filters, clears on a region change, and another region shows its Openings", async ({
+test("the search finds the Openings of every country, and the Org typeahead suggests and filters", async ({
   hubUser,
   org,
   page,
@@ -270,7 +264,7 @@ test("the Org typeahead suggests and filters, clears on a region change, and ano
   await page.goto(`${HUB_PORTAL}/openings?q=${word}`);
   await expect(opening(page, `${word} Alpha`)).toBeVisible();
   await expect(opening(page, `${word} Beta`)).toBeVisible();
-  await expect(opening(page, `${word} Remote`)).toHaveCount(0);
+  await expect(opening(page, `${word} Remote`)).toBeVisible();
 
   await page.getByRole("button", { name: "More filters" }).click();
   await page.getByRole("combobox", { name: "Organization" }).fill(first.domain);
@@ -284,20 +278,29 @@ test("the Org typeahead suggests and filters, clears on a region change, and ano
   await expect(opening(page, `${word} Alpha`)).toBeVisible();
   await expect(opening(page, `${word} Beta`)).toHaveCount(0);
 
-  await chooseRegion(page, "usa1");
-  await expect(page).toHaveURL(`${HUB_PORTAL}/openings?q=${word}&region=usa1`);
+  // An Org of another country is suggested too.
+  await page.goto(`${HUB_PORTAL}/openings?q=${word}`);
+  await page.getByRole("button", { name: "More filters" }).click();
+  await page
+    .getByRole("combobox", { name: "Organization" })
+    .fill(remote.domain);
+  await page
+    .locator(".ant-select-dropdown:visible")
+    .getByTitle(`Playwright Org (${remote.domain})`, { exact: true })
+    .click();
+  await expect(page).toHaveURL(
+    `${HUB_PORTAL}/openings?q=${word}&org=${remote.domain}`,
+  );
   await expect(opening(page, `${word} Remote`)).toBeVisible();
   await expect(opening(page, `${word} Alpha`)).toHaveCount(0);
-  await expect(
-    page.getByRole("combobox", { name: "Organization" }).locator(".."),
-  ).not.toHaveAttribute("title", /./);
 
   // The card links to the Org page and the Opening page.
   await page.getByRole("link", { name: "Playwright Org" }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/org/${remote.domain}`);
   await page.goBack();
-  await expect(page).toHaveURL(`${HUB_PORTAL}/openings?q=${word}&region=usa1`);
-  await expectSelectedRegion(page, "usa1");
+  await expect(page).toHaveURL(
+    `${HUB_PORTAL}/openings?q=${word}&org=${remote.domain}`,
+  );
   await opening(page, `${word} Remote`).click();
   await expect(page).toHaveURL(
     `${HUB_PORTAL}/org/${remote.domain}/openings/${remoteOpening?.opening_number}`,
@@ -362,7 +365,7 @@ test("results page forward and back, and a filter change restarts at the first p
   ]);
 });
 
-test("a search without results offers to clear filters, and an unavailable region is named", async ({
+test("a search without results offers to clear filters", async ({
   hubUser,
   page,
 }) => {
@@ -374,21 +377,6 @@ test("a search without results offers to clear filters, and an unavailable regio
   await expect(page.getByRole("searchbox", { name: "Keyword" })).toHaveValue(
     "",
   );
-
-  // CI's ind1 always answers, so its unavailability is simulated.
-  await page.route("**/api/hub/search-openings", (route) =>
-    route.fulfill({
-      status: 503,
-      contentType: "application/problem+json",
-      body: JSON.stringify(RegionUnavailableError),
-    }),
-  );
-  await page.goto(`${HUB_PORTAL}/openings?region=ind1`);
-  await expect(
-    page.getByText(
-      "The India region is not answering. Try again later or choose another region.",
-    ),
-  ).toBeVisible();
 });
 
 test("result cards show tags in the portal language", async ({
@@ -508,7 +496,7 @@ test("without an ideal job the match sort is disabled, links to Preferences, and
   await expect(page).toHaveURL(`${HUB_PORTAL}/settings/preferences`);
 });
 
-test("the match sort ranks by the ideal job, survives reload and back, and works in another region", async ({
+test("the match sort ranks every country's Openings by the ideal job and survives reload and back", async ({
   hubUser,
   org,
   page,
@@ -533,43 +521,42 @@ test("the match sort ranks by the ideal job, survives reload and back, and works
   await saveIdealJob(page, `${skill} engineering`);
 
   await page.goto(`${HUB_PORTAL}/openings?q=${word}`);
-  await expect(titles(page, word)).toHaveText([described, titled]);
+  const newest = [
+    `${word} Remote other`,
+    `${word} Remote ${skill}`,
+    described,
+    titled,
+  ];
+  // Equal title matches are ordered newest first, in whichever country.
+  const matching = [`${word} Remote ${skill}`, titled, described];
+  await expect(titles(page, word)).toHaveText(newest);
   await chooseOption(
     page,
     page.getByRole("combobox", { name: "Sort by" }),
     matchOption,
   );
   await expect(page).toHaveURL(`${HUB_PORTAL}/openings?q=${word}&sort=match`);
-  await expect(titles(page, word)).toHaveText([titled, described]);
+  await expect(titles(page, word)).toHaveText(matching);
   await expect(
     page.getByText("To sort by match, save your ideal job."),
   ).toHaveCount(0);
 
   await page.reload();
-  await expect(titles(page, word)).toHaveText([titled, described]);
+  await expect(titles(page, word)).toHaveText(matching);
   await expectSort(page, matchOption);
   await opening(page, titled).click();
   await expect(page).toHaveURL(new RegExp(`/org/${local.domain}/openings/`));
   await page.goBack();
   await expect(page).toHaveURL(`${HUB_PORTAL}/openings?q=${word}&sort=match`);
-  await expect(titles(page, word)).toHaveText([titled, described]);
-
-  await chooseRegion(page, "usa1");
-  await expect(page).toHaveURL(
-    `${HUB_PORTAL}/openings?q=${word}&region=usa1&sort=match`,
-  );
-  await expect(titles(page, word)).toHaveText([`${word} Remote ${skill}`]);
+  await expect(titles(page, word)).toHaveText(matching);
 
   await chooseOption(
     page,
     page.getByRole("combobox", { name: "Sort by" }),
     "Newest",
   );
-  await expect(page).toHaveURL(`${HUB_PORTAL}/openings?q=${word}&region=usa1`);
-  await expect(titles(page, word)).toHaveText([
-    `${word} Remote other`,
-    `${word} Remote ${skill}`,
-  ]);
+  await expect(page).toHaveURL(`${HUB_PORTAL}/openings?q=${word}`);
+  await expect(titles(page, word)).toHaveText(newest);
 });
 
 test("a new ideal job saved in Preferences reranks a match search the page already showed", async ({

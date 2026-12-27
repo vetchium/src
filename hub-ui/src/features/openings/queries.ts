@@ -69,20 +69,14 @@ const suggestionDelayMs = 300;
  * outside the API's 2–100 character query. `settled` is false while typing
  * has not paused, so no answer yet reflects the text.
  */
-export function useOpeningOrgSuggestions(
-  region: SuggestOpeningOrgsRequest["region"],
-  typed: string,
-) {
+export function useOpeningOrgSuggestions(typed: string) {
   const [query, setQuery] = useState(typed.trim());
   useEffect(() => {
     const timer = setTimeout(() => setQuery(typed.trim()), suggestionDelayMs);
     return () => clearTimeout(timer);
   }, [typed]);
   const size = [...query].length;
-  const request: SuggestOpeningOrgsRequest = {
-    query,
-    ...(region !== undefined && { region }),
-  };
+  const request: SuggestOpeningOrgsRequest = { query };
   const suggestions = useQuery({
     queryKey: ["hub", "opening-org-suggestions", request],
     queryFn: () => hubAPI.suggestOpeningOrgs(request),

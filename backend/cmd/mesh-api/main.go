@@ -4,7 +4,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	directoryspec "github.com/vetchium/src/typespec/directory"
 	subscriptionspec "github.com/vetchium/src/typespec/orgs/subscriptions"
 
 	"backend/internal/apiserver"
@@ -142,7 +141,6 @@ func run(log *slog.Logger, address string) error {
 		},
 		OpeningSearch: openingsearch.Reader{
 			Queries: sqlc.New(pool), Logos: pictures,
-			TenantID: directoryspec.TenantID(cfg.TenantID),
 		},
 		ListingPeers:      listingPeers,
 		WorkPeers:         workPeers,

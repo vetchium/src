@@ -239,8 +239,6 @@ Each item: what is not done, and what must be decided first.
   notifications for requests and decisions (decide recipients, batching, and
   opt-out); cost centers; multi-step or per-Org approval chains; extending
   expiry without a new quota slot.
-- Opening search covers one tenant per request (OPN-SRCH-001). Search over all
-  tenants is designed in `docs/shard-design/README.md`, section 9.
 - Decide entry points to `/org/<domain>`, such as profile employer domains.
 - Not built for Opening search: saved searches with alerts (decide storage,
   channel, frequency, and opt-out); keyword search over descriptions (decide

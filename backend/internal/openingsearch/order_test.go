@@ -1,7 +1,6 @@
 package openingsearch
 
 import (
-	"context"
 	"encoding/json"
 	"math"
 	"math/rand/v2"
@@ -11,8 +10,6 @@ import (
 
 	openingsspec "github.com/vetchium/src/typespec/hub/openings"
 	"github.com/vetchium/src/typespec/orgs"
-
-	"backend/internal/db/sqlc"
 )
 
 func position(
@@ -26,7 +23,7 @@ func position(
 
 // The domains order differently under a language collation, which skips the
 // hyphen at first; the search compares their bytes, as COLLATE "C" does.
-func TestCompareOrdersAsTheQuery(t *testing.T) {
+func TestPositionsOrderAsTheQuery(t *testing.T) {
 	at := time.Date(2026, 10, 1, 1, 0, 0, 123456000, time.UTC)
 	later := at.Add(time.Microsecond)
 	nextRank := math.Nextafter32(0.5, 1)
@@ -41,11 +38,11 @@ func TestCompareOrdersAsTheQuery(t *testing.T) {
 	}
 	got := slices.Clone(want)
 	slices.Reverse(got)
-	slices.SortFunc(got, Compare)
+	slices.SortFunc(got, openingsspec.OpeningSearchPosition.Compare)
 	if !slices.Equal(got, want) {
 		t.Fatalf("order = %+v", got)
 	}
-	if Compare(want[0], want[0]) != 0 {
+	if want[0].Compare(want[0]) != 0 {
 		t.Fatal("a position differs from itself")
 	}
 }
@@ -71,33 +68,8 @@ func TestPositionSurvivesJSONExactly(t *testing.T) {
 			t.Fatal(err)
 		}
 		if math.Float32bits(got.Rank) != math.Float32bits(rank) ||
-			!got.FirstPublishedAt.Equal(want.FirstPublishedAt) || Compare(got, want) != 0 {
+			!got.FirstPublishedAt.Equal(want.FirstPublishedAt) || got.Compare(want) != 0 {
 			t.Fatalf("%s decoded as %+v, want %+v", data, got, want)
 		}
-	}
-}
-
-func TestPageContinuesAfterThePositionOfAnyResult(t *testing.T) {
-	stub := &queryStub{searchRows: rankedRows()}
-	reader := Reader{Queries: stub, TenantID: "sgp"}
-	query := matchQuery("Go backend")
-	results, more, err := reader.Page(context.Background(), query, nil)
-	if err != nil || !more || len(results) != 2 || stub.searchArg.CursorAt.Valid {
-		t.Fatalf("first page = %+v, %t, %v", results, more, err)
-	}
-	if results[0].Rank != 0.6079271 || results[1].Rank != 0.2431708 {
-		t.Fatalf("sort values = %+v", results)
-	}
-	after := PositionOf(results[0])
-	stub.searchRows = []sqlc.SearchOpeningsRow{}
-	results, more, err = reader.Page(context.Background(), query, &after)
-	if err != nil || more || len(results) != 0 {
-		t.Fatalf("next page = %+v, %t, %v", results, more, err)
-	}
-	arg := stub.searchArg
-	if arg.CursorRank.Float32 != 0.6079271 || arg.CursorNumber.Int32 != 3 ||
-		arg.CursorDomain.String != "a.example" ||
-		!arg.CursorAt.Time.Equal(after.FirstPublishedAt) {
-		t.Fatalf("cursor parameters = %+v", arg)
 	}
 }

@@ -6,6 +6,8 @@ import type {
   SearchOpeningsResponse,
   SuggestOpeningOrgsRequest,
   SuggestOpeningOrgsResponse,
+  TenantSearchOpeningsResponse,
+  TenantSuggestOpeningOrgsResponse,
 } from "typespec/hub/openings/search";
 import type { OrgOpening } from "typespec/orgs/openings/types";
 import {
@@ -198,7 +200,68 @@ async function search(
   expect(response.headers()["cache-control"]).toBe("no-store");
   const parsed = (await response.json()) as SearchOpeningsResponse;
   expectPublicResults(parsed);
+  expect(parsed.unavailable_locations).toEqual([]);
   return parsed;
+}
+
+/** A tenant's answer carries the public fields and the sort values. */
+function expectTenantResults(body: unknown): TenantSearchOpeningsResponse {
+  const parsed = body as TenantSearchOpeningsResponse;
+  for (const result of parsed.results) {
+    expect(Object.keys(result).sort()).toEqual([
+      "matched_tags",
+      "opening",
+      "org",
+      "rank",
+    ]);
+  }
+  expectPublicResults({
+    openings: parsed.results.map(({ org, opening }) => ({ org, opening })),
+    unavailable_locations: [],
+  });
+  return parsed;
+}
+
+function tenantNumbers(body: TenantSearchOpeningsResponse): number[] {
+  return body.results.map(({ opening }) => opening.opening_number);
+}
+
+/** The position of a tenant's result, from which its next page starts. */
+function positionOf(body: TenantSearchOpeningsResponse, index: number) {
+  const result = body.results[index];
+  if (result === undefined) throw new Error("missing result");
+  return {
+    rank: result.rank,
+    matched_tags: result.matched_tags,
+    first_published_at: result.opening.first_published_at,
+    domain: result.org.domain,
+    opening_number: result.opening.opening_number,
+  };
+}
+
+/** Every page of a search, one list of `domain#number`. */
+async function walk(
+  hub: HubAPI,
+  token: string,
+  body: SearchOpeningsRequest,
+): Promise<string[]> {
+  const found: string[] = [];
+  let paginationKey: string | undefined;
+  do {
+    const page = await search(hub, token, {
+      ...body,
+      ...(paginationKey === undefined ? {} : { pagination_key: paginationKey }),
+    });
+    expect(page.openings.length).toBeLessThanOrEqual(body.limit ?? 20);
+    found.push(
+      ...page.openings.map(
+        ({ org, opening }) => `${org.domain}#${opening.opening_number}`,
+      ),
+    );
+    paginationKey = page.next_pagination_key;
+    expect(found.length).toBeLessThanOrEqual(100);
+  } while (paginationKey !== undefined);
+  return found;
 }
 
 async function suggest(
@@ -475,7 +538,7 @@ test("search-openings orders by publication, domain, and number and binds its pa
       { keyword: `${word}x` },
       { keyword: word, salary_disclosed: true },
       { keyword: word, tag_oids: ["golang"] },
-      { keyword: word, region: "usa1" },
+      { keyword: word, scope: "home" },
     ] satisfies SearchOpeningsRequest[]) {
       const response = await hub.searchOpenings(
         { ...changed, limit: 2, pagination_key: firstKey },
@@ -663,7 +726,7 @@ test("suggest-opening-orgs matches names and domain prefixes, caps at ten, and s
       (await suggest(hub, sessionToken, { query: `${word}_%` })).orgs,
     ).toEqual([]);
     expect(
-      (await suggest(hub, sessionToken, { query: token(), region: "sgp" }))
+      (await suggest(hub, sessionToken, { query: token(), scope: "home" }))
         .orgs,
     ).toEqual([]);
   } finally {
@@ -672,7 +735,7 @@ test("suggest-opening-orgs matches names and domain prefixes, caps at ten, and s
   }
 });
 
-test("search-openings and suggest-opening-orgs read another region through the mesh and fail closed", async ({
+test("search-openings and suggest-opening-orgs find the Openings of another country through the mesh", async ({
   request,
   apiCoverage,
 }) => {
@@ -693,15 +756,12 @@ test("search-openings and suggest-opening-orgs read another region through the m
       }),
     );
 
-    const local = await search(hub, sessionToken, { keyword: word });
-    expect(local.openings).toEqual([]);
     expect(
-      (await search(hub, sessionToken, { keyword: word, region: "sgp" }))
+      (await search(hub, sessionToken, { keyword: word, scope: "home" }))
         .openings,
     ).toEqual([]);
     const found = await search(hub, sessionToken, {
       keyword: word,
-      region: "usa1",
       tag_oids: ["golang"],
       work_countries: ["US"],
       salary_disclosed: true,
@@ -711,7 +771,7 @@ test("search-openings and suggest-opening-orgs read another region through the m
         org: {
           domain: remote.org.domain,
           display_name: `Remote ${word}`,
-          country: "US",
+          country: remote.org.dataCountry,
         },
         opening: {
           opening_number: opening.opening_number,
@@ -730,68 +790,54 @@ test("search-openings and suggest-opening-orgs read another region through the m
         },
       },
     ]);
+    // Pages merge the tenants: each Opening once, newest first across both.
+    const local = await createOrg(request, "sgp", created);
+    setDisplayName(local, `Local ${word}`);
+    const nearby = await publishOpening(local, content(`Local ${word}`));
     const second = await publishOpening(remote, content(`Second ${word}`));
+    const expected = [
+      `${remote.org.domain}#${second.opening_number}`,
+      `${local.org.domain}#${nearby.opening_number}`,
+      `${remote.org.domain}#${opening.opening_number}`,
+    ];
+    for (const limit of [1, 2, 20]) {
+      expect(
+        await walk(hub, sessionToken, { keyword: word, limit }),
+        `limit ${limit}`,
+      ).toEqual(expected);
+    }
     const firstPage = await search(hub, sessionToken, {
       keyword: word,
-      region: "usa1",
       limit: 1,
     });
-    expect(numbers(firstPage)).toEqual([second.opening_number]);
-    const remoteKey = firstPage.next_pagination_key;
-    if (remoteKey === undefined) throw new Error("missing pagination key");
-    expect(
-      numbers(
-        await search(hub, sessionToken, {
-          keyword: word,
-          region: "usa1",
-          limit: 1,
-          pagination_key: remoteKey,
-        }),
-      ),
-    ).toEqual([opening.opening_number]);
-    const otherTenant = await hub.searchOpenings(
-      { keyword: word, limit: 1, pagination_key: remoteKey },
+    const nextKey = firstPage.next_pagination_key;
+    if (nextKey === undefined) throw new Error("missing pagination key");
+    const otherScope = await hub.searchOpenings(
+      { keyword: word, scope: "home", limit: 1, pagination_key: nextKey },
       sessionToken,
     );
-    expect(otherTenant.status(), await otherTenant.text()).toBe(400);
-    expect(await otherTenant.json()).toMatchObject({
+    expect(otherScope.status(), await otherScope.text()).toBe(400);
+    expect(await otherScope.json()).toMatchObject({
       type: `${problemBase}invalid-pagination-key`,
     });
 
-    expect(
-      (await suggest(hub, sessionToken, { query: word, region: "usa1" })).orgs,
-    ).toEqual([
+    const suggested = await suggest(hub, sessionToken, { query: word });
+    expect(suggested.unavailable_locations).toEqual([]);
+    expect(suggested.orgs).toEqual([
+      {
+        domain: local.org.domain,
+        display_name: `Local ${word}`,
+        country: local.org.dataCountry,
+      },
       {
         domain: remote.org.domain,
         display_name: `Remote ${word}`,
-        country: "US",
+        country: remote.org.dataCountry,
       },
     ]);
-    expect((await suggest(hub, sessionToken, { query: word })).orgs).toEqual(
-      [],
-    );
-
-    for (const call of [
-      () =>
-        hub.searchOpenings(
-          { keyword: word, region: unknownRegion },
-          sessionToken,
-        ),
-      () =>
-        hub.suggestOpeningOrgs(
-          { query: word, region: unknownRegion },
-          sessionToken,
-        ),
-    ]) {
-      const response = await call();
-      expect(response.status(), await response.text()).toBe(503);
-      expect(await response.json()).toEqual({
-        type: `${problemBase}hub-region-unavailable`,
-        title: "Region unavailable",
-        status: 503,
-        detail: "The requested region is temporarily unavailable",
-      });
-    }
+    expect(
+      (await suggest(hub, sessionToken, { query: word, scope: "home" })).orgs,
+    ).toHaveLength(1);
 
     const relay = meshRelayRequest(
       "sgp",
@@ -800,22 +846,40 @@ test("search-openings and suggest-opening-orgs read another region through the m
       apiCoverage,
     );
     expect(relay.status, JSON.stringify(relay.body)).toBe(200);
-    expectPublicResults(relay.body as SearchOpeningsResponse);
-    expect((relay.body as SearchOpeningsResponse).openings.length).toBe(2);
+    const relayed = expectTenantResults(relay.body);
+    expect(tenantNumbers(relayed)).toEqual([
+      second.opening_number,
+      opening.opening_number,
+    ]);
+    expect(relayed.has_more).toBe(false);
     const peer = meshPeerRequest(
       "sgp",
       "usa1",
-      { keyword: word },
+      { keyword: word, limit: 1 },
       apiCoverage,
       { path: "/api/mesh/opening-search/search" },
     );
     expect(peer.status, JSON.stringify(peer.body)).toBe(200);
-    expectPublicResults(peer.body as SearchOpeningsResponse);
+    const peerFirst = expectTenantResults(peer.body);
+    expect(tenantNumbers(peerFirst)).toEqual([second.opening_number]);
+    expect(peerFirst.has_more).toBe(true);
+    const peerNext = meshPeerRequest(
+      "sgp",
+      "usa1",
+      { keyword: word, limit: 1, after: positionOf(peerFirst, 0) },
+      apiCoverage,
+      { path: "/api/mesh/opening-search/search" },
+    );
+    expect(peerNext.status, JSON.stringify(peerNext.body)).toBe(200);
+    expect(tenantNumbers(expectTenantResults(peerNext.body))).toEqual([
+      opening.opening_number,
+    ]);
     for (const body of [relay.body, peer.body, found]) {
       expect(JSON.stringify(body)).not.toMatch(
-        /org_did|hiring_manager|recruiter|internal_notes|version|email|description|matched_tags|logo_object_id/,
+        /org_did|hiring_manager|recruiter|internal_notes|version|email|description|logo_object_id/,
       );
     }
+    expect(JSON.stringify(found)).not.toMatch(/matched_tags|"rank"/);
     const peerSuggest = meshPeerRequest(
       "sgp",
       "usa1",
@@ -824,13 +888,18 @@ test("search-openings and suggest-opening-orgs read another region through the m
       { path: "/api/mesh/opening-search/suggest-orgs" },
     );
     expect(peerSuggest.status, JSON.stringify(peerSuggest.body)).toBe(200);
-    expect((peerSuggest.body as SuggestOpeningOrgsResponse).orgs).toEqual([
-      {
-        domain: remote.org.domain,
-        display_name: `Remote ${word}`,
-        country: "US",
-      },
-    ]);
+    expect((peerSuggest.body as TenantSuggestOpeningOrgsResponse).orgs).toEqual(
+      [
+        {
+          org: {
+            domain: remote.org.domain,
+            display_name: `Remote ${word}`,
+            country: remote.org.dataCountry,
+          },
+          sort_name: `remote ${word}`,
+        },
+      ],
+    );
     const relaySuggest = meshRelayRequest(
       "sgp",
       "/mesh/opening-search/suggest-orgs",
@@ -838,9 +907,9 @@ test("search-openings and suggest-opening-orgs read another region through the m
       apiCoverage,
     );
     expect(relaySuggest.status, JSON.stringify(relaySuggest.body)).toBe(200);
-    expect((relaySuggest.body as SuggestOpeningOrgsResponse).orgs).toHaveLength(
-      1,
-    );
+    expect(
+      (relaySuggest.body as TenantSuggestOpeningOrgsResponse).orgs,
+    ).toHaveLength(1);
   } finally {
     await cleanupOrgs(created);
     cleanupHubUser(email, "sgp");
@@ -869,7 +938,7 @@ test("search-openings and suggest-opening-orgs reject malformed, invalid, and un
           education_level: "diploma",
           pagination_key: "",
           limit: 51,
-          region: "USA 1",
+          scope: "world",
         },
         [
           "keyword",
@@ -884,9 +953,9 @@ test("search-openings and suggest-opening-orgs reject malformed, invalid, and un
           "posted_within_days",
           "experience_years",
           "education_level",
-          "pagination_key",
           "limit",
-          "region",
+          "scope",
+          "pagination_key",
         ],
       ],
       [
@@ -925,8 +994,8 @@ test("search-openings and suggest-opening-orgs reject malformed, invalid, and un
       ["/suggest-opening-orgs", { query: " a " }, ["query"]],
       [
         "/suggest-opening-orgs",
-        { query: "x".repeat(101), region: "X" },
-        ["query", "region"],
+        { query: "x".repeat(101), scope: "X" },
+        ["query", "scope"],
       ],
       ["/suggest-opening-orgs", {}, ["query"]],
       // PostgreSQL text cannot hold U+0000, so it is refused, not a 500.
@@ -1014,26 +1083,24 @@ test("mesh Opening search routes enforce credentials, validation, and the answer
       "hub-region-unavailable",
     );
   }
-  expectMeshProblem(
-    meshRelayRequest(
+  // A position that no result can have is refused before the query runs.
+  const badPosition = {
+    rank: 0,
+    matched_tags: 0,
+    first_published_at: "2026-10-01T01:00:00Z",
+    domain: "not a domain",
+    opening_number: 1,
+  };
+  for (const tenantID of ["sgp", "usa1"]) {
+    const refused = meshRelayRequest(
       "sgp",
       "/mesh/opening-search/search",
-      { tenant_id: "sgp", query: { pagination_key: "bm90LWEta2V5" } },
+      { tenant_id: tenantID, query: { after: badPosition } },
       apiCoverage,
-    ),
-    400,
-    "invalid-pagination-key",
-  );
-  expectMeshProblem(
-    meshRelayRequest(
-      "sgp",
-      "/mesh/opening-search/search",
-      { tenant_id: "usa1", query: { pagination_key: "bm90LWEta2V5" } },
-      apiCoverage,
-    ),
-    400,
-    "invalid-pagination-key",
-  );
+    );
+    expectMeshProblem(refused, 400, "validation-failed");
+    expect(refused.body).toMatchObject({ fields: ["query.after"] });
+  }
 
   for (const [path, valid, invalid, fields] of [
     [
@@ -1086,17 +1153,15 @@ test("mesh Opening search routes enforce credentials, validation, and the answer
       "mesh-peer-authentication-required",
     );
   }
-  expectMeshProblem(
-    meshPeerRequest(
-      "sgp",
-      "usa1",
-      { pagination_key: "bm90LWEta2V5" },
-      apiCoverage,
-      { path: "/api/mesh/opening-search/search" },
-    ),
-    400,
-    "invalid-pagination-key",
+  const peerRefused = meshPeerRequest(
+    "sgp",
+    "usa1",
+    { after: badPosition },
+    apiCoverage,
+    { path: "/api/mesh/opening-search/search" },
   );
+  expectMeshProblem(peerRefused, 400, "validation-failed");
+  expect(peerRefused.body).toMatchObject({ fields: ["after"] });
 });
 
 async function setIdealJob(hub: HubAPI, sessionToken: string, text: string) {
@@ -1237,16 +1302,16 @@ test("ideal_job_match pages in rank order and binds the sort and the ideal job t
   }
 });
 
-test("ideal_job_match needs a saved ideal job in every region and never takes the text from the browser", async ({
+test("ideal_job_match needs a saved ideal job in every scope and never takes the text from the browser", async ({
   request,
 }) => {
   const email = viewerEmail();
   const hub = new HubAPI(request, "sgp");
   try {
     const { sessionToken } = seedActiveHubUser("sgp", email, "No ideal job");
-    for (const region of [undefined, "sgp", "usa1", unknownRegion]) {
+    for (const scope of [undefined, "all", "home"] as const) {
       const response = await hub.searchOpenings(
-        { sort: "ideal_job_match", ...(region !== undefined && { region }) },
+        { sort: "ideal_job_match", ...(scope !== undefined && { scope }) },
         sessionToken,
       );
       expect(response.status(), await response.text()).toBe(422);
@@ -1286,7 +1351,7 @@ test("ideal_job_match needs a saved ideal job in every region and never takes th
   }
 });
 
-test("ideal_job_match ranks another region's Openings through the mesh and fails closed", async ({
+test("ideal_job_match ranks and pages the Openings of every country through the mesh", async ({
   request,
   apiCoverage,
 }) => {
@@ -1306,35 +1371,30 @@ test("ideal_job_match ranks another region's Openings through the mesh and fails
       org_domain: remote.org.domain,
       sort: "ideal_job_match",
     };
-    expect(numbers(await search(hub, sessionToken, body))).toEqual([]);
-    const ranked = await search(hub, sessionToken, { ...body, region: "usa1" });
-    expect(numbers(ranked)).toEqual([byTitle, byTag, byDescription]);
-    const page = await search(hub, sessionToken, {
-      ...body,
-      region: "usa1",
-      limit: 1,
-    });
-    const key = page.next_pagination_key;
-    if (key === undefined) throw new Error("missing pagination key");
     expect(
-      numbers(
-        await search(hub, sessionToken, {
-          ...body,
-          region: "usa1",
-          limit: 1,
-          pagination_key: key,
-        }),
-      ),
-    ).toEqual([byTag]);
+      numbers(await search(hub, sessionToken, { ...body, scope: "home" })),
+    ).toEqual([]);
+    const ranked = await search(hub, sessionToken, body);
+    expect(numbers(ranked)).toEqual([byTitle, byTag, byDescription]);
 
-    const unavailable = await hub.searchOpenings(
-      { ...body, region: unknownRegion },
-      sessionToken,
+    // The same Openings in two tenants have equal ranks. Pages of one show
+    // each once, which needs a rank to survive the key and the mesh exactly.
+    const local = await createOrg(request, "sgp", created);
+    const nearby = await publishMatches(local, word);
+    await setIdealJob(hub, sessionToken, word);
+    const all = await walk(hub, sessionToken, { sort: "ideal_job_match" });
+    expect([...all].sort()).toEqual(
+      [
+        `${remote.org.domain}#${byTitle}`,
+        `${remote.org.domain}#${byDescription}`,
+        `${local.org.domain}#${nearby.byTitle}`,
+        `${local.org.domain}#${nearby.byDescription}`,
+      ].sort(),
     );
-    expect(unavailable.status(), await unavailable.text()).toBe(503);
-    expect(await unavailable.json()).toMatchObject({
-      type: `${problemBase}hub-region-unavailable`,
-    });
+    expect(
+      await walk(hub, sessionToken, { sort: "ideal_job_match", limit: 1 }),
+    ).toEqual(all);
+    await setIdealJob(hub, sessionToken, `${word} golang`);
 
     const query = {
       org_domain: remote.org.domain,
@@ -1348,7 +1408,7 @@ test("ideal_job_match ranks another region's Openings through the mesh and fails
       apiCoverage,
     );
     expect(relay.status, JSON.stringify(relay.body)).toBe(200);
-    expect(numbers(relay.body as SearchOpeningsResponse)).toEqual([
+    expect(tenantNumbers(expectTenantResults(relay.body))).toEqual([
       byTitle,
       byTag,
       byDescription,
@@ -1357,11 +1417,11 @@ test("ideal_job_match ranks another region's Openings through the mesh and fails
       path: "/api/mesh/opening-search/search",
     });
     expect(peer.status, JSON.stringify(peer.body)).toBe(200);
-    expect(numbers(peer.body as SearchOpeningsResponse)).toEqual([
-      byTitle,
-      byTag,
-      byDescription,
-    ]);
+    const ranks = expectTenantResults(peer.body).results.map(
+      ({ rank }) => rank,
+    );
+    expect(ranks).toHaveLength(3);
+    expect(ranks).toEqual([...ranks].sort((a, b) => b - a));
 
     for (const [invalid, field] of [
       [{ sort: "ideal_job_match" }, "ideal_job_text"],

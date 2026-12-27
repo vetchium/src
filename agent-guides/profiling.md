@@ -225,7 +225,8 @@ code, targets, or text: it can be any Linux or macOS machine.
 - **PRF-LOAD-006** The Timeline workload of `mixed`: read the Timeline feed 80%,
   post 10%, reply 5%, follow 5%.
 - **PRF-LOAD-007** The Openings workload of `mixed`: list or search Openings
-  60%, view one 30%, apply 10%. 30% of the traffic targets the other region.
+  60%, view one 30%, apply 10%. A search covers every region; 30% of list
+  requests target the other region, and a view or apply goes to the Opening's.
 - **PRF-LOAD-008** The pipeline workload of `mixed`: Org users list
   applications, view a candidacy, move it to the next stage, schedule an
   interview, and make an offer. An iteration that finds no application to move

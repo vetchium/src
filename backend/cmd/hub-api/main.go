@@ -177,9 +177,14 @@ func run(log *slog.Logger, address string) error {
 		PublicOpenings: publicopenings.Reader{
 			Queries: dbsqlc.New(pool), Logos: pictures,
 		},
-		OpeningSearch: openingsearch.Reader{
-			Queries: dbsqlc.New(pool), Logos: pictures,
-			TenantID: directoryspec.TenantID(cfg.TenantID),
+		OpeningSearch: openingsearch.Searcher{
+			Local: openingsearch.Reader{
+				Queries: dbsqlc.New(pool), Logos: pictures,
+			},
+			Remote:  openingsearch.Relay{Client: openings},
+			Home:    directoryspec.TenantID(cfg.TenantID),
+			Tenants: countries.TenantIDs(),
+			Log:     log,
 		},
 		Pictures:         pictures,
 		PictureURLs:      pictures,

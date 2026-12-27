@@ -1041,12 +1041,11 @@ export const en = {
     documentTitle: "Openings | Vetchium",
     title: "Openings",
     description:
-      "Find openings at organizations in one region at a time, starting with your own region.",
+      "Find openings at organizations in every country Vetchium serves.",
     keyword: "Keyword",
     keywordPlaceholder: "Job title or company",
     keywordLength: "Enter 2 to 200 characters.",
     search: "Search",
-    region: "Region",
     moreFilters: "More filters",
     any: "Any",
     anyTime: "Any time",
@@ -1076,8 +1075,6 @@ export const en = {
     loading: "Loading openings",
     empty: "No openings match this search.",
     clearFilters: "Clear filters",
-    regionUnavailable:
-      "The {{region}} region is not answering. Try again later or choose another region.",
     sortBy: "Sort by",
     sortNewest: "Newest",
     sortMatch: "Best match for my ideal job",
