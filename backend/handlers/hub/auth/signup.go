@@ -75,14 +75,22 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 			shardID = int32(id)
 		}
 
-		account, err := findRegisteredAccount(s, r, emailAddress)
-		if err != nil {
-			s.InternalError(r.Context(), w, "find registered Hub account", err)
-			return
+		// The refusals below must not depend on the address, so a request
+		// that is bound for one of them looks up no account.
+		open := s.Signup.Enabled && s.Countries.HubSignupEnabled(s.TenantID)
+		var account registeredAccount
+		if open && admitted {
+			found, err := findRegisteredAccount(s, r, emailAddress)
+			if err != nil {
+				s.InternalError(r.Context(), w, "find registered Hub account", err)
+				return
+			}
+			account = found
 		}
 		var registeredCiphertext []byte
 		var registeredElsewhereShard pgtype.Int4
 		if account.shardID != 0 {
+			var err error
 			registeredCiphertext, err = encryptRegisteredPayload(
 				s, r, string(request.DisplayName), account.shardID, shardID,
 			)
@@ -110,7 +118,7 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,
 			) {
-				if !s.Signup.Enabled || !s.Countries.HubSignupEnabled(s.TenantID) {
+				if !open {
 					return handlerauth.Failure[struct{}](hubproblem.SignupUnavailableError)
 				}
 				if !admitted {
@@ -222,21 +230,17 @@ type registeredAccount struct {
 // findRegisteredAccount finds the account of an address, here or in another
 // tenant (GU-SIG-002). It runs outside the idempotent transaction: the lookup
 // in the directory is a network call, and an errored or not-found result must
-// not block signup. The response is the identical 202 either way, so this can
-// never be used to test whether an address is registered.
+// not block signup. The response is the identical 202 either way, and the call
+// is made for every address, so neither the answer nor its timing tells whether
+// an address has an account here.
 func findRegisteredAccount(
 	s *hubruntime.Server, r *http.Request, emailAddress string,
 ) (registeredAccount, error) {
-	number, err := s.Queries.GetHubRegisteredAccountShard(
+	number, localErr := s.Queries.GetHubRegisteredAccountShard(
 		r.Context(), emailAddress,
 	)
-	if err == nil {
-		return registeredAccount{
-			shardID: directoryspec.CountryShardID(number),
-		}, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return registeredAccount{}, err
+	if localErr != nil && !errors.Is(localErr, pgx.ErrNoRows) {
+		return registeredAccount{}, localErr
 	}
 	resolved, details, err := s.Directory.ResolveHubAccountEmail(
 		r.Context(), directoryspec.ResolveHubAccountEmailRequest{
@@ -246,6 +250,12 @@ func findRegisteredAccount(
 			DigestKeyID: directoryspec.DigestKeyID(s.DigestKey.ID()),
 		},
 	)
+	// An account here wins over the directory's answer.
+	if localErr == nil {
+		return registeredAccount{
+			shardID: directoryspec.CountryShardID(number),
+		}, nil
+	}
 	if err != nil || details != nil ||
 		string(resolved.HomeTenantID) == s.TenantID {
 		return registeredAccount{}, nil

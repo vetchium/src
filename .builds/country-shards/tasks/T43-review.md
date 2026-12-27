@@ -43,19 +43,19 @@ reviewer proved with a throwaway unit test.
 
 ### A. Backend
 
-1. (read) `workers/trim_hub_timelines.go` `trimOverLimitTimelines`: 100 pages a run, the cursor restarts, so readers after the first 10,000 are never trimmed. Drain to the end as `main` did. Use one ordered pass that returns `(reader, country_shard_id)`; this also removes `ListOverLimitHubTimelineShards`, which reads the whole table (minor finding).
-2. (read) `maxDrainBatches` in `retain_records.go`, `purge_hub_posts.go`, `reap_hub_relationships.go`, `trim_hub_timelines.go`: 100,000 rows per step and run. `main` had no cap. Drain until no number returns a full batch; keep the rotation between numbers.
-3. (read) `workers/fan_out_hub_posts.go`: one transaction for up to 100 posts can deadlock with `settle` in `hubfollows.go` and holds share locks on copies until commit. Commit after each post; keep the oldest/newest choice.
-4. (read) `db/global-migrations/00001_init.sql` `org_domains`: `ResolveOrgSignInDomain` filters on `domain` only and both indexes are partial. Add a plain index on `(domain)`.
-5. (read) `federation/events/deliverer.go` `claim`: `ListDueFederationOutboxShards` groups the whole due backlog for every 100 events. List the numbers once per run and rotate; put `country_shard_id` first in `federation_outbox_due_idx`.
-6. (read) `agencycontacts.go` `accountDeletedOrigin`: between two numbers of one tenant the notice is refused for good. Name the Hub user as origin; when that row is gone, accept a notice of the own outbox if the tenant holds the source number. Test with two numbers.
+1. FIXED 25594347. (read) `workers/trim_hub_timelines.go` `trimOverLimitTimelines`: 100 pages a run, the cursor restarts, so readers after the first 10,000 are never trimmed. Drain to the end as `main` did. Use one ordered pass that returns `(reader, country_shard_id)`; this also removes `ListOverLimitHubTimelineShards`, which reads the whole table (minor finding).
+2. FIXED 25594347. (read) `maxDrainBatches` in `retain_records.go`, `purge_hub_posts.go`, `reap_hub_relationships.go`, `trim_hub_timelines.go`: 100,000 rows per step and run. `main` had no cap. Drain until no number returns a full batch; keep the rotation between numbers.
+3. FIXED 890994ae. (read) `workers/fan_out_hub_posts.go`: one transaction for up to 100 posts can deadlock with `settle` in `hubfollows.go` and holds share locks on copies until commit. Commit after each post; keep the oldest/newest choice.
+4. FIXED 30e448b2. (read) `db/global-migrations/00001_init.sql` `org_domains`: `ResolveOrgSignInDomain` filters on `domain` only and both indexes are partial. Add a plain index on `(domain)`.
+5. FIXED 19b84f92. (read) `federation/events/deliverer.go` `claim`: `ListDueFederationOutboxShards` groups the whole due backlog for every 100 events. List the numbers once per run and rotate; put `country_shard_id` first in `federation_outbox_due_idx`.
+6. FIXED 19b84f92. (read) `agencycontacts.go` `accountDeletedOrigin`: between two numbers of one tenant the notice is refused for good. Name the Hub user as origin; when that row is gone, accept a notice of the own outbox if the tenant holds the source number. Test with two numbers.
 7. (read) `handlers/hub/auth/signup.go` `findRegisteredAccount`: a local account skips the directory call, so timing shows that the account exists. Skip the lookup when the country is not admitted; otherwise always make the directory call. Correct GU-SIG-002.
-8. (read; also on `main`, but it defeats CS-MSG-003) `hubreplies.PayloadOrigin` and `agencycontacts.payloadField` read a map with exact keys, the handler reads a struct that ignores key case. A tenant can pass the origin check as its own user and act as another. Read the origin from the same decoded struct. Test each kind.
-9. (read; also on `main`, same reason) The watermark keys have no origin, so a tenant can supersede another user's later events with a high version. Add the origin account to the key of both watermark tables; correct `federation.md` and `posts.md`.
-10. `federation/events/receiver.go`: an event to an account does not check that the tenant holds the destination number (`destinationHeld`, `destinationErr`). Check it for both forms, and in `deliverLocally`.
+8. FIXED 19b84f92. (read; also on `main`, but it defeats CS-MSG-003) `hubreplies.PayloadOrigin` and `agencycontacts.payloadField` read a map with exact keys, the handler reads a struct that ignores key case. A tenant can pass the origin check as its own user and act as another. Read the origin from the same decoded struct. Test each kind.
+9. FIXED 19b84f92. (read; also on `main`, same reason) The watermark keys have no origin, so a tenant can supersede another user's later events with a high version. Add the origin account to the key of both watermark tables; correct `federation.md` and `posts.md`.
+10. FIXED 19b84f92. `federation/events/receiver.go`: an event to an account does not check that the tenant holds the destination number (`destinationHeld`, `destinationErr`). Check it for both forms, and in `deliverLocally`.
 11. (read) `handlers/mesh/posts.go` `peerViewer`: with a hanging directory the 5 s timeout exceeds the caller's 1.8 s. Use the stored entry first, after confirming that no read uses the handle.
-12. Unproven: `UpsertOrgEngagementProjection` does not compare `consumer_org_did` on conflict. Check it.
-13. Delete `Table.ForCountry` in `countryshards/table.go`; only a test calls it.
+12. FIXED 19b84f92 (confirmed by a test). Unproven: `UpsertOrgEngagementProjection` does not compare `consumer_org_did` on conflict. Check it.
+13. FIXED 043dfcbd. Delete `Table.ForCountry` in `countryshards/table.go`; only a test calls it.
 
 ### B. Portals and tests
 

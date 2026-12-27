@@ -59,7 +59,11 @@ which owns the directory commands, digest key, and claim protocol.
   ([`country-shards.md`](country-shards.md), CS-LOG-003).
 - **GU-SIG-002** Find the account of the address before the idempotent
   transaction opens: a local user that is not `provisioning`, else
-  `resolve-hub-account-email` naming another tenant. For an account, create no
+  `resolve-hub-account-email` naming another tenant. Call the directory for
+  every address, a local one too, so timing does not show that an account is
+  here; a local account wins over its answer. Look nothing up when signup is
+  off or the tenant does not admit the data country: those refusals must not
+  depend on the address. For an account, create no
   signup request, queue a `signup-already-registered` email in the same
   statement, and audit `hub.signup.rejected` with `country_shard_id` and the
   requested `data_country`; `reason` is `email_already_registered` here and
