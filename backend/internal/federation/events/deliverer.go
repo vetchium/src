@@ -323,15 +323,8 @@ func (d *Deliverer) deliverLocally(
 				number = key.number
 			}
 			// A row of a number that left this tenant goes to its holder.
-			if number != 0 {
-				held, err := d.config.Receiver.HoldsShard(ctx, number)
-				if err != nil {
-					settled[i] = disposition{reason: "locate destination: " + err.Error()}
-					continue
-				}
-				if !held {
-					number = 0
-				}
+			if number != 0 && !d.config.Receiver.HoldsShard(number) {
+				number = 0
 			}
 			local[key] = number
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
 
 	"backend/internal/db/sqlc"
@@ -92,12 +93,18 @@ func (r *Receiver) CountryShard(
 	return r.config.Locator.CountryShard(ctx, sqlc.New(r.config.Pool), principal)
 }
 
-// HoldsShard reports whether this tenant holds number. It loads the table again
-// before it answers no; an error means that it cannot tell.
-func (r *Receiver) HoldsShard(ctx context.Context, number int32) (bool, error) {
-	return msgcheck.New(r.config.Shards, nil).Holds(
-		ctx, number, r.config.TenantID,
+// HoldsShard reports whether this tenant's copy of the table gives it number.
+// The deliverer relays any other number and never loads the table to answer:
+// the relay routes by its own copy, and delivery between tenants must not
+// depend on the directory.
+func (r *Receiver) HoldsShard(number int32) bool {
+	if r.config.Shards == nil {
+		return false
+	}
+	tenant, known := r.config.Shards.Tenant(
+		directoryspec.CountryShardID(number),
 	)
+	return known && string(tenant) == r.config.TenantID
 }
 
 // Receive applies event in its own transaction, which names the number of the

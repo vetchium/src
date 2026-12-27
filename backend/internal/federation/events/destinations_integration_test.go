@@ -46,6 +46,26 @@ func TestPrincipalEventForANumberNotHeldIsRefused(t *testing.T) {
 	}
 }
 
+// The deliverer relays a number that its copy does not give it without loading
+// the table, so events to other tenants leave while the directory is down.
+func TestAnUnreadableTableDoesNotHoldBackTheRelay(t *testing.T) {
+	h := newHarness(t)
+	relay := &scriptedRelay{fallback: func(
+		federationspec.RelayEventRequest,
+	) (Delivery, error) {
+		return Delivery{Outcome: federationspec.EventApplied}, nil
+	}}
+	receiver := h.receiver("sgp", nil)
+	receiver.config.Shards = unreadableTable{shardtest.Holders{}}
+	d := h.deliverer(receiver, relay, nil)
+	eventID := h.enqueue(1, namePayload{DisplayName: "Away"})
+
+	if state := h.deliver(d, eventID); !state.delivered ||
+		relay.sent(eventID) != 1 {
+		t.Fatalf("state = %+v, sent = %d", state, relay.sent(eventID))
+	}
+}
+
 // A destination row can remain here after its number left this tenant; the
 // event then goes to the tenant that holds the number now.
 func TestLocalRowOfANumberHeldElsewhereIsRelayed(t *testing.T) {

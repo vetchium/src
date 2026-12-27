@@ -451,9 +451,10 @@ command-result ledger at the authority; no per-feature reliability protocol.
     tenant accepts a number destination only when it holds the number, and a
     principal destination only when it holds the number and the account has it
     here (`federation-destination-misdirected` otherwise). A table that cannot
-    answer is a temporary failure. In-process delivery follows the same rule:
-    a local row of a number that this tenant no longer holds goes to the
-    relay. The handler of a number
+    answer is a temporary failure. In-process delivery applies only a number
+    that the tenant's copy gives it and relays every other one, a local row of
+    a number that left this tenant included, without loading the table: the
+    delivery must not depend on the directory. The handler of a number
     kind reads the principals of the number that it applies to; it gets no
     destination principal.
   - Register each kind with an `Origin`: the principal the event reports on
