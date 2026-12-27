@@ -77,8 +77,9 @@ func applyQuoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	}
 	inserted, err := q.InsertHubPostQuote(ctx, sqlc.InsertHubPostQuoteParams{
 		TargetPostID: string(payload.TargetPostID), QuoterHubUserDid: quoter,
-		QuoterHandle: string(payload.QuoterHandle), QuoterTenantID: event.SourceTenantID,
-		QuotePostID: string(payload.QuotePostID),
+		QuoterHandle:         string(payload.QuoterHandle),
+		QuoterCountryShardID: event.SourceCountryShardID,
+		QuotePostID:          string(payload.QuotePostID),
 	})
 	if err != nil {
 		return fmt.Errorf("insert quote: %w", err)

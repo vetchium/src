@@ -14,7 +14,7 @@ namespace Vetchium.Federation.Follows;
 model HubFollowSetPayload {
   follower_hub_user_did: Vetchium.Hub.HubUserDID;
   follower_handle: Vetchium.Hub.HubHandle;
-  follower_tenant_id: Vetchium.Directory.TenantID;
+  follower_country_shard_id: Vetchium.Directory.CountryShardID;
   followee_hub_user_did: Vetchium.Hub.HubUserDID;
 
   /** The follower's copy `follow_seq` plus one. */
@@ -78,7 +78,7 @@ model HubRelationshipChangedPayload {
   owner_hub_user_did: Vetchium.Hub.HubUserDID;
 
   owner_handle: Vetchium.Hub.HubHandle;
-  owner_tenant_id: Vetchium.Directory.TenantID;
+  owner_country_shard_id: Vetchium.Directory.CountryShardID;
   remote_hub_user_did: Vetchium.Hub.HubUserDID;
   blocked: boolean;
 
@@ -91,7 +91,7 @@ model HubRelationshipChangedPayload {
 model HubTimelineRepeatOf {
   owner_hub_user_did: Vetchium.Hub.HubUserDID;
   owner_handle: Vetchium.Hub.HubHandle;
-  owner_tenant_id: Vetchium.Directory.TenantID;
+  owner_country_shard_id: Vetchium.Directory.CountryShardID;
   post_id: Vetchium.Hub.Posts.PostID;
 }
 
@@ -106,7 +106,7 @@ model HubTimelinePostAddedPayload {
   author_hub_user_did: Vetchium.Hub.HubUserDID;
 
   author_handle: Vetchium.Hub.HubHandle;
-  author_tenant_id: Vetchium.Directory.TenantID;
+  author_country_shard_id: Vetchium.Directory.CountryShardID;
   post_id: Vetchium.Hub.Posts.PostID;
   post_created_at: utcDateTime;
 

@@ -2188,7 +2188,9 @@ export const en = {
       servesCountry: "Serves country",
       language: "Language",
       incompleteResults:
-        "Results may be incomplete: the {{tenants}} region didn't answer in time.",
+        "Results may be incomplete: no answer in time from {{locations}}.",
+      incompleteResultsUnnamed:
+        "Results may be incomplete: a location didn't answer in time.",
       noListings: "No providers found matching your search.",
     },
     capabilities: {

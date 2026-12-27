@@ -166,6 +166,7 @@ func run(log *slog.Logger, address string) error {
 	s := &hubruntime.Server{
 		Runtime:       apiserver.New(pool, log),
 		Queries:       dbsqlc.New(pool),
+		Shards:        shards,
 		Directory:     globalDirectory,
 		Profiles:      profiles,
 		Blocks:        blocks,

@@ -115,9 +115,10 @@ func Repeat(s *hubruntime.Server) http.HandlerFunc {
 				since, capLimit := postCap(s)
 				inserted, err := q.InsertHubRepeatPost(ctx, sqlc.InsertHubRepeatPostParams{
 					Since: since, CapLimit: capLimit, PostID: id, QuoteOwnerDid: target.did,
-					QuoteOwnerAddress:  target.address,
-					QuoteOwnerTenantID: target.tenantID, QuoteTargetID: target.id,
-					AuthorHubUserDid: identity.UserDID, TenantID: s.TenantID,
+					QuoteOwnerAddress:        target.address,
+					QuoteOwnerCountryShardID: target.countryShardID,
+					QuoteTargetID:            target.id,
+					AuthorHubUserDid:         identity.UserDID, TenantID: s.TenantID,
 					IdempotencyKey: dbvalue.Text(string(key)),
 				})
 				if err != nil {

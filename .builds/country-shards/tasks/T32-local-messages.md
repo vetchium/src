@@ -31,3 +31,9 @@ BRIEF "Common rules".
 - `git grep "TEMPORARY(T32)"` finds nothing.
 
 ## Carried over
+
+From T31: account tables and message payloads hold numbers only.
+`hubfollows.User` carries `CountryShardID`, and local commands put it in their
+payloads. A stored number becomes a tenant through `Shards.Tenant` when it is
+used. `shardtest.Number` is now 103, so that a payload can carry it; a test
+that lists holders names it, not 2.

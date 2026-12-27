@@ -205,7 +205,7 @@ SELECT p.post_id, p.kind, p.body, p.allow_replies, p.tag_oids,
     COALESCE(c.repeat_count, 0)::integer AS repeat_count, p.revision, p.version,
     p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
-    p.quote_owner_tenant_id, p.quote_target_id
+    p.quote_owner_country_shard_id, p.quote_target_id
 FROM vetchium.hub_posts AS p
 LEFT JOIN vetchium.hub_post_counters AS c ON c.post_id = p.post_id
 WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
@@ -227,7 +227,7 @@ SELECT p.post_id, p.kind, p.body, p.allow_replies, p.tag_oids,
     COALESCE(c.repeat_count, 0)::integer AS repeat_count, p.revision, p.version,
     p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
-    p.quote_owner_tenant_id, p.quote_target_id
+    p.quote_owner_country_shard_id, p.quote_target_id
 FROM vetchium.hub_posts AS p
 LEFT JOIN vetchium.hub_post_counters AS c ON c.post_id = p.post_id
 WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
@@ -272,7 +272,7 @@ SELECT p.post_id, p.author_hub_user_did, p.kind, p.body, p.allow_replies,
     COALESCE(c.repeat_count, 0)::integer AS repeat_count, p.revision,
     p.version, p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
-    p.quote_owner_tenant_id, p.quote_target_id
+    p.quote_owner_country_shard_id, p.quote_target_id
 FROM vetchium.hub_posts AS p
 LEFT JOIN vetchium.hub_post_counters AS c ON c.post_id = p.post_id
 WHERE p.post_id = ANY(sqlc.arg(post_ids)::text[])

@@ -44,7 +44,7 @@ SET state = 'removed', body = NULL, removed_at = now(),
 FROM doomed
 WHERE p.post_id = doomed.post_id
 RETURNING p.post_id, p.author_hub_user_did, p.kind, p.version,
-    p.quote_target_type, p.quote_owner_did, p.quote_owner_tenant_id,
+    p.quote_target_type, p.quote_owner_did, p.quote_owner_country_shard_id,
     p.quote_target_id;
 
 -- Deletes posts past the cutoff whose cleanup finished. Cleanup deleted their

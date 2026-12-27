@@ -2501,11 +2501,12 @@ export function insertHubReplyTexts(
     tenant,
     `INSERT INTO vetchium.hub_reply_texts (
        reply_id, author_hub_user_did, post_owner_hub_user_did,
-       post_owner_handle, post_owner_tenant_id, post_id, body, state,
+       post_owner_handle, post_owner_country_shard_id, post_id, body, state,
        country_shard_id)
      SELECT substr(md5(random()::text || n::text) ||
          md5(random()::text || n::text), 1, 40),
-       ${sqlLiteral(did)}::uuid, gen_random_uuid(), 'filler', ${sqlLiteral(tenant)},
+       ${sqlLiteral(did)}::uuid, gen_random_uuid(), 'filler',
+       ${tenantShardSQL(tenant)},
        substr(md5(random()::text || n::text) ||
          md5(random()::text || n::text), 1, 40),
        'Filler ' || n, 'live', ${hubShardSQL(`${sqlLiteral(did)}::uuid`)}
@@ -2554,10 +2555,10 @@ export function insertHubFollowingCopies(
     tenant,
     `INSERT INTO vetchium.hub_relationship_copies (
        local_hub_user_did, remote_hub_user_did, remote_handle,
-       remote_tenant_id, follow_state, follow_seq, followed_at,
+       remote_country_shard_id, follow_state, follow_seq, followed_at,
        country_shard_id)
      SELECT ${sqlLiteral(did)}::uuid, gen_random_uuid(), 'filler',
-       ${sqlLiteral(tenant)}, 'following', 1, now(),
+       ${tenantShardSQL(tenant)}, 'following', 1, now(),
        ${hubShardSQL(`${sqlLiteral(did)}::uuid`)}
      FROM generate_series(1, ${count});`,
   );

@@ -2243,7 +2243,9 @@ export const de = {
       servesCountry: "Bediend Land",
       language: "Sprache",
       incompleteResults:
-        "Ergebnisse unvollständig: Die Region {{tenants}} hat nicht rechtzeitig geantwortet.",
+        "Ergebnisse unvollständig: Keine rechtzeitige Antwort aus {{locations}}.",
+      incompleteResultsUnnamed:
+        "Ergebnisse unvollständig: Ein Standort hat nicht rechtzeitig geantwortet.",
       noListings: "Keine passenden Dienstleister gefunden.",
     },
     capabilities: {

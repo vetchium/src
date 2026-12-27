@@ -51,7 +51,7 @@ model MeshRepeatItem {
   created_at: utcDateTime;
   original_owner_hub_user_did: Vetchium.Hub.HubUserDID;
   original_owner_handle: Vetchium.Hub.HubHandle;
-  original_owner_tenant_id: Vetchium.Directory.TenantID;
+  original_owner_country_shard_id: Vetchium.Directory.CountryShardID;
   original_post_id: PostID;
 }
 
@@ -191,7 +191,7 @@ model MeshGetReplyResponse {
   post_id: PostID;
   parent_reply_id?: PostID;
   author_hub_user_did: Vetchium.Hub.HubUserDID;
-  author_tenant_id: Vetchium.Directory.TenantID;
+  author_country_shard_id: Vetchium.Directory.CountryShardID;
   author_handle: Vetchium.Hub.HubHandle;
   state: ThreadReplyState;
 }
@@ -281,7 +281,7 @@ model MeshListQuotesRequest {
 model MeshQuoteReference {
   quoter_hub_user_did: Vetchium.Hub.HubUserDID;
   quoter_handle: Vetchium.Hub.HubHandle;
-  quoter_tenant_id: Vetchium.Directory.TenantID;
+  quoter_country_shard_id: Vetchium.Directory.CountryShardID;
   quote_post_id: PostID;
   created_at: utcDateTime;
 }

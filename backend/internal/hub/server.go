@@ -12,6 +12,7 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/blocksclient"
 	"backend/internal/conversationclient"
+	"backend/internal/countryshards"
 	"backend/internal/countrytable"
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
@@ -54,7 +55,9 @@ type OfferLetterSigner interface {
 
 type Server struct {
 	*apiserver.Runtime
-	Countries      *countrytable.Table
+	Countries *countrytable.Table
+	// Shards says which tenant holds a stored number now (CS-TBL-004).
+	Shards         *countryshards.Table
 	Directory      *directoryclient.Client
 	Profiles       *profileclient.Client
 	Blocks         *blocksclient.Client

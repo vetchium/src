@@ -14,9 +14,9 @@ import (
 	hubruntime "backend/internal/hub"
 )
 
-// repeatRefs names the originals of the `repeat` items as references to the
-// home tenant of each original's owner, in item order. The tenant is a
-// routing hint; get-many answers `not-homed` when it is stale.
+// repeatRefs names the originals of the `repeat` items as references by the
+// number of each original's owner, in item order. The read finds the tenant
+// that holds the number now.
 func repeatRefs(items []postsspec.MeshPostListItem) []postsspec.MeshQuoteReference {
 	refs := []postsspec.MeshQuoteReference{}
 	for _, item := range items {
@@ -24,11 +24,11 @@ func repeatRefs(items []postsspec.MeshPostListItem) []postsspec.MeshQuoteReferen
 			continue
 		}
 		refs = append(refs, postsspec.MeshQuoteReference{
-			QuoterHubUserDID: item.Repeat.OriginalOwnerHubUserDID,
-			QuoterHandle:     item.Repeat.OriginalOwnerHandle,
-			QuoterTenantID:   item.Repeat.OriginalOwnerTenantID,
-			QuotePostID:      item.Repeat.OriginalPostID,
-			CreatedAt:        item.Repeat.CreatedAt,
+			QuoterHubUserDID:     item.Repeat.OriginalOwnerHubUserDID,
+			QuoterHandle:         item.Repeat.OriginalOwnerHandle,
+			QuoterCountryShardID: item.Repeat.OriginalOwnerCountryShardID,
+			QuotePostID:          item.Repeat.OriginalPostID,
+			CreatedAt:            item.Repeat.CreatedAt,
 		})
 	}
 	return refs
@@ -79,7 +79,7 @@ func hiddenOwners(
 func shapeListPosts(
 	items []postsspec.MeshPostListItem, found map[postsspec.PostID]postsspec.Post,
 	hidden map[pgtype.UUID]bool, repeater hubspec.HubHandle,
-	profile userLocation,
+	profile userLocation, tenantOf tenantOfNumber,
 ) ([]postsspec.Post, map[string]userLocation) {
 	posts := []postsspec.Post{}
 	known := map[string]userLocation{}
@@ -98,9 +98,11 @@ func shapeListPosts(
 				Handle: repeater, RepeatedAt: item.Repeat.CreatedAt,
 			}
 			posts = append(posts, original)
-			known[string(original.Owner.Handle)] = userLocation{
-				did:    item.Repeat.OriginalOwnerHubUserDID,
-				tenant: item.Repeat.OriginalOwnerTenantID,
+			if tenant, ok := tenantOf(
+				item.Repeat.OriginalOwnerCountryShardID); ok {
+				known[string(original.Owner.Handle)] = userLocation{
+					did: item.Repeat.OriginalOwnerHubUserDID, tenant: tenant,
+				}
 			}
 		}
 	}
@@ -157,6 +159,7 @@ func readListItems(
 		}
 	}
 	var known map[string]userLocation
-	response.Posts, known = shapeListPosts(items, found, hidden, ownerHandle, profile)
+	response.Posts, known = shapeListPosts(
+		items, found, hidden, ownerHandle, profile, s.Shards.Tenant)
 	return known, nil
 }

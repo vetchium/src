@@ -41,9 +41,9 @@ const (
 // target is the other user: the DID and permanent handle the row keeps, and
 // the home tenant as the routing hint.
 type target struct {
-	did      pgtype.UUID
-	handle   string
-	tenantID string
+	did            pgtype.UUID
+	handle         string
+	countryShardID int32
 }
 
 // Failure tells why an address did not resolve.
@@ -110,7 +110,8 @@ func resolve(
 		}
 	}
 	return target{
-		did: did, handle: handle, tenantID: string(resolved.HomeTenantID),
+		did: did, handle: handle,
+		countryShardID: int32(resolved.CountryShardID),
 	}, true
 }
 
@@ -158,7 +159,8 @@ func Resolve(
 ) (hubfollows.User, bool) {
 	other, ok := resolve(s, w, r, address)
 	return hubfollows.User{
-		DID: other.did, Handle: other.handle, TenantID: other.tenantID,
+		DID: other.did, Handle: other.handle,
+		CountryShardID: other.countryShardID,
 	}, ok
 }
 
@@ -209,7 +211,8 @@ func change(
 			return
 		}
 		me := hubfollows.User{
-			DID: identity.UserDID, Handle: handle, TenantID: s.TenantID,
+			DID: identity.UserDID, Handle: handle,
+			CountryShardID: identity.CountryShardID,
 		}
 		if err := inTx(ctx, s, identity.CountryShardID, func(q *sqlc.Queries) error {
 			return run(ctx, q, me, other)
@@ -222,7 +225,9 @@ func change(
 }
 
 func (t target) user() hubfollows.User {
-	return hubfollows.User{DID: t.did, Handle: t.handle, TenantID: t.tenantID}
+	return hubfollows.User{
+		DID: t.did, Handle: t.handle, CountryShardID: t.countryShardID,
+	}
 }
 
 // Block blocks a user and ends the follows between the two (PST-REL-005).
@@ -311,7 +316,8 @@ func removal(
 			return
 		}
 		me := hubfollows.User{
-			DID: identity.UserDID, Handle: handle, TenantID: s.TenantID,
+			DID: identity.UserDID, Handle: handle,
+			CountryShardID: identity.CountryShardID,
 		}
 		if err := inTx(ctx, s, identity.CountryShardID, func(q *sqlc.Queries) error {
 			return run(ctx, q, me, other)

@@ -30,9 +30,9 @@ func TestReapHubRelationshipsIntegration(t *testing.T) {
 		}
 		f.exec(`INSERT INTO vetchium.hub_relationships
             (local_hub_user_did, remote_hub_user_did, remote_handle,
-             remote_tenant_id, is_follower, followed_at, is_blocked, blocked_at,
+             is_follower, followed_at, is_blocked, blocked_at,
              version, follower_seq, updated_at, remote_country_shard_id)
-            VALUES ($1, $2, $8, 'sgp', $3,
+            VALUES ($1, $2, $8, $3,
                 CASE WHEN $3 THEN now() END, $4, CASE WHEN $4 THEN now() END,
                 $5, $6, now() - $7::interval, 101)`,
 			owner, remotes[name], follower, blocked, version, followerSeq, age, handle)
@@ -48,9 +48,9 @@ func TestReapHubRelationshipsIntegration(t *testing.T) {
 	copyRow := func(name, state string, blockedByRemote bool, age string) {
 		f.exec(`INSERT INTO vetchium.hub_relationship_copies
             (local_hub_user_did, remote_hub_user_did, remote_handle,
-             remote_tenant_id, follow_state, follow_seq, followed_at,
+             remote_country_shard_id, follow_state, follow_seq, followed_at,
              blocked_by_remote, updated_at)
-            VALUES ($1, $2, 'remote-handle', 'sgp',
+            VALUES ($1, $2, 'remote-handle', 101,
                 $3::text::vetchium.hub_follow_state, 3,
                 CASE WHEN $3 IN ('pending', 'following') THEN now() END,
                 $4, now() - $5::interval)`,
@@ -116,9 +116,10 @@ func TestReapHubRelationshipsIntegration(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"idle", "unblocked", "unfollowed"} {
-		if got := f.scalar(`SELECT remote_tenant_id FROM vetchium.hub_relationships
+		if got := f.scalar(`SELECT remote_country_shard_id::text
+            FROM vetchium.hub_relationships
             WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
-			owner, remotes[name]); got != "" {
+			owner, remotes[name]); got != "0" {
 			t.Errorf("scrubbed row %s keeps the routing hint %q", name, got)
 		}
 	}

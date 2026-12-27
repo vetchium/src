@@ -104,8 +104,9 @@ func (h Holders) Tenant(
 }
 
 // Number is the number that tests give their accounts where any number other
-// than the column default's 1 would show a write that names none.
-const Number int32 = 2
+// than the column default's 1 would show a write that names none. It is one that
+// a message can carry.
+const Number int32 = 103
 
 // Sender and Elsewhere are the numbers of accounts that send messages to a
 // test's tenant: Sender in the tenant sgp, Elsewhere in deu.

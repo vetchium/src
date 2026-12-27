@@ -81,8 +81,9 @@ func applyRepeated(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	}
 	inserted, err := q.InsertHubPostRepeat(ctx, sqlc.InsertHubPostRepeatParams{
 		TargetPostID: string(payload.OriginalPostID), RepeaterHubUserDid: repeater,
-		RepeaterHandle: string(payload.RepeaterHandle), RepeaterTenantID: event.SourceTenantID,
-		RepeatPostID: string(payload.RepeatPostID),
+		RepeaterHandle:         string(payload.RepeaterHandle),
+		RepeaterCountryShardID: event.SourceCountryShardID,
+		RepeatPostID:           string(payload.RepeatPostID),
 	})
 	if err != nil {
 		return fmt.Errorf("insert repeat: %w", err)

@@ -75,7 +75,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   owner's tenant.
 - **PST-OWN-003** No tenant keeps a copy of a remote post's words, a remote
   display name, or a remote picture URL. A row may keep a remote permanent
-  handle and a routing hint.
+  handle and the account's `country_shard` number, never its tenant
+  (CS-TBL-004). The tenant that holds the number is read from the copy of the
+  table when the row is used.
 - **PST-OWN-004** A backend reference is (owner principal type, owner DID,
   target ID). A browser reference is (owner address, target ID). The browser
   never gets a DID (PROF-GEN-006).
@@ -461,9 +463,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-RPT-009** A live Repeat fans out to the repeater's followers as
   PST-TL-003 says. Its `hub-timeline-post-added` names the repeater as author
   and the Repeat's ID and `created_at` as `post_id` and `post_created_at`,
-  and adds `repeat_of`: the original owner's DID, handle, and tenant, and the
-  original's post ID. An undone Repeat stops its fan-out (PST-TL-003); entries
-  it already delivered stay.
+  and adds `repeat_of`: the original owner's DID, handle, and `country_shard`
+  number, and the original's post ID. That number is a third account's: the
+  receiver stores it only in the entry, to find the post. An undone Repeat
+  stops its fan-out (PST-TL-003); entries it already delivered stay.
 - **PST-RPT-010** The receiver of a Repeat's event first applies PST-TL-005
   to the repeater. It then adds nothing when the reader is the original
   owner, when the reader muted or blocked the original owner, when the
@@ -471,7 +474,7 @@ mesh reads, commands, events, workers, and Hub portal screens.
   relationship copy), or when the reader's Timeline already holds an entry
   for the original: the post counts as seen. Otherwise it inserts a repeat entry: the original's post ID and
   owner, `entry_at` the Repeat's `created_at`, and the repeater's DID,
-  handle, and tenant. A later Repeat of the same original changes nothing. A
+  handle, and number. A later Repeat of the same original changes nothing. A
   quote of the original is a new post and arrives as PST-TL-005 says.
 - **PST-RPT-011** A direct entry for a post (a fan-out event or the follow
   backfill) replaces a repeat entry for the same post: it clears the
@@ -505,7 +508,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   also keeps at most one relationship copy `hub_relationship_copies` (local A,
   remote B): `follow_state` (`none`, `pending`, `following`, `rejected`),
   `follow_seq`, and `blocked_by_remote`. Each row keeps the remote permanent
-  handle and a routing hint. The key is (local DID, remote DID).
+  handle and the remote account's `country_shard` number. The key is (local
+  DID, remote DID). A relationship row holds number `0` while an unfollow
+  arrived before its follow, or after the scrub (PST-REL-015).
 - **PST-REL-002** Every change to a relationship row locks that row first, so
   a follow and a block for the same pair serialize in A's tenant.
   Every change a user starts (follow, unfollow, block, unblock, mute) first
@@ -582,10 +587,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
   - The job keeps the copy while a `hub-follow-set` operation for the pair is
     pending, or expired less than a day ago. An attempt that began before
     the expiry may still answer.
-  - The job clears `remote_handle`, `remote_tenant_id`, and
-    `remote_country_shard_id` of a relationship row with `is_follower` and
-    `is_blocked` false. The row keeps its DID, `follower_seq`, and `version`.
-    The job never deletes a relationship row.
+  - The job clears `remote_handle` and `remote_country_shard_id` of a
+    relationship row with `is_follower` and `is_blocked` false. The row keeps
+    its DID, `follower_seq`, and `version`. The job never deletes a
+    relationship row.
   - The other tenant keeps two event watermarks that are never pruned:
     `hub-follow-ended` for `follower_seq`, and `hub-relationship-changed`
     for `version`. A new row would restart both counters. The watermarks
@@ -611,8 +616,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   a no-op `204`.
 - **PST-FOL-002** A follow is the command `hub-follow-set` with the follower
   as initiator and the followed user as authority. The payload has the
-  follower's DID, handle, and tenant, the followed user's DID, and
-  `follow_seq`.
+  follower's DID, handle, and `country_shard` number, the followed user's
+  DID, and `follow_seq`.
 - **PST-FOL-003** The follower's hub-api reads the copy's `follow_seq` and
   sends `follow_seq + 1`. The `Prepare` hook locks the copy. It sends
   nothing when the copy is already `pending` or `following`: the request ends
@@ -712,7 +717,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
     relay finds the tenant at each attempt. A number that no tenant holds
     leaves its event retrying at the 5-minute backoff.
 - **PST-TL-004** `hub-timeline-post-added` carries the author's DID, handle,
-  and tenant, the post ID, `post_created_at`, and for a Repeat `repeat_of`
+  and `country_shard` number, the post ID, `post_created_at`, and for a
+  Repeat `repeat_of`
   (PST-RPT-009). It uses aggregate type `hub_post`, the post ID, and the
   post's `version`. Its destination is a `country_shard`, not a principal:
   the receiver accepts it only when it holds the number, and its watermark is
@@ -771,7 +777,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-RD-001** `backend/internal/fanout` sends reads to regions in parallel
   with a 2-second deadline for each region. It returns partial results. It
   re-resolves `not-homed` principals once and reads again, one call for each
-  tenant.
+  tenant. A stored `country_shard` number is turned into its tenant at read
+  time; an owner whose number the copy of the table does not hold is resolved
+  through the directory the same way.
 - **PST-RD-002** A batch read reads each table once for all its items, never
   once per item. One item that cannot be read leaves only that item
   unavailable. The relay answers `unavailable` for the posts of an owner it

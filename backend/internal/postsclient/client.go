@@ -359,7 +359,7 @@ func validReply(
 ) bool {
 	return response.ReplyID == request.ReplyID && response.PostID == request.PostID &&
 		hubspec.IsHubUserDID(response.AuthorHubUserDID) &&
-		directoryspec.IsTenantID(response.AuthorTenantID) &&
+		directoryspec.IsCountryShardID(response.AuthorCountryShardID) &&
 		hubspec.IsHubHandle(response.AuthorHandle) &&
 		postsspec.IsThreadReplyState(response.State) &&
 		(response.ParentReplyID == nil || postsspec.IsPostID(*response.ParentReplyID))
@@ -415,7 +415,7 @@ func validQuotes(
 		if !postsspec.IsPostID(item.QuotePostID) ||
 			!hubspec.IsHubUserDID(item.QuoterHubUserDID) ||
 			!hubspec.IsHubHandle(item.QuoterHandle) ||
-			!directoryspec.IsTenantID(item.QuoterTenantID) {
+			!directoryspec.IsCountryShardID(item.QuoterCountryShardID) {
 			return false
 		}
 	}

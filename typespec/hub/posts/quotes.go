@@ -282,11 +282,11 @@ func (r MeshListQuotesRequest) Validate() []string {
 
 // MeshQuoteReference says where one quote post lives. It holds no words.
 type MeshQuoteReference struct {
-	QuoterHubUserDID hub.HubUserDID     `json:"quoter_hub_user_did"`
-	QuoterHandle     hub.HubHandle      `json:"quoter_handle"`
-	QuoterTenantID   directory.TenantID `json:"quoter_tenant_id"`
-	QuotePostID      PostID             `json:"quote_post_id"`
-	CreatedAt        time.Time          `json:"created_at"`
+	QuoterHubUserDID     hub.HubUserDID           `json:"quoter_hub_user_did"`
+	QuoterHandle         hub.HubHandle            `json:"quoter_handle"`
+	QuoterCountryShardID directory.CountryShardID `json:"quoter_country_shard_id"`
+	QuotePostID          PostID                   `json:"quote_post_id"`
+	CreatedAt            time.Time                `json:"created_at"`
 }
 
 type MeshListQuotesResponse struct {

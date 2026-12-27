@@ -194,7 +194,8 @@ func Follow(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		follower := hubfollows.User{
-			DID: identity.UserDID, Handle: handle, TenantID: s.TenantID,
+			DID: identity.UserDID, Handle: handle,
+			CountryShardID: identity.CountryShardID,
 		}
 		aggregate := dbvalue.FormatUUID(follower.DID)
 		// A replay returns its stored outcome, so only a new request is a no-op

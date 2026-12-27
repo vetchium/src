@@ -1,5 +1,5 @@
 import type { PaginationKey } from "../../common/pagination.ts";
-import type { TenantID } from "../../directory/directory.ts";
+import type { CountryShardID } from "../../directory/directory.ts";
 import {
   type HubHandle,
   type HubUserDID,
@@ -53,7 +53,7 @@ export interface MeshRepeatItem {
   created_at: string;
   original_owner_hub_user_did: HubUserDID;
   original_owner_handle: HubHandle;
-  original_owner_tenant_id: TenantID;
+  original_owner_country_shard_id: CountryShardID;
   original_post_id: PostID;
 }
 
@@ -222,7 +222,7 @@ export interface MeshGetReplyResponse {
   post_id: PostID;
   parent_reply_id?: PostID;
   author_hub_user_did: HubUserDID;
-  author_tenant_id: TenantID;
+  author_country_shard_id: CountryShardID;
   author_handle: HubHandle;
   state: ThreadReplyState;
 }
@@ -355,7 +355,7 @@ export function validateMeshListQuotesRequest(
 export interface MeshQuoteReference {
   quoter_hub_user_did: HubUserDID;
   quoter_handle: HubHandle;
-  quoter_tenant_id: TenantID;
+  quoter_country_shard_id: CountryShardID;
   quote_post_id: PostID;
   created_at: string;
 }

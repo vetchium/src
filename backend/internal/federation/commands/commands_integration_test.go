@@ -323,8 +323,9 @@ func TestLocalCommandExecutesInProcessAndReplays(t *testing.T) {
 	}
 	if count := countRows(t, owner, `SELECT count(*)
         FROM vetchium.federation_command_ledger
-        WHERE command_id = $1 AND source_country_shard_id = 2
-          AND response_status = 201`, operation.CommandID); count != 1 {
+        WHERE command_id = $1 AND source_country_shard_id = $2
+          AND response_status = 201`,
+		operation.CommandID, shardtest.Number); count != 1 {
 		t.Fatalf("ledger rows = %d", count)
 	}
 

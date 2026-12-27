@@ -236,9 +236,10 @@ func TestRelayListPostsAnswersRepeatItemsIntegration(t *testing.T) {
 		if _, err := owner.Exec(ctx, `INSERT INTO vetchium.hub_posts
             (post_id, author_hub_user_did, kind, allow_replies, quote_target_type,
              quote_owner_principal_type, quote_owner_did, quote_owner_address,
-             quote_owner_tenant_id, quote_target_id, state, removed_at, created_at)
+             quote_owner_country_shard_id, quote_target_id, state, removed_at,
+             created_at)
             VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3, $4,
-                'deu', $5, $6::text::vetchium.hub_post_state,
+                102, $5, $6::text::vetchium.hub_post_state,
                 CASE WHEN $6::text = 'removed' THEN now() END,
                 now() - $7::interval)`,
 			row.id, repeater, originalOwner, originalHandle, row.target, row.state,
@@ -302,7 +303,7 @@ func TestRelayListPostsAnswersRepeatItemsIntegration(t *testing.T) {
 		first.Repeat.OriginalPostID != postsspec.PostID(original) ||
 		first.Repeat.OriginalOwnerHubUserDID != hubspec.HubUserDID(dbvalue.FormatUUID(originalOwner)) ||
 		string(first.Repeat.OriginalOwnerHandle) != originalHandle ||
-		first.Repeat.OriginalOwnerTenantID != "deu" {
+		first.Repeat.OriginalOwnerCountryShardID != 102 {
 		t.Fatalf("repeat item = %+v", first)
 	}
 	if !second.Valid() || second.Type != postsspec.MeshPostListItemPost ||

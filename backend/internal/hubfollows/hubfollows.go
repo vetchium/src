@@ -58,7 +58,7 @@ func AddTimelinePost(
 ) error {
 	_, err := q.InsertHubTimelineEntry(ctx, sqlc.InsertHubTimelineEntryParams{
 		ReaderHubUserDid: reader, AuthorHubUserDid: author.DID,
-		AuthorHandle: author.Handle, AuthorTenantID: author.TenantID,
+		AuthorHandle: author.Handle, AuthorCountryShardID: author.CountryShardID,
 		PostID: postID, EntryAt: dbvalue.Timestamp(createdAt),
 	})
 	if err != nil {
@@ -68,7 +68,7 @@ func AddTimelinePost(
 }
 
 // insertBackfill stores the posts a follow answered as Timeline entries of
-// reader for author, taking the author's handle and tenant from the reader's
+// reader for author, taking the author's handle and number from the reader's
 // copy (PST-FOL-006).
 func insertBackfill(
 	ctx context.Context, q *sqlc.Queries, reader, author pgtype.UUID,
@@ -91,8 +91,9 @@ func insertBackfill(
 	}
 	if _, err := q.InsertHubTimelineEntries(ctx, sqlc.InsertHubTimelineEntriesParams{
 		ReaderHubUserDid: reader, AuthorHubUserDid: author,
-		AuthorHandle: copyRow.RemoteHandle, AuthorTenantID: copyRow.RemoteTenantID,
-		PostIds: postIDs, EntryAts: createdAts,
+		AuthorHandle:         copyRow.RemoteHandle,
+		AuthorCountryShardID: copyRow.RemoteCountryShardID,
+		PostIds:              postIDs, EntryAts: createdAts,
 	}); err != nil {
 		return fmt.Errorf("insert timeline entries: %w", err)
 	}
@@ -113,12 +114,12 @@ func deleteTimelineEntries(
 	return nil
 }
 
-// User names a Hub user as the acting tenant knows them. Handle and TenantID
-// of a remote user are routing hints (federation.md).
+// User names a Hub user as the acting tenant knows them. Handle and
+// CountryShardID of a remote user are routing hints (federation.md).
 type User struct {
-	DID      pgtype.UUID
-	Handle   string
-	TenantID string
+	DID            pgtype.UUID
+	Handle         string
+	CountryShardID int32
 }
 
 func isNoRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
@@ -212,7 +213,8 @@ func Payload(follower, followee User, seq int64) federationspec.HubFollowSetPayl
 	return federationspec.HubFollowSetPayload{
 		FollowerHubUserDID: hub.HubUserDID(dbvalue.FormatUUID(follower.DID)),
 		FollowerHandle:     hub.HubHandle(follower.Handle),
-		FollowerTenantID:   directoryspec.TenantID(follower.TenantID),
+		FollowerCountryShardID: directoryspec.CountryShardID(
+			follower.CountryShardID),
 		FolloweeHubUserDID: hub.HubUserDID(dbvalue.FormatUUID(followee.DID)),
 		FollowSeq:          seq,
 	}
@@ -242,7 +244,8 @@ func Prepare(
 		}
 		if err := q.EnsureHubRelationshipCopy(ctx, sqlc.EnsureHubRelationshipCopyParams{
 			LocalHubUserDid: follower.DID, RemoteHubUserDid: followee.DID,
-			RemoteHandle: followee.Handle, RemoteTenantID: followee.TenantID,
+			RemoteHandle:         followee.Handle,
+			RemoteCountryShardID: followee.CountryShardID,
 		}); err != nil {
 			return nil, fmt.Errorf("ensure relationship copy: %w", err)
 		}
@@ -353,8 +356,8 @@ func handleSet(
 		// A first follow changes the row and audits below.
 		if err := q.EnsureHubRelationship(ctx, sqlc.EnsureHubRelationshipParams{
 			LocalHubUserDid: followee, RemoteHubUserDid: follower,
-			RemoteHandle:   string(payload.FollowerHandle),
-			RemoteTenantID: command.SourceTenantID,
+			RemoteHandle:         string(payload.FollowerHandle),
+			RemoteCountryShardID: command.InitiatorCountryShardID,
 		}); err != nil {
 			return commands.Result{}, fmt.Errorf("ensure relationship: %w", err)
 		}
@@ -374,7 +377,6 @@ func handleSet(
 		set, err := q.SetHubFollower(ctx, sqlc.SetHubFollowerParams{
 			LocalHubUserDid: followee, RemoteHubUserDid: follower,
 			FollowerSeq: payload.FollowSeq, RemoteHandle: string(payload.FollowerHandle),
-			RemoteTenantID:       command.SourceTenantID,
 			RemoteCountryShardID: command.InitiatorCountryShardID,
 		})
 		if err != nil {
@@ -593,7 +595,7 @@ func ExpirePendingFollow(
 }
 
 func enqueueRelationshipChanged(
-	ctx context.Context, q *sqlc.Queries, tenantID string, owner, remote User,
+	ctx context.Context, q *sqlc.Queries, owner, remote User,
 	blocked bool, row sqlc.LockHubRelationshipRow, version int64,
 ) error {
 	ownerDID := dbvalue.FormatUUID(owner.DID)
@@ -605,9 +607,10 @@ func enqueueRelationshipChanged(
 		AggregateType: federationspec.AggregateHubRelationship, AggregateID: ownerDID,
 		AggregateVersion: version,
 		Payload: federationspec.HubRelationshipChangedPayload{
-			OwnerHubUserDID:  hub.HubUserDID(ownerDID),
-			OwnerHandle:      hub.HubHandle(owner.Handle),
-			OwnerTenantID:    directoryspec.TenantID(tenantID),
+			OwnerHubUserDID: hub.HubUserDID(ownerDID),
+			OwnerHandle:     hub.HubHandle(owner.Handle),
+			OwnerCountryShardID: directoryspec.CountryShardID(
+				owner.CountryShardID),
 			RemoteHubUserDID: hub.HubUserDID(dbvalue.FormatUUID(remote.DID)),
 			Blocked:          blocked,
 			// The sequence the receiver converges on when this event
@@ -630,7 +633,8 @@ func Block(
 	}
 	if err := q.EnsureHubRelationship(ctx, sqlc.EnsureHubRelationshipParams{
 		LocalHubUserDid: blocker.DID, RemoteHubUserDid: blocked.DID,
-		RemoteHandle: blocked.Handle, RemoteTenantID: blocked.TenantID,
+		RemoteHandle:         blocked.Handle,
+		RemoteCountryShardID: blocked.CountryShardID,
 	}); err != nil {
 		return false, fmt.Errorf("ensure relationship: %w", err)
 	}
@@ -646,8 +650,9 @@ func Block(
 	}
 	row, err := q.InsertHubUserBlock(ctx, sqlc.InsertHubUserBlockParams{
 		BlockerHubUserDid: blocker.DID, BlockedHubUserDid: blocked.DID,
-		BlockedHandle: blocked.Handle, BlockedTenantID: blocked.TenantID,
-		TenantID: tenantID, IdempotencyKey: key,
+		BlockedHandle:         blocked.Handle,
+		BlockedCountryShardID: blocked.CountryShardID,
+		TenantID:              tenantID, IdempotencyKey: key,
 	})
 	if err != nil {
 		return false, fmt.Errorf("insert block: %w", err)
@@ -662,7 +667,7 @@ func Block(
 			return false, fmt.Errorf("record follower count: %w", err)
 		}
 	}
-	if err := enqueueRelationshipChanged(ctx, q, tenantID, blocker, blocked,
+	if err := enqueueRelationshipChanged(ctx, q, blocker, blocked,
 		true, locked, row.Version); err != nil {
 		return false, err
 	}
@@ -705,7 +710,7 @@ func Unblock(
 	if row.DeletedRows == 0 {
 		return false, nil
 	}
-	return true, enqueueRelationshipChanged(ctx, q, tenantID, blocker, blocked,
+	return true, enqueueRelationshipChanged(ctx, q, blocker, blocked,
 		false, locked, row.Version)
 }
 
@@ -724,8 +729,9 @@ func Mute(
 	}
 	row, err := q.InsertHubUserMute(ctx, sqlc.InsertHubUserMuteParams{
 		MuterHubUserDid: muter.DID, MutedHubUserDid: muted.DID,
-		MutedHandle: muted.Handle, MutedTenantID: muted.TenantID,
-		TenantID: tenantID, IdempotencyKey: key,
+		MutedHandle:         muted.Handle,
+		MutedCountryShardID: muted.CountryShardID,
+		TenantID:            tenantID, IdempotencyKey: key,
 	})
 	if err != nil {
 		return false, fmt.Errorf("insert mute: %w", err)

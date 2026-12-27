@@ -213,7 +213,9 @@ func runCommand(
 	id := newID(t)
 	response, err := commands.NewExecutor(commands.ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry, Directory: elsewhere{},
-		Shards: shardtest.Holders{2: "sgp", 101: "usa1"},
+		Shards: shardtest.Holders{
+			directoryspec.CountryShardID(shardtest.Number): "sgp", 101: "usa1",
+		},
 	}).Execute(context.Background(), commands.Command{
 		CommandID: id, CorrelationID: id, SourceTenantID: "usa1", Kind: kind,
 		InitiatorCountryShardID: 101, AuthorityCountryShardID: shardtest.Number,

@@ -25,12 +25,13 @@ WITH recent AS (
     INSERT INTO vetchium.hub_posts (
         post_id, author_hub_user_did, kind, allow_replies,
         quote_target_type, quote_owner_principal_type, quote_owner_did,
-        quote_owner_address, quote_owner_tenant_id, quote_target_id
+        quote_owner_address, quote_owner_country_shard_id, quote_target_id
     )
     SELECT sqlc.arg(post_id), u.hub_user_did, 'repeat', false,
         'timeline_post', 'hub_user', sqlc.arg(quote_owner_did),
         sqlc.arg(quote_owner_address)::text,
-        sqlc.arg(quote_owner_tenant_id)::text, sqlc.arg(quote_target_id)::text
+        sqlc.arg(quote_owner_country_shard_id)::integer,
+        sqlc.arg(quote_target_id)::text
     FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(author_hub_user_did)
       AND u.hub_user_state = 'active'
@@ -91,7 +92,7 @@ WITH target AS (
     FROM target
     WHERE p.post_id = target.post_id
     RETURNING p.post_id, p.author_hub_user_did, p.version, p.quote_owner_did,
-        p.quote_owner_tenant_id, p.quote_target_id
+        p.quote_owner_country_shard_id, p.quote_target_id
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
@@ -106,7 +107,7 @@ WITH target AS (
     RETURNING audit_event_id
 )
 SELECT removed.post_id, removed.version, removed.quote_owner_did,
-    removed.quote_owner_tenant_id, removed.quote_target_id,
+    removed.quote_owner_country_shard_id, removed.quote_target_id,
     (SELECT count(*) FROM audit)::bigint AS audit_rows
 FROM removed;
 
@@ -131,10 +132,11 @@ WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
 -- name: InsertHubPostRepeat :execrows
 INSERT INTO vetchium.hub_post_repeats (
     target_post_id, repeater_hub_user_did, repeater_handle,
-    repeater_tenant_id, repeat_post_id
+    repeater_country_shard_id, repeat_post_id
 )
 SELECT sqlc.arg(target_post_id)::text, sqlc.arg(repeater_hub_user_did)::uuid,
-    sqlc.arg(repeater_handle)::text, sqlc.arg(repeater_tenant_id)::text,
+    sqlc.arg(repeater_handle)::text,
+    sqlc.arg(repeater_country_shard_id)::integer,
     sqlc.arg(repeat_post_id)::text
 WHERE EXISTS (
     SELECT 1 FROM vetchium.hub_posts AS p

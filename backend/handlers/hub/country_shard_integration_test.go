@@ -93,12 +93,13 @@ func TestHandlersNameTheAccountsNumberIntegration(t *testing.T) {
             body, country_shard_id)
         VALUES ($1, $2, 'post', 'Numbered', $3)`, post, did, number)
 	exec(`INSERT INTO vetchium.hub_user_mutes (muter_hub_user_did,
-            muted_hub_user_did, muted_handle, muted_tenant_id, country_shard_id)
-        VALUES ($1, $2, 'muted000-00000000000', 'usa1', $3)`, did, other, number)
+            muted_hub_user_did, muted_handle, muted_country_shard_id,
+            country_shard_id)
+        VALUES ($1, $2, 'muted000-00000000000', 102, $3)`, did, other, number)
 	exec(`INSERT INTO vetchium.hub_relationship_copies (local_hub_user_did,
-            remote_hub_user_did, remote_handle, remote_tenant_id,
+            remote_hub_user_did, remote_handle, remote_country_shard_id,
             follow_state, followed_at, country_shard_id)
-        VALUES ($1, $2, 'followed-00000000000', 'usa1', 'following', now(), $3)`,
+        VALUES ($1, $2, 'followed-00000000000', 102, 'following', now(), $3)`,
 		did, other, number)
 	exec(`INSERT INTO vetchium.hub_agency_pointers (hub_user_did,
             agency_org_did, agency_domain, has_conversation, unread_count,

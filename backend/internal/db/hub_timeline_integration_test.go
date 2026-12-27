@@ -29,7 +29,7 @@ func (h *postsHarness) timelineEntryWithID(reader, author pgtype.UUID, id string
 	h.t.Helper()
 	rows, err := h.q.InsertHubTimelineEntry(h.ctx, sqlc.InsertHubTimelineEntryParams{
 		ReaderHubUserDid: reader, AuthorHubUserDid: author,
-		AuthorHandle: "author-handle", AuthorTenantID: "tenant-b",
+		AuthorHandle: "author-handle", AuthorCountryShardID: 102,
 		PostID: id, EntryAt: pgtype.Timestamptz{Time: at, Valid: true},
 	})
 	if err != nil {
@@ -73,7 +73,7 @@ func TestHubTimelineInsertTwiceIsOneRow(t *testing.T) {
 	}
 	rows, err := h.q.InsertHubTimelineEntries(h.ctx, sqlc.InsertHubTimelineEntriesParams{
 		ReaderHubUserDid: reader, AuthorHubUserDid: author,
-		AuthorHandle: "author-handle", AuthorTenantID: "tenant-b",
+		AuthorHandle: "author-handle", AuthorCountryShardID: 102,
 		PostIds:  []string{id, other},
 		EntryAts: []pgtype.Timestamptz{{Time: now, Valid: true}, {Time: now.Add(-time.Minute), Valid: true}},
 	})
@@ -323,8 +323,8 @@ func (h *postsHarness) followCopy(reader, author pgtype.UUID, state string) {
 	h.t.Helper()
 	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_relationship_copies (
             local_hub_user_did, remote_hub_user_did, remote_handle,
-            remote_tenant_id, follow_state, followed_at)
-        VALUES ($1, $2, 'author-handle', 'tenantb', $3::vetchium.hub_follow_state,
+            remote_country_shard_id, follow_state, followed_at)
+        VALUES ($1, $2, 'author-handle', 102, $3::vetchium.hub_follow_state,
             CASE WHEN $3 IN ('pending', 'following') THEN now() END)
         ON CONFLICT (local_hub_user_did, remote_hub_user_did, country_shard_id)
         DO UPDATE
@@ -343,11 +343,11 @@ func (h *postsHarness) repeatEntry(reader, author, repeater pgtype.UUID, id stri
 		sqlc.InsertHubTimelineRepeatEntriesForReadersParams{
 			CountryShardID:   shardtest.Number,
 			AuthorHubUserDid: author, AuthorHandle: "author-handle",
-			AuthorTenantID: "tenant-b", PostID: id,
-			EntryAt:            pgtype.Timestamptz{Time: at, Valid: true},
-			RepeaterHubUserDid: repeater,
-			RepeaterHandle:     pgtype.Text{String: "repeater", Valid: true},
-			RepeaterTenantID:   pgtype.Text{String: "tenant-c", Valid: true},
+			AuthorCountryShardID: 102, PostID: id,
+			EntryAt:                pgtype.Timestamptz{Time: at, Valid: true},
+			RepeaterHubUserDid:     repeater,
+			RepeaterHandle:         pgtype.Text{String: "repeater", Valid: true},
+			RepeaterCountryShardID: pgtype.Int4{Int32: 103, Valid: true},
 		})
 	if err != nil {
 		h.t.Fatal(err)
@@ -406,7 +406,7 @@ func TestHubTimelineDirectEntryReplacesRepeatEntry(t *testing.T) {
 	// The backfill replaces a repeat entry too.
 	rows, err := h.q.InsertHubTimelineEntries(h.ctx, sqlc.InsertHubTimelineEntriesParams{
 		ReaderHubUserDid: reader, AuthorHubUserDid: author,
-		AuthorHandle: "author-handle", AuthorTenantID: "tenant-b",
+		AuthorHandle: "author-handle", AuthorCountryShardID: 102,
 		PostIds:  []string{other},
 		EntryAts: []pgtype.Timestamptz{{Time: postedAt, Valid: true}},
 	})
@@ -430,7 +430,7 @@ func TestHubTimelineDirectEntryKeepsRepeatEntryOfAnotherAuthor(t *testing.T) {
 	}
 	rows, err := h.q.InsertHubTimelineEntries(h.ctx, sqlc.InsertHubTimelineEntriesParams{
 		ReaderHubUserDid: reader, AuthorHubUserDid: stranger,
-		AuthorHandle: "author-handle", AuthorTenantID: "tenant-b",
+		AuthorHandle: "author-handle", AuthorCountryShardID: 102,
 		PostIds:  []string{id},
 		EntryAts: []pgtype.Timestamptz{{Time: repeatedAt.Add(-time.Hour), Valid: true}},
 	})
@@ -512,7 +512,7 @@ func (h *postsHarness) entriesForReaders(author pgtype.UUID, id string, at time.
 		sqlc.InsertHubTimelineEntriesForReadersParams{
 			CountryShardID:   shardtest.Number,
 			AuthorHubUserDid: author, AuthorHandle: "author-handle",
-			AuthorTenantID: "tenant-b", PostID: id,
+			AuthorCountryShardID: 102, PostID: id,
 			EntryAt: pgtype.Timestamptz{Time: at, Valid: true},
 		})
 	if err != nil {
@@ -586,20 +586,21 @@ func TestHubTimelineRepeatEntriesForReadersApplyRepeatRules(t *testing.T) {
 	h.followCopy(notFollowing, repeater, "none")
 	h.followCopy(owner, repeater, "following")
 	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_user_mutes (
-            muter_hub_user_did, muted_hub_user_did, muted_handle, muted_tenant_id)
-        VALUES ($1, $2, 'owner', 'tenantb')`, muted, owner); err != nil {
+            muter_hub_user_did, muted_hub_user_did, muted_handle,
+            muted_country_shard_id)
+        VALUES ($1, $2, 'owner', 102)`, muted, owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_relationships (
             local_hub_user_did, remote_hub_user_did, remote_handle,
-            remote_tenant_id, is_blocked, blocked_at)
-        VALUES ($1, $2, 'owner', 'tenantb', true, now())`, blocked, owner); err != nil {
+            remote_country_shard_id, is_blocked, blocked_at)
+        VALUES ($1, $2, 'owner', 102, true, now())`, blocked, owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_relationship_copies (
             local_hub_user_did, remote_hub_user_did, remote_handle,
-            remote_tenant_id, blocked_by_remote)
-        VALUES ($1, $2, 'owner', 'tenantb', true)`, blockedByOwner, owner); err != nil {
+            remote_country_shard_id, blocked_by_remote)
+        VALUES ($1, $2, 'owner', 102, true)`, blockedByOwner, owner); err != nil {
 		t.Fatal(err)
 	}
 	// This reader already holds the original directly.
@@ -609,10 +610,10 @@ func TestHubTimelineRepeatEntriesForReadersApplyRepeatRules(t *testing.T) {
 		sqlc.InsertHubTimelineRepeatEntriesForReadersParams{
 			CountryShardID:     shardtest.Number,
 			RepeaterHubUserDid: repeater, AuthorHubUserDid: owner,
-			AuthorHandle: "owner", AuthorTenantID: "tenantb", PostID: id,
-			EntryAt:          pgtype.Timestamptz{Time: repeatedAt, Valid: true},
-			RepeaterHandle:   pgtype.Text{String: "repeater", Valid: true},
-			RepeaterTenantID: pgtype.Text{String: "tenantc", Valid: true},
+			AuthorHandle: "owner", AuthorCountryShardID: 102, PostID: id,
+			EntryAt:                pgtype.Timestamptz{Time: repeatedAt, Valid: true},
+			RepeaterHandle:         pgtype.Text{String: "repeater", Valid: true},
+			RepeaterCountryShardID: pgtype.Int4{Int32: 103, Valid: true},
 		})
 	if err != nil || rows != 2 {
 		t.Fatalf("rows = %d, %v; want 2", rows, err)

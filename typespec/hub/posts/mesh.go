@@ -57,12 +57,12 @@ func (r MeshListPostsRequest) Validate() []string {
 // names the original, which the viewer's hub-api reads from the original's
 // tenant (PST-RPT-014).
 type MeshRepeatItem struct {
-	RepeatPostID            PostID             `json:"repeat_post_id"`
-	CreatedAt               time.Time          `json:"created_at"`
-	OriginalOwnerHubUserDID hub.HubUserDID     `json:"original_owner_hub_user_did"`
-	OriginalOwnerHandle     hub.HubHandle      `json:"original_owner_handle"`
-	OriginalOwnerTenantID   directory.TenantID `json:"original_owner_tenant_id"`
-	OriginalPostID          PostID             `json:"original_post_id"`
+	RepeatPostID                PostID                   `json:"repeat_post_id"`
+	CreatedAt                   time.Time                `json:"created_at"`
+	OriginalOwnerHubUserDID     hub.HubUserDID           `json:"original_owner_hub_user_did"`
+	OriginalOwnerHandle         hub.HubHandle            `json:"original_owner_handle"`
+	OriginalOwnerCountryShardID directory.CountryShardID `json:"original_owner_country_shard_id"`
+	OriginalPostID              PostID                   `json:"original_post_id"`
 }
 
 type MeshPostListItemType string
@@ -258,13 +258,13 @@ func (r MeshGetReplyRequest) Validate() []string {
 // MeshGetReplyResponse tells the replier's tenant who wrote a parent reply
 // before a sub-reply (PST-RPL-004). It holds no words.
 type MeshGetReplyResponse struct {
-	ReplyID          PostID             `json:"reply_id"`
-	PostID           PostID             `json:"post_id"`
-	ParentReplyID    *PostID            `json:"parent_reply_id,omitempty"`
-	AuthorHubUserDID hub.HubUserDID     `json:"author_hub_user_did"`
-	AuthorTenantID   directory.TenantID `json:"author_tenant_id"`
-	AuthorHandle     hub.HubHandle      `json:"author_handle"`
-	State            ThreadReplyState   `json:"state"`
+	ReplyID              PostID                   `json:"reply_id"`
+	PostID               PostID                   `json:"post_id"`
+	ParentReplyID        *PostID                  `json:"parent_reply_id,omitempty"`
+	AuthorHubUserDID     hub.HubUserDID           `json:"author_hub_user_did"`
+	AuthorCountryShardID directory.CountryShardID `json:"author_country_shard_id"`
+	AuthorHandle         hub.HubHandle            `json:"author_handle"`
+	State                ThreadReplyState         `json:"state"`
 }
 
 type MeshListAuthorRepliesRequest struct {

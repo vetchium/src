@@ -25,8 +25,8 @@ func TestReapHubPendingFollowsIntegration(t *testing.T) {
 	} {
 		f.exec(`INSERT INTO vetchium.hub_relationship_copies
             (local_hub_user_did, remote_hub_user_did, remote_handle,
-             remote_tenant_id, follow_state, follow_seq, followed_at)
-            VALUES ($1, $2, 'author', 'sgp', $3::text::vetchium.hub_follow_state,
+             remote_country_shard_id, follow_state, follow_seq, followed_at)
+            VALUES ($1, $2, 'author', 103, $3::text::vetchium.hub_follow_state,
                 1, now() - $4::interval)`,
 			reader, row.author, row.state, row.age)
 	}
@@ -36,8 +36,8 @@ func TestReapHubPendingFollowsIntegration(t *testing.T) {
 	}
 	f.exec(`INSERT INTO vetchium.hub_timeline_entries
         (reader_hub_user_did, author_hub_user_did, author_handle,
-         author_tenant_id, post_id, entry_at)
-        VALUES ($1, $2, 'author', 'sgp', $3, $4)`,
+         author_country_shard_id, post_id, entry_at)
+        VALUES ($1, $2, 'author', 103, $3, $4)`,
 		reader, expired, postID, time.Now().UTC())
 
 	copyOf := func(remote pgtype.UUID) string {

@@ -45,7 +45,7 @@ func (h *quotesHarness) quote(author pgtype.UUID, targetID string) (string, sqlc
 			VetchiumHubQuoteTargetType: sqlc.VetchiumHubQuoteTargetTypeTimelinePost, Valid: true,
 		},
 		QuoteOwnerPrincipalType: "hub_user", QuoteOwnerDid: owner,
-		QuoteOwnerAddress: "owner", QuoteOwnerTenantID: "tenant-b",
+		QuoteOwnerAddress: "owner", QuoteOwnerCountryShardID: 102,
 		QuoteTargetID: targetID, AuthorHubUserDid: author, TenantID: "tenant-a",
 		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
 		CapLimit: 100,
@@ -60,7 +60,7 @@ func (h *quotesHarness) record(target string, quoter pgtype.UUID, quoteID string
 	h.t.Helper()
 	n, err := h.q.InsertHubPostQuote(h.ctx, sqlc.InsertHubPostQuoteParams{
 		TargetPostID: target, QuoterHubUserDid: quoter, QuoterHandle: "quoter",
-		QuoterTenantID: "tenant-a", QuotePostID: quoteID,
+		QuoterCountryShardID: 101, QuotePostID: quoteID,
 	})
 	if err != nil {
 		h.t.Fatal(err)

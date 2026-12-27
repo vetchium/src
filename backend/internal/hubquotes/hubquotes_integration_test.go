@@ -261,9 +261,10 @@ func TestQuotedInsertsAndCountsIntegration(t *testing.T) {
 	if got := f.rows(target); got != "1" {
 		t.Fatalf("rows = %s", got)
 	}
-	if got := f.scalar(`SELECT quoter_tenant_id FROM vetchium.hub_post_quotes
-        WHERE quote_post_id = $1`, quote); got != "sgp" {
-		t.Fatalf("tenant hint = %s", got)
+	if got := f.scalar(`SELECT quoter_country_shard_id::text
+        FROM vetchium.hub_post_quotes WHERE quote_post_id = $1`,
+		quote); got != "103" {
+		t.Fatalf("quoter number = %s", got)
 	}
 }
 
@@ -271,8 +272,8 @@ func TestBlockedQuoterRecordsNothingIntegration(t *testing.T) {
 	f := newFixture(t)
 	owner, quoter := f.newUser(), f.newUser()
 	f.exec(`INSERT INTO vetchium.hub_relationships (local_hub_user_did, remote_hub_user_did,
-            remote_handle, remote_tenant_id, is_blocked, blocked_at)
-        VALUES ($1, $2, 'quoter', 'sgp', true, now())`, owner, quoter)
+            remote_handle, remote_country_shard_id, is_blocked, blocked_at)
+        VALUES ($1, $2, 'quoter', 103, true, now())`, owner, quoter)
 	open := f.newPost(owner, "")
 	f.quoted(owner, quoter, open, f.newID(), 1)
 	if got := f.count(open) + " " + f.rows(open); got != "0 0" {
@@ -366,7 +367,7 @@ func TestQuoteInsertRefusesATargetRemovedAfterTheReadIntegration(t *testing.T) {
         removed_at = now() WHERE post_id = $1`, target)
 	inserted, err := q.InsertHubPostQuote(f.ctx, sqlc.InsertHubPostQuoteParams{
 		TargetPostID: target, QuoterHubUserDid: quoter,
-		QuoterHandle: string(handleOf(quoter)), QuoterTenantID: "sgp",
+		QuoterHandle: string(handleOf(quoter)), QuoterCountryShardID: shardtest.Number,
 		QuotePostID: f.newID(),
 	})
 	if err != nil || inserted != 0 {

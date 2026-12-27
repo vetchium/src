@@ -209,8 +209,8 @@ func TestRowLocksAdmitChildInsertsIntegration(t *testing.T) {
 					return err
 				}, `INSERT INTO vetchium.hub_post_replies
                     (post_id, reply_id, author_hub_user_did, author_handle,
-                     author_tenant_id, body)
-                    VALUES ($1, $2, $3, 'abcdefgh-12345678901', 'sgp', 'reply')`,
+                     author_country_shard_id, body)
+                    VALUES ($1, $2, $3, 'abcdefgh-12345678901', 101, 'reply')`,
 				[]any{postID, replyID, author}
 		}},
 	}

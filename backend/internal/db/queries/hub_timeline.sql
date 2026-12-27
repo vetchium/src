@@ -6,20 +6,20 @@
 -- direct entry it changes nothing.
 -- name: InsertHubTimelineEntry :execrows
 INSERT INTO vetchium.hub_timeline_entries AS e (
-    reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
-    post_id, entry_at
+    reader_hub_user_did, author_hub_user_did, author_handle,
+    author_country_shard_id, post_id, entry_at
 )
 VALUES (
     sqlc.arg(reader_hub_user_did), sqlc.arg(author_hub_user_did),
-    sqlc.arg(author_handle), sqlc.arg(author_tenant_id), sqlc.arg(post_id),
-    sqlc.arg(entry_at)
+    sqlc.arg(author_handle), sqlc.arg(author_country_shard_id),
+    sqlc.arg(post_id), sqlc.arg(entry_at)
 )
 ON CONFLICT (reader_hub_user_did, post_id, country_shard_id) DO UPDATE
 SET author_hub_user_did = EXCLUDED.author_hub_user_did,
     author_handle = EXCLUDED.author_handle,
-    author_tenant_id = EXCLUDED.author_tenant_id,
+    author_country_shard_id = EXCLUDED.author_country_shard_id,
     repeater_hub_user_did = NULL, repeater_handle = NULL,
-    repeater_tenant_id = NULL, entry_at = EXCLUDED.entry_at
+    repeater_country_shard_id = NULL, entry_at = EXCLUDED.entry_at
 WHERE e.repeater_hub_user_did IS NOT NULL
   AND e.author_hub_user_did = EXCLUDED.author_hub_user_did;
 
@@ -40,19 +40,19 @@ WITH readers AS (
     FOR SHARE OF c
 )
 INSERT INTO vetchium.hub_timeline_entries AS e (
-    reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
-    post_id, entry_at
+    reader_hub_user_did, author_hub_user_did, author_handle,
+    author_country_shard_id, post_id, entry_at
 )
 SELECT r.reader_hub_user_did, sqlc.arg(author_hub_user_did),
-    sqlc.arg(author_handle), sqlc.arg(author_tenant_id), sqlc.arg(post_id),
-    sqlc.arg(entry_at)
+    sqlc.arg(author_handle), sqlc.arg(author_country_shard_id),
+    sqlc.arg(post_id), sqlc.arg(entry_at)
 FROM readers AS r
 ON CONFLICT (reader_hub_user_did, post_id, country_shard_id) DO UPDATE
 SET author_hub_user_did = EXCLUDED.author_hub_user_did,
     author_handle = EXCLUDED.author_handle,
-    author_tenant_id = EXCLUDED.author_tenant_id,
+    author_country_shard_id = EXCLUDED.author_country_shard_id,
     repeater_hub_user_did = NULL, repeater_handle = NULL,
-    repeater_tenant_id = NULL, entry_at = EXCLUDED.entry_at
+    repeater_country_shard_id = NULL, entry_at = EXCLUDED.entry_at
 WHERE e.repeater_hub_user_did IS NOT NULL
   AND e.author_hub_user_did = EXCLUDED.author_hub_user_did;
 
@@ -93,25 +93,25 @@ WITH readers AS (
     FOR SHARE OF c
 )
 INSERT INTO vetchium.hub_timeline_entries (
-    reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
-    post_id, entry_at, repeater_hub_user_did, repeater_handle,
-    repeater_tenant_id
+    reader_hub_user_did, author_hub_user_did, author_handle,
+    author_country_shard_id, post_id, entry_at, repeater_hub_user_did,
+    repeater_handle, repeater_country_shard_id
 )
 SELECT r.reader_hub_user_did, sqlc.arg(author_hub_user_did),
-    sqlc.arg(author_handle), sqlc.arg(author_tenant_id), sqlc.arg(post_id),
-    sqlc.arg(entry_at), sqlc.arg(repeater_hub_user_did),
-    sqlc.arg(repeater_handle), sqlc.arg(repeater_tenant_id)
+    sqlc.arg(author_handle), sqlc.arg(author_country_shard_id),
+    sqlc.arg(post_id), sqlc.arg(entry_at), sqlc.arg(repeater_hub_user_did),
+    sqlc.arg(repeater_handle), sqlc.arg(repeater_country_shard_id)
 FROM readers AS r
 ON CONFLICT (reader_hub_user_did, post_id, country_shard_id) DO NOTHING;
 
 -- The follow backfill: one author's posts for one reader (PST-FOL-006).
 -- name: InsertHubTimelineEntries :execrows
 INSERT INTO vetchium.hub_timeline_entries (
-    reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
-    post_id, entry_at
+    reader_hub_user_did, author_hub_user_did, author_handle,
+    author_country_shard_id, post_id, entry_at
 )
 SELECT sqlc.arg(reader_hub_user_did), sqlc.arg(author_hub_user_did),
-    sqlc.arg(author_handle), sqlc.arg(author_tenant_id), p.post_id,
+    sqlc.arg(author_handle), sqlc.arg(author_country_shard_id), p.post_id,
     c.entry_at
 FROM unnest(sqlc.arg(post_ids)::text[]) WITH ORDINALITY AS p (post_id, position)
 JOIN unnest(sqlc.arg(entry_ats)::timestamptz[])
@@ -120,9 +120,9 @@ JOIN unnest(sqlc.arg(entry_ats)::timestamptz[])
 ON CONFLICT (reader_hub_user_did, post_id, country_shard_id) DO UPDATE
 SET author_hub_user_did = EXCLUDED.author_hub_user_did,
     author_handle = EXCLUDED.author_handle,
-    author_tenant_id = EXCLUDED.author_tenant_id,
+    author_country_shard_id = EXCLUDED.author_country_shard_id,
     repeater_hub_user_did = NULL, repeater_handle = NULL,
-    repeater_tenant_id = NULL, entry_at = EXCLUDED.entry_at
+    repeater_country_shard_id = NULL, entry_at = EXCLUDED.entry_at
 WHERE vetchium.hub_timeline_entries.repeater_hub_user_did IS NOT NULL
   AND vetchium.hub_timeline_entries.author_hub_user_did
       = EXCLUDED.author_hub_user_did;
@@ -170,9 +170,9 @@ WHERE e.reader_hub_user_did = sqlc.arg(reader_hub_user_did)
 -- The reader's entries, newest first (PST-TL-001). The caller passes one more
 -- than the page size to learn whether another page exists.
 -- name: ListHubTimelineEntries :many
-SELECT e.author_hub_user_did, e.author_handle, e.author_tenant_id, e.post_id,
-    e.entry_at, e.repeater_hub_user_did, e.repeater_handle,
-    e.repeater_tenant_id
+SELECT e.author_hub_user_did, e.author_handle, e.author_country_shard_id,
+    e.post_id, e.entry_at, e.repeater_hub_user_did, e.repeater_handle,
+    e.repeater_country_shard_id
 FROM vetchium.hub_timeline_entries AS e
 WHERE e.reader_hub_user_did = sqlc.arg(reader_hub_user_did)
   AND (
@@ -237,7 +237,7 @@ WITH oldest AS (
 )
 SELECT p.post_id, p.author_hub_user_did, u.handle AS author_handle, p.state,
     p.version, p.created_at, p.kind, p.quote_owner_did,
-    p.quote_owner_address, p.quote_owner_tenant_id, p.quote_target_id
+    p.quote_owner_address, p.quote_owner_country_shard_id, p.quote_target_id
 FROM vetchium.hub_post_fanouts AS f
 JOIN vetchium.hub_posts AS p ON p.post_id = f.post_id
 JOIN vetchium.hub_users AS u ON u.hub_user_did = p.author_hub_user_did

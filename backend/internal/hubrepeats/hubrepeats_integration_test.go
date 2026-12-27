@@ -258,9 +258,10 @@ func TestRepeatedInsertsAndCountsOnceIntegration(t *testing.T) {
 	if got := f.count(original) + " " + f.rows(original); got != "1 1" {
 		t.Fatalf("count and rows = %s", got)
 	}
-	if got := f.scalar(`SELECT repeater_tenant_id FROM vetchium.hub_post_repeats
-        WHERE repeat_post_id = $1`, repeat); got != "sgp" {
-		t.Fatalf("tenant hint = %s", got)
+	if got := f.scalar(`SELECT repeater_country_shard_id::text
+        FROM vetchium.hub_post_repeats WHERE repeat_post_id = $1`,
+		repeat); got != "103" {
+		t.Fatalf("repeater number = %s", got)
 	}
 	// A replay of the same Repeat counts nothing more.
 	f.repeated(owner, repeater, original, repeat, 1)
@@ -289,8 +290,8 @@ func TestBlockedRepeaterRecordsNothingIntegration(t *testing.T) {
 	f := newFixture(t)
 	owner, repeater := f.newUser(), f.newUser()
 	f.exec(`INSERT INTO vetchium.hub_relationships (local_hub_user_did, remote_hub_user_did,
-            remote_handle, remote_tenant_id, is_blocked, blocked_at)
-        VALUES ($1, $2, 'repeater', 'sgp', true, now())`, owner, repeater)
+            remote_handle, remote_country_shard_id, is_blocked, blocked_at)
+        VALUES ($1, $2, 'repeater', 103, true, now())`, owner, repeater)
 	original := f.newPost(owner, "")
 	f.repeated(owner, repeater, original, f.newID(), 1)
 	if got := f.count(original) + " " + f.rows(original); got != "0 0" {
@@ -379,7 +380,7 @@ func TestRepeatInsertRefusesAnOriginalRemovedAfterTheReadIntegration(t *testing.
         removed_at = now() WHERE post_id = $1`, original)
 	inserted, err := q.InsertHubPostRepeat(f.ctx, sqlc.InsertHubPostRepeatParams{
 		TargetPostID: original, RepeaterHubUserDid: repeater,
-		RepeaterHandle: string(handleOf(repeater)), RepeaterTenantID: "sgp",
+		RepeaterHandle: string(handleOf(repeater)), RepeaterCountryShardID: shardtest.Number,
 		RepeatPostID: f.newID(),
 	})
 	if err != nil || inserted != 0 {

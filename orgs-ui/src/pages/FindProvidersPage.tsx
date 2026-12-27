@@ -39,6 +39,7 @@ import {
 } from "typespec/orgs/marketplace/engagements";
 import type { ListingSummary } from "typespec/orgs/marketplace/listings";
 import { paths } from "../app/paths";
+import { regionTable } from "../app/regions";
 import { countryOptions } from "../features/account/countryOptions";
 import { languageOptions } from "../features/marketplace/languageOptions";
 import {
@@ -51,6 +52,7 @@ import {
   useConsumerEngagementsQuery,
   useSearchListingsQuery,
 } from "../features/marketplace/queries";
+import { unavailableLocations } from "../features/regions/unavailableLocations";
 
 const searchTab = "search";
 const engagementsTab = "engagements";
@@ -165,6 +167,18 @@ export function FindProvidersPage() {
 
   const countries = countryOptions(i18n.language);
   const languages = languageOptions(i18n.language);
+
+  const incompleteNotice = (tenantIds: readonly string[]) => {
+    const locations = unavailableLocations(regionTable, tenantIds);
+    if (locations === null) {
+      return t("marketplace.findProviders.incompleteResultsUnnamed");
+    }
+    return t("marketplace.findProviders.incompleteResults", {
+      locations: new Intl.ListFormat(i18n.language).format(
+        locations.map((location) => t(`location.${location}`)),
+      ),
+    });
+  };
 
   const setTab = (key: string) => {
     setSearchParams((prev) => {
@@ -366,10 +380,9 @@ export function FindProvidersPage() {
                       type="warning"
                       showIcon
                       style={{ marginBottom: 16 }}
-                      title={t("marketplace.findProviders.incompleteResults", {
-                        tenants:
-                          searchResult.data.unavailable_tenants.join(", "),
-                      })}
+                      title={incompleteNotice(
+                        searchResult.data.unavailable_tenants,
+                      )}
                       action={
                         <Button
                           size="small"

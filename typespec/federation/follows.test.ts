@@ -35,7 +35,7 @@ test("follow set payload and result validate", () => {
   const valid = {
     follower_hub_user_did: did,
     follower_handle: "abcde000-123456789ab",
-    follower_tenant_id: "sgp",
+    follower_country_shard_id: 101,
     followee_hub_user_did: did,
     follow_seq: 1,
   };
@@ -91,7 +91,7 @@ test("follow ended and relationship payloads validate", () => {
     validateHubRelationshipChangedPayload({
       owner_hub_user_did: did,
       owner_handle: "abcde000-123456789ab",
-      owner_tenant_id: "deu",
+      owner_country_shard_id: 102,
       remote_hub_user_did: did,
       blocked: true,
       follower_seq: 3,
@@ -102,7 +102,7 @@ test("follow ended and relationship payloads validate", () => {
     validateHubRelationshipChangedPayload({
       owner_hub_user_did: did,
       owner_handle: "abcde000-123456789ab",
-      owner_tenant_id: "deu",
+      owner_country_shard_id: 102,
       remote_hub_user_did: did,
       blocked: false,
       follower_seq: -1,
@@ -115,7 +115,7 @@ test("timeline post added payload validates", () => {
   const valid = {
     author_hub_user_did: did,
     author_handle: "abcde000-123456789ab",
-    author_tenant_id: "sgp",
+    author_country_shard_id: 101,
     post_id: postID,
     post_created_at: "2026-01-02T03:04:05Z",
   };
@@ -131,7 +131,7 @@ test("timeline post added payload validates", () => {
   const repeat_of = {
     owner_hub_user_did: did,
     owner_handle: "abcde000-123456789ab",
-    owner_tenant_id: "usa1",
+    owner_country_shard_id: 103,
     post_id: postID,
   };
   assert.deepEqual(
@@ -144,14 +144,14 @@ test("timeline post added payload validates", () => {
       repeat_of: {
         owner_hub_user_did: "x",
         owner_handle: "x",
-        owner_tenant_id: "X",
+        owner_country_shard_id: 100,
         post_id: "x",
       },
     }),
     [
       "repeat_of.owner_hub_user_did",
       "repeat_of.owner_handle",
-      "repeat_of.owner_tenant_id",
+      "repeat_of.owner_country_shard_id",
       "repeat_of.post_id",
     ],
   );

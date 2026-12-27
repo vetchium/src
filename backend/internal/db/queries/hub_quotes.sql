@@ -23,13 +23,14 @@ WITH recent AS (
     INSERT INTO vetchium.hub_posts (
         post_id, author_hub_user_did, kind, body, allow_replies, tag_oids,
         quote_target_type, quote_owner_principal_type, quote_owner_did,
-        quote_owner_address, quote_owner_tenant_id, quote_target_id
+        quote_owner_address, quote_owner_country_shard_id, quote_target_id
     )
     SELECT sqlc.arg(post_id), u.hub_user_did, 'quote', sqlc.arg(body),
         sqlc.arg(allow_replies), sqlc.narg(tag_oids)::text[],
         sqlc.arg(quote_target_type), sqlc.arg(quote_owner_principal_type)::text,
         sqlc.arg(quote_owner_did), sqlc.arg(quote_owner_address)::text,
-        sqlc.arg(quote_owner_tenant_id)::text, sqlc.arg(quote_target_id)::text
+        sqlc.arg(quote_owner_country_shard_id)::integer,
+        sqlc.arg(quote_target_id)::text
     FROM vetchium.hub_users AS u
     WHERE u.hub_user_did = sqlc.arg(author_hub_user_did)
       AND u.hub_user_state = 'active'
@@ -96,11 +97,11 @@ WHERE q.quote_post_id = ANY(sqlc.arg(quote_post_ids)::text[]);
 -- tells the caller to skip the count change.
 -- name: InsertHubPostQuote :execrows
 INSERT INTO vetchium.hub_post_quotes (
-    target_post_id, quoter_hub_user_did, quoter_handle, quoter_tenant_id,
-    quote_post_id
+    target_post_id, quoter_hub_user_did, quoter_handle,
+    quoter_country_shard_id, quote_post_id
 )
 SELECT sqlc.arg(target_post_id)::text, sqlc.arg(quoter_hub_user_did)::uuid,
-    sqlc.arg(quoter_handle)::text, sqlc.arg(quoter_tenant_id)::text,
+    sqlc.arg(quoter_handle)::text, sqlc.arg(quoter_country_shard_id)::integer,
     sqlc.arg(quote_post_id)::text
 WHERE EXISTS (
     SELECT 1 FROM vetchium.hub_posts AS p
@@ -123,7 +124,7 @@ WHERE q.target_post_id = sqlc.arg(target_post_id)
 
 -- name: GetHubPostQuote :one
 SELECT q.target_post_id, q.quoter_hub_user_did, q.quoter_handle,
-    q.quoter_tenant_id, q.quote_post_id, q.created_at
+    q.quoter_country_shard_id, q.quote_post_id, q.created_at
 FROM vetchium.hub_post_quotes AS q
 WHERE q.target_post_id = sqlc.arg(target_post_id)
   AND q.quote_post_id = sqlc.arg(quote_post_id);
@@ -131,7 +132,7 @@ WHERE q.target_post_id = sqlc.arg(target_post_id)
 -- One page of the quote list (PST-QTE-012). The caller asks for one row more
 -- than the page size.
 -- name: ListHubPostQuotes :many
-SELECT q.quoter_hub_user_did, q.quoter_handle, q.quoter_tenant_id,
+SELECT q.quoter_hub_user_did, q.quoter_handle, q.quoter_country_shard_id,
     q.quote_post_id, q.created_at
 FROM vetchium.hub_post_quotes AS q
 WHERE q.target_post_id = sqlc.arg(target_post_id)

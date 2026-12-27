@@ -33,6 +33,7 @@ import {
   ProfileUnavailableError,
 } from "typespec/problem/hub/profile";
 import {
+  accountCountryShardID,
   cleanupGlobalHubPrincipal,
   deleteHubPostQuoteRow,
   hubAuditEventsForActor,
@@ -1126,7 +1127,7 @@ test("mesh quote reads serve a verified viewer and refuse an unverified one, a r
       quote_post_id: quote.post_id,
       quoter_hub_user_did: viewer.did,
       quoter_handle: viewer.handle,
-      quoter_tenant_id: "usa1",
+      quoter_country_shard_id: accountCountryShardID("usa1", "hub", viewer.did),
     });
     expect(JSON.stringify(listed)).not.toContain("mesh words");
 

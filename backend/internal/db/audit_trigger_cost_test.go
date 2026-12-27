@@ -122,9 +122,9 @@ func TestAuditTriggerCost(t *testing.T) {
 		defer func() { _ = tx.Rollback(ctx) }()
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`INSERT INTO vetchium.%s
             (reader_hub_user_did, author_hub_user_did, author_handle,
-             author_tenant_id, post_id, entry_at)
+             author_country_shard_id, post_id, entry_at)
             SELECT r, '00000000-0000-7000-8000-000000000001', 'author',
-                   'tenant-b', $2, now()
+                   102, $2, now()
             FROM unnest($1::uuid[]) AS r`, table), readers, postID); err != nil {
 			t.Fatal(err)
 		}

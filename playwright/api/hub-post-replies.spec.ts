@@ -33,6 +33,7 @@ import {
   ProfileUnavailableError,
 } from "typespec/problem/hub/profile";
 import {
+  accountCountryShardID,
   cleanupGlobalHubPrincipal,
   hubAuditEventsForActor,
   hubPostReply,
@@ -2452,7 +2453,11 @@ test("mesh reply reads serve a verified viewer and refuse an unverified one, bad
       reply_id: sub.reply_id,
       parent_reply_id: reply.reply_id,
       author_hub_user_did: w.replier.did,
-      author_tenant_id: "sgp",
+      author_country_shard_id: accountCountryShardID(
+        "sgp",
+        "hub",
+        w.replier.did,
+      ),
       author_handle: w.replier.handle,
       state: "live",
     });

@@ -104,13 +104,14 @@ func TestHandlesToResolveSkipsKnownHandles(t *testing.T) {
 func TestGroupQuoteRefsGroupsByQuoterTenant(t *testing.T) {
 	t.Parallel()
 	refs := []postsspec.MeshQuoteReference{
-		{QuoterHubUserDID: didOne, QuoterTenantID: "sgp", QuotePostID: quoteID},
-		{QuoterHubUserDID: didTwo, QuoterTenantID: "deu", QuotePostID: targetID},
-		{QuoterHubUserDID: didThree, QuoterTenantID: "sgp", QuotePostID: "x"},
+		{QuoterHubUserDID: didOne, QuoterCountryShardID: 101, QuotePostID: quoteID},
+		{QuoterHubUserDID: didTwo, QuoterCountryShardID: 102, QuotePostID: targetID},
+		{QuoterHubUserDID: didThree, QuoterCountryShardID: 101, QuotePostID: "x"},
 	}
-	groups := groupQuoteRefs(refs)
-	if len(groups) != 2 || len(groups["sgp"]) != 2 || len(groups["deu"]) != 1 {
-		t.Fatalf("groups = %v", groups)
+	groups, unknown := groupQuoteRefs(refs, testShards(t).Tenant)
+	if len(groups) != 2 || len(groups["sgp"]) != 2 || len(groups["deu"]) != 1 ||
+		len(unknown) != 0 {
+		t.Fatalf("groups = %v, unknown = %v", groups, unknown)
 	}
 	if groups["deu"][0].OwnerHubUserDID != didTwo || groups["deu"][0].PostID != targetID {
 		t.Fatalf("deu = %+v", groups["deu"])

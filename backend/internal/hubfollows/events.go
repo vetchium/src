@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
@@ -53,16 +54,18 @@ func TimelinePostEvents(post TimelinePost, numbers []int32) []events.Outgoing {
 	payload := federationspec.HubTimelinePostAddedPayload{
 		AuthorHubUserDID: hub.HubUserDID(dbvalue.FormatUUID(post.Author.DID)),
 		AuthorHandle:     hub.HubHandle(post.Author.Handle),
-		AuthorTenantID:   directoryspec.TenantID(post.Author.TenantID),
-		PostID:           hubposts.PostID(post.PostID),
-		PostCreatedAt:    post.CreatedAt,
+		AuthorCountryShardID: directoryspec.CountryShardID(
+			post.Author.CountryShardID),
+		PostID:        hubposts.PostID(post.PostID),
+		PostCreatedAt: post.CreatedAt,
 	}
 	if post.RepeatOf != nil {
 		payload.RepeatOf = &federationspec.HubTimelineRepeatOf{
 			OwnerHubUserDID: hub.HubUserDID(dbvalue.FormatUUID(post.RepeatOf.Owner.DID)),
 			OwnerHandle:     hub.HubHandle(post.RepeatOf.Owner.Handle),
-			OwnerTenantID:   directoryspec.TenantID(post.RepeatOf.Owner.TenantID),
-			PostID:          hubposts.PostID(post.RepeatOf.PostID),
+			OwnerCountryShardID: directoryspec.CountryShardID(
+				post.RepeatOf.Owner.CountryShardID),
+			PostID: hubposts.PostID(post.RepeatOf.PostID),
 		}
 	}
 	outgoing := make([]events.Outgoing, len(numbers))
@@ -87,12 +90,12 @@ func AddTimelineEntries(
 	if post.RepeatOf == nil {
 		if _, err := q.InsertHubTimelineEntriesForReaders(ctx,
 			sqlc.InsertHubTimelineEntriesForReadersParams{
-				CountryShardID:   number,
-				AuthorHubUserDid: post.Author.DID,
-				AuthorHandle:     post.Author.Handle,
-				AuthorTenantID:   post.Author.TenantID,
-				PostID:           post.PostID,
-				EntryAt:          dbvalue.Timestamp(post.CreatedAt),
+				CountryShardID:       number,
+				AuthorHubUserDid:     post.Author.DID,
+				AuthorHandle:         post.Author.Handle,
+				AuthorCountryShardID: post.Author.CountryShardID,
+				PostID:               post.PostID,
+				EntryAt:              dbvalue.Timestamp(post.CreatedAt),
 			}); err != nil {
 			return fmt.Errorf("insert timeline entries: %w", err)
 		}
@@ -100,15 +103,17 @@ func AddTimelineEntries(
 	}
 	if _, err := q.InsertHubTimelineRepeatEntriesForReaders(ctx,
 		sqlc.InsertHubTimelineRepeatEntriesForReadersParams{
-			CountryShardID:     number,
-			RepeaterHubUserDid: post.Author.DID,
-			AuthorHubUserDid:   post.RepeatOf.Owner.DID,
-			AuthorHandle:       post.RepeatOf.Owner.Handle,
-			AuthorTenantID:     post.RepeatOf.Owner.TenantID,
-			PostID:             post.RepeatOf.PostID,
-			EntryAt:            dbvalue.Timestamp(post.CreatedAt),
-			RepeaterHandle:     dbvalue.Text(post.Author.Handle),
-			RepeaterTenantID:   dbvalue.Text(post.Author.TenantID),
+			CountryShardID:       number,
+			RepeaterHubUserDid:   post.Author.DID,
+			AuthorHubUserDid:     post.RepeatOf.Owner.DID,
+			AuthorHandle:         post.RepeatOf.Owner.Handle,
+			AuthorCountryShardID: post.RepeatOf.Owner.CountryShardID,
+			PostID:               post.RepeatOf.PostID,
+			EntryAt:              dbvalue.Timestamp(post.CreatedAt),
+			RepeaterHandle:       dbvalue.Text(post.Author.Handle),
+			RepeaterCountryShardID: pgtype.Int4{
+				Int32: post.Author.CountryShardID, Valid: true,
+			},
 		}); err != nil {
 		return fmt.Errorf("insert timeline repeat entries: %w", err)
 	}
@@ -142,7 +147,8 @@ func applyTimelinePostAdded(ctx context.Context, tx pgx.Tx, event events.Event) 
 		PostID: string(payload.PostID), CreatedAt: payload.PostCreatedAt,
 		Author: User{
 			DID: author, Handle: string(payload.AuthorHandle),
-			TenantID: string(payload.AuthorTenantID),
+			// The sender's checked number, not the payload's claim.
+			CountryShardID: event.SourceCountryShardID,
 		},
 	}
 	if payload.RepeatOf != nil {
@@ -153,7 +159,8 @@ func applyTimelinePostAdded(ctx context.Context, tx pgx.Tx, event events.Event) 
 		post.RepeatOf = &RepeatOf{
 			Owner: User{
 				DID: owner, Handle: string(payload.RepeatOf.OwnerHandle),
-				TenantID: string(payload.RepeatOf.OwnerTenantID),
+				// A third account: a routing hint in these rows only.
+				CountryShardID: int32(payload.RepeatOf.OwnerCountryShardID),
 			},
 			PostID: string(payload.RepeatOf.PostID),
 		}
@@ -191,11 +198,11 @@ func applyFollowEnded(ctx context.Context, tx pgx.Tx, event events.Event) error 
 	}); isNoRows(err) {
 		// The unfollow overtook its follow command. The row records the
 		// sequence, so the late command is a no-op. The row holds no handle
-		// and no tenant, so the idle scrub (PST-REL-015) matches it. The
+		// and no number, so the idle scrub (PST-REL-015) matches it. The
 		// command fills in both.
 		if err := q.EnsureHubRelationship(ctx, sqlc.EnsureHubRelationshipParams{
 			LocalHubUserDid: followee, RemoteHubUserDid: follower,
-			RemoteHandle: "", RemoteTenantID: "",
+			RemoteHandle: "", RemoteCountryShardID: 0,
 		}); err != nil {
 			return fmt.Errorf("ensure relationship: %w", err)
 		}
@@ -297,9 +304,9 @@ func applyRelationshipChanged(
 	newState, newSeq, endsFollow := relationshipTransition(state, seq, payload)
 	if err := q.ApplyHubRelationshipChanged(ctx, sqlc.ApplyHubRelationshipChangedParams{
 		LocalHubUserDid: remote, RemoteHubUserDid: owner,
-		RemoteHandle:   string(payload.OwnerHandle),
-		RemoteTenantID: string(payload.OwnerTenantID),
-		Blocked:        payload.Blocked, FollowState: newState, FollowSeq: newSeq,
+		RemoteHandle:         string(payload.OwnerHandle),
+		RemoteCountryShardID: event.SourceCountryShardID,
+		Blocked:              payload.Blocked, FollowState: newState, FollowSeq: newSeq,
 	}); err != nil {
 		return fmt.Errorf("apply relationship change: %w", err)
 	}

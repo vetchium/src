@@ -89,7 +89,7 @@ func (w *Worker) fanOutHubPostPage(
 			return false, err
 		}
 		numberCounts[index] = len(numbers)
-		timelinePost := w.timelinePost(post)
+		timelinePost := timelinePost(number, post)
 		// The author's own number needs no event. It is written even before it
 		// has a follower: a pending copy may already be there (PST-TL-005).
 		if err := hubfollows.AddTimelineEntries(
@@ -128,11 +128,15 @@ func (w *Worker) fanOutHubPostPage(
 	return true, tx.Commit(ctx)
 }
 
-func (w *Worker) timelinePost(post sqlc.ListHubPostsToFanOutRow) hubfollows.TimelinePost {
+// timelinePost shapes a post of number, which is its author's number.
+func timelinePost(
+	number int32, post sqlc.ListHubPostsToFanOutRow,
+) hubfollows.TimelinePost {
 	timelinePost := hubfollows.TimelinePost{
 		PostID: post.PostID, Version: post.Version, CreatedAt: post.CreatedAt.Time,
 		Author: hubfollows.User{
-			DID: post.AuthorHubUserDid, Handle: post.AuthorHandle, TenantID: w.tenantID,
+			DID: post.AuthorHubUserDid, Handle: post.AuthorHandle,
+			CountryShardID: number,
 		},
 	}
 	if post.Kind == sqlc.VetchiumHubPostKindRepeat {
@@ -141,7 +145,7 @@ func (w *Worker) timelinePost(post sqlc.ListHubPostsToFanOutRow) hubfollows.Time
 		timelinePost.RepeatOf = &hubfollows.RepeatOf{
 			Owner: hubfollows.User{
 				DID: post.QuoteOwnerDid, Handle: post.QuoteOwnerAddress.String,
-				TenantID: post.QuoteOwnerTenantID.String,
+				CountryShardID: post.QuoteOwnerCountryShardID.Int32,
 			},
 			PostID: post.QuoteTargetID.String,
 		}

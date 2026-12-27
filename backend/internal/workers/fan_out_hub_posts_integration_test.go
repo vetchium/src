@@ -18,10 +18,10 @@ func (f *postsFixture) clearFanOutAudit() {
 func (f *postsFixture) followersIn(author pgtype.UUID, number int32, count int) {
 	f.t.Helper()
 	f.exec(`INSERT INTO vetchium.hub_relationships
-        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
+        (local_hub_user_did, remote_hub_user_did, remote_handle,
          is_follower, followed_at, remote_country_shard_id)
         SELECT $1, overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid,
-            'follower', 'sgp', true, now(), $2
+            'follower', true, now(), $2
         FROM generate_series(1, $3::int)`, author, number, count)
 }
 
@@ -39,19 +39,19 @@ func TestFanOutHubPostsSendsOneEventForEachFollowerNumberIntegration(t *testing.
 	})
 	f.followersIn(author, 101, 2500)
 	f.followersIn(author, 102, 5)
-	f.followersIn(author, 103, 1)
+	f.followersIn(author, 105, 1)
 	f.followersIn(author, shardtest.Number, 1)
 	// A relationship that does not follow names no number.
 	f.exec(`INSERT INTO vetchium.hub_relationships
-        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
+        (local_hub_user_did, remote_hub_user_did, remote_handle,
          remote_country_shard_id)
         VALUES ($1, overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid,
-            'stranger', 'ind1', 104)`, author)
+            'stranger', 104)`, author)
 	reader := f.newUser()
 	f.exec(`INSERT INTO vetchium.hub_relationship_copies
         (local_hub_user_did, remote_hub_user_did, remote_handle,
-         remote_tenant_id, follow_state, follow_seq, followed_at)
-        VALUES ($1, $2, 'author', 'sgp', 'following', 1, now())`, reader, author)
+         remote_country_shard_id, follow_state, follow_seq, followed_at)
+        VALUES ($1, $2, 'author', 103, 'following', 1, now())`, reader, author)
 
 	if err := f.worker().fanOutHubPosts(f.ctx); err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestFanOutHubPostsSendsOneEventForEachFollowerNumberIntegration(t *testing.
         WHERE kind = 'hub-timeline-post-added' AND aggregate_id = $1
           AND aggregate_type = 'hub_post'
           AND destination_principal_type = 'country_shard'
-          AND destination_principal_did IS NULL`, post); got != "101,102,103" {
+          AND destination_principal_did IS NULL`, post); got != "101,102,105" {
 		t.Fatalf("destination numbers = %q", got)
 	}
 	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_timeline_entries
@@ -237,10 +237,10 @@ func (f *postsFixture) newRepeat(author, owner pgtype.UUID, original string) str
 	}
 	f.exec(`INSERT INTO vetchium.hub_posts (post_id, author_hub_user_did, kind,
             allow_replies, quote_target_type, quote_owner_principal_type,
-            quote_owner_did, quote_owner_address, quote_owner_tenant_id,
+            quote_owner_did, quote_owner_address, quote_owner_country_shard_id,
             quote_target_id)
         VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3,
-            'owner', 'sgp', $4)`, id, author, owner, original)
+            'owner', 103, $4)`, id, author, owner, original)
 	f.exec(`INSERT INTO vetchium.hub_post_fanouts (post_id, created_at)
         VALUES ($1, now())`, id)
 	return id

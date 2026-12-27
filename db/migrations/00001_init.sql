@@ -5000,10 +5000,9 @@ CREATE TABLE vetchium.hub_relationships (
     local_hub_user_did uuid NOT NULL,
     remote_hub_user_did uuid NOT NULL,
     remote_handle text NOT NULL,
-    -- Routing hint only (federation.md); never authoritative.
-    remote_tenant_id text NOT NULL,
-    -- The remote follower's number, which the fan-out sends to (CS-MSG-006);
-    -- 0 on a row that has never held a follower.
+    -- The remote user's number: a routing hint, and where the fan-out sends a
+    -- follower's posts (CS-MSG-006). 0 on a row that only records an unfollow
+    -- which overtook its follow, and on a scrubbed row.
     remote_country_shard_id integer NOT NULL DEFAULT 0
         CHECK (remote_country_shard_id >= 0),
     is_follower boolean NOT NULL DEFAULT false,
@@ -5063,7 +5062,9 @@ CREATE TABLE vetchium.hub_relationship_copies (
     local_hub_user_did uuid NOT NULL,
     remote_hub_user_did uuid NOT NULL,
     remote_handle text NOT NULL,
-    remote_tenant_id text NOT NULL,
+    -- Routing hint only (federation.md); never authoritative.
+    remote_country_shard_id integer NOT NULL
+        CHECK (remote_country_shard_id > 0),
     follow_state vetchium.hub_follow_state NOT NULL DEFAULT 'none',
     follow_seq bigint NOT NULL DEFAULT 0,
     followed_at timestamptz,
@@ -5129,20 +5130,22 @@ CREATE TABLE vetchium.hub_timeline_entries (
     author_hub_user_did uuid NOT NULL,
     author_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
-    author_tenant_id text NOT NULL,
+    author_country_shard_id integer NOT NULL
+        CHECK (author_country_shard_id > 0),
     post_id text COLLATE "C" NOT NULL
         CHECK (post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     -- The post's `created_at` for a direct entry, the Repeat's for a repeat
     -- entry (PST-TL-001).
     entry_at timestamptz NOT NULL,
     -- Set on a repeat entry: the user whose Repeat put the post here
-    -- (PST-RPT-010). The tenant is a routing hint only (federation.md).
+    -- (PST-RPT-010). The number is a routing hint only (federation.md).
     repeater_hub_user_did uuid,
     repeater_handle text,
-    repeater_tenant_id text,
+    repeater_country_shard_id integer CHECK (repeater_country_shard_id > 0),
     PRIMARY KEY (reader_hub_user_did, post_id, country_shard_id),
     CHECK ((repeater_hub_user_did IS NULL) = (repeater_handle IS NULL)
-        AND (repeater_hub_user_did IS NULL) = (repeater_tenant_id IS NULL)),
+        AND (repeater_hub_user_did IS NULL)
+            = (repeater_country_shard_id IS NULL)),
     country_shard_id integer NOT NULL
         DEFAULT vetchium.current_country_shard_id()
         CHECK (country_shard_id > 0),
@@ -5168,7 +5171,8 @@ CREATE TABLE vetchium.hub_user_mutes (
     muted_hub_user_did uuid NOT NULL,
     muted_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
-    muted_tenant_id text NOT NULL,
+    muted_country_shard_id integer NOT NULL
+        CHECK (muted_country_shard_id > 0),
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (muter_hub_user_did, muted_hub_user_did, country_shard_id),
     CHECK (muter_hub_user_did <> muted_hub_user_did),
@@ -5209,14 +5213,15 @@ CREATE TABLE vetchium.hub_posts (
     -- enqueued; the next commit resumes after it.
     cleanup_author_cursor uuid,
     -- The quote target reference (PST-OWN-004, PST-QTE-002). The address is a
-    -- handle or an Org domain; the tenant is a routing hint only
+    -- handle or an Org domain; the number is a routing hint only
     -- (federation.md). The target ID is a post ID or an Opening number.
     quote_target_type vetchium.hub_quote_target_type,
     quote_owner_principal_type text
         CHECK (quote_owner_principal_type IN ('hub_user', 'org')),
     quote_owner_did uuid,
     quote_owner_address text,
-    quote_owner_tenant_id text,
+    quote_owner_country_shard_id integer
+        CHECK (quote_owner_country_shard_id > 0),
     quote_target_id text,
     CHECK (
         CASE kind
@@ -5224,7 +5229,7 @@ CREATE TABLE vetchium.hub_posts (
                 AND quote_owner_principal_type IS NOT NULL
                 AND quote_owner_did IS NOT NULL
                 AND quote_owner_address IS NOT NULL
-                AND quote_owner_tenant_id IS NOT NULL
+                AND quote_owner_country_shard_id IS NOT NULL
                 AND quote_target_id IS NOT NULL
             -- A Repeat has no words and only a post as its original
             -- (PST-RPT-001).
@@ -5232,7 +5237,7 @@ CREATE TABLE vetchium.hub_posts (
                 AND quote_owner_principal_type = 'hub_user'
                 AND quote_owner_did IS NOT NULL
                 AND quote_owner_address IS NOT NULL
-                AND quote_owner_tenant_id IS NOT NULL
+                AND quote_owner_country_shard_id IS NOT NULL
                 AND quote_target_id IS NOT NULL
                 AND body IS NULL
                 AND tag_oids IS NULL
@@ -5241,7 +5246,7 @@ CREATE TABLE vetchium.hub_posts (
                 AND quote_owner_principal_type IS NULL
                 AND quote_owner_did IS NULL
                 AND quote_owner_address IS NULL
-                AND quote_owner_tenant_id IS NULL
+                AND quote_owner_country_shard_id IS NULL
                 AND quote_target_id IS NULL
         END
     ),
@@ -5396,7 +5401,8 @@ CREATE TABLE vetchium.hub_post_quotes (
     quoter_hub_user_did uuid NOT NULL,
     quoter_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
-    quoter_tenant_id text NOT NULL,
+    quoter_country_shard_id integer NOT NULL
+        CHECK (quoter_country_shard_id > 0),
     quote_post_id text COLLATE "C" NOT NULL
         CHECK (quote_post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -5419,7 +5425,8 @@ CREATE TABLE vetchium.hub_post_repeats (
     repeater_hub_user_did uuid NOT NULL,
     repeater_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
-    repeater_tenant_id text NOT NULL,
+    repeater_country_shard_id integer NOT NULL
+        CHECK (repeater_country_shard_id > 0),
     repeat_post_id text COLLATE "C" NOT NULL
         CHECK (repeat_post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -5448,7 +5455,8 @@ CREATE TABLE vetchium.hub_reply_texts (
     post_owner_hub_user_did uuid NOT NULL,
     post_owner_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
-    post_owner_tenant_id text NOT NULL,
+    post_owner_country_shard_id integer NOT NULL
+        CHECK (post_owner_country_shard_id > 0),
     post_id text COLLATE "C" NOT NULL
         CHECK (post_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
     parent_reply_id text COLLATE "C"
@@ -5531,7 +5539,8 @@ CREATE TABLE vetchium.hub_post_replies (
     author_hub_user_did uuid NOT NULL,
     author_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
-    author_tenant_id text NOT NULL,
+    author_country_shard_id integer NOT NULL
+        CHECK (author_country_shard_id > 0),
     -- The reply copy; NULL once the author removed the reply (PST-OWN-002).
     body text,
     revision integer NOT NULL DEFAULT 1,

@@ -46,7 +46,7 @@ func (h *repliesHarness) pending(author, owner pgtype.UUID, postID, parent strin
 	}
 	if n, err := h.q.InsertPendingHubReplyText(h.ctx, sqlc.InsertPendingHubReplyTextParams{
 		ReplyID: id, AuthorHubUserDid: author, PostOwnerHubUserDid: owner,
-		PostOwnerHandle: "owner", PostOwnerTenantID: "tenant-a", PostID: postID,
+		PostOwnerHandle: "owner", PostOwnerCountryShardID: 101, PostID: postID,
 		ParentReplyID: p, ParentAuthorHubUserDid: parentAuthor, OperationID: op, Body: pgtype.Text{String: "hello", Valid: true},
 		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
 		CapLimit: 500,
@@ -64,7 +64,7 @@ func (h *repliesHarness) copyRow(postID, replyID, parent string, author pgtype.U
 	}
 	row, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
 		PostID: postID, ReplyID: replyID, ParentReplyID: p,
-		AuthorHubUserDid: author, AuthorHandle: "replier", AuthorTenantID: "tenant-a",
+		AuthorHubUserDid: author, AuthorHandle: "replier", AuthorCountryShardID: 101,
 		Body: pgtype.Text{String: "copy", Valid: true},
 	})
 	if err != nil || row.Inserted != 1 {
@@ -133,7 +133,7 @@ func TestHubReplyTextEditRemoveAndCap(t *testing.T) {
 	// The cap is counted inside the insert, with no lock (PST-RPL-001).
 	capped, err := h.q.InsertPendingHubReplyText(h.ctx, sqlc.InsertPendingHubReplyTextParams{
 		ReplyID: h.newID(), AuthorHubUserDid: author, PostOwnerHubUserDid: owner,
-		PostOwnerHandle: "owner", PostOwnerTenantID: "tenant-a", PostID: postID,
+		PostOwnerHandle: "owner", PostOwnerCountryShardID: 101, PostID: postID,
 		OperationID: op, Body: pgtype.Text{String: "again", Valid: true},
 		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
 		CapLimit: 1,
@@ -189,7 +189,7 @@ func TestHubRepliesParentMustShareThePost(t *testing.T) {
 
 	row, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
 		PostID: postB, ReplyID: h.newID(), ParentReplyID: pgtype.Text{String: parent, Valid: true},
-		AuthorHubUserDid: replier, AuthorHandle: "replier", AuthorTenantID: "tenant-a",
+		AuthorHubUserDid: replier, AuthorHandle: "replier", AuthorCountryShardID: 101,
 		Body: pgtype.Text{String: "x", Valid: true},
 	})
 	if err != nil || row.Inserted != 0 || row.ParentLive || !row.PostLive {
@@ -728,7 +728,7 @@ func TestHubPostReplyTargetIsStoredWithTheHandle(t *testing.T) {
 		ParentReplyID:    pgtype.Text{String: top, Valid: true},
 		ReplyToReplyID:   pgtype.Text{String: sub, Valid: true},
 		ReplyToHandle:    pgtype.Text{String: "replier", Valid: true},
-		AuthorHubUserDid: owner, AuthorHandle: "owner", AuthorTenantID: "tenant-a",
+		AuthorHubUserDid: owner, AuthorHandle: "owner", AuthorCountryShardID: 101,
 		Body: pgtype.Text{String: "answer", Valid: true},
 	})
 	if err != nil || row.Inserted != 1 {

@@ -226,12 +226,11 @@ func createdPost(
 // addOwnEntry puts a new post or quote on its author's own Timeline in the
 // post's transaction (PST-TL-002).
 func addOwnEntry(
-	ctx context.Context, s *hubruntime.Server, q *sqlc.Queries,
-	did pgtype.UUID, handle string, post postsspec.Post,
+	ctx context.Context, q *sqlc.Queries,
+	author hubfollows.User, post postsspec.Post,
 ) error {
-	return hubfollows.AddTimelinePost(ctx, q, did, hubfollows.User{
-		DID: did, Handle: handle, TenantID: s.TenantID,
-	}, string(post.PostID), post.CreatedAt)
+	return hubfollows.AddTimelinePost(ctx, q, author.DID, author,
+		string(post.PostID), post.CreatedAt)
 }
 
 // Create writes a top-level post. A repeat of the Idempotency-Key answers
@@ -298,8 +297,10 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
-				if err := addOwnEntry(ctx, s, q, identity.UserDID,
-					string(authorHandle), post); err != nil {
+				if err := addOwnEntry(ctx, q, hubfollows.User{
+					DID: identity.UserDID, Handle: string(authorHandle),
+					CountryShardID: identity.CountryShardID,
+				}, post); err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
 				return handlerauth.Result[postsspec.Post]{
@@ -476,8 +477,11 @@ type owner struct {
 	did   pgtype.UUID
 	local bool
 	// handle is the permanent handle when the address was one, else empty.
-	handle   string
-	tenantID string
+	handle string
+	// tenantID routes this request's reads; countryShardID is what a row
+	// stores (CS-TBL-004).
+	tenantID       string
+	countryShardID int32
 }
 
 // resolveOwner finds the post owner. A failure is reported as the
@@ -499,7 +503,8 @@ func resolveOwner(
 	}
 	target := owner{
 		did: did, local: string(resolved.HomeTenantID) == s.TenantID,
-		tenantID: string(resolved.HomeTenantID),
+		tenantID:       string(resolved.HomeTenantID),
+		countryShardID: int32(resolved.CountryShardID),
 	}
 	if resolved.Kind == directoryspec.ProfileSlugKindHandle {
 		target.handle = resolved.Slug
