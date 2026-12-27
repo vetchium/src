@@ -69,38 +69,6 @@ func TestPublicProfileProjectionExcludesPrivateData(t *testing.T) {
 	}
 }
 
-func TestPeerViewerMustBeHomedByCertificateTenant(t *testing.T) {
-	const viewer = "01987aef-1234-7abc-8abc-123456789abc"
-	const handle = "abcde000-123456789ab"
-	request := profilespec.PeerReadProfileRequest{
-		ViewerHubUserDID: viewer,
-		ViewerHandle:     handle,
-	}
-	resolved := directoryclient.ProfileSlugRoute{
-		ResolveProfileSlugResponse: directoryspec.ResolveProfileSlugResponse{
-			HubUserDID: viewer,
-			Slug:       handle,
-			Kind:       directoryspec.ProfileSlugKindHandle,
-		},
-		HomeTenantID: "sgp",
-	}
-	if !viewerBelongsToCaller(resolved, request, "sgp") {
-		t.Fatal("correct tenant and permanent identity were denied")
-	}
-	if viewerBelongsToCaller(resolved, request, "deu") {
-		t.Fatal("wrong caller tenant was accepted")
-	}
-	resolved.Kind = directoryspec.ProfileSlugKindAlias
-	if viewerBelongsToCaller(resolved, request, "sgp") {
-		t.Fatal("alias was accepted as permanent viewer handle")
-	}
-	resolved.Kind = directoryspec.ProfileSlugKindHandle
-	resolved.HubUserDID = "01987aef-1234-7abc-8abc-123456789abd"
-	if viewerBelongsToCaller(resolved, request, "sgp") {
-		t.Fatal("mismatched viewer DID was accepted")
-	}
-}
-
 func TestResolvedAliasMustMatchEffectiveHomeProfile(t *testing.T) {
 	alias := directoryspec.HubAlias("friendly-name")
 	profile := profilespec.PublicProfile{

@@ -12,9 +12,7 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
-	"backend/internal/directoryclient"
 	"backend/internal/meshapi"
-	"backend/internal/meshidentity"
 )
 
 // RelayCheckBlock answers a local hub-api that asks whether a Hub user
@@ -84,44 +82,15 @@ func RelayCheckBlock(s *meshapi.Server) http.HandlerFunc {
 // the calling tenant homes the viewer (PST-RD-003).
 func PeerCheckBlock(s *meshapi.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		caller, ok := meshidentity.TenantFromContext(r.Context())
-		if !ok {
-			s.Problem(r.Context(), w, hubproblem.ProfileNotFoundError)
-			return
-		}
 		var request blocksspec.CheckBlockRequest
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		viewer, details, err := s.Directory.ResolveProfileSlug(
-			r.Context(), directoryspec.ResolveProfileSlugRequest{
-				Slug: string(request.ViewerHandle),
-			},
-		)
-		if err != nil {
-			s.Problem(r.Context(), w, hubproblem.ProfileUnavailableError)
-			return
-		}
-		if details != nil {
-			writeProfileDirectoryProblem(s, w, r, details.Type)
-			return
-		}
-		if !blockViewerBelongsToCaller(viewer, request, caller) {
-			s.Problem(r.Context(), w, hubproblem.ProfileNotFoundError)
+		if !peerViewer(s, w, r, request.BlockedHubUserDID) {
 			return
 		}
 		writeBlocked(s, w, r, request)
 	}
-}
-
-func blockViewerBelongsToCaller(
-	resolved directoryclient.ProfileSlugRoute,
-	request blocksspec.CheckBlockRequest, caller directoryspec.TenantID,
-) bool {
-	return resolved.Kind == directoryspec.ProfileSlugKindHandle &&
-		resolved.HubUserDID == request.BlockedHubUserDID &&
-		resolved.HomeTenantID == caller &&
-		resolved.Slug == string(request.ViewerHandle)
 }
 
 func writeBlocked(

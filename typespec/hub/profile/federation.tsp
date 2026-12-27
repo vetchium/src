@@ -19,8 +19,9 @@ model RelayReadProfileRequest {
   address: ProfileAddress;
 }
 
-/** The receiver verifies the viewer's permanent handle and DID against the
- * global directory and the caller tenant derived from its mTLS certificate. */
+/** The receiver verifies that the caller tenant, taken from its mTLS
+ * certificate, homes the viewer's DID; it does not check the handle
+ * (PST-RD-003). */
 model PeerReadProfileRequest {
   viewer_hub_user_did: Vetchium.Hub.HubUserDID;
   viewer_handle: Vetchium.Hub.HubHandle;

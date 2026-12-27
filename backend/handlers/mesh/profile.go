@@ -23,7 +23,6 @@ import (
 	"backend/internal/directoryclient"
 	"backend/internal/fanout"
 	"backend/internal/meshapi"
-	"backend/internal/meshidentity"
 )
 
 func RelayReadProfile(s *meshapi.Server) http.HandlerFunc {
@@ -128,46 +127,16 @@ func profileMatchesResolvedSlug(
 
 func PeerReadProfile(s *meshapi.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		caller, ok := meshidentity.TenantFromContext(r.Context())
-		if !ok {
-			s.Problem(r.Context(), w, hubproblem.ProfileNotFoundError)
-			return
-		}
 		var request profilespec.PeerReadProfileRequest
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		viewer, details, err := s.Directory.ResolveProfileSlug(
-			r.Context(), directoryspec.ResolveProfileSlugRequest{
-				Slug: string(request.ViewerHandle),
-			},
-		)
-		if err != nil {
-			s.Problem(r.Context(), w, hubproblem.ProfileUnavailableError)
-			return
-		}
-		if details != nil {
-			writeProfileDirectoryProblem(s, w, r, details.Type)
-			return
-		}
-		if !viewerBelongsToCaller(viewer, request, caller) {
-			s.Problem(r.Context(), w, hubproblem.ProfileNotFoundError)
+		if !peerViewer(s, w, r, request.ViewerHubUserDID) {
 			return
 		}
 		profile, err := localProfile(r.Context(), s, request.TargetHubUserDID)
 		writeLocalProfile(s, w, r, profile, err)
 	}
-}
-
-func viewerBelongsToCaller(
-	resolved directoryclient.ProfileSlugRoute,
-	request profilespec.PeerReadProfileRequest,
-	caller directoryspec.TenantID,
-) bool {
-	return resolved.Kind == directoryspec.ProfileSlugKindHandle &&
-		resolved.HubUserDID == request.ViewerHubUserDID &&
-		resolved.HomeTenantID == caller &&
-		resolved.Slug == string(request.ViewerHandle)
 }
 
 func writeProfileDirectoryProblem(

@@ -558,15 +558,12 @@ changes use reservation/finalization state machines, not outbox-only writes.
   tenant continues. For a remote result it requests the permitted read-only
   representation from the home tenant over the mesh.
 - Before returning an authenticated-only representation, the home tenant
-  verifies the asserted viewer is homed by the calling tenant. The local Hub
-  API sends the viewer DID and permanent handle from its session; the home
-  tenant resolves the handle in the global directory to match the DID and the
-  caller's mTLS tenant. When the directory does not answer, its stored number
-  for the viewer's account must be one the caller holds, and the handle goes
-  unchecked (CS-CPY-003). The post, reply, quote, embed, card, and user-search
-  reads use only the DID: their home tenant checks it first against the stored
-  entry, else the directory, so a directory that does not answer costs none of
-  the caller's deadline (PST-RD-003).
+  verifies that the calling tenant of the mTLS certificate homes the viewer.
+  It takes the number of the viewer's DID from the stored entry, else from the
+  directory, and the caller must hold that number. A directory that does not
+  answer then costs none of the caller's deadline (CS-CPY-003). The local Hub
+  API sends the viewer DID and permanent handle from its session. The relay
+  compares the handle with its own user; no peer read uses or checks it.
 - Return only fields allowed for that audience. Complete work email addresses,
   exact verification instants, credentials, security state, and private
   account settings never cross the mesh.

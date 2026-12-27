@@ -800,11 +800,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   other owners, so a directory outage leaves the reader's own posts and those
   of same-region authors readable.
 - **PST-RD-003** Every mesh read carries the viewer's DID and handle. The
-  serving tenant verifies that the calling tenant homes the viewer by the DID,
-  from the stored entry of the account, else from the directory. No post,
-  reply, quote, embed, card, or user-search read uses the handle, so the peer
-  side of these reads does not check it; the relay side compares it with its
-  own user (`federation.md`, "Reads and privacy").
+  serving tenant verifies by the DID that the calling tenant homes the viewer
+  (`federation.md`, "Reads and privacy").
 - **PST-RD-004** A single-target remote read that fails returns
   `hub-post-unavailable`. Never fall back to a local copy.
 

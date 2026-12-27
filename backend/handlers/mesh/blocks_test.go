@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	directoryspec "github.com/vetchium/src/typespec/directory"
 	blocksspec "github.com/vetchium/src/typespec/hub/blocks"
 
 	"backend/internal/directoryclient"
@@ -20,47 +19,6 @@ const (
 	blockViewer  = "01987aef-1234-7abc-8abc-123456789abd"
 	viewerHandle = "abcde000-123456789ab"
 )
-
-func TestBlockViewerMustBeHomedByCertificateTenant(t *testing.T) {
-	request := blocksspec.CheckBlockRequest{
-		BlockerHubUserDID: blockBlocker, BlockedHubUserDID: blockViewer,
-		ViewerHandle: viewerHandle,
-	}
-	resolved := directoryclient.ProfileSlugRoute{
-		ResolveProfileSlugResponse: directoryspec.ResolveProfileSlugResponse{
-			HubUserDID: blockViewer,
-			Slug:       viewerHandle,
-			Kind:       directoryspec.ProfileSlugKindHandle,
-		},
-		HomeTenantID: "sgp",
-	}
-	if !blockViewerBelongsToCaller(resolved, request, "sgp") {
-		t.Fatal("the viewer's home tenant was refused")
-	}
-	for name, change := range map[string]func(
-		*directoryclient.ProfileSlugRoute, *blocksspec.CheckBlockRequest,
-		*directoryspec.TenantID,
-	){
-		"other tenant": func(_ *directoryclient.ProfileSlugRoute,
-			_ *blocksspec.CheckBlockRequest, caller *directoryspec.TenantID) {
-			*caller = "usa1"
-		},
-		"other user": func(r *directoryclient.ProfileSlugRoute,
-			_ *blocksspec.CheckBlockRequest, _ *directoryspec.TenantID) {
-			r.HubUserDID = blockBlocker
-		},
-		"alias": func(r *directoryclient.ProfileSlugRoute,
-			_ *blocksspec.CheckBlockRequest, _ *directoryspec.TenantID) {
-			r.Kind = directoryspec.ProfileSlugKindAlias
-		},
-	} {
-		r, q, caller := resolved, request, directoryspec.TenantID("sgp")
-		change(&r, &q, &caller)
-		if blockViewerBelongsToCaller(r, q, caller) {
-			t.Errorf("%s: the viewer verification passed", name)
-		}
-	}
-}
 
 func TestRelayBlockCheckRejectsCredentialAndInvalidBody(t *testing.T) {
 	coordinator := httptest.NewServer(http.NotFoundHandler())
