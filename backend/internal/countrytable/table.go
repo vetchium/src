@@ -39,10 +39,7 @@ type Table struct {
 	Countries     []Country `json:"countries"`
 }
 
-var (
-	tenantPattern   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
-	locationPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-)
+var locationPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
 func Load(path string) (*Table, error) {
 	data, err := os.ReadFile(path)
@@ -71,7 +68,9 @@ func (t *Table) Validate() error {
 	tenants := map[string]bool{}
 	locations := map[string]bool{}
 	for _, tenant := range t.Tenants {
-		if !tenantPattern.MatchString(tenant.TenantID) || tenants[tenant.TenantID] ||
+		// The databases refuse any other form of a tenant id.
+		if !directoryspec.IsTenantID(directoryspec.TenantID(tenant.TenantID)) ||
+			tenants[tenant.TenantID] ||
 			!common.IsCountryCode(tenant.HostingCountry) {
 			return fmt.Errorf("invalid or duplicate tenant %q", tenant.TenantID)
 		}

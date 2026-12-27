@@ -36,9 +36,13 @@ func country(t *testing.T, table *Table, code common.CountryCode) *Country {
 func TestValidation(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(*Table){
-		"no tenants":             func(c *Table) { c.Tenants = nil },
-		"unknown default":        func(c *Table) { c.DefaultTenant = "missing" },
-		"bad tenant id":          func(c *Table) { c.Tenants[0].TenantID = "Deu" },
+		"no tenants":      func(c *Table) { c.Tenants = nil },
+		"unknown default": func(c *Table) { c.DefaultTenant = "missing" },
+		"bad tenant id":   func(c *Table) { c.Tenants[0].TenantID = "Deu" },
+		"hyphen in tenant id": func(c *Table) {
+			c.Tenants[1].TenantID = "us-east"
+		},
+		"short tenant id":        func(c *Table) { c.Tenants[1].TenantID = "us" },
 		"duplicate tenant":       func(c *Table) { c.Tenants[1].TenantID = c.Tenants[0].TenantID },
 		"bad hosting country":    func(c *Table) { c.Tenants[0].HostingCountry = "ZZ" },
 		"bad location":           func(c *Table) { c.Tenants[0].Location = "US East" },
