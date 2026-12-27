@@ -562,7 +562,10 @@ changes use reservation/finalization state machines, not outbox-only writes.
   tenant resolves the handle in the global directory to match the DID and the
   caller's mTLS tenant. When the directory does not answer, its stored number
   for the viewer's account must be one the caller holds, and the handle goes
-  unchecked (CS-CPY-003).
+  unchecked (CS-CPY-003). The post, reply, quote, embed, card, and user-search
+  reads use only the DID: their home tenant checks it first against the stored
+  entry, else the directory, so a directory that does not answer costs none of
+  the caller's deadline (PST-RD-003).
 - Return only fields allowed for that audience. Complete work email addresses,
   exact verification instants, credentials, security state, and private
   account settings never cross the mesh.

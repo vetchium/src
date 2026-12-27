@@ -18,6 +18,7 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/dbvalue"
 	"backend/internal/fanout"
+	"backend/internal/federation/msgcheck"
 	"backend/internal/meshapi"
 	"backend/internal/meshidentity"
 	"backend/internal/postread"
@@ -52,31 +53,26 @@ func relayViewer(
 	return true
 }
 
-// peerViewer checks that the calling tenant homes the viewer (PST-RD-003).
-// Without the directory, the stored answer for the viewer's account proves
-// that; the handle, which no read after this check uses, goes unchecked.
+// peerViewer checks that the calling tenant holds the viewer's number
+// (PST-RD-003). The stored entry of the account answers first, because a
+// directory that does not answer must not use up the caller's deadline. No
+// read behind this check uses the viewer's handle, so it goes unchecked.
 func peerViewer(
 	s *meshapi.Server, w http.ResponseWriter, r *http.Request,
-	did hubspec.HubUserDID, handle hubspec.HubHandle,
+	did hubspec.HubUserDID,
 ) bool {
 	caller, ok := meshidentity.TenantFromContext(r.Context())
 	if !ok {
 		s.Problem(r.Context(), w, hubproblem.ProfileNotFoundError)
 		return false
 	}
-	viewer, details, err := s.Directory.ResolveProfileSlug(
-		r.Context(), directoryspec.ResolveProfileSlugRequest{Slug: string(handle)},
+	viewer, details, err := s.Directory.ResolvePrincipal(
+		r.Context(), directoryspec.ResolvePrincipalRequest{
+			PrincipalType: directoryspec.PrincipalHubUser,
+			PrincipalDID:  directoryspec.PrincipalDID(did),
+		},
 	)
-	if err != nil || (details != nil && details.Status >= 500) {
-		known, knownDetails, knownErr := s.Directory.ResolvePrincipal(
-			r.Context(), directoryspec.ResolvePrincipalRequest{
-				PrincipalType: directoryspec.PrincipalHubUser,
-				PrincipalDID:  directoryspec.PrincipalDID(did),
-			},
-		)
-		if knownErr == nil && knownDetails == nil && known.HomeTenantID == caller {
-			return true
-		}
+	if err != nil {
 		s.Problem(r.Context(), w, hubproblem.ProfileUnavailableError)
 		return false
 	}
@@ -84,9 +80,16 @@ func peerViewer(
 		writeProfileDirectoryProblem(s, w, r, details.Type)
 		return false
 	}
-	if viewer.Kind != directoryspec.ProfileSlugKindHandle ||
-		viewer.HubUserDID != did || viewer.HomeTenantID != caller ||
-		viewer.Slug != string(handle) {
+	// The table is loaded again before a refusal: the number may have moved
+	// to the caller since the copy was read.
+	held, err := msgcheck.New(s.Shards, nil).Holds(
+		r.Context(), int32(viewer.CountryShardID), string(caller),
+	)
+	if err != nil {
+		s.Problem(r.Context(), w, hubproblem.ProfileUnavailableError)
+		return false
+	}
+	if !held {
 		s.Problem(r.Context(), w, hubproblem.ProfileNotFoundError)
 		return false
 	}
@@ -208,7 +211,7 @@ func PeerListPosts(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		if !peerViewer(s, w, r, request.ViewerHubUserDID, request.ViewerHandle) {
+		if !peerViewer(s, w, r, request.ViewerHubUserDID) {
 			return
 		}
 		serveList(s, w, r, request)
@@ -432,7 +435,7 @@ func PeerGetManyPosts(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		if !peerViewer(s, w, r, request.ViewerHubUserDID, request.ViewerHandle) {
+		if !peerViewer(s, w, r, request.ViewerHubUserDID) {
 			return
 		}
 		results, err := serveGetMany(r.Context(), s, request.Posts)

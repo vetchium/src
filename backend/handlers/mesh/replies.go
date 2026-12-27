@@ -113,8 +113,8 @@ func peerPostRead[Req, Resp any, P interface {
 		if !apiserver.Decode(s, w, r, P(&request)) {
 			return
 		}
-		did, handle := read.viewer(request)
-		if !peerViewer(s, w, r, did, handle) {
+		did, _ := read.viewer(request)
+		if !peerViewer(s, w, r, did) {
 			return
 		}
 		value, details, err := read.serve(r.Context(), s, request)
