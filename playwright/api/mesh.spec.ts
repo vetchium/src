@@ -20,6 +20,7 @@ import type {
   DeliverEventRequest,
   DeliverEventsResponse,
   EventDeliveryResult,
+  RelayEventRequest,
 } from "typespec/federation/events";
 import type {
   PeerReadProfileRequest,
@@ -1653,10 +1654,23 @@ test("mesh command peer replays stored results for the calling tenant and refuse
 const EVENT_RELAY = EVENT_RELAY_PATH;
 const EVENT_PEER = EVENT_PEER_PATH;
 
-function eventBatch(...events: DeliverEventRequest[]): {
-  events: DeliverEventRequest[];
-} {
+// The workers relay RelayEventRequest batches; a peer receives
+// DeliverEventRequest ones, which mesh-api addressed with the number.
+function eventBatch<E extends RelayEventRequest>(
+  ...events: E[]
+): { events: E[] } {
   return { events };
+}
+
+function addressed(
+  request: RelayEventRequest,
+  tenant: TestTenant = "usa1",
+): DeliverEventRequest {
+  return {
+    ...request,
+    destination_country_shard_id:
+      request.destination_country_shard_id ?? countryShardID(tenant),
+  };
 }
 
 // A batch answers 200 with one result for each event, in order.
@@ -1681,11 +1695,12 @@ function expectEventProblem(
 
 function eventRequest(
   destinationDID: string,
-  overrides: Partial<DeliverEventRequest> = {},
-): DeliverEventRequest {
+  overrides: Partial<RelayEventRequest> = {},
+): RelayEventRequest {
   return {
     event_id: randomUUID(),
     kind: "e2e-probe-projected",
+    source_country_shard_id: countryShardID("sgp"),
     destination_principal_type: "hub_user",
     destination_principal_did: destinationDID,
     aggregate_type: "e2e_probe",
@@ -1696,8 +1711,8 @@ function eventRequest(
   };
 }
 
-// The receiver's digest: kind, destination, and aggregate, each followed by
-// NUL, the version as a big-endian int64, then the payload re-encoded with
+// The receiver's digest: kind, both numbers, destination, and aggregate, each
+// followed by NUL, the version as a big-endian int64, then the payload re-encoded with
 // sorted keys, which JSON.stringify matches for a flat ASCII payload.
 function eventDigest(request: DeliverEventRequest): string {
   const version = Buffer.alloc(8);
@@ -1706,6 +1721,8 @@ function eventDigest(request: DeliverEventRequest): string {
     .update(
       [
         request.kind,
+        request.source_country_shard_id,
+        request.destination_country_shard_id,
         request.destination_principal_type,
         request.destination_principal_did,
         request.aggregate_type,
@@ -1721,16 +1738,15 @@ function eventDigest(request: DeliverEventRequest): string {
 
 function seedEventReceipt(
   tenant: TestTenant,
-  source: TestTenant,
   request: DeliverEventRequest,
 ): void {
   sqlScalarForTenant(
     tenant,
     `INSERT INTO vetchium.federation_inbox (
-       event_id, source_tenant_id, kind, aggregate_type, aggregate_id,
+       event_id, source_country_shard_id, kind, aggregate_type, aggregate_id,
        aggregate_version, payload_digest, applied, country_shard_id
      ) VALUES (
-       ${sqlLiteral(request.event_id)}, ${sqlLiteral(source)},
+       ${sqlLiteral(request.event_id)}, ${request.source_country_shard_id},
        ${sqlLiteral(request.kind)}, ${sqlLiteral(request.aggregate_type)},
        ${sqlLiteral(request.aggregate_id)}, ${request.aggregate_version},
        decode(${sqlLiteral(eventDigest(request))}, 'hex'), true,
@@ -1851,7 +1867,7 @@ test("mesh event relay delivers to the destination's home tenant and answers eac
     seedGlobalHubPrincipal(stale, "usa1", staleAlias);
     const seeded = eventRequest(homed.hubUserDID);
     aggregates.push(seeded.aggregate_id);
-    seedEventReceipt("usa1", "sgp", seeded);
+    seedEventReceipt("usa1", addressed(seeded));
     const changed = { ...seeded, payload: { probe: randomUUID() } };
     const unknownKind = eventRequest(homed.hubUserDID, {
       kind: "e2e-unregistered",
@@ -1899,7 +1915,7 @@ test("mesh event relay delivers to the destination's home tenant and answers eac
 test("mesh event peer refuses callers without a tenant mesh certificate", async ({
   apiCoverage,
 }) => {
-  const body = eventBatch(eventRequest(randomHubUserDID()));
+  const body = eventBatch(addressed(eventRequest(randomHubUserDID())));
   const withoutCertificate = meshPeerRequest("sgp", "usa1", body, [], {
     path: EVENT_PEER,
     withoutCertificate: true,
@@ -1919,19 +1935,19 @@ test("mesh event peer drops duplicates from the sending tenant and refuses what 
   const homed = seedActiveHubUser("usa1", email, "Event Peer Destination");
   const aggregates: string[] = [];
   try {
-    const seeded = eventRequest(homed.hubUserDID);
+    const seeded = addressed(eventRequest(homed.hubUserDID));
     aggregates.push(seeded.aggregate_id);
-    seedEventReceipt("usa1", "sgp", seeded);
+    seedEventReceipt("usa1", seeded);
     const peer = (body: unknown, rawBody?: string) =>
       meshPeerRequest("sgp", "usa1", body, apiCoverage, {
         path: EVENT_PEER,
         ...(rawBody === undefined ? {} : { rawBody }),
       });
-    const unknownKind = eventRequest(homed.hubUserDID, {
-      kind: "e2e-unregistered",
-    });
+    const unknownKind = addressed(
+      eventRequest(homed.hubUserDID, { kind: "e2e-unregistered" }),
+    );
     aggregates.push(unknownKind.aggregate_id);
-    const misdirected = eventRequest(randomHubUserDID());
+    const misdirected = addressed(eventRequest(randomHubUserDID()));
     const changedVersion = { ...seeded, aggregate_version: 4 };
 
     const results = eventResults(
@@ -1960,7 +1976,7 @@ test("mesh event peer drops duplicates from the sending tenant and refuses what 
       destination_principal_type: _type,
       destination_principal_did: _did,
       ...principalFree
-    } = eventRequest(homed.hubUserDID);
+    } = addressed(eventRequest(homed.hubUserDID));
     const forAnotherTenant: DeliverEventRequest = {
       ...principalFree,
       destination_country_shard_id: countryShardID("deu"),
@@ -1972,14 +1988,22 @@ test("mesh event peer drops duplicates from the sending tenant and refuses what 
       forAnotherTenant.event_id,
       "federation-destination-misdirected",
     );
-    // The receipt belongs to the tenant that sent the event.
-    const [otherCaller] = eventResults(
-      meshPeerRequest("deu", "usa1", eventBatch(seeded), apiCoverage, {
-        path: EVENT_PEER,
-      }),
-    );
+    const fromDeu = (event: DeliverEventRequest) =>
+      eventResults(
+        meshPeerRequest("deu", "usa1", eventBatch(event), apiCoverage, {
+          path: EVENT_PEER,
+        }),
+      )[0];
+    // deu does not hold the number the event names, so it learns nothing of
+    // the receipt.
     expectEventProblem(
-      otherCaller,
+      fromDeu(seeded),
+      seeded.event_id,
+      "federation-event-origin-mismatch",
+    );
+    // Under its own number, the same event id is another event.
+    expectEventProblem(
+      fromDeu({ ...seeded, source_country_shard_id: countryShardID("deu") }),
       seeded.event_id,
       "federation-event-conflict",
     );

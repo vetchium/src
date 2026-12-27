@@ -38,3 +38,7 @@ BRIEF "Common rules".
 From T29: command handlers still store `Command.SourceTenantID` (checked to
 hold the source number) and have no `TEMPORARY(T31)` mark. Find them with
 `git grep SourceTenantID` and store `Command.InitiatorCountryShardID`.
+
+From T30: event handlers read `Event.SourceTenantID` (the certificate's
+tenant) to fill tenant columns, as in `hubquotes`, `hubrepeats`, and
+`agencycontacts`. `Event.SourceCountryShardID` is the sender's checked number.

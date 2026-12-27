@@ -21,6 +21,7 @@ import type {
 } from "typespec/orgs/marketplace/contacts/contacts";
 import { expectProblem } from "../lib/admin-api.ts";
 import {
+  accountCountryShardID,
   auditEventJSONForTenant,
   sqlLiteral,
   sqlScalarForTenant,
@@ -311,6 +312,16 @@ test("MKT-REQ-003: a request is refused while one is pending or the conversation
       {
         event_id: randomUUID(),
         kind: HubAccountDeletedKind,
+        source_country_shard_id: accountCountryShardID(
+          person.tenant,
+          "hub",
+          person.did,
+        ),
+        destination_country_shard_id: accountCountryShardID(
+          provider.tenant,
+          "org",
+          agency.did,
+        ),
         destination_principal_type: "org",
         destination_principal_did: agency.did,
         aggregate_type: HubAccountAggregate,

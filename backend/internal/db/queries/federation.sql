@@ -514,7 +514,7 @@ WITH failed AS (
 SELECT event_id FROM failed;
 
 -- name: GetFederationInboxReceipt :one
-SELECT event_id, source_tenant_id, kind, aggregate_type, aggregate_id,
+SELECT event_id, source_country_shard_id, kind, aggregate_type, aggregate_id,
     aggregate_version, payload_digest, applied, received_at
 FROM vetchium.federation_inbox
 WHERE event_id = sqlc.arg(event_id);
@@ -557,16 +557,16 @@ RETURNING aggregate_version;
 -- name: RecordFederationInboxReceipt :exec
 WITH received AS (
     INSERT INTO vetchium.federation_inbox (
-        event_id, source_tenant_id, kind, aggregate_type, aggregate_id,
+        event_id, source_country_shard_id, kind, aggregate_type, aggregate_id,
         aggregate_version, payload_digest, applied
     )
     VALUES (
-        sqlc.arg(event_id), sqlc.arg(source_tenant_id), sqlc.arg(kind),
+        sqlc.arg(event_id), sqlc.arg(source_country_shard_id), sqlc.arg(kind),
         sqlc.arg(aggregate_type), sqlc.arg(aggregate_id),
         sqlc.arg(aggregate_version), sqlc.arg(payload_digest),
         sqlc.arg(applied)
     )
-    RETURNING event_id, source_tenant_id, kind, aggregate_type, aggregate_id,
+    RETURNING event_id, kind, aggregate_type, aggregate_id,
         aggregate_version, applied
 )
 INSERT INTO vetchium.audit_events (
@@ -574,7 +574,8 @@ INSERT INTO vetchium.audit_events (
     source, idempotency_key, payload
 )
 SELECT sqlc.arg(tenant_id), 'federation.event.received', 'federation_event',
-    event_id::text, 'tenant', source_tenant_id, sqlc.arg(source),
+    event_id::text, 'tenant', sqlc.arg(actor_tenant_id)::text,
+    sqlc.arg(source),
     event_id::text,
     jsonb_build_object(
         'kind', kind, 'aggregate_type', aggregate_type,

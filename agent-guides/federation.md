@@ -349,8 +349,9 @@ command-result ledger at the authority; no per-feature reliability protocol.
   features add no outbox, routing, transport, or inbox code.
   - Enqueue with `events.Enqueue(ctx, tx, Outgoing{...})` inside the write
     transaction, beside that change's own audit event. An event names a
-    destination principal (Hub user or Org), whose home tenant is re-resolved
-    on every attempt, an aggregate type, id, and version, and a JSON-object
+    destination principal (Hub user or Org), whose number and tenant are
+    re-resolved on every attempt, an aggregate type, id, and version, and a
+    JSON-object
     payload with no secret. Set `Outgoing.DestinationCountryShardID` instead
     for a number destination: one event for every principal of a
     `country_shard` that the payload concerns (`hub-timeline-post-added`,
@@ -373,13 +374,18 @@ command-result ledger at the authority; no per-feature reliability protocol.
     one failing event never blocks another. The rest go in one relay
     `POST /mesh/events/deliver-batch` (at most 100 events, answering one
     result for each, in order). The relay resolves each distinct destination
-    principal once, and no number destination, which it routes to the tenant
-    that its `country_shards` table gives. It applies the events its tenant
-    homes in process and sends
-    each other home tenant's events in one peer `POST
+    principal once, adds its number to the event, and resolves no number
+    destination. It groups the events by the tenant of the destination at
+    this attempt: the directory's answer for a principal, its
+    `country_shards` table for a number. It applies the events its tenant
+    holds in process and sends each other tenant's events in one peer `POST
     /api/mesh/events/deliver-batch`, in parallel, at most 8 calls at a time.
-    The peer resolves each distinct origin principal once, then applies each
-    event in its own transaction, so one bad event never fails the batch.
+    Events that a destination refused as `federation-destination-misdirected`
+    are routed again once, after one reload of the table (CS-MSG-002).
+    The peer checks every event before it opens a transaction, with one
+    `msgcheck.Checker` for the batch, which loads the table at most once and
+    looks up each distinct origin principal once. It then applies each event
+    in its own transaction, so one bad event never fails the batch.
     The batch calls have their own timeouts, nested inside the 60 s lease:
     `meshAPIServer.eventBatchTimeout` (30s) for the workers' relay call and
     `meshAPIServer.eventPeerTimeout` (20s) for each peer call; the loader
@@ -422,27 +428,39 @@ command-result ledger at the authority; no per-feature reliability protocol.
     on `delivered_at`, keeps the event id, kind, destination principal,
     aggregate type, id, and version, attempt count, enqueue and delivery
     times, and the receiver's outcome; it keeps no payload.
+  - Every envelope names the sender's number
+    (`source_country_shard_id`) and, on the peer leg, one destination number;
+    no envelope, inbox, outbox, history, or watermark row holds a tenant id
+    (the receipt's audit event names the certificate's tenant as actor).
   - Register a kind for principal destinations with `Registry.Register`, and
     one for number destinations with `Registry.RegisterShardDestination`; an
     event of the other form is refused (`validation-failed` on `kind`). A
-    tenant accepts a number destination only when it holds the number
+    tenant accepts a number destination only when it holds the number, and a
+    principal destination only when the account has that number here
     (`federation-destination-misdirected` otherwise). The handler of a number
     kind reads the principals of the number that it applies to; it gets no
     destination principal.
   - Register each kind with an `Origin`: the principal the event reports on
     (an Org for `hub-application-changed` and `hub-application-removed`). The
-    handler runs only when the source tenant homes it — this tenant's
-    database for an in-process or relay-local event, `resolve-principal`
-    before the transaction for a peer's — else the receiver records nothing and answers
-    `federation-event-origin-mismatch` for that event, which fails it.
+    handler runs only when the origin has the source number and the sending
+    tenant holds that number (CS-MSG-003). This tenant's database proves an
+    in-process or relay-local origin; `msgcheck` proves a peer's from the
+    stored entry, else the directory, before the transaction. A number that
+    the certificate's tenant does not hold, or an origin of another number,
+    records nothing and answers `federation-event-origin-mismatch`, which
+    fails the event. When the directory does not answer, nothing is recorded
+    and the event is retried.
   - The watermark key is (kind, destination principal, aggregate type, id):
     one change may feed several projections. A number destination keeps its
     watermark in `federation_shard_event_watermarks`, keyed (kind, aggregate
     type, id, number): one row for each change and number, never one for each
     principal. An event at or below it is
     recorded `superseded` and not applied; a redelivered id is `duplicate`,
-    even after its kind is withdrawn; the same id with any other field or
-    payload digest is `federation-event-conflict`.
+    even after its kind is withdrawn; the same id with any other field,
+    either number included, or payload digest is `federation-event-conflict`.
+    A receipt stores the source number, so the tenant that holds the number
+    now may repeat what an earlier holder sent; only that tenant learns of
+    the receipt.
   - A kind that ends what another projects (a removal ends a change) joins its
     watermark with `Registry.ShareWatermark` and carries a later version, so a
     delayed change never recreates what the removal deleted.

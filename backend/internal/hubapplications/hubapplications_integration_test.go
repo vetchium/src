@@ -83,6 +83,7 @@ func TestProjectionKeepsTheNewestChangeIntegration(t *testing.T) {
 	receiver := events.NewReceiver(events.ReceiverConfig{
 		Pool: app, TenantID: "sgp", Source: "mesh-api", Registry: registry,
 		Directory: orgHome{did: orgDID, tenant: "usa1"},
+		Shards:    orgShards(),
 	})
 	applied := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 	source := "usa1"
@@ -111,7 +112,9 @@ func TestProjectionKeepsTheNewestChangeIntegration(t *testing.T) {
 		}
 		return receiver.Receive(ctx, events.Event{
 			EventID: eventID, SourceTenantID: source,
-			Kind: federationspec.HubApplicationChangedKind,
+			SourceCountryShardID:      101,
+			DestinationCountryShardID: shardtest.Number,
+			Kind:                      federationspec.HubApplicationChangedKind,
 			Destination: events.Principal{
 				Type: directoryspec.PrincipalHubUser, DID: did,
 			},
@@ -164,7 +167,15 @@ func TestProjectionKeepsTheNewestChangeIntegration(t *testing.T) {
 	}
 }
 
-// orgHome is a directory that homes one Org at one tenant.
+// orgShards is the table of a receiver in sgp whose sending Org, of number
+// 101, is in usa1.
+func orgShards() shardtest.Holders {
+	return shardtest.Holders{
+		101: "usa1", directoryspec.CountryShardID(shardtest.Number): "sgp",
+	}
+}
+
+// orgHome is a directory that homes one Org, of number 101, at one tenant.
 type orgHome struct {
 	did    pgtype.UUID
 	tenant string
@@ -179,6 +190,9 @@ func (h orgHome) ResolvePrincipal(
 		return directoryclient.PrincipalRoute{}, &details, nil
 	}
 	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			CountryShardID: 101,
+		},
 		HomeTenantID: directoryspec.TenantID(h.tenant),
 	}, nil, nil
 }

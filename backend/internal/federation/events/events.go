@@ -72,10 +72,12 @@ type Event struct {
 	// TenantID is the receiving tenant.
 	TenantID string
 	Kind     federationspec.EventKind
+	// SourceCountryShardID is the number of the account whose change the event
+	// reports, checked before a Handler runs.
+	SourceCountryShardID int32
 	// Destination is the principal the event is for. It is the zero value
-	// for an event addressed to a country_shard, which names it in
-	// DestinationCountryShardID instead; the receiver accepts one only when it
-	// holds the number.
+	// for an event to every account of DestinationCountryShardID that it
+	// concerns.
 	Destination               Principal
 	DestinationCountryShardID int32
 	AggregateType             federationspec.AggregateType
@@ -284,8 +286,8 @@ var (
 	// event: a protocol error that redelivery cannot fix.
 	ErrEventConflict = errors.New("federation event id reused for another event")
 	// ErrMisdirected reports a destination principal this tenant does not
-	// home, or a destination number that it does not hold; nothing was
-	// recorded.
+	// home under the destination number, or a number that it does not hold;
+	// nothing was recorded.
 	ErrMisdirected = errors.New("federation event destination not homed here")
 	// ErrUnsupportedKind reports a kind this tenant has no handler for;
 	// nothing was recorded.
@@ -294,9 +296,9 @@ var (
 	// destinations addressed to a country_shard, or the reverse; nothing was
 	// recorded.
 	ErrWrongDestinationForm = errors.New("federation event destination form not supported for its kind")
-	// ErrOriginMismatch reports an event whose origin principal the sending
-	// tenant does not home: a refusal that redelivery cannot change; nothing
-	// was recorded.
+	// ErrOriginMismatch reports an event whose origin principal does not have
+	// the source number, or whose source number the sending tenant does not
+	// hold: a refusal that redelivery cannot change; nothing was recorded.
 	ErrOriginMismatch = errors.New("federation event origin not homed at its source")
 )
 
@@ -308,14 +310,16 @@ func digest(event Event) ([]byte, error) {
 		return nil, err
 	}
 	sum := sha256.New()
-	destinationType, destination := string(event.Destination.Type),
-		dbvalue.FormatUUID(event.Destination.DID)
-	if event.DestinationCountryShardID != 0 {
-		destinationType = shardDestinationType
-		destination = strconv.Itoa(int(event.DestinationCountryShardID))
+	destinationType, destination := shardDestinationType, ""
+	if event.Destination != (Principal{}) {
+		destinationType = string(event.Destination.Type)
+		destination = dbvalue.FormatUUID(event.Destination.DID)
 	}
 	for _, part := range []string{
-		string(event.Kind), destinationType, destination,
+		string(event.Kind),
+		strconv.Itoa(int(event.SourceCountryShardID)),
+		strconv.Itoa(int(event.DestinationCountryShardID)),
+		destinationType, destination,
 		string(event.AggregateType), event.AggregateID,
 	} {
 		sum.Write([]byte(part + "\x00"))
@@ -325,23 +329,29 @@ func digest(event Event) ([]byte, error) {
 	return sum.Sum(nil), nil
 }
 
-// wireRequest is the mesh representation of event.
-func wireRequest(event Event) federationspec.DeliverEventRequest {
+// wireRequest is what the deliverer hands to the relay, which adds the
+// destination number of an event to one account.
+func wireRequest(event Event) federationspec.RelayEventRequest {
 	var number *directoryspec.CountryShardID
-	if event.DestinationCountryShardID != 0 {
+	if event.Destination == (Principal{}) {
 		id := directoryspec.CountryShardID(event.DestinationCountryShardID)
 		number = &id
 	}
-	return federationspec.DeliverEventRequest{
-		EventID:                   federationspec.EventID(dbvalue.FormatUUID(event.EventID)),
-		Kind:                      event.Kind,
-		DestinationPrincipalType:  event.Destination.Type,
-		DestinationPrincipalDID:   principalDID(event.Destination),
+	return federationspec.RelayEventRequest{
+		EventEnvelope: federationspec.EventEnvelope{
+			EventID: federationspec.EventID(dbvalue.FormatUUID(event.EventID)),
+			Kind:    event.Kind,
+			SourceCountryShardID: directoryspec.CountryShardID(
+				event.SourceCountryShardID,
+			),
+			DestinationPrincipalType: event.Destination.Type,
+			DestinationPrincipalDID:  principalDID(event.Destination),
+			AggregateType:            event.AggregateType,
+			AggregateID:              event.AggregateID,
+			AggregateVersion:         event.AggregateVersion,
+			Payload:                  event.Payload,
+		},
 		DestinationCountryShardID: number,
-		AggregateType:             event.AggregateType,
-		AggregateID:               event.AggregateID,
-		AggregateVersion:          event.AggregateVersion,
-		Payload:                   event.Payload,
 	}
 }
 
@@ -362,10 +372,7 @@ func FromWire(
 		return Event{}, err
 	}
 	var destination Principal
-	var number int32
-	if request.DestinationCountryShardID != nil {
-		number = int32(*request.DestinationCountryShardID)
-	} else {
+	if request.DestinationPrincipalDID != "" {
 		did, err := dbvalue.ParseUUID(string(request.DestinationPrincipalDID))
 		if err != nil {
 			return Event{}, err
@@ -374,8 +381,9 @@ func FromWire(
 	}
 	return Event{
 		EventID: eventID, SourceTenantID: sourceTenantID, Kind: request.Kind,
+		SourceCountryShardID:      int32(request.SourceCountryShardID),
 		Destination:               destination,
-		DestinationCountryShardID: number,
+		DestinationCountryShardID: int32(request.DestinationCountryShardID),
 		AggregateType:             request.AggregateType, AggregateID: request.AggregateID,
 		AggregateVersion: request.AggregateVersion, Payload: request.Payload,
 	}, nil

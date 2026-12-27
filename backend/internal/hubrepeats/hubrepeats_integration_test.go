@@ -201,6 +201,8 @@ func (f *fixture) deliver(
 	}
 	outcome, err := f.receiver.Receive(f.ctx, events.Event{
 		EventID: eventID, SourceTenantID: "sgp", Kind: kind,
+		SourceCountryShardID:      shardtest.Number,
+		DestinationCountryShardID: shardtest.Number,
 		Destination: events.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: destination,
 		},

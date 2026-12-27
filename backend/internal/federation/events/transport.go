@@ -26,7 +26,7 @@ type Delivery struct {
 type Relay interface {
 	// DeliverBatch answers each request event, in order.
 	DeliverBatch(
-		context.Context, []federationspec.DeliverEventRequest,
+		context.Context, []federationspec.RelayEventRequest,
 	) ([]Delivery, error)
 }
 
@@ -48,16 +48,20 @@ func NewRelay(baseURL, credential string, timeout time.Duration) *RelayClient {
 // DeliverBatch returns one answer for each request, in order; a whole-request
 // refusal or an unreadable answer is an error.
 func (c *RelayClient) DeliverBatch(
-	ctx context.Context, requests []federationspec.DeliverEventRequest,
+	ctx context.Context, requests []federationspec.RelayEventRequest,
 ) ([]Delivery, error) {
 	exchange, err := meshwire.Post(
 		ctx, c.endpoint, c.credential, nil, c.timeout,
-		federationspec.DeliverEventsRequest{Events: requests},
+		federationspec.RelayEventsRequest{Events: requests},
 	)
 	if err != nil {
 		return nil, err
 	}
-	return deliveries(exchange, requests, "federation event relay")
+	ids := make([]federationspec.EventID, len(requests))
+	for i, request := range requests {
+		ids[i] = request.EventID
+	}
+	return deliveries(exchange, ids, "federation event relay")
 }
 
 // PeerClient is mesh-api's client for other tenants' peer listeners, which
@@ -95,7 +99,11 @@ func (c *PeerClient) DeliverBatch(
 	if err != nil {
 		return nil, err
 	}
-	answers, err := deliveries(exchange, requests, "peer")
+	ids := make([]federationspec.EventID, len(requests))
+	for i, request := range requests {
+		ids[i] = request.EventID
+	}
+	answers, err := deliveries(exchange, ids, "peer")
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", meshwire.ErrOutcomeUnknown, err)
 	}
@@ -105,8 +113,7 @@ func (c *PeerClient) DeliverBatch(
 // deliveries reads a batch answer: one result for each request, in order,
 // each holding exactly one of an outcome and a problem.
 func deliveries(
-	exchange meshwire.Exchange, requests []federationspec.DeliverEventRequest,
-	from string,
+	exchange meshwire.Exchange, ids []federationspec.EventID, from string,
 ) ([]Delivery, error) {
 	var response federationspec.DeliverEventsResponse
 	if exchange.Status != http.StatusOK || !exchange.JSON(&response) {
@@ -115,14 +122,14 @@ func deliveries(
 		}
 		return nil, fmt.Errorf("%s status %d", from, exchange.Status)
 	}
-	if len(response.Results) != len(requests) {
+	if len(response.Results) != len(ids) {
 		return nil, fmt.Errorf("%s answered %d of %d events", from,
-			len(response.Results), len(requests))
+			len(response.Results), len(ids))
 	}
-	answers := make([]Delivery, len(requests))
+	answers := make([]Delivery, len(ids))
 	for i, result := range response.Results {
 		hasOutcome := result.Outcome != ""
-		if result.EventID != requests[i].EventID ||
+		if result.EventID != ids[i] ||
 			hasOutcome == (result.Problem != nil) ||
 			(hasOutcome && !federationspec.IsEventDeliveryOutcome(result.Outcome)) {
 			return nil, fmt.Errorf("%s answered event %d unreadably", from, i)

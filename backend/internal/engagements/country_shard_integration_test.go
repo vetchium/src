@@ -72,9 +72,14 @@ func TestEngagementWritesTheOwnersNumberIntegration(t *testing.T) {
 	outcome, err := events.NewReceiver(events.ReceiverConfig{
 		Pool: app, TenantID: "sgp", Source: "mesh-api", Registry: eventRegistry,
 		Directory: elsewhere{},
+		Shards: shardtest.Holders{
+			101: "usa1", directoryspec.CountryShardID(shardtest.Number): "sgp",
+		},
 	}).Receive(context.Background(), events.Event{
 		EventID: newID(t), SourceTenantID: "usa1",
-		Kind: federationspec.EngagementChangedKind,
+		SourceCountryShardID:      101,
+		DestinationCountryShardID: shardtest.Number,
+		Kind:                      federationspec.EngagementChangedKind,
 		Destination: events.Principal{
 			Type: directoryspec.PrincipalOrg, DID: destination,
 		},

@@ -1353,6 +1353,32 @@ export function removeTestCountryShards(): void {
   `);
 }
 
+/** The number of an account in its own tenant, or "" when it has no row. */
+function ownShard(
+  tenant: TestTenant,
+  kind: "hub" | "org",
+  did: string,
+): string {
+  const [table, key] =
+    kind === "hub" ? ["hub_users", "hub_user_did"] : ["orgs", "org_did"];
+  return sqlScalarForTenant(
+    tenant,
+    `SELECT country_shard_id FROM vetchium.${table}
+     WHERE ${key} = ${sqlLiteral(did)}::uuid`,
+  );
+}
+
+/** The number that a message about an existing account names. */
+export function accountCountryShardID(
+  tenant: TestTenant,
+  kind: "hub" | "org",
+  did: string,
+): number {
+  const own = ownShard(tenant, kind, did);
+  if (own === "") throw new Error(`no ${kind} account ${did} in ${tenant}`);
+  return Number(own);
+}
+
 /**
  * Makes the directory say that an account lives in another tenant. An account
  * never changes its number in the product, so this turns the trigger off.
@@ -1366,13 +1392,7 @@ export function moveGlobalPrincipal(
   // Back at its own tenant an account has its own number again, which need not
   // be that of the tenant's default country.
   const own =
-    tenant in SHARD_COUNTRY
-      ? sqlScalarForTenant(
-          tenant as TestTenant,
-          `SELECT country_shard_id FROM vetchium.${kind === "hub" ? "hub_users" : "orgs"}
-           WHERE ${key} = ${sqlLiteral(did)}::uuid`,
-        )
-      : "";
+    tenant in SHARD_COUNTRY ? ownShard(tenant as TestTenant, kind, did) : "";
   globalSQLScalar(`
     SET session_replication_role = replica;
     UPDATE vetchium.${kind}_principals

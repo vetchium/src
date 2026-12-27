@@ -1083,8 +1083,8 @@ SELECT vetchium.ensure_monthly_partitions('vetchium.audit_events', 3);
 -- One receipt per event ever received, so a redelivery is a no-op.
 CREATE TABLE vetchium.federation_inbox (
     event_id uuid NOT NULL,
-    source_tenant_id text NOT NULL
-        CHECK (source_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'),
+    source_country_shard_id integer NOT NULL
+        CHECK (source_country_shard_id > 0),
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
     aggregate_type text NOT NULL CHECK (length(btrim(aggregate_type)) > 0),
     aggregate_id text NOT NULL CHECK (length(btrim(aggregate_id)) > 0),

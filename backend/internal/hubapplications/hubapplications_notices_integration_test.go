@@ -79,6 +79,7 @@ func TestProjectionNoticesAndRemovalIntegration(t *testing.T) {
 	receiver := events.NewReceiver(events.ReceiverConfig{
 		Pool: app, TenantID: "sgp", Source: "mesh-api", Registry: registry,
 		Directory: orgHome{did: orgDID, tenant: "usa1"},
+		Shards:    orgShards(),
 	})
 	applied := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 	send := func(kind federationspec.EventKind, version int64, payload any) {
@@ -90,6 +91,8 @@ func TestProjectionNoticesAndRemovalIntegration(t *testing.T) {
 		}
 		if _, err := receiver.Receive(ctx, events.Event{
 			EventID: eventID, SourceTenantID: "usa1", Kind: kind,
+			SourceCountryShardID:      101,
+			DestinationCountryShardID: shardtest.Number,
 			Destination: events.Principal{
 				Type: directoryspec.PrincipalHubUser, DID: did,
 			},

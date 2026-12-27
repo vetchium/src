@@ -147,7 +147,9 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 	for i, row := range rows {
 		claims[i] = claimedEvent{row: row, event: Event{
 			EventID: row.EventID, SourceTenantID: d.config.TenantID,
-			Kind:                      federationspec.EventKind(row.Kind),
+			Kind: federationspec.EventKind(row.Kind),
+			// The row carries the sender's number.
+			SourceCountryShardID:      row.CountryShardID,
 			Destination:               claimedDestination(row),
 			DestinationCountryShardID: row.DestinationCountryShardID.Int32,
 			AggregateType:             federationspec.AggregateType(row.AggregateType),
@@ -282,7 +284,7 @@ func (d *Deliverer) deliverLocally(
 		}
 		number, known := local[key]
 		if !known {
-			if key.number == 0 {
+			if key.principal != (Principal{}) {
 				var err error
 				number, err = d.config.Receiver.CountryShard(ctx, key.principal)
 				if err != nil {
@@ -302,6 +304,7 @@ func (d *Deliverer) deliverLocally(
 			settled[i] = disposition{deferred: true}
 			continue
 		}
+		claim.event.DestinationCountryShardID = number
 		outcome, err := d.applyLocally(ctx, claim, number, leaseToken)
 		if err != nil {
 			return nil, err
@@ -378,7 +381,7 @@ func (d *Deliverer) deliverRemotely(
 	ctx context.Context, claims []claimedEvent, remote []int,
 	settled []disposition,
 ) {
-	requests := make([]federationspec.DeliverEventRequest, len(remote))
+	requests := make([]federationspec.RelayEventRequest, len(remote))
 	for i, index := range remote {
 		requests[i] = wireRequest(claims[index].event)
 	}

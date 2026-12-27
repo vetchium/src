@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext, APIResponse } from "@playwright/test";
 import type { OpeningContent } from "typespec/common/openings";
-import type { DeliverEventRequest } from "typespec/federation/events";
+import type {
+  DeliverEventRequest,
+  RelayEventRequest,
+} from "typespec/federation/events";
 import type { HubApplicationChangedPayload } from "typespec/federation/hiring";
 import type {
   ApplicationReference,
@@ -22,6 +25,7 @@ import type { PipelineStage } from "typespec/orgs/hiring/pipelines";
 import type { OrgOpening } from "typespec/orgs/openings/types";
 import { expectProblem } from "../lib/admin-api.ts";
 import {
+  accountCountryShardID,
   moveGlobalPrincipal,
   sqlLiteral,
   type TestTenant,
@@ -1396,9 +1400,13 @@ test("a tenant that does not home an Org cannot report its applications", async 
       applied_at: new Date().toISOString(),
       last_activity_at: new Date().toISOString(),
     };
-    const event = (): DeliverEventRequest => ({
+    // Every forgery names the Org's own number, which deu does not hold.
+    const orgNumber = accountCountryShardID("sgp", "org", world.did);
+    const applicantNumber = accountCountryShardID("usa1", "hub", applicant.did);
+    const event = (): RelayEventRequest => ({
       event_id: randomUUID(),
       kind: "hub-application-changed",
+      source_country_shard_id: orgNumber,
       destination_principal_type: "hub_user",
       destination_principal_did: applicant.did,
       aggregate_type: "org_application",
@@ -1406,8 +1414,17 @@ test("a tenant that does not home an Org cannot report its applications", async 
       aggregate_version: 1,
       payload: payload as unknown as Record<string, unknown>,
     });
+    const addressed = (): DeliverEventRequest => ({
+      ...event(),
+      destination_country_shard_id: applicantNumber,
+    });
     // deu presents its own certificate for an Org the directory homes at sgp.
-    const forged = meshPeerDeliverEvent("deu", "usa1", event(), apiCoverage);
+    const forged = meshPeerDeliverEvent(
+      "deu",
+      "usa1",
+      addressed(),
+      apiCoverage,
+    );
     expect(forged.status, JSON.stringify(forged.body)).toBe(403);
     expect((forged.body as { type: string }).type).toBe(
       `${PREFIX}federation-event-origin-mismatch`,
@@ -1425,7 +1442,12 @@ test("a tenant that does not home an Org cannot report its applications", async 
       awaiting_answer: 0,
     });
     // The Org's own tenant may.
-    const genuine = meshPeerDeliverEvent("sgp", "usa1", event(), apiCoverage);
+    const genuine = meshPeerDeliverEvent(
+      "sgp",
+      "usa1",
+      addressed(),
+      apiCoverage,
+    );
     expect(genuine.status, JSON.stringify(genuine.body)).toBe(200);
     expect(genuine.body).toEqual({ outcome: "applied" });
   });

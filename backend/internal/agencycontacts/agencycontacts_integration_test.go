@@ -186,7 +186,9 @@ func (f *fixture) accountDeleted(t *testing.T, orgDID, hubDID pgtype.UUID) {
 	}
 	outcome, err := f.receiver.Receive(context.Background(), events.Event{
 		EventID: newID(t), SourceTenantID: "usa1",
-		Kind: federationspec.HubAccountDeletedKind,
+		SourceCountryShardID:      shardtest.Number,
+		DestinationCountryShardID: shardtest.Number,
+		Kind:                      federationspec.HubAccountDeletedKind,
 		Destination: events.Principal{
 			Type: directoryspec.PrincipalOrg, DID: orgDID,
 		},

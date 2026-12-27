@@ -12,12 +12,10 @@ import (
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
-	"github.com/vetchium/src/typespec/problem"
-	coordinatorproblem "github.com/vetchium/src/typespec/problem/global-coordinator"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
-	"backend/internal/directoryclient"
+	"backend/internal/federation/msgcheck"
 	"backend/internal/shardtx"
 )
 
@@ -41,14 +39,6 @@ func (DatabaseLocator) CountryShard(
 		})
 }
 
-// PrincipalDirectory is the global directory's resolve-principal;
-// directoryclient.Client satisfies it.
-type PrincipalDirectory interface {
-	ResolvePrincipal(
-		context.Context, directoryspec.ResolvePrincipalRequest,
-	) (directoryclient.PrincipalRoute, *problem.Details, error)
-}
-
 type ReceiverConfig struct {
 	Pool     *pgxpool.Pool
 	TenantID string
@@ -57,27 +47,26 @@ type ReceiverConfig struct {
 	Registry *Registry
 	// Locator defaults to DatabaseLocator.
 	Locator Locator
-	// Directory proves where the origin of an event from another tenant is
-	// homed. Only mesh-api, which receives such events, needs it.
-	Directory PrincipalDirectory
-	// Shards tells which country_shards this tenant holds, for events
-	// addressed to a number.
-	Shards ShardTable
+	// Directory proves the number of the origin of an event from another
+	// tenant. Only mesh-api, which receives such events, needs it.
+	Directory msgcheck.Directory
+	// Shards tells which tenant holds a number.
+	Shards msgcheck.Table
 }
 
-// ShardTable answers which tenant holds a number; countryshards.Table
-// satisfies it.
-type ShardTable interface {
-	Tenant(directoryspec.CountryShardID) (directoryspec.TenantID, bool)
-}
-
-// originHome is where the directory homes a remote event's origin, resolved
-// before the receiving transaction opens.
-type originHome struct {
-	principal Principal
-	tenantID  string
-	found     bool
-	err       error
+// proof is what the receiver learns about the numbers of an event from another
+// tenant (CS-MSG-002 and CS-MSG-003) before it opens a transaction. An error
+// means that it cannot tell.
+type proof struct {
+	// destinationHeld is whether this tenant holds the destination number.
+	destinationHeld bool
+	destinationErr  error
+	// sourceHeld is whether the sending tenant holds the source number.
+	sourceHeld bool
+	sourceErr  error
+	// originNumbered is whether the origin principal has the source number.
+	originNumbered bool
+	originErr      error
 }
 
 // Receiver applies events at their destination tenant and keeps the inbox,
@@ -102,7 +91,7 @@ func (r *Receiver) CountryShard(
 	return r.config.Locator.CountryShard(ctx, sqlc.New(r.config.Pool), principal)
 }
 
-// HoldsShard reports whether this tenant holds number.
+// HoldsShard reports whether this tenant's copy of the table gives it number.
 func (r *Receiver) HoldsShard(number int32) bool {
 	tenant, known := r.config.Shards.Tenant(
 		directoryspec.CountryShardID(number),
@@ -111,12 +100,12 @@ func (r *Receiver) HoldsShard(number int32) bool {
 }
 
 // Receive applies event in its own transaction, which names the number of the
-// destination account. The origin of an event from another tenant is resolved
-// first, so no transaction is held across the directory call.
+// destination. The numbers of an event from another tenant are checked first,
+// so no transaction is held across a directory call.
 func (r *Receiver) Receive(
 	ctx context.Context, event Event,
 ) (federationspec.EventDeliveryOutcome, error) {
-	return r.receive(ctx, event, r.resolveOrigin(ctx, event))
+	return r.receive(ctx, event, r.prove(ctx, []Event{event})[0])
 }
 
 // Received is the answer for one event of ReceiveBatch: an outcome, or the
@@ -130,30 +119,78 @@ type Received struct {
 const maxDirectoryLookups = 8
 
 // ReceiveBatch applies each event in a transaction of its own, in order, so
-// one refused or failing event never affects another. It resolves each
-// distinct origin principal once, before any transaction opens, and returns
-// one answer for each event.
+// one refused or failing event never affects another. Before any transaction
+// opens it loads the table at most once and looks up each distinct origin
+// principal once. It returns one answer for each event.
 func (r *Receiver) ReceiveBatch(ctx context.Context, events []Event) []Received {
-	homes := r.resolveOrigins(ctx, events)
+	proofs := r.prove(ctx, events)
 	received := make([]Received, len(events))
 	for i, event := range events {
-		var home *originHome
-		if principal, ok := r.originOf(event); ok {
-			home = homes[principal]
-		}
-		outcome, err := r.receive(ctx, event, home)
+		outcome, err := r.receive(ctx, event, proofs[i])
 		received[i] = Received{Outcome: outcome, Err: err}
 	}
 	return received
 }
 
+// prove checks the numbers of the events from other tenants. The answer of an
+// event from this tenant is nil: its transaction checks the local database.
+func (r *Receiver) prove(ctx context.Context, events []Event) []*proof {
+	checker := msgcheck.New(r.config.Shards, r.config.Directory)
+	type account struct {
+		principal Principal
+		number    int32
+	}
+	var accounts []account
+	asked := map[account][]*proof{}
+	proofs := make([]*proof, len(events))
+	for i, event := range events {
+		if event.SourceTenantID == r.config.TenantID {
+			continue
+		}
+		proved := &proof{}
+		proofs[i] = proved
+		proved.destinationHeld, proved.destinationErr = checker.Holds(
+			ctx, event.DestinationCountryShardID, r.config.TenantID,
+		)
+		proved.sourceHeld, proved.sourceErr = checker.Holds(
+			ctx, event.SourceCountryShardID, event.SourceTenantID,
+		)
+		if !proved.sourceHeld {
+			continue
+		}
+		entry, ok := r.config.Registry.registration(event.Kind)
+		if !ok {
+			continue
+		}
+		principal, ok := entry.origin(event)
+		if !ok || !principal.valid() {
+			continue
+		}
+		key := account{principal, event.SourceCountryShardID}
+		if _, seen := asked[key]; !seen {
+			accounts = append(accounts, key)
+		}
+		asked[key] = append(asked[key], proved)
+	}
+	ForEach(maxDirectoryLookups, len(accounts), func(i int) {
+		key := accounts[i]
+		numbered, err := checker.HasNumber(
+			ctx, key.principal.Type, key.principal.DID, key.number,
+		)
+		for _, proved := range asked[key] {
+			proved.originNumbered, proved.originErr = numbered, err
+		}
+	})
+	return proofs
+}
+
 func (r *Receiver) receive(
-	ctx context.Context, event Event, home *originHome,
+	ctx context.Context, event Event, proved *proof,
 ) (federationspec.EventDeliveryOutcome, error) {
-	// A destination that is not homed here has the number 0; such an event
-	// writes nothing.
+	// The transaction of an event for a destination that is not homed here
+	// names the number 0; such an event writes nothing.
 	var number int32
-	if event.DestinationCountryShardID == 0 {
+	if event.Destination != (Principal{}) {
 		var err error
 		number, err = r.CountryShard(ctx, event.Destination)
 		if err != nil {
@@ -167,7 +204,7 @@ func (r *Receiver) receive(
 		return "", fmt.Errorf("begin federation event: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	outcome, err := r.receiveInTx(ctx, tx, event, home)
+	outcome, err := r.receiveInTx(ctx, tx, event, proved)
 	if err != nil {
 		return "", err
 	}
@@ -175,85 +212,6 @@ func (r *Receiver) receive(
 		return "", fmt.Errorf("commit federation event: %w", err)
 	}
 	return outcome, nil
-}
-
-// originOf names the principal an event from another tenant reports on, or
-// false for an event that needs no directory lookup: one from this tenant
-// (checked against the local database in its transaction), of an
-// unregistered kind, or naming no valid origin.
-func (r *Receiver) originOf(event Event) (Principal, bool) {
-	if event.SourceTenantID == r.config.TenantID {
-		return Principal{}, false
-	}
-	entry, ok := r.config.Registry.registration(event.Kind)
-	if !ok {
-		return Principal{}, false
-	}
-	principal, ok := entry.origin(event)
-	return principal, ok && principal.valid()
-}
-
-// resolveOrigin looks up where the directory homes the origin of an event
-// from another tenant.
-func (r *Receiver) resolveOrigin(ctx context.Context, event Event) *originHome {
-	principal, ok := r.originOf(event)
-	if !ok {
-		return nil
-	}
-	return r.lookupOrigin(ctx, principal)
-}
-
-// resolveOrigins looks up each distinct origin principal of the events once,
-// concurrently up to maxDirectoryLookups.
-func (r *Receiver) resolveOrigins(
-	ctx context.Context, events []Event,
-) map[Principal]*originHome {
-	var principals []Principal
-	homes := map[Principal]*originHome{}
-	for _, event := range events {
-		principal, ok := r.originOf(event)
-		if _, seen := homes[principal]; ok && !seen {
-			homes[principal] = nil
-			principals = append(principals, principal)
-		}
-	}
-	found := make([]*originHome, len(principals))
-	ForEach(maxDirectoryLookups, len(principals), func(i int) {
-		found[i] = r.lookupOrigin(ctx, principals[i])
-	})
-	for i, principal := range principals {
-		homes[principal] = found[i]
-	}
-	return homes
-}
-
-func (r *Receiver) lookupOrigin(
-	ctx context.Context, principal Principal,
-) *originHome {
-	home := &originHome{principal: principal}
-	if r.config.Directory == nil {
-		home.err = errors.New("no directory to locate the event origin")
-		return home
-	}
-	resolved, details, err := r.config.Directory.ResolvePrincipal(ctx,
-		directoryspec.ResolvePrincipalRequest{
-			PrincipalType: principal.Type,
-			PrincipalDID: directoryspec.PrincipalDID(
-				dbvalue.FormatUUID(principal.DID),
-			),
-		})
-	switch {
-	case err != nil:
-		home.err = fmt.Errorf("resolve federation event origin: %w", err)
-	case details != nil &&
-		details.Type == coordinatorproblem.DirectoryEntryNotFoundError.Type:
-	case details != nil:
-		home.err = fmt.Errorf("resolve federation event origin: %s",
-			details.Type)
-	default:
-		home.tenantID, home.found = string(resolved.HomeTenantID), true
-	}
-	return home
 }
 
 // ForEach runs fn(0) through fn(count-1), at most limit at a time, and
@@ -274,49 +232,50 @@ func ForEach(limit, count int, fn func(i int)) {
 	group.Wait()
 }
 
-// originHomed reports whether the event's origin is homed at the tenant
-// that sent it: this tenant's database proves a local origin, the directory
-// a remote one.
-func (r *Receiver) originHomed(
+// originNumbered reports whether the event's origin has the source number:
+// this tenant's database proves a local origin, proved a remote one.
+func (r *Receiver) originNumbered(
 	ctx context.Context, q *sqlc.Queries, event Event, entry registration,
-	home *originHome,
+	proved *proof,
 ) error {
 	origin, ok := entry.origin(event)
 	if !ok || !origin.valid() {
 		return fmt.Errorf("federation event %s names no origin", event.Kind)
 	}
-	if event.SourceTenantID == r.config.TenantID {
+	if proved == nil {
 		number, err := r.config.Locator.CountryShard(ctx, q, origin)
 		if err != nil {
 			return fmt.Errorf("locate federation event origin: %w", err)
 		}
-		if number == 0 {
+		if number == 0 || number != event.SourceCountryShardID {
 			return ErrOriginMismatch
 		}
 		return nil
 	}
-	if home == nil || home.principal != origin {
-		return errors.New("federation event origin not resolved")
+	if proved.originErr != nil {
+		return proved.originErr
 	}
-	if home.err != nil {
-		return home.err
-	}
-	if !home.found || home.tenantID != event.SourceTenantID {
+	if !proved.originNumbered {
 		return ErrOriginMismatch
 	}
 	return nil
 }
 
 // receiveInTx writes nothing when it returns an error or a duplicate, so a
-// caller may keep tx for its own writes or route the event elsewhere. home is
+// caller may keep tx for its own writes or route the event elsewhere. proved is
 // nil for an event from this tenant. After an apply it leaves tx naming the
 // destination's number.
 func (r *Receiver) receiveInTx(
-	ctx context.Context, tx pgx.Tx, event Event, home *originHome,
+	ctx context.Context, tx pgx.Tx, event Event, proved *proof,
 ) (federationspec.EventDeliveryOutcome, error) {
 	event.TenantID = r.config.TenantID
-	if !validDestination(event.Destination, event.DestinationCountryShardID) {
+	toShard := event.Destination == (Principal{})
+	number := event.DestinationCountryShardID
+	if number <= 0 || (!toShard && !event.Destination.valid()) {
 		return "", fmt.Errorf("invalid federation event destination")
+	}
+	if (proved == nil) != (event.SourceTenantID == r.config.TenantID) {
+		return "", fmt.Errorf("federation event source not checked")
 	}
 	q := sqlc.New(tx)
 	// Serializes duplicate deliveries of one event, so the receipt read
@@ -329,9 +288,19 @@ func (r *Receiver) receiveInTx(
 	if err != nil {
 		return "", err
 	}
+	// Only the tenant that holds the source number learns of a receipt, and
+	// no refusal comes before that is known.
+	if proved != nil {
+		if proved.sourceErr != nil {
+			return "", proved.sourceErr
+		}
+		if !proved.sourceHeld {
+			return "", ErrOriginMismatch
+		}
+	}
 	receipt, err := q.GetFederationInboxReceipt(ctx, event.EventID)
 	if err == nil {
-		if receipt.SourceTenantID != event.SourceTenantID ||
+		if receipt.SourceCountryShardID != event.SourceCountryShardID ||
 			receipt.Kind != string(event.Kind) ||
 			receipt.AggregateType != string(event.AggregateType) ||
 			receipt.AggregateID != event.AggregateID ||
@@ -344,18 +313,23 @@ func (r *Receiver) receiveInTx(
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("read federation inbox receipt: %w", err)
 	}
-	toShard := event.DestinationCountryShardID != 0
-	number := event.DestinationCountryShardID
 	if toShard {
-		if !r.HoldsShard(number) {
+		if proved != nil && proved.destinationErr != nil {
+			return "", proved.destinationErr
+		}
+		held := r.HoldsShard(number)
+		if proved != nil {
+			held = proved.destinationHeld
+		}
+		if !held {
 			return "", ErrMisdirected
 		}
 	} else {
-		number, err = r.config.Locator.CountryShard(ctx, q, event.Destination)
+		local, err := r.config.Locator.CountryShard(ctx, q, event.Destination)
 		if err != nil {
 			return "", fmt.Errorf("locate federation event destination: %w", err)
 		}
-		if number == 0 {
+		if local != number {
 			return "", ErrMisdirected
 		}
 	}
@@ -366,7 +340,7 @@ func (r *Receiver) receiveInTx(
 	if entry.shardDestination != toShard {
 		return "", ErrWrongDestinationForm
 	}
-	if err := r.originHomed(ctx, q, event, entry, home); err != nil {
+	if err := r.originNumbered(ctx, q, event, entry, proved); err != nil {
 		return "", err
 	}
 	// TEMPORARY(T33): a local delivery may share tx with the sender's rows.
@@ -392,11 +366,14 @@ func (r *Receiver) receiveInTx(
 	if err := q.RecordFederationInboxReceipt(ctx,
 		sqlc.RecordFederationInboxReceiptParams{
 			TenantID: r.config.TenantID, Source: r.config.Source,
-			EventID: event.EventID, SourceTenantID: event.SourceTenantID,
-			Kind:          string(event.Kind),
-			AggregateType: string(event.AggregateType),
-			AggregateID:   event.AggregateID, AggregateVersion: event.AggregateVersion,
-			PayloadDigest: eventDigest, Applied: applied,
+			EventID:              event.EventID,
+			SourceCountryShardID: event.SourceCountryShardID,
+			ActorTenantID:        event.SourceTenantID,
+			Kind:                 string(event.Kind),
+			AggregateType:        string(event.AggregateType),
+			AggregateID:          event.AggregateID,
+			AggregateVersion:     event.AggregateVersion,
+			PayloadDigest:        eventDigest, Applied: applied,
 		}); err != nil {
 		return "", fmt.Errorf("record federation inbox receipt: %w", err)
 	}
@@ -412,7 +389,7 @@ func (r *Receiver) receiveInTx(
 func (r *Receiver) advanceWatermark(
 	ctx context.Context, q *sqlc.Queries, event Event, entry registration,
 ) error {
-	if event.DestinationCountryShardID != 0 {
+	if event.Destination == (Principal{}) {
 		_, err := q.AdvanceFederationShardEventWatermark(ctx,
 			sqlc.AdvanceFederationShardEventWatermarkParams{
 				Kind:             string(entry.watermarkKind),

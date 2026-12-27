@@ -12,6 +12,7 @@ import (
 
 	"backend/internal/dbvalue"
 	"backend/internal/federation/events"
+	"backend/internal/shardtest"
 )
 
 func TestAgencyMessageDeletedAuditsWithoutTheTextIntegration(t *testing.T) {
@@ -49,7 +50,9 @@ func TestAgencyMessageDeletedAuditsWithoutTheTextIntegration(t *testing.T) {
 	}
 	event := events.Event{
 		EventID: newID(t), SourceTenantID: "usa1",
-		Kind: federationspec.AgencyMessageDeletedKind,
+		SourceCountryShardID:      shardtest.Number,
+		DestinationCountryShardID: shardtest.Number,
+		Kind:                      federationspec.AgencyMessageDeletedKind,
 		Destination: events.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: hubDID,
 		},

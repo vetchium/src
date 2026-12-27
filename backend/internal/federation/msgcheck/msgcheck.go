@@ -37,6 +37,7 @@ type Directory interface {
 
 // Checker checks one command, or one batch of events. It loads the table at
 // most once, so every refusal comes from a table that is new for the message.
+// Its methods may run concurrently.
 type Checker struct {
 	table     Table
 	directory Directory

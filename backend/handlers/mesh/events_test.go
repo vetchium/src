@@ -35,20 +35,24 @@ const (
 	didNone = "018f7e32-7b5a-7d31-8fd0-aaaaaaaaaa03"
 )
 
-// testEvent is the nth event for a destination principal.
-func testEvent(n int, did string) federationspec.DeliverEventRequest {
-	return federationspec.DeliverEventRequest{
-		EventID:                  federationspec.EventID(fmt.Sprintf("f4847331-5a4f-4eae-a5f4-cc131b0c%04x", n)),
-		Kind:                     "test-event",
-		DestinationPrincipalType: directoryspec.PrincipalOrg,
-		DestinationPrincipalDID:  directoryspec.PrincipalDID(did),
-		AggregateType:            "test_aggregate", AggregateID: fmt.Sprintf("aggregate-%d", n),
-		AggregateVersion: 2, Payload: json.RawMessage(`{"value":1}`),
+// testEvent is the nth event for a destination principal, as the workers relay
+// it.
+func testEvent(n int, did string) federationspec.RelayEventRequest {
+	return federationspec.RelayEventRequest{
+		EventEnvelope: federationspec.EventEnvelope{
+			EventID:                  federationspec.EventID(fmt.Sprintf("f4847331-5a4f-4eae-a5f4-cc131b0c%04x", n)),
+			Kind:                     "test-event",
+			SourceCountryShardID:     101,
+			DestinationPrincipalType: directoryspec.PrincipalOrg,
+			DestinationPrincipalDID:  directoryspec.PrincipalDID(did),
+			AggregateType:            "test_aggregate", AggregateID: fmt.Sprintf("aggregate-%d", n),
+			AggregateVersion: 2, Payload: json.RawMessage(`{"value":1}`),
+		},
 	}
 }
 
-func eventsBody(requests ...federationspec.DeliverEventRequest) string {
-	encoded, _ := json.Marshal(federationspec.DeliverEventsRequest{Events: requests})
+func eventsBody(requests ...federationspec.RelayEventRequest) string {
+	encoded, _ := json.Marshal(federationspec.RelayEventsRequest{Events: requests})
 	return string(encoded)
 }
 
@@ -136,6 +140,7 @@ func eventRelayServer(
 			coordinatorURL, "/directory", "", time.Second,
 		),
 		EventPeers: peers,
+		Shards:     shardtest.Holders{},
 	}
 }
 
@@ -180,7 +185,7 @@ func TestRelayDeliverEventsGroupsByHomeTenantAndResolvesEachPrincipalOnce(t *tes
 	) (events.Delivery, error) {
 		return events.Delivery{Outcome: federationspec.EventApplied}, nil
 	}}
-	requests := []federationspec.DeliverEventRequest{
+	requests := []federationspec.RelayEventRequest{
 		testEvent(1, didUSA), testEvent(2, didDEU), testEvent(3, didUSA),
 		testEvent(4, didNone), testEvent(5, didUSA),
 	}
@@ -216,6 +221,86 @@ func TestRelayDeliverEventsGroupsByHomeTenantAndResolvesEachPrincipalOnce(t *tes
 		peers.batches["usa1"][2].EventID != requests[4].EventID {
 		t.Fatalf("peer calls = %v, batches = %v", peers.calls, peers.batches)
 	}
+	// The relay adds the number the directory gives each destination.
+	if got := peers.batches["usa1"][0].DestinationCountryShardID; got != directorytest.ShardOf("usa1") {
+		t.Fatalf("destination number = %d", got)
+	}
+}
+
+// newerTable is a copy that gives number to old until it is loaded again.
+type newerTable struct {
+	number    directoryspec.CountryShardID
+	old, new  directoryspec.TenantID
+	refreshes atomic.Int32
+}
+
+func (t *newerTable) Refresh(context.Context) error {
+	t.refreshes.Add(1)
+	return nil
+}
+
+func (t *newerTable) Tenant(
+	number directoryspec.CountryShardID,
+) (directoryspec.TenantID, bool) {
+	if number != t.number {
+		return "", false
+	}
+	if t.refreshes.Load() == 0 {
+		return t.old, true
+	}
+	return t.new, true
+}
+
+// Two events that a destination refuses as misdirected share one reload of the
+// table and are sent once more; the others are sent once.
+func TestRelayDeliverEventsRepeatsMisdirectedEventsOnce(t *testing.T) {
+	t.Parallel()
+	coordinator, _ := eventCoordinator(t, map[string]string{didDEU: "deu"})
+	misdirected := federationproblem.DestinationMisdirectedError
+	peers := &eventPeersStub{answer: func(
+		tenant directoryspec.TenantID, _ federationspec.DeliverEventRequest,
+	) (events.Delivery, error) {
+		if tenant == "usa1" {
+			return events.Delivery{Problem: &misdirected}, nil
+		}
+		return events.Delivery{Outcome: federationspec.EventApplied}, nil
+	}}
+	toNumber := func(n int) federationspec.RelayEventRequest {
+		request := testEvent(n, didUSA)
+		request.DestinationPrincipalType, request.DestinationPrincipalDID = "", ""
+		number := directoryspec.CountryShardID(105)
+		request.DestinationCountryShardID = &number
+		return request
+	}
+	table := &newerTable{number: 105, old: "usa1", new: "ind1"}
+	server := eventRelayServer(coordinator.URL, peers)
+	server.Shards = table
+	results := eventResults(t, eventRelayCall(server,
+		eventsBody(toNumber(1), testEvent(2, didDEU), toNumber(3)),
+		testCredential,
+	))
+	for i, result := range results {
+		if result.Outcome != federationspec.EventApplied || result.Problem != nil {
+			t.Fatalf("result %d = %+v", i, result)
+		}
+	}
+	if table.refreshes.Load() != 1 || peers.calls["usa1"] != 1 ||
+		peers.calls["ind1"] != 1 || peers.calls["deu"] != 1 ||
+		len(peers.batches["ind1"]) != 2 {
+		t.Fatalf("refreshes = %d, calls = %v", table.refreshes.Load(), peers.calls)
+	}
+
+	// A destination that still refuses is reported after the one repeat.
+	table = &newerTable{number: 105, old: "usa1", new: "usa1"}
+	peers.calls, peers.batches = nil, nil
+	server.Shards = table
+	results = eventResults(t, eventRelayCall(
+		server, eventsBody(toNumber(1)), testCredential,
+	))
+	if results[0].Problem == nil || results[0].Problem.Type != misdirected.Type ||
+		peers.calls["usa1"] != 2 || table.refreshes.Load() != 1 {
+		t.Fatalf("results = %+v, calls = %v", results, peers.calls)
+	}
 }
 
 // A number that no tenant holds is left for a retry, and reaches no peer.
@@ -227,14 +312,14 @@ func TestRelayDeliverEventsSendsANumberDestinationWithoutADirectoryLookup(t *tes
 	) (events.Delivery, error) {
 		return events.Delivery{Outcome: federationspec.EventApplied}, nil
 	}}
-	toNumber := func(n int, number int32) federationspec.DeliverEventRequest {
+	toNumber := func(n int, number int32) federationspec.RelayEventRequest {
 		request := testEvent(n, didUSA)
 		request.DestinationPrincipalType, request.DestinationPrincipalDID = "", ""
 		id := directoryspec.CountryShardID(number)
 		request.DestinationCountryShardID = &id
 		return request
 	}
-	requests := []federationspec.DeliverEventRequest{
+	requests := []federationspec.RelayEventRequest{
 		toNumber(1, 101), testEvent(2, didUSA), toNumber(3, 101),
 		toNumber(4, 102), toNumber(5, 199),
 	}
@@ -275,7 +360,7 @@ func TestRelayDeliverEventsClassifiesEachPeerAnswer(t *testing.T) {
 		{Problem: &conflict}, {Problem: &forged}, {Problem: &misdirected},
 		{Problem: &validation}, {Problem: &teapot},
 	}
-	var requests []federationspec.DeliverEventRequest
+	var requests []federationspec.RelayEventRequest
 	for i := range answers {
 		requests = append(requests, testEvent(i+1, didUSA))
 	}
@@ -367,7 +452,7 @@ func TestRelayDeliverEventsRefusesBeforeRouting(t *testing.T) {
 	coordinator, lookups := eventCoordinator(t, map[string]string{didUSA: "usa1"})
 	peers := &eventPeersStub{}
 	s := eventRelayServer(coordinator.URL, peers)
-	var oversized []federationspec.DeliverEventRequest
+	var oversized []federationspec.RelayEventRequest
 	for i := range federationspec.MaxDeliverEvents + 1 {
 		oversized = append(oversized, testEvent(i+1, didUSA))
 	}

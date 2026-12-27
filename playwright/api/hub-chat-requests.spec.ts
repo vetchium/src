@@ -22,6 +22,7 @@ import type {
 import type { OrgOpening } from "typespec/orgs/openings/types";
 import { expectProblem } from "../lib/admin-api.ts";
 import {
+  accountCountryShardID,
   auditEventJSONForTenant,
   sqlLiteral,
   sqlScalarForTenant,
@@ -276,6 +277,16 @@ function deliverAccountDeleted(
     {
       event_id: randomUUID(),
       kind: HubAccountDeletedKind,
+      source_country_shard_id: accountCountryShardID(
+        person.tenant,
+        "hub",
+        person.did,
+      ),
+      destination_country_shard_id: accountCountryShardID(
+        agency.pair.provider.tenant,
+        "org",
+        agency.did,
+      ),
       destination_principal_type: "org",
       destination_principal_did: agency.did,
       aggregate_type: HubAccountAggregate,

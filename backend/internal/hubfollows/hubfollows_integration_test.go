@@ -385,6 +385,8 @@ func (f *fixture) deliverID(
 	}
 	outcome, err := f.receiver.Receive(f.ctx, events.Event{
 		EventID: id, SourceTenantID: "sgp", Kind: kind,
+		SourceCountryShardID:      shardtest.Number,
+		DestinationCountryShardID: shardtest.Number,
 		Destination: events.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: destination,
 		},
@@ -409,6 +411,7 @@ func (f *fixture) deliverToShard(
 	}
 	outcome, err := f.receiver.Receive(f.ctx, events.Event{
 		EventID: mustUUID(f.t), SourceTenantID: "sgp", Kind: kind,
+		SourceCountryShardID:      shardtest.Number,
 		DestinationCountryShardID: shardtest.Number,
 		AggregateType:             aggregate, AggregateID: aggregateID,
 		AggregateVersion: version, Payload: body,
@@ -488,6 +491,8 @@ func (f *fixture) deliverStored(
 	f.t.Helper()
 	outcome, err := f.receiver.Receive(f.ctx, events.Event{
 		EventID: event.id, SourceTenantID: "sgp", Kind: kind,
+		SourceCountryShardID:      shardtest.Number,
+		DestinationCountryShardID: shardtest.Number,
 		Destination: events.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: destination.DID,
 		},
@@ -1192,6 +1197,7 @@ func TestTimelinePostAddedReachesEveryFollowingAndPendingReaderIntegration(t *te
 	}
 	event := events.Event{
 		EventID: mustUUID(t), SourceTenantID: "sgp",
+		SourceCountryShardID:      shardtest.Number,
 		Kind:                      federationspec.HubTimelinePostAddedKind,
 		DestinationCountryShardID: shardtest.Number,
 		AggregateType:             federationspec.AggregateHubPost,
@@ -1272,6 +1278,7 @@ func TestTimelinePostAddedReachesTheReadersOfItsNumberOnlyIntegration(t *testing
 	for _, number := range []int32{2, 3} {
 		event := events.Event{
 			EventID: mustUUID(t), SourceTenantID: "sgp",
+			SourceCountryShardID:      shardtest.Number,
 			Kind:                      federationspec.HubTimelinePostAddedKind,
 			DestinationCountryShardID: number,
 			AggregateType:             federationspec.AggregateHubPost,

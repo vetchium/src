@@ -15,7 +15,11 @@ import type {
   ListContactsResponse,
 } from "typespec/orgs/marketplace/contacts/contacts";
 import { expectProblem } from "../lib/admin-api.ts";
-import { sqlLiteral, sqlScalarForTenant } from "../lib/admin-db.ts";
+import {
+  accountCountryShardID,
+  sqlLiteral,
+  sqlScalarForTenant,
+} from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { orgShardSQL } from "../lib/country-shard-sql.ts";
 import {
@@ -594,6 +598,16 @@ test("the agency chat-requests switch reaches the agency, and hub-account-delete
       const accountDeletedEvent: DeliverEventRequest = {
         event_id: randomUUID(),
         kind: HubAccountDeletedKind,
+        source_country_shard_id: accountCountryShardID(
+          applicant.tenant,
+          "hub",
+          applicant.did,
+        ),
+        destination_country_shard_id: accountCountryShardID(
+          provider.tenant,
+          "org",
+          orgDid,
+        ),
         destination_principal_type: "org",
         destination_principal_did: orgDid,
         aggregate_type: HubAccountAggregate,
@@ -788,6 +802,16 @@ test("a deleted Hub account leaves a Contact with a conversation read-only and i
         {
           event_id: randomUUID(),
           kind: HubAccountDeletedKind,
+          source_country_shard_id: accountCountryShardID(
+            applicant.tenant,
+            "hub",
+            applicant.did,
+          ),
+          destination_country_shard_id: accountCountryShardID(
+            provider.tenant,
+            "org",
+            orgDid,
+          ),
           destination_principal_type: "org",
           destination_principal_did: orgDid,
           aggregate_type: HubAccountAggregate,

@@ -41,9 +41,9 @@ func TestPruneFederationHistoryDeletesOldRowsInBoundedCommitsIntegration(t *test
 	user := f.newUser()
 
 	f.exec(`INSERT INTO vetchium.federation_inbox
-        (event_id, source_tenant_id, kind, aggregate_type, aggregate_id,
+        (event_id, source_country_shard_id, kind, aggregate_type, aggregate_id,
          aggregate_version, payload_digest, applied, received_at)
-        SELECT gen_random_uuid(), 'usa1', $1, 'x', 'x', 1, sha256('x'), true,
+        SELECT gen_random_uuid(), 101, $1, 'x', 'x', 1, sha256('x'), true,
             CASE WHEN g <= 1500 THEN now() - interval '400 days'
                  ELSE now() - interval '10 days' END
         FROM generate_series(1, 1503) AS g`, retentionTestMarker)

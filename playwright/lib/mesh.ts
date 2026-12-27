@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type {
   DeliverEventRequest,
   DeliverEventsResponse,
+  RelayEventRequest,
 } from "typespec/federation/events";
 import type { TestTenant } from "./admin-db.ts";
 import type { APIObservation } from "./admin-fixtures.ts";
@@ -184,7 +185,7 @@ function singleEventAnswer(response: MeshResponse): MeshResponse {
 /** Delivers one event through the relay's batch route. */
 export function meshRelayDeliverEvent(
   tenant: TestTenant,
-  event: DeliverEventRequest,
+  event: RelayEventRequest,
   observations: APIObservation[],
 ): MeshResponse {
   return singleEventAnswer(
