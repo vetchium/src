@@ -1428,8 +1428,16 @@ test("list-country-shards gives every tenant the full table", async ({
     );
     expect(response.status(), await response.text()).toBe(200);
     expect(response.headers()["cache-control"]).toBe("no-store");
-    const listed = (await response.json()) as ListCountryShardsResponse;
-    const shards = listed.country_shards;
+    // Other specs add rows for tenants that the CI table does not have, to
+    // stand for a tenant that does not answer. They run at the same time.
+    const tableTenants = new Set(
+      tablePairs().map((pair) => pair.split(" ")[1]),
+    );
+    const inTable = (body: unknown) =>
+      (body as ListCountryShardsResponse).country_shards.filter((shard) =>
+        tableTenants.has(shard.tenant_id),
+      );
+    const shards = inTable(await response.json());
     expect(
       shards.map((shard) => `${shard.data_country} ${shard.tenant_id}`).sort(),
     ).toEqual(tablePairs().sort());
@@ -1450,7 +1458,7 @@ test("list-country-shards gives every tenant the full table", async ({
         apiCoverage,
       );
       expect(relayed.status).toBe(200);
-      expect(relayed.body).toEqual(listed);
+      expect(inTable(relayed.body)).toEqual(shards);
     }
 
     const unknownField = await context.post(

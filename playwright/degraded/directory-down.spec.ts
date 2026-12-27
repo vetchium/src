@@ -4,7 +4,10 @@ import type {
   EmailChangeChallenge,
   RequestEmailChangeRequest,
 } from "typespec/hub/auth/email_change";
-import type { OperationStatus } from "typespec/hub/operations/operations";
+import type {
+  OperationStatus,
+  PendingOperation,
+} from "typespec/hub/operations/operations";
 import type { PostID } from "typespec/hub/posts/posts";
 import {
   accountCountryShardID,
@@ -449,12 +452,30 @@ test("with the directory down, a request that names an account to look up fails 
       data: { signup_token: token, password: `Password!${randomUUID()}` },
     });
     expect(complete.status(), await complete.text()).not.toBe(201);
-    const alias = await hub.post(
-      "/profile/alias/set",
-      { alias: `down-${randomUUID().slice(0, 8)}` },
+    // An alias is accepted as a pending operation, and the worker cannot
+    // finish it: it has tried and failed, and tries again.
+    const alias = await hub.setAlias(
+      { profile_alias: `down-${randomUUID().slice(0, 8)}` },
       { token: user.token, idempotencyKey: cast.key(user) },
     );
-    expect(alias.status(), await alias.text()).not.toBe(200);
+    expect(alias.status(), await alias.text()).toBe(202);
+    const { operation_id } = (await alias.json()) as PendingOperation;
+    const aliasState = async () => {
+      const status = await hub.operationStatus({ operation_id }, user.token);
+      return ((await status.json()) as OperationStatus).state;
+    };
+    await expect
+      .poll(() =>
+        Number(
+          sqlScalarForTenant(
+            "sgp",
+            `SELECT attempt_count FROM vetchium.federation_operations
+             WHERE operation_id = ${sqlLiteral(operation_id)}`,
+          ),
+        ),
+      )
+      .toBeGreaterThan(1);
+    expect(await aliasState()).toBe("pending");
     const change: RequestEmailChangeRequest = {
       new_email_address: `e2e+${randomUUID()}@${cast.domain}`,
     };
@@ -493,6 +514,7 @@ test("with the directory down, a request that names an account to look up fails 
 
     await start(COORDINATOR);
     await followSettled(follows, user.token, unknown.handle, followKey);
+    await expect.poll(aliasState, { timeout: 90_000 }).toBe("succeeded");
   } finally {
     await start(COORDINATOR);
     cleanupOrg(orgDomain, "sgp");

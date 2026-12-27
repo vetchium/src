@@ -1910,15 +1910,16 @@ export function hubSignupArtifactCounts(
 }
 
 /**
- * What a signup completion request committed. `apiAuditEvents` leaves out the
- * workers' saga retries, which add their own events on their own schedule.
+ * What a signup completion request committed. The workers resume the same
+ * operation on their own schedule and can take a step before the request does,
+ * so `auditActions` counts each action once, whichever of the two recorded it.
  */
 export function hubSignupCompletionArtifactCounts(
   emailAddress: string,
   key: string,
 ): {
   activeSignupRequests: number;
-  apiAuditEvents: number;
+  auditActions: number;
   hubUsers: number;
   idempotencyRows: number;
 } {
@@ -1929,25 +1930,26 @@ export function hubSignupCompletionArtifactCounts(
       (SELECT count(*) FROM vetchium.hub_signup_requests
         WHERE email_address = ${sqlLiteral(emailAddress)}
           AND active AND consumed_at IS NULL)::text || '|' ||
-      (SELECT count(*) FROM vetchium.audit_events
+      (SELECT count(DISTINCT action) FROM vetchium.audit_events
         WHERE idempotency_key = ${sqlLiteral(key)}
-          AND source = 'hub-api')::text || '|' ||
+          AND source IN ('hub-api', 'workers'))::text || '|' ||
       (SELECT count(*) FROM vetchium.hub_users
         WHERE email_address = ${sqlLiteral(emailAddress)})::text || '|' ||
       (SELECT count(*) FROM vetchium.idempotency_ledger
         WHERE idempotency_key = ${sqlLiteral(key)})::text;
   `);
-  const [activeSignupRequests, apiAuditEvents, hubUsers, idempotencyRows] =
-    value.split("|").map(Number);
+  const [activeSignupRequests, auditActions, hubUsers, idempotencyRows] = value
+    .split("|")
+    .map(Number);
   if (
     activeSignupRequests === undefined ||
-    apiAuditEvents === undefined ||
+    auditActions === undefined ||
     hubUsers === undefined ||
     idempotencyRows === undefined
   ) {
     throw new Error(`invalid Hub signup completion counts: ${value}`);
   }
-  return { activeSignupRequests, apiAuditEvents, hubUsers, idempotencyRows };
+  return { activeSignupRequests, auditActions, hubUsers, idempotencyRows };
 }
 
 /**

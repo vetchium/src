@@ -220,7 +220,7 @@ test("signup rollback on subscription audit failure leaves no user", async ({
 
     expect(hubSignupCompletionArtifactCounts(email, completeKey)).toEqual({
       activeSignupRequests: 0,
-      apiAuditEvents: 4,
+      auditActions: 4,
       hubUsers: 1,
       idempotencyRows: 0,
     });

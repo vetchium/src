@@ -329,7 +329,7 @@ test("one data country's rows and files arrive in an empty tenant and are usable
 
   seedHubSignupDomain(signupDomain, TENANT);
   const started = sourceSQL(TENANT, "SELECT now();");
-  const [mexico, states] = [
+  const [malaysia, singapore] = [
     await populate(request, COUNTRIES[0]),
     await populate(request, COUNTRIES[1]),
   ];
@@ -337,8 +337,8 @@ test("one data country's rows and files arrive in an empty tenant and are usable
   // application whose later changes must be told to the other number.
   const crossApplications: { country: Country; number: number }[] = [];
   for (const [country, other] of [
-    [mexico, states],
-    [states, mexico],
+    [malaysia, singapore],
+    [singapore, malaysia],
   ] as const) {
     await follow(request, country.author, other.author);
     const reference = await apply(
@@ -453,8 +453,13 @@ test("one data country's rows and files arrive in an empty tenant and are usable
     ),
   ).toBe(2);
   expect(
-    copiedTOTPSecret(TENANT, mexico.author.did, countryShardID, newKey("hub")),
-  ).toBe(mexico.author.totpSecret);
+    copiedTOTPSecret(
+      TENANT,
+      malaysia.author.did,
+      countryShardID,
+      newKey("hub"),
+    ),
+  ).toBe(malaysia.author.totpSecret);
 
   // The application writes the copied account under the guard triggers, with
   // the number that it brought, and no other.
@@ -465,19 +470,19 @@ test("one data country's rows and files arrive in an empty tenant and are usable
        SET LOCAL ROLE vetchium_app;
        SELECT vetchium.use_country_shard(${named});
        UPDATE vetchium.hub_users SET display_name = 'Moved'
-       WHERE hub_user_did = ${sqlLiteral(mexico.author.did)}::uuid;
+       WHERE hub_user_did = ${sqlLiteral(malaysia.author.did)}::uuid;
        INSERT INTO vetchium.hub_sessions
          (hub_user_did, session_token_hash, expires_at)
-       VALUES (${sqlLiteral(mexico.author.did)}::uuid,
+       VALUES (${sqlLiteral(malaysia.author.did)}::uuid,
          sha256(gen_random_uuid()::text::bytea), now() + interval '1 hour');
        INSERT INTO vetchium.audit_events
          (tenant_id, action, entity_type, entity_id, actor_type, source)
        VALUES (${sqlLiteral(NEW_TENANT)}, 'country-copy.checked', 'hub_user',
-         ${sqlLiteral(mexico.author.did)}, 'service', 'country-copy-test');
+         ${sqlLiteral(malaysia.author.did)}, 'service', 'country-copy-test');
        COMMIT;
        SELECT count(*) FROM vetchium.hub_sessions
        WHERE country_shard_id = ${countryShardID}
-         AND hub_user_did = ${sqlLiteral(mexico.author.did)}::uuid;`,
+         AND hub_user_did = ${sqlLiteral(malaysia.author.did)}::uuid;`,
     );
   expect(Number(write(countryShardID).split("\n").at(-1))).toBeGreaterThan(1);
   expect(() => write(otherID)).toThrow(/another country_shard/);
