@@ -233,6 +233,12 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
 FROM created;
 
 -- Every tenant command kind, so no kind needs its own recovery job.
+-- name: ListRecoverableFederationCommandShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.federation_operations
+WHERE state = 'pending' AND target_authority = 'tenant'
+  AND next_attempt_at <= now() AND expires_at > now();
+
 -- name: ListRecoverableFederationCommands :many
 SELECT operation_id, command_id, kind, target_authority, aggregate_id,
     owner_principal_type, owner_principal_id, idempotency_key,
@@ -243,6 +249,7 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
 FROM vetchium.federation_operations
 WHERE state = 'pending' AND target_authority = 'tenant'
   AND next_attempt_at <= now() AND expires_at > now()
+  AND country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY next_attempt_at, created_at, operation_id
 LIMIT sqlc.arg(batch_size);
 

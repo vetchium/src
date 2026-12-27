@@ -423,6 +423,16 @@ FROM updated_change;
 -- The sibling operation's retry schedule orders recovery, so a batch of
 -- changes stuck on an unreachable directory backs off instead of starving
 -- every later change.
+-- name: ListRecoverableHubAccountEmailChangeShards :many
+SELECT DISTINCT change.country_shard_id
+FROM vetchium.hub_account_email_changes AS change
+INNER JOIN vetchium.federation_operations AS operation
+    ON operation.operation_id = change.operation_id
+    AND operation.country_shard_id = change.country_shard_id
+WHERE change.state NOT IN ('succeeded', 'failed')
+  AND operation.state = 'pending'
+  AND operation.next_attempt_at <= now();
+
 -- name: ListRecoverableHubAccountEmailChanges :many
 SELECT
     change.operation_id, change.hub_user_did, change.new_email_address,
@@ -433,7 +443,9 @@ SELECT
 FROM vetchium.hub_account_email_changes AS change
 INNER JOIN vetchium.federation_operations AS operation
     ON operation.operation_id = change.operation_id
+    AND operation.country_shard_id = change.country_shard_id
 WHERE change.state NOT IN ('succeeded', 'failed')
+  AND change.country_shard_id = sqlc.arg(country_shard_id)
   AND operation.state = 'pending'
   AND operation.next_attempt_at <= now()
 ORDER BY operation.next_attempt_at, operation.created_at, operation.operation_id

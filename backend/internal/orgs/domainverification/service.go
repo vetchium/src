@@ -48,7 +48,10 @@ type Directory interface {
 }
 
 type Queries interface {
-	ListDueOrgDomains(context.Context) ([]sqlc.ListDueOrgDomainsRow, error)
+	ListDueOrgDomainShards(context.Context) ([]int32, error)
+	ListDueOrgDomains(
+		context.Context, int32,
+	) ([]sqlc.ListDueOrgDomainsRow, error)
 	GetOrgDomainForCheck(
 		context.Context, pgtype.UUID,
 	) (sqlc.GetOrgDomainForCheckRow, error)
@@ -64,14 +67,18 @@ type Queries interface {
 	RecordReleasedOrgDomainAbsent(
 		context.Context, sqlc.RecordReleasedOrgDomainAbsentParams,
 	) (bool, error)
-	ListOrgDomainsPastGrace(
+	ListOrgDomainsPastGraceShards(
 		context.Context, pgtype.Timestamptz,
+	) ([]int32, error)
+	ListOrgDomainsPastGrace(
+		context.Context, sqlc.ListOrgDomainsPastGraceParams,
 	) ([]sqlc.ListOrgDomainsPastGraceRow, error)
 	BeginOrgDomainRelease(
 		context.Context, sqlc.BeginOrgDomainReleaseParams,
 	) (bool, error)
+	ListPendingOrgDomainCommandShards(context.Context) ([]int32, error)
 	ListPendingOrgDomainCommands(
-		context.Context,
+		context.Context, int32,
 	) ([]sqlc.ListPendingOrgDomainCommandsRow, error)
 	CompleteOrgDomainRelease(
 		context.Context, sqlc.CompleteOrgDomainReleaseParams,
@@ -162,19 +169,27 @@ func (s *Service) ReleaseAfter(failingSince time.Time) time.Time {
 	return failingSince.Add(s.policy.FailingGracePeriod)
 }
 
-// CheckDue checks every domain whose next check is due, one batch per call.
+// CheckDue checks the domains whose next check is due, one batch of each
+// number per call (CS-WRT-005).
 func (s *Service) CheckDue(ctx context.Context) error {
-	rows, err := s.queries.ListDueOrgDomains(ctx)
+	numbers, err := s.queries.ListDueOrgDomainShards(ctx)
 	if err != nil {
-		return fmt.Errorf("list due Org domains: %w", err)
+		return fmt.Errorf("list due Org domain shards: %w", err)
 	}
-	var failures []error
-	for _, row := range rows {
-		if _, err := s.check(ctx, domainRow(row), Worker); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
+	return shardtx.EachShard(ctx, numbers, len(numbers),
+		func(number int32) (bool, error) {
+			rows, err := s.queries.ListDueOrgDomains(ctx, number)
+			if err != nil {
+				return false, fmt.Errorf("list due Org domains: %w", err)
+			}
+			var failures []error
+			for _, row := range rows {
+				if _, err := s.check(ctx, domainRow(row), Worker); err != nil {
+					failures = append(failures, err)
+				}
+			}
+			return false, errors.Join(failures...)
+		})
 }
 
 // CheckNow checks one Org's domain immediately, whatever its schedule.
@@ -207,51 +222,81 @@ func (s *Service) notice(
 // ReleaseExpired starts the release of every domain that stayed failing past
 // the grace period, then drives the directory commands.
 func (s *Service) ReleaseExpired(ctx context.Context) error {
-	now := s.now().UTC()
-	rows, err := s.queries.ListOrgDomainsPastGrace(
-		ctx, dbvalue.Timestamp(now.Add(-s.policy.FailingGracePeriod)),
+	failingBefore := dbvalue.Timestamp(
+		s.now().UTC().Add(-s.policy.FailingGracePeriod),
 	)
+	numbers, err := s.queries.ListOrgDomainsPastGraceShards(ctx, failingBefore)
 	if err != nil {
-		return fmt.Errorf("list Org domains past grace: %w", err)
+		return fmt.Errorf("list Org domain shards past grace: %w", err)
 	}
-	var failures []error
-	for _, row := range rows {
-		notice, err := s.notice(ctx, row.CountryShardID, orgmail.Payload{
-			Domain:      row.Domain,
-			RecordName:  dnsverify.RecordName(row.Domain),
-			RecordValue: dnsverify.RecordValue(row.VerificationToken),
+	err = shardtx.EachShard(ctx, numbers, len(numbers),
+		func(number int32) (bool, error) {
+			rows, err := s.queries.ListOrgDomainsPastGrace(ctx,
+				sqlc.ListOrgDomainsPastGraceParams{
+					CountryShardID: number, FailingBefore: failingBefore,
+				})
+			if err != nil {
+				return false, fmt.Errorf("list Org domains past grace: %w", err)
+			}
+			var failures []error
+			for _, row := range rows {
+				if err := s.beginRelease(ctx, row, failingBefore); err != nil {
+					failures = append(failures, err)
+				}
+			}
+			return false, errors.Join(failures...)
 		})
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		commandID, err := dbvalue.NewUUID()
-		if err != nil {
-			return err
-		}
-		params := sqlc.BeginOrgDomainReleaseParams{
-			OrgDid: row.OrgDid, DirectoryCommandID: commandID,
-			FailingBefore: dbvalue.Timestamp(
-				now.Add(-s.policy.FailingGracePeriod),
-			),
-			NoticePayloadCiphertext: notice, TenantID: s.tenantID,
-		}
-		if err := s.write(ctx, row.CountryShardID, func(q Queries) error {
-			_, err := q.BeginOrgDomainRelease(ctx, params)
-			return err
-		}); err != nil {
-			failures = append(failures, fmt.Errorf(
-				"begin Org domain release: %w", err))
-		}
+	return errors.Join(err, s.DriveDirectoryCommands(ctx))
+}
+
+func (s *Service) beginRelease(
+	ctx context.Context, row sqlc.ListOrgDomainsPastGraceRow,
+	failingBefore pgtype.Timestamptz,
+) error {
+	notice, err := s.notice(ctx, row.CountryShardID, orgmail.Payload{
+		Domain:      row.Domain,
+		RecordName:  dnsverify.RecordName(row.Domain),
+		RecordValue: dnsverify.RecordValue(row.VerificationToken),
+	})
+	if err != nil {
+		return err
 	}
-	return errors.Join(append(failures, s.DriveDirectoryCommands(ctx))...)
+	commandID, err := dbvalue.NewUUID()
+	if err != nil {
+		return err
+	}
+	params := sqlc.BeginOrgDomainReleaseParams{
+		OrgDid: row.OrgDid, DirectoryCommandID: commandID,
+		FailingBefore:           failingBefore,
+		NoticePayloadCiphertext: notice, TenantID: s.tenantID,
+	}
+	if err := s.write(ctx, row.CountryShardID, func(q Queries) error {
+		_, err := q.BeginOrgDomainRelease(ctx, params)
+		return err
+	}); err != nil {
+		return fmt.Errorf("begin Org domain release: %w", err)
+	}
+	return nil
 }
 
 // DriveDirectoryCommands sends every pending release or re-claim to the
 // global directory with its stored command id. An uncertain outcome leaves
 // the command pending, and the next run sends the identical command again.
 func (s *Service) DriveDirectoryCommands(ctx context.Context) error {
-	rows, err := s.queries.ListPendingOrgDomainCommands(ctx)
+	numbers, err := s.queries.ListPendingOrgDomainCommandShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list pending Org domain command shards: %w", err)
+	}
+	return shardtx.EachShard(ctx, numbers, len(numbers),
+		func(number int32) (bool, error) {
+			return false, s.driveShardCommands(ctx, number)
+		})
+}
+
+func (s *Service) driveShardCommands(
+	ctx context.Context, number int32,
+) error {
+	rows, err := s.queries.ListPendingOrgDomainCommands(ctx, number)
 	if err != nil {
 		return fmt.Errorf("list pending Org domain commands: %w", err)
 	}

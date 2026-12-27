@@ -230,7 +230,10 @@ func TestOrgSignupAndDomainLifecycleIntegration(t *testing.T) {
 		t.Fatalf("my info = %+v, %v", info, err)
 	}
 
-	past, err := q.ListOrgDomainsPastGrace(ctx, dbvalue.Timestamp(time.Now().Add(time.Minute)))
+	past, err := q.ListOrgDomainsPastGrace(ctx, sqlc.ListOrgDomainsPastGraceParams{
+		CountryShardID: shardtest.Number,
+		FailingBefore:  dbvalue.Timestamp(time.Now().Add(time.Minute)),
+	})
 	if err != nil || !orgDomainListed(past, orgDID) {
 		t.Fatalf("past grace = %+v, %v", past, err)
 	}

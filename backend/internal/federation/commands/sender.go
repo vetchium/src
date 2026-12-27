@@ -318,14 +318,35 @@ func (s *Sender) Known(
 	return true, nil
 }
 
-// Recover re-drives due pending operations of every kind. Each attempt is
-// recorded, with backoff, before it is sent, so an unreachable authority
-// never holds the front of the queue. It returns how many it resolved.
+// Recover re-drives one batch of due pending operations of every kind for
+// each number (CS-WRT-005). Each attempt is recorded, with backoff, before it
+// is sent, so an unreachable authority never holds the front of the queue. It
+// returns how many it resolved.
 //
 //vetchium:multiple-commits commits each operation's attempt before contacting its authority tenant
 func (s *Sender) Recover(ctx context.Context) (int, error) {
+	numbers, err := s.queries.ListRecoverableFederationCommandShards(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list due federation command shards: %w", err)
+	}
+	resolved := 0
+	err = shardtx.EachShard(ctx, numbers, len(numbers),
+		func(number int32) (bool, error) {
+			count, err := s.recoverShard(ctx, number)
+			resolved += count
+			return false, err
+		})
+	return resolved, err
+}
+
+//vetchium:multiple-commits commits each operation's attempt before contacting its authority tenant
+func (s *Sender) recoverShard(
+	ctx context.Context, number int32,
+) (int, error) {
 	operations, err := s.queries.ListRecoverableFederationCommands(
-		ctx, recoveryBatchSize,
+		ctx, sqlc.ListRecoverableFederationCommandsParams{
+			CountryShardID: number, BatchSize: recoveryBatchSize,
+		},
 	)
 	if err != nil {
 		return 0, fmt.Errorf("list recoverable federation commands: %w", err)

@@ -423,24 +423,40 @@ func (s *Service) Advance(
 	return Result{}, fmt.Errorf("signup completion transition limit exceeded")
 }
 
+// Recover drives one batch of due completions of each number (CS-WRT-005) and
+// prunes the expired ones.
 func (s *Service) Recover(ctx context.Context) (int, error) {
-	operations, err := s.queries.ListRecoverableHubSignupCompletions(ctx)
+	numbers, err := s.queries.ListRecoverableHubSignupCompletionShards(ctx)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("list due signup completion shards: %w", err)
 	}
 	completed := 0
 	var failures []error
-	for _, operation := range operations {
-		result, err := s.Advance(ctx, operation, "workers")
-		if err != nil && !errors.Is(err, ErrPending) && !errors.Is(err, ErrExpired) {
-			failures = append(failures, err)
-			continue
-		}
-		if result.Completed {
-			completed++
-		}
+	if err := shardtx.EachShard(ctx, numbers, len(numbers),
+		func(number int32) (bool, error) {
+			operations, err := s.queries.ListRecoverableHubSignupCompletions(
+				ctx, number,
+			)
+			if err != nil {
+				return false, err
+			}
+			var failed []error
+			for _, operation := range operations {
+				result, err := s.Advance(ctx, operation, "workers")
+				if err != nil && !errors.Is(err, ErrPending) &&
+					!errors.Is(err, ErrExpired) {
+					failed = append(failed, err)
+					continue
+				}
+				if result.Completed {
+					completed++
+				}
+			}
+			return false, errors.Join(failed...)
+		}); err != nil {
+		failures = append(failures, err)
 	}
-	numbers, err := s.queries.ListExpiredHubSignupCompletionShards(ctx)
+	numbers, err = s.queries.ListExpiredHubSignupCompletionShards(ctx)
 	if err != nil {
 		return completed, fmt.Errorf("list expired signup completions: %w", err)
 	}

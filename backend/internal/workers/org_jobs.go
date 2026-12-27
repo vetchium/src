@@ -93,10 +93,10 @@ func (w *Worker) EnableOrgs(config appconfig.Workers, work OrgWork) {
 			name:     "verify-org-domains",
 			interval: config.VerifyOrgDomainsTimer,
 			run: func(ctx context.Context) error {
-				if err := work.Domains.CheckDue(ctx); err != nil {
-					return err
-				}
-				return work.Domains.ReleaseExpired(ctx)
+				// A domain that fails to check does not stop the releases.
+				return errors.Join(
+					work.Domains.CheckDue(ctx), work.Domains.ReleaseExpired(ctx),
+				)
 			},
 		},
 		periodicJob{

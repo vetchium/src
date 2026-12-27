@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -15,10 +16,6 @@ import (
 	"backend/internal/dbvalue"
 )
 
-// maxSubscriptionExpiryBatches bounds one run the same way
-// maxHubSubscriptionBatches does: a backlog above 1,000 candidate rows
-// completes over later runs instead of one run growing unbounded.
-const maxSubscriptionExpiryBatches = 10
 const subscriptionExpiryBatchSize = 100
 
 // subscriptionExpiryLeads is ordered from the tightest window outward. The
@@ -27,6 +24,7 @@ const subscriptionExpiryBatchSize = 100
 // already passed and must never fire alongside or after it. This is what
 // turns a short-notice cancellation (scheduled with under a day left) into
 // exactly one 1-day warning instead of also sending a stale 7-day one.
+// ListHubUsersWithEndingSubscriptions names the same windows.
 var subscriptionExpiryLeads = []struct {
 	lead     sqlc.VetchiumHubSubscriptionNoticeLead
 	duration time.Duration
@@ -61,39 +59,55 @@ func (w *Worker) warnHubSubscriptionExpiry(ctx context.Context) error {
 	if w.hubSubscriptionExpiryNow != nil {
 		now = w.hubSubscriptionExpiryNow
 	}
-	at := now().UTC()
+	// The database keeps microseconds.
+	at := now().UTC().Truncate(time.Microsecond)
 
-	// Rows are never locked or mutated here, unlike ClaimDueHubSubscriptions,
-	// so a row stays a candidate across every batch of this run; the
-	// exclusion list is what keeps a later batch from re-selecting one this
-	// run already decided.
-	skipped := make([]pgtype.UUID, 0)
 	numbers, err := w.subscriptionExpiryQueries.ListEndingHubSubscriptionShards(
 		ctx, dbvalue.Timestamp(at))
 	if err != nil {
 		return fmt.Errorf("list country shards with ending subscriptions: %w", err)
 	}
-	return eachCountryShard(ctx, numbers, maxSubscriptionExpiryBatches,
+	// Each number is walked from its last row, so a renewal or a row that
+	// fails is passed once in a run and the run ends.
+	type cursor struct {
+		periodEnd pgtype.Timestamptz
+		did       pgtype.UUID
+	}
+	cursors := make(map[int32]cursor, len(numbers))
+	var failures []error
+	err = eachCountryShard(ctx, numbers, drainShards,
 		func(number int32) (bool, error) {
+			after, started := cursors[number]
+			if !started {
+				after = cursor{dbvalue.Timestamp(at), pgtype.UUID{Valid: true}}
+			}
 			rows, err := w.subscriptionExpiryQueries.ListHubUsersWithEndingSubscriptions(
 				ctx, sqlc.ListHubUsersWithEndingSubscriptionsParams{
-					CountryShardID:     number,
-					At:                 dbvalue.Timestamp(at),
-					SkippedHubUserDids: skipped,
-					BatchSize:          subscriptionExpiryBatchSize,
+					CountryShardID:  number,
+					At:              dbvalue.Timestamp(at),
+					AfterPeriodEnd:  after.periodEnd,
+					AfterHubUserDid: after.did,
+					BatchSize:       subscriptionExpiryBatchSize,
 				},
 			)
 			if err != nil {
 				return false, fmt.Errorf("list ending Hub subscriptions: %w", err)
 			}
+			var failed []error
 			for _, row := range rows {
-				skipped = append(skipped, row.HubUserDid)
+				cursors[number] = cursor{row.SubscriptionPeriodEnd, row.HubUserDid}
 				if err := w.warnOneHubSubscription(ctx, row, at); err != nil {
-					return false, err
+					failed = append(failed, err)
 				}
+			}
+			if len(failed) > 0 {
+				failures = append(failures, fmt.Errorf(
+					"country shard %d: %d warnings failed, first: %w",
+					number, len(failed), failed[0]))
 			}
 			return len(rows) >= subscriptionExpiryBatchSize, nil
 		})
+	return errors.Join(append(failures, err)...)
 }
 
 func (w *Worker) warnOneHubSubscription(

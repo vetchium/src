@@ -321,6 +321,15 @@ CREATE TABLE vetchium.hub_users (
     UNIQUE (hub_user_did)
 );
 
+-- The scan of the subscription-ending warning.
+CREATE INDEX hub_users_ending_subscription_idx
+    ON vetchium.hub_users (
+        country_shard_id, subscription_period_end, hub_user_did
+    )
+    WHERE hub_user_state = 'active'
+        AND hub_plan_oid <> 'hub-free-tier'
+        AND scheduled_hub_plan_oid IS NOT NULL;
+
 CREATE TYPE vetchium.hub_subscription_notice_lead AS ENUM ('seven_day', 'one_day');
 
 -- One row per (user, period end, lead time) ever warned. The unique
@@ -781,7 +790,9 @@ CREATE TABLE vetchium.federation_operations (
 );
 
 CREATE INDEX federation_operations_recoverable_commands_idx
-    ON vetchium.federation_operations (next_attempt_at, created_at, operation_id)
+    ON vetchium.federation_operations (
+        country_shard_id, next_attempt_at, created_at, operation_id
+    )
     WHERE state = 'pending' AND target_authority = 'tenant';
 
 -- The retention job prunes resolved operations once they expire.
@@ -1385,7 +1396,9 @@ CREATE TABLE vetchium.hub_signup_completions (
 );
 
 CREATE INDEX hub_signup_completions_recovery_idx
-    ON vetchium.hub_signup_completions (next_attempt_at, created_at)
+    ON vetchium.hub_signup_completions (
+        country_shard_id, next_attempt_at, created_at
+    )
     WHERE state NOT IN ('completed', 'failed');
 
 CREATE TABLE vetchium.hub_password_reset_tokens (
@@ -1507,6 +1520,10 @@ CREATE TABLE vetchium.hub_account_email_changes (
 
 CREATE UNIQUE INDEX hub_account_email_changes_one_live
     ON vetchium.hub_account_email_changes (hub_user_did)
+    WHERE state NOT IN ('succeeded', 'failed');
+
+CREATE INDEX hub_account_email_changes_recovery_idx
+    ON vetchium.hub_account_email_changes (country_shard_id, operation_id)
     WHERE state NOT IN ('succeeded', 'failed');
 
 CREATE TABLE vetchium.hub_email_outbox (
@@ -1974,6 +1991,17 @@ CREATE TABLE vetchium.org_domains (
 CREATE UNIQUE INDEX org_domains_claimed_domain_idx
     ON vetchium.org_domains (domain)
     WHERE domain_state <> 'released';
+
+-- One scan of the verify-org-domains job each.
+CREATE INDEX org_domains_due_idx
+    ON vetchium.org_domains (country_shard_id, next_check_at, org_did)
+    WHERE domain_state IN ('verified', 'failing', 'released');
+CREATE INDEX org_domains_failing_idx
+    ON vetchium.org_domains (country_shard_id, failing_since, org_did)
+    WHERE domain_state = 'failing';
+CREATE INDEX org_domains_pending_command_idx
+    ON vetchium.org_domains (country_shard_id, updated_at, org_did)
+    WHERE domain_state IN ('releasing', 'reclaiming');
 
 CREATE TYPE vetchium.org_user_state AS ENUM (
     'provisioning',
@@ -2488,7 +2516,9 @@ CREATE TABLE vetchium.org_signup_completions (
 );
 
 CREATE INDEX org_signup_completions_recovery_idx
-    ON vetchium.org_signup_completions (next_attempt_at, created_at)
+    ON vetchium.org_signup_completions (
+        country_shard_id, next_attempt_at, created_at
+    )
     WHERE state NOT IN ('completed', 'failed');
 
 CREATE TABLE vetchium.org_email_outbox (

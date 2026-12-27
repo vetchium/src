@@ -748,6 +748,12 @@ SELECT
     country_shard_id
 FROM updated;
 
+-- name: ListRecoverableOrgSignupCompletionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_signup_completions
+WHERE state NOT IN ('completed', 'failed')
+  AND next_attempt_at <= now();
+
 -- name: ListRecoverableOrgSignupCompletions :many
 SELECT
     operation_id,
@@ -774,6 +780,7 @@ SELECT
 FROM vetchium.org_signup_completions
 WHERE state NOT IN ('completed', 'failed')
   AND next_attempt_at <= now()
+  AND country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY next_attempt_at, created_at
 LIMIT 25;
 

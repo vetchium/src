@@ -21,9 +21,8 @@ import (
 // (hub user, period end, lead) keys it has already recorded, so a test can
 // assert idempotent behavior across repeated ticks without a real database.
 type subscriptionExpiryQueryStub struct {
-	batches       [][]sqlc.ListHubUsersWithEndingSubscriptionsRow
-	listCalls     int
-	skippedInArgs [][]pgtype.UUID
+	batches   [][]sqlc.ListHubUsersWithEndingSubscriptionsRow
+	listCalls int
 
 	recorded map[string]bool
 	calls    []sqlc.RecordHubSubscriptionExpiryNoticeParams
@@ -37,9 +36,8 @@ func (s *subscriptionExpiryQueryStub) ListEndingHubSubscriptionShards(
 }
 
 func (s *subscriptionExpiryQueryStub) ListHubUsersWithEndingSubscriptions(
-	_ context.Context, arg sqlc.ListHubUsersWithEndingSubscriptionsParams,
+	context.Context, sqlc.ListHubUsersWithEndingSubscriptionsParams,
 ) ([]sqlc.ListHubUsersWithEndingSubscriptionsRow, error) {
-	s.skippedInArgs = append(s.skippedInArgs, arg.SkippedHubUserDids)
 	if s.listCalls >= len(s.batches) {
 		return nil, nil
 	}

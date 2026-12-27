@@ -424,14 +424,35 @@ func (s *Service) Advance(
 	)
 }
 
-// Recover drives each due change once, for the periodic worker. Each attempt
-// first pushes the change's next retry back, so a change whose directory call
-// keeps failing moves behind every change due sooner instead of holding the
-// front of the batch. A change that reaches a terminal state clears the
-// schedule along with its operation.
+// Recover drives one batch of due changes of each number once (CS-WRT-005),
+// for the periodic worker. Each attempt first pushes the change's next retry
+// back, so a change whose directory call keeps failing moves behind every
+// change due sooner instead of holding the front of the batch. A change that
+// reaches a terminal state clears the schedule along with its operation.
 func (s *Service) Recover(ctx context.Context) (int, error) {
+	numbers, err := s.queries.ListRecoverableHubAccountEmailChangeShards(ctx)
+	if err != nil {
+		return 0, fmt.Errorf(
+			"list due Hub account email change shards: %w", err,
+		)
+	}
+	completed := 0
+	err = shardtx.EachShard(ctx, numbers, len(numbers),
+		func(number int32) (bool, error) {
+			resolved, err := s.recoverShard(ctx, number)
+			completed += resolved
+			return false, err
+		})
+	return completed, err
+}
+
+func (s *Service) recoverShard(
+	ctx context.Context, number int32,
+) (int, error) {
 	rows, err := s.queries.ListRecoverableHubAccountEmailChanges(
-		ctx, maxRecoveryBatch,
+		ctx, sqlc.ListRecoverableHubAccountEmailChangesParams{
+			CountryShardID: number, BatchSize: maxRecoveryBatch,
+		},
 	)
 	if err != nil {
 		return 0, fmt.Errorf(
