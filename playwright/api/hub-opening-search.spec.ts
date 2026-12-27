@@ -11,8 +11,10 @@ import type {
 } from "typespec/hub/openings/search";
 import type { OrgOpening } from "typespec/orgs/openings/types";
 import {
+  cleanupGlobalHubPrincipal,
   cleanupHubUser,
   seedActiveHubUser,
+  seedGlobalHubPrincipal,
   type TestTenant,
 } from "../lib/admin-db.ts";
 import { test } from "../lib/admin-fixtures.ts";
@@ -20,7 +22,7 @@ import {
   deleteOrgVerificationRecord,
   uniqueOrgDomain,
 } from "../lib/dev-dns.ts";
-import { HubAPI } from "../lib/hub-api.ts";
+import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
 import {
   type MeshResponse,
   meshPeerRequest,
@@ -742,8 +744,17 @@ test("search-openings and suggest-opening-orgs find the Openings of another coun
   const email = viewerEmail();
   const created: TestOrg[] = [];
   const hub = new HubAPI(request, "sgp");
+  const alias = `e2e-${randomUUID().slice(0, 12)}`;
+  let did: string | undefined;
   try {
-    const { sessionToken } = seedActiveHubUser("sgp", email, "Traveller");
+    const { sessionToken, hubUserDID } = seedActiveHubUser(
+      "sgp",
+      email,
+      "Traveller",
+    );
+    did = hubUserDID;
+    // The other tenant accepts an application only from a listed account.
+    seedGlobalHubPrincipal(did, "sgp", alias);
     const word = token();
     const remote = await createOrg(request, "usa1", created);
     setDisplayName(remote, `Remote ${word}`);
@@ -839,6 +850,18 @@ test("search-openings and suggest-opening-orgs find the Openings of another coun
       (await suggest(hub, sessionToken, { query: word, scope: "home" })).orgs,
     ).toHaveLength(1);
 
+    // A result from another tenant is applied to as any other.
+    const result = found.openings[0];
+    if (result === undefined) throw new Error("missing result");
+    const applied = await hub.applyToOpening(
+      {
+        domain: result.org.domain,
+        opening_number: result.opening.opening_number,
+      },
+      { token: sessionToken, idempotencyKey: hubIdempotencyKey() },
+    );
+    expect(applied.status(), await applied.text()).toBe(201);
+
     const relay = meshRelayRequest(
       "sgp",
       "/mesh/opening-search/search",
@@ -912,6 +935,7 @@ test("search-openings and suggest-opening-orgs find the Openings of another coun
     ).toHaveLength(1);
   } finally {
     await cleanupOrgs(created);
+    if (did !== undefined) cleanupGlobalHubPrincipal(did, alias);
     cleanupHubUser(email, "sgp");
   }
 });

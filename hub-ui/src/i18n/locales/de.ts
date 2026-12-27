@@ -1128,6 +1128,13 @@ export const de = {
     loading: "Stellen werden geladen",
     empty: "Keine Stellen entsprechen dieser Suche.",
     clearFilters: "Filter zurücksetzen",
+    missingTitle: "Keine Antwort von {{locations}}",
+    missingDescription:
+      "Einige Stellen werden nicht angezeigt. Auch Stellen in anderen Ländern können fehlen.",
+    orgsMissing:
+      "Keine Antwort von {{locations}}. Einige Organisationen werden möglicherweise nicht vorgeschlagen.",
+    matchShared:
+      "Für die beste Übereinstimmung wird der Text Ihres idealen Jobs ohne Ihren Namen und Ihr Konto an alle Vetchium-Standorte gesendet.",
     sortBy: "Sortieren nach",
     sortNewest: "Neueste",
     sortMatch: "Beste Übereinstimmung mit meinem idealen Job",

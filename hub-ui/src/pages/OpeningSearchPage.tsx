@@ -41,6 +41,7 @@ import { IdealJobMissingError } from "typespec/problem/hub/openings";
 import { isProblem } from "../api/client";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { NoIndex } from "../components/common/NoIndex";
+import { useLocationList } from "../features/openings/locations";
 import { OpeningCard } from "../features/openings/OpeningCard";
 import {
   useOpeningOrgSuggestions,
@@ -129,6 +130,7 @@ export function OpeningSearchPage() {
   );
   const tags = useOpeningTags();
   const countries = countryOptions(locale);
+  const locationList = useLocationList();
   const filtered = Object.keys(filters).some((field) => field !== "sort");
   const hiddenCount = moreFiltersCount(filters);
 
@@ -390,6 +392,9 @@ export function OpeningSearchPage() {
           </label>
           <Select<OpeningSearchSort>
             id="opening-search-sort"
+            aria-describedby={
+              idealJobSaved ? "opening-search-match-shared" : undefined
+            }
             value={filters.sort ?? SortNewest}
             onChange={(value) =>
               change({
@@ -409,6 +414,35 @@ export function OpeningSearchPage() {
           />
         </Flex>
       </Flex>
+      {idealJobSaved && (
+        <Typography.Paragraph
+          id="opening-search-match-shared"
+          type="secondary"
+          style={{ textAlign: "end", marginBottom: 0 }}
+        >
+          {t("openingSearch.matchShared")}
+        </Typography.Paragraph>
+      )}
+      {result.isSuccess && result.data.unavailable_locations.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          title={t("openingSearch.missingTitle", {
+            locations: locationList(result.data.unavailable_locations),
+          })}
+          description={
+            <Flex vertical gap="small" align="flex-start">
+              {t("openingSearch.missingDescription")}
+              <Button
+                loading={result.isFetching}
+                onClick={result.tryMissingLocations}
+              >
+                {t("common.retry")}
+              </Button>
+            </Flex>
+          }
+        />
+      )}
       {result.isPending ? (
         <Flex gap="small" align="center" justify="center">
           <Spin />
@@ -521,6 +555,8 @@ function OrgPicker({
   )
     options.unshift({ value, label: seen.current.get(value) ?? value });
   const typedSize = [...typed.trim()].length;
+  const locationList = useLocationList();
+  const missing = suggestions.data?.unavailable_locations ?? [];
   return (
     <Select<string>
       id={id}
@@ -547,6 +583,23 @@ function OrgPicker({
       }
       showSearch={{ filterOption: false, onSearch: setTyped }}
       popupMatchSelectWidth={false}
+      // Inside the popup, which would cover a note below the field.
+      popupRender={(menu) => (
+        <Flex vertical gap="small">
+          {menu}
+          {missing.length > 0 && (
+            <Typography.Text
+              type="secondary"
+              role="status"
+              style={{ maxWidth: 320, paddingInline: 12, paddingBottom: 8 }}
+            >
+              {t("openingSearch.orgsMissing", {
+                locations: locationList(missing),
+              })}
+            </Typography.Text>
+          )}
+        </Flex>
+      )}
     />
   );
 }

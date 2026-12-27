@@ -246,7 +246,8 @@ in [`hub-signup.md`](hub-signup.md).
     (`dismiss-job-search-prompt`) ends setup on every device. Show no plan or
     two-factor promotion during setup.
   - Everyday: applications waiting on the user, Opening search (OPN-SRCH-011),
-    the first three `ideal_job_match` results of the home region (or a link to
+    the first three `ideal_job_match` results of the home region
+    (`scope: home`, so no other tenant receives the text) (or a link to
     add an ideal job), what the profile lacks with each item linking to its
     editor, and then the two-factor and free-tier support prompts.
 - **PROF-JOB-007** `/settings/preferences` edits both fields in its Job search

@@ -343,6 +343,7 @@ test("results page forward and back, and a filter change restarts at the first p
           },
         ],
         ...(secondPage ? {} : { next_pagination_key: "next-page" }),
+        unavailable_locations: [],
       }),
     });
   });
@@ -377,6 +378,52 @@ test("a search without results offers to clear filters", async ({
   await expect(page.getByRole("searchbox", { name: "Keyword" })).toHaveValue(
     "",
   );
+});
+
+test("locations that did not answer are named, and Try again asks them", async ({
+  hubUser,
+  page,
+}) => {
+  await signIn(page, await hubUser("sgp"));
+  const bodies: SearchOpeningsRequest[] = [];
+  await page.route("**/api/hub/search-openings", (route) => {
+    const body = route.request().postDataJSON() as SearchOpeningsRequest;
+    bodies.push(body);
+    return route.fulfill({
+      json: {
+        openings: [],
+        unavailable_locations: body.retry_unavailable
+          ? []
+          : ["us-east", "germany"],
+      },
+    });
+  });
+  await page.goto(`${HUB_PORTAL}/openings`);
+  const notice = page.getByRole("alert");
+  await expect(notice).toContainText("No answer from US East and Germany");
+  await expect(notice).toContainText(
+    "Some openings are not shown. Openings in other countries can be missing too.",
+  );
+  await notice.getByRole("button", { name: "Try again" }).click();
+  await expect(notice).toHaveCount(0);
+  expect(bodies).toEqual([{}, { retry_unavailable: true }]);
+});
+
+test("the match sort says where the ideal job goes, only to a user who saved one", async ({
+  hubUser,
+  page,
+}) => {
+  await signIn(page, await hubUser("sgp"));
+  const shared =
+    "Best match sends your ideal job text to every Vetchium location, without your name or account.";
+  await page.goto(`${HUB_PORTAL}/openings`);
+  await expect(
+    page.getByText("To sort by match, save your ideal job."),
+  ).toBeVisible();
+  await expect(page.getByText(shared)).toHaveCount(0);
+  await saveIdealJob(page, "Platform engineer");
+  await page.goto(`${HUB_PORTAL}/openings`);
+  await expect(page.getByText(shared)).toBeVisible();
 });
 
 test("result cards show tags in the portal language", async ({

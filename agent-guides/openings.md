@@ -12,7 +12,8 @@ pipelines are in [`hiring-pipeline.md`](hiring-pipeline.md); providers in
 
 - **OPN-GEN-001** An Opening belongs to one Org and is authoritative in the
   Org's home tenant. It never enters the global directory, and no other tenant
-  keeps a copy or projection of it.
+  stores a copy or projection of it; a hub-api only keeps search answers in
+  memory for a few minutes (OPN-SRCH-018).
 - **OPN-GEN-002** Identify an Opening on the wire and in URLs by (Org domain,
   opening number). The number is a positive integer allocated per Org from a
   counter on the Org row, under the Org lock, when the Opening is created.
@@ -453,7 +454,10 @@ transition takes or returns one.
   `/org/<domain>`), the title (linking `/org/<domain>/openings/<number>`),
   employing country, work arrangement, employment type, salary when disclosed,
   tags, and first publication date. The page shows loading and no results
-  states, and every failure through `APIErrorAlert`.
+  states, and every failure through `APIErrorAlert`. When locations did not
+  answer, a warning above the results names them (never a tenant id), says that
+  Openings of other countries can be missing too, and offers "Try again", which
+  reads the same page with `retry_unavailable`; the Org typeahead says so too.
 - **OPN-SRCH-011** The Hub Home page shows a keyword box that opens
   `/openings?q=<keyword>`, or `/openings` when empty.
 - **OPN-SRCH-012** Ship every string in every `hub-ui` locale.
@@ -481,7 +485,10 @@ transition takes or returns one.
   for my ideal job" (URL `sort=match`; absent means newest). Without a saved
   ideal job the match option is disabled with a link to
   `/settings/preferences`, and a `sort=match` URL is dropped. A
-  `hub-ideal-job-missing` answer shows that link in an alert.
+  `hub-ideal-job-missing` answer shows that link in an alert. With a saved
+  ideal job, text beside the control says that the ideal-job text goes to every
+  location, without the name or the account. Hub Home asks with `scope: home`,
+  so it sends the text nowhere (PROF-JOB-006).
 
 ## Problem types
 
