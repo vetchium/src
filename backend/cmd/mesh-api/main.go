@@ -160,6 +160,7 @@ func run(log *slog.Logger, address string) error {
 		Commands: commands.NewExecutor(commands.ExecutorConfig{
 			Pool: pool, TenantID: cfg.TenantID,
 			Registry: commandkinds.Registry(), Directory: directory,
+			Shards: shards,
 		}),
 		CommandPeers: commands.NewPeer(
 			coordinatorTLS, cfg.GlobalCoordinator.RequestTimeout,

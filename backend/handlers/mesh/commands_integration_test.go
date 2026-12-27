@@ -36,15 +36,14 @@ import (
 	"backend/internal/meshidentity"
 )
 
-type fixedLocator bool
+// fixedLocator is the number that every principal has here, or 0 for a tenant
+// that homes none.
+type fixedLocator int32
 
 func (l fixedLocator) CountryShard(
 	context.Context, *sqlc.Queries, commands.Principal,
 ) (int32, error) {
-	if l {
-		return 1, nil
-	}
-	return 0, nil
+	return int32(l), nil
 }
 
 // peerHandlerStub delivers to an authority's real peer handler as the
@@ -58,8 +57,9 @@ func (home initiatorHomedAt) ResolvePrincipal(
 ) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	return directoryclient.PrincipalRoute{
 		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
-			PrincipalType: request.PrincipalType,
-			PrincipalDID:  request.PrincipalDID,
+			PrincipalType:  request.PrincipalType,
+			PrincipalDID:   request.PrincipalDID,
+			CountryShardID: directorytest.ShardOf(directoryspec.TenantID(home)),
 		},
 		HomeTenantID: directoryspec.TenantID(home),
 	}, nil, nil
@@ -165,16 +165,18 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 			return command.Authority, true
 		})
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	sgp, usa1 := directorytest.ShardOf("sgp"), directorytest.ShardOf("usa1")
+	holders := shardtest.Holders{sgp: "sgp", usa1: "usa1"}
 	authority := &meshapi.Server{
 		Runtime: apiserver.New(app, log), TenantID: "usa1",
 		Commands: commands.NewExecutor(commands.ExecutorConfig{
-			Pool: app, TenantID: "usa1", Registry: registry,
-			Locator: fixedLocator(true), Directory: initiatorHomedAt("sgp"),
+			Pool: app, TenantID: "usa1", Registry: registry, Shards: holders,
+			Locator: fixedLocator(usa1), Directory: initiatorHomedAt("sgp"),
 		}),
 	}
 	initiatorExecutor := commands.NewExecutor(commands.ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry,
-		Locator: fixedLocator(false),
+		Locator: fixedLocator(0),
 	})
 	coordinator := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {
@@ -198,6 +200,7 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 		),
 		Commands:     initiatorExecutor,
 		CommandPeers: peerHandlerStub{authority: authority, caller: "sgp"},
+		Shards:       holders,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /mesh/commands/execute", RelayExecuteCommand(relay))
@@ -221,7 +224,7 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 		},
 		AggregateID: text,
 		Owner: commands.Owner{
-			CountryShardID: shardtest.Number,
+			CountryShardID: int32(sgp),
 			Type:           commands.OwnerOrgUser, ID: hex.EncodeToString(digest[:8]),
 		},
 		IdempotencyKey: "mesh-command-idempotency-key-1",
@@ -236,19 +239,20 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 			outcome.Response.Body, err)
 	}
 	var commandID pgtype.UUID
-	var source string
-	if err := owner.QueryRow(ctx, `SELECT command_id, source_tenant_id
+	var source int32
+	if err := owner.QueryRow(ctx, `SELECT command_id, source_country_shard_id
         FROM vetchium.federation_command_ledger WHERE aggregate_id = $1`,
-		text).Scan(&commandID, &source); err != nil || source != "sgp" {
-		t.Fatalf("ledger = %s, %v", source, err)
+		text).Scan(&commandID, &source); err != nil || source != int32(sgp) {
+		t.Fatalf("ledger = %d, %v", source, err)
 	}
 
 	// A lost response makes the initiator send the identical command again:
 	// the authority replays its stored result without running it twice.
-	wire := federationspec.ExecuteCommandRequest{
+	wire := federationspec.RelayCommandRequest{
 		CommandID:              directoryspec.CommandID(dbvalue.FormatUUID(commandID)),
 		CorrelationID:          directoryspec.CommandID(dbvalue.FormatUUID(outcome.OperationID)),
 		Kind:                   request.Kind,
+		SourceCountryShardID:   sgp,
 		AuthorityPrincipalType: directoryspec.PrincipalOrg,
 		AuthorityPrincipalDID:  directoryspec.PrincipalDID(text),
 		AggregateID:            text,
@@ -277,8 +281,8 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 	misdirected := wire
 	misdirected.CommandID = "c0a3a3c4-5b6d-4e7f-8a9b-0c1d2e3f4a5b"
 	authority.Commands = commands.NewExecutor(commands.ExecutorConfig{
-		Pool: app, TenantID: "usa1", Registry: registry,
-		Locator: fixedLocator(false), Directory: initiatorHomedAt("sgp"),
+		Pool: app, TenantID: "usa1", Registry: registry, Shards: holders,
+		Locator: fixedLocator(0), Directory: initiatorHomedAt("sgp"),
 	})
 	body, _ = json.Marshal(misdirected)
 	if recorder := relayCall(relay, string(body), testCredential); recorder.Code != 421 {

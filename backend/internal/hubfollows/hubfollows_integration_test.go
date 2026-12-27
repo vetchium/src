@@ -50,7 +50,7 @@ type fixture struct {
 type refusingRelay struct{ t *testing.T }
 
 func (r refusingRelay) Execute(
-	context.Context, federationspec.ExecuteCommandRequest,
+	context.Context, federationspec.RelayCommandRequest,
 ) (commands.Response, error) {
 	r.t.Error("a local authority must not use the relay")
 	return commands.Response{}, errors.New("relay used")
@@ -225,17 +225,23 @@ func (f *fixture) key() string {
 	return "hub-follows-idempotency-" + dbvalue.FormatUUID(mustUUID(f.t))
 }
 
+func (f *fixture) numberOf(user User) int32 {
+	f.t.Helper()
+	number, err := strconv.Atoi(f.scalar(`SELECT country_shard_id::text
+        FROM vetchium.hub_users WHERE hub_user_did = $1`, user.DID))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return int32(number)
+}
+
 // send follows with the browser API's request shape.
 func (f *fixture) send(
 	follower, followee User, seq int64, now time.Time,
 ) (commands.Outcome, error) {
 	f.t.Helper()
 	digest := sha256.Sum256([]byte(dbvalue.FormatUUID(followee.DID)))
-	number, err := strconv.Atoi(f.scalar(`SELECT country_shard_id::text
-        FROM vetchium.hub_users WHERE hub_user_did = $1`, follower.DID))
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	number := f.numberOf(follower)
 	return f.sender.Send(f.ctx, commands.Request{
 		Kind: federationspec.HubFollowSetKind,
 		Authority: commands.Principal{
@@ -243,7 +249,7 @@ func (f *fixture) send(
 		},
 		AggregateID: dbvalue.FormatUUID(follower.DID),
 		Owner: commands.Owner{
-			CountryShardID: int32(number),
+			CountryShardID: number,
 			Type:           commands.OwnerHubUser, ID: dbvalue.FormatUUID(follower.DID),
 		},
 		IdempotencyKey: common.IdempotencyKey(f.key()), RequestDigest: digest[:],
@@ -505,7 +511,8 @@ func (f *fixture) execute(follower, followee User, seq int64) commands.Response 
 	id := mustUUID(f.t)
 	response, err := f.executor.Execute(f.ctx, commands.Command{
 		CommandID: id, CorrelationID: id, SourceTenantID: "sgp",
-		Kind: federationspec.HubFollowSetKind,
+		InitiatorCountryShardID: f.numberOf(follower),
+		Kind:                    federationspec.HubFollowSetKind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: followee.DID,
 		},
@@ -606,7 +613,8 @@ func TestLowerOrEqualSequenceIsANoOpAndABlockedFollowerIsRefusedIntegration(t *t
 		id := mustUUID(t)
 		response, err := f.executor.Execute(f.ctx, commands.Command{
 			CommandID: id, CorrelationID: id, SourceTenantID: "sgp",
-			Kind: federationspec.HubFollowSetKind,
+			InitiatorCountryShardID: f.numberOf(follower),
+			Kind:                    federationspec.HubFollowSetKind,
 			Authority: commands.Principal{
 				Type: directoryspec.PrincipalHubUser, DID: followee.DID,
 			},
@@ -865,7 +873,8 @@ func TestFollowEndedBeforeItsFollowCommandLeavesTheCommandANoOpIntegration(t *te
 	id := mustUUID(t)
 	response, err := f.executor.Execute(f.ctx, commands.Command{
 		CommandID: id, CorrelationID: id, SourceTenantID: "sgp",
-		Kind: federationspec.HubFollowSetKind,
+		InitiatorCountryShardID: f.numberOf(follower),
+		Kind:                    federationspec.HubFollowSetKind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: followee.DID,
 		},

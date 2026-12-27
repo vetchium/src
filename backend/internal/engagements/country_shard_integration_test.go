@@ -99,8 +99,9 @@ func (elsewhere) ResolvePrincipal(
 ) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	return directoryclient.PrincipalRoute{
 		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
-			PrincipalType: request.PrincipalType,
-			PrincipalDID:  request.PrincipalDID,
+			PrincipalType:  request.PrincipalType,
+			PrincipalDID:   request.PrincipalDID,
+			CountryShardID: 101,
 		},
 		HomeTenantID: "usa1",
 	}, nil, nil
@@ -207,8 +208,10 @@ func runCommand(
 	id := newID(t)
 	response, err := commands.NewExecutor(commands.ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry, Directory: elsewhere{},
+		Shards: shardtest.Holders{2: "sgp", 101: "usa1"},
 	}).Execute(context.Background(), commands.Command{
 		CommandID: id, CorrelationID: id, SourceTenantID: "usa1", Kind: kind,
+		InitiatorCountryShardID: 101, AuthorityCountryShardID: shardtest.Number,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalOrg, DID: authority,
 		},

@@ -52,7 +52,7 @@ type fixture struct {
 type refusingRelay struct{ t *testing.T }
 
 func (r refusingRelay) Execute(
-	context.Context, federationspec.ExecuteCommandRequest,
+	context.Context, federationspec.RelayCommandRequest,
 ) (commands.Response, error) {
 	r.t.Error("a local authority must not use the relay")
 	return commands.Response{}, errors.New("relay used")
@@ -303,7 +303,8 @@ func (f *fixture) executeRegister(
 	}
 	return f.executor.Execute(f.ctx, commands.Command{
 		CommandID: id, CorrelationID: id, SourceTenantID: "sgp",
-		Kind: federationspec.HubPostReplyRegisterKind,
+		InitiatorCountryShardID: shardtest.Number,
+		Kind:                    federationspec.HubPostReplyRegisterKind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: owner,
 		},

@@ -1661,6 +1661,20 @@ test("an authority refuses a command for an applicant the sending tenant does no
         },
       };
       const commandIDs: string[] = [];
+      const applicantNumber = Number(
+        sqlScalarForTenant(
+          "sgp",
+          `SELECT country_shard_id FROM vetchium.hub_users
+           WHERE hub_user_did = ${sqlLiteral(applicant.did)}::uuid`,
+        ),
+      );
+      const orgNumber = Number(
+        orgSQL(
+          `SELECT country_shard_id FROM vetchium.orgs
+           WHERE org_did = ${sqlLiteral(world.did)}::uuid`,
+          "usa1",
+        ),
+      );
       const command = (aggregate: string) => {
         const commandID = randomUUID();
         commandIDs.push(commandID);
@@ -1672,9 +1686,11 @@ test("an authority refuses a command for an applicant the sending tenant does no
           authority_principal_did: world.did,
           aggregate_id: aggregate,
           payload,
+          source_country_shard_id: applicantNumber,
+          destination_country_shard_id: orgNumber,
         };
       };
-      // deu claims a Hub user the directory homes at sgp.
+      // deu claims the number of a Hub user of sgp, a number it does not hold.
       const forged = meshPeerRequest(
         "deu",
         "usa1",

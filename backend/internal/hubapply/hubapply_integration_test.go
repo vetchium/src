@@ -141,6 +141,7 @@ func newFixture(t testing.TB) *fixture {
 	// directory says homes every applicant but f.elsewhere.
 	f.executor = commands.NewExecutor(commands.ExecutorConfig{
 		Pool: app, TenantID: "usa1", Registry: registry, Directory: f,
+		Shards: shardtest.Receiving("usa1"),
 	})
 	return f
 }
@@ -148,14 +149,15 @@ func newFixture(t testing.TB) *fixture {
 func (f *fixture) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
 ) (directoryclient.PrincipalRoute, *problem.Details, error) {
-	home := directoryspec.TenantID("sgp")
+	home, number := directoryspec.TenantID("sgp"), shardtest.Sender
 	if string(request.PrincipalDID) == dbvalue.FormatUUID(f.elsewhere) {
-		home = "deu"
+		home, number = "deu", shardtest.Elsewhere
 	}
 	return directoryclient.PrincipalRoute{
 		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
-			PrincipalType: request.PrincipalType,
-			PrincipalDID:  request.PrincipalDID,
+			PrincipalType:  request.PrincipalType,
+			PrincipalDID:   request.PrincipalDID,
+			CountryShardID: directoryspec.CountryShardID(number),
 		},
 		HomeTenantID: home,
 	}, nil, nil
@@ -203,7 +205,9 @@ func (f *fixture) send(
 	t.Helper()
 	response, err := f.executor.Execute(context.Background(), commands.Command{
 		CommandID: commandID, CorrelationID: commandID, SourceTenantID: "sgp",
-		Kind: federationspec.HubApplyKind,
+		InitiatorCountryShardID: shardtest.Sender,
+		AuthorityCountryShardID: shardtest.Number,
+		Kind:                    federationspec.HubApplyKind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalOrg, DID: org,
 		},
@@ -461,7 +465,9 @@ func TestHubApplyForAnUnknownOrgIsMisdirectedIntegration(t *testing.T) {
 	}
 	_, err = f.executor.Execute(context.Background(), commands.Command{
 		CommandID: newDID(t), CorrelationID: newDID(t), SourceTenantID: "sgp",
-		Kind: federationspec.HubApplyKind,
+		InitiatorCountryShardID: shardtest.Sender,
+		AuthorityCountryShardID: shardtest.Number,
+		Kind:                    federationspec.HubApplyKind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalOrg, DID: newDID(t),
 		},

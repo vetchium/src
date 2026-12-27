@@ -330,25 +330,25 @@ SELECT CASE sqlc.arg(principal_type)::text
 END::boolean AS is_local;
 
 -- name: GetFederationCommandResult :one
-SELECT command_id, source_tenant_id, kind, aggregate_id, request_digest,
+SELECT command_id, source_country_shard_id, kind, aggregate_id, request_digest,
     response_status, response_body, completed_at
 FROM vetchium.federation_command_ledger
 WHERE command_id = sqlc.arg(command_id);
 
 -- name: RecordFederationCommandResult :one
 INSERT INTO vetchium.federation_command_ledger (
-    command_id, source_tenant_id, kind, aggregate_id, request_digest,
+    command_id, source_country_shard_id, kind, aggregate_id, request_digest,
     response_status, response_body
 )
 VALUES (
-    sqlc.arg(command_id), sqlc.arg(source_tenant_id), sqlc.arg(kind),
+    sqlc.arg(command_id), sqlc.arg(source_country_shard_id), sqlc.arg(kind),
     sqlc.arg(aggregate_id), sqlc.arg(request_digest),
     sqlc.arg(response_status), sqlc.arg(response_body)
 )
 ON CONFLICT (command_id, country_shard_id) DO UPDATE
 SET command_id = vetchium.federation_command_ledger.command_id
-WHERE vetchium.federation_command_ledger.source_tenant_id =
-        EXCLUDED.source_tenant_id
+WHERE vetchium.federation_command_ledger.source_country_shard_id =
+        EXCLUDED.source_country_shard_id
   AND vetchium.federation_command_ledger.kind = EXCLUDED.kind
   AND vetchium.federation_command_ledger.aggregate_id = EXCLUDED.aggregate_id
   AND vetchium.federation_command_ledger.request_digest =
@@ -357,8 +357,8 @@ WHERE vetchium.federation_command_ledger.source_tenant_id =
         EXCLUDED.response_status
   AND vetchium.federation_command_ledger.response_body =
         EXCLUDED.response_body
-RETURNING command_id, source_tenant_id, kind, aggregate_id, request_digest,
-    response_status, response_body, completed_at;
+RETURNING command_id, source_country_shard_id, kind, aggregate_id,
+    request_digest, response_status, response_body, completed_at;
 
 -- Runs only inside the write transaction whose own audit event covers the
 -- change the event reports.

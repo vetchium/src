@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"backend/internal/directoryclient/directorytest"
+	"backend/internal/shardtest"
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
@@ -33,7 +34,8 @@ const (
 func testCommandBody(did string) string {
 	return `{"command_id":"f4847331-5a4f-4eae-a5f4-cc131b0cd270",` +
 		`"correlation_id":"0d3b2a35-5f1c-4f5e-9d47-0a5b7f2e9c11",` +
-		`"kind":"test-command","authority_principal_type":"org",` +
+		`"kind":"test-command","source_country_shard_id":101,` +
+		`"authority_principal_type":"org",` +
 		`"authority_principal_did":"` + did + `","aggregate_id":"aggregate",` +
 		`"payload":{"value":1}}`
 }
@@ -71,15 +73,22 @@ func fakeCoordinator(t *testing.T, home string) *httptest.Server {
 
 type peersStub struct {
 	outcome commands.PeerOutcome
-	err     error
-	tenant  directoryspec.TenantID
+	// then answers the calls after the first, when it is set.
+	then     *commands.PeerOutcome
+	err      error
+	tenant   directoryspec.TenantID
+	requests []federationspec.ExecuteCommandRequest
 }
 
 func (p *peersStub) Execute(
 	_ context.Context, tenant directoryspec.TenantID,
-	_ federationspec.ExecuteCommandRequest,
+	request federationspec.ExecuteCommandRequest,
 ) (commands.PeerOutcome, error) {
 	p.tenant = tenant
+	p.requests = append(p.requests, request)
+	if p.then != nil && len(p.requests) > 1 {
+		return *p.then, p.err
+	}
 	return p.outcome, p.err
 }
 
@@ -96,6 +105,37 @@ func relayServer(
 			coordinatorURL, "/directory", "", time.Second,
 		),
 		CommandPeers: peers,
+		Shards:       shardtest.Holders{},
+	}
+}
+
+func TestRelayExecuteCommandRepeatsAMisdirectedCommandOnce(t *testing.T) {
+	t.Parallel()
+	misdirected := federationproblem.AuthorityMisdirectedError
+	refusal := commands.PeerOutcome{Problem: &misdirected}
+	success := commands.PeerOutcome{Result: &commands.Response{
+		Status: 201, Body: json.RawMessage(`{"id":"x"}`),
+	}}
+	for name, test := range map[string]struct {
+		then   commands.PeerOutcome
+		status int
+	}{
+		"the new holder answers": {success, 200},
+		"still misdirected":      {refusal, 421},
+	} {
+		peers := &peersStub{outcome: refusal, then: &test.then}
+		s := relayServer(fakeCoordinator(t, "usa1").URL, peers)
+		recorder := relayCall(s, testCommandBody(testAuthorityDID), testCredential)
+		if recorder.Code != test.status || len(peers.requests) != 2 {
+			t.Fatalf("%s: %d %s after %d calls", name, recorder.Code,
+				recorder.Body, len(peers.requests))
+		}
+		sent := peers.requests[0]
+		if sent.SourceCountryShardID != 101 ||
+			sent.DestinationCountryShardID != directorytest.ShardOf("usa1") {
+			t.Fatalf("%s: numbers = %d, %d", name, sent.SourceCountryShardID,
+				sent.DestinationCountryShardID)
+		}
 	}
 }
 

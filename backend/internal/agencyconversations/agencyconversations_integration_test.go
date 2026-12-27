@@ -106,6 +106,7 @@ func newFixture(t *testing.T) *fixture {
 	Register(registry)
 	f.executor = commands.NewExecutor(commands.ExecutorConfig{
 		Pool: app, TenantID: "usa1", Registry: registry, Directory: f,
+		Shards: shardtest.Receiving("usa1"),
 	})
 	return f
 }
@@ -115,8 +116,9 @@ func (f *fixture) ResolvePrincipal(
 ) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	return directoryclient.PrincipalRoute{
 		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
-			PrincipalType: request.PrincipalType,
-			PrincipalDID:  request.PrincipalDID,
+			PrincipalType:  request.PrincipalType,
+			PrincipalDID:   request.PrincipalDID,
+			CountryShardID: directoryspec.CountryShardID(shardtest.Sender),
 		},
 		HomeTenantID: "sgp",
 	}, nil, nil
@@ -196,7 +198,9 @@ func (f *fixture) send(
 	commandID := newID(t)
 	response, err := f.executor.Execute(context.Background(), commands.Command{
 		CommandID: commandID, CorrelationID: commandID, SourceTenantID: "sgp",
-		Kind: kind,
+		InitiatorCountryShardID: shardtest.Sender,
+		AuthorityCountryShardID: shardtest.Number,
+		Kind:                    kind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalOrg, DID: f.orgDID,
 		},

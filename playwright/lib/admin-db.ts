@@ -1363,10 +1363,20 @@ export function moveGlobalPrincipal(
   tenant: string,
 ): void {
   const key = kind === "hub" ? "hub_user_did" : "org_did";
+  // Back at its own tenant an account has its own number again, which need not
+  // be that of the tenant's default country.
+  const own =
+    tenant in SHARD_COUNTRY
+      ? sqlScalarForTenant(
+          tenant as TestTenant,
+          `SELECT country_shard_id FROM vetchium.${kind === "hub" ? "hub_users" : "orgs"}
+           WHERE ${key} = ${sqlLiteral(did)}::uuid`,
+        )
+      : "";
   globalSQLScalar(`
     SET session_replication_role = replica;
     UPDATE vetchium.${kind}_principals
-    SET country_shard_id = ${countryShardID(tenant)}
+    SET country_shard_id = ${own === "" ? countryShardID(tenant) : Number(own)}
     WHERE ${key} = ${sqlLiteral(did)}::uuid;
     SET session_replication_role = DEFAULT;
   `);

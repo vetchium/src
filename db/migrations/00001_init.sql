@@ -776,8 +776,8 @@ CREATE INDEX federation_operations_expired_idx
 
 CREATE TABLE vetchium.federation_command_ledger (
     command_id uuid NOT NULL,
-    source_tenant_id text NOT NULL
-        CHECK (source_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'),
+    source_country_shard_id integer NOT NULL
+        CHECK (source_country_shard_id > 0),
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
     aggregate_id text NOT NULL CHECK (length(btrim(aggregate_id)) > 0),
     request_digest bytea NOT NULL CHECK (octet_length(request_digest) = 32),

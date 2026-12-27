@@ -59,6 +59,10 @@ are in [`hub-signup.md`](hub-signup.md).
 - A global route is versioned. A cache may choose a destination but never
   authorizes a caller. Re-resolve on expiry, on relocation responses, and
   before a security-sensitive homing decision.
+- A message's tenant comes from this tenant's copy of the table at each
+  attempt. A receiver proves the sender by the mTLS certificate and CS-MSG-003
+  ([`country-shards.md`](country-shards.md)), in
+  `backend/internal/federation/msgcheck`.
 - Local authoritative reads continue during a global outage. A remote read may
   use an unexpired cached route, otherwise it fails within a configured
   timeout. Every uniqueness decision fails closed when the directory is
@@ -228,8 +232,8 @@ command-result ledger at the authority; no per-feature reliability protocol.
    authorization), a canonical request digest, and the replayable logical
    payload. Never store a bearer secret in the payload. The initiating
    principal need not own the aggregate.
-3. Resolve the authoritative tenant, then send the command with the same
-   command id and correlation id on every attempt.
+3. Resolve the authoritative number and its tenant, then send the command with
+   the same command id and correlation id on every attempt.
 4. The authority rejects a reused command id with a different digest and
    replays the stored result for the same digest. When a command names a
    sub-resource by a caller-minted id (a reservation or change id), check that
@@ -260,23 +264,28 @@ command-result ledger at the authority; no per-feature reliability protocol.
   authorizing the caller's own user.
   - `Request.Owner.CountryShardID` is the initiator's number
     ([`country-shards.md`](country-shards.md)): the operation's rows carry it,
-    and the executor's rows carry the authority's.
+    the command carries it as `source_country_shard_id`, and the executor's
+    rows carry the authority's.
   - `Request.AggregateID`, kind, and idempotency key identify the operation;
     `RequestDigest` covers the caller's request, not ids minted into the
     payload.
   - A local authority runs in process, in the transaction that creates and
     resolves the operation. Otherwise the sender commits the pending operation
     and posts to the relay `POST /mesh/commands/execute`, which resolves the
-    authority principal and executes in mesh-api for its own tenant or forwards
-    to that tenant's peer `POST /api/mesh/commands/execute`.
+    authority principal to `destination_country_shard_id` and its tenant, and
+    executes in mesh-api for its own tenant or forwards to that tenant's peer
+    `POST /api/mesh/commands/execute`. On `421` the relay loads the table again
+    and repeats once; after that the normal retry applies.
   - A `Handler` gets the transaction; its writes, audit, and outbox events
     commit with the command result. `Rejected` rolls back its writes and stores
     the problem as the deterministic outcome.
   - Register each kind with an `Initiator`: the acting Hub user, or the acting
-    Org user's Org. The handler runs only when the source tenant homes it —
-    this tenant's database for an in-process or relay-local command,
-    `resolve-principal` before the transaction for a peer's — else the stored
-    outcome is `403 federation-initiator-mismatch`.
+    Org user's Org. The handler runs only when it has the source number — for
+    an in-process or relay-local command by this tenant's database, for a
+    peer's by the CS-MSG-003 checks, before the transaction — else the stored
+    outcome is `403 federation-initiator-mismatch`. A check that cannot be made
+    is a temporary error and stores nothing. A stored outcome is not replayed
+    to a tenant that fails the checks.
   - `Request.Prepare` runs in the transaction that inserts a new pending
     operation, never on a replay. A problem it returns rolls back and answers
     `StateFailed`; no operation remains, so the same key may be sent again.
@@ -294,10 +303,12 @@ command-result ledger at the authority; no per-feature reliability protocol.
   - An operation past `expires_at` is no longer recovered, and its key is free
     like any expired idempotency key: the next request with it deletes the
     expired row in the transaction that creates a new operation.
-  - The authority refuses an unknown kind (`400`), a principal it does not
-    home (`421 federation-authority-misdirected`, re-resolve and resend), and a
-    command id reused with another source tenant, kind, aggregate, or digest
-    (`409 federation-command-conflict`). The relay adds
+  - The authority refuses an unknown kind (`400`), a destination number that it
+    does not hold or that the authority principal does not have
+    (`421 federation-authority-misdirected`), and a command id reused with
+    another source number, kind, aggregate, or digest
+    (`409 federation-command-conflict`). The ledger and the digest hold
+    numbers, never a tenant id. The relay adds
     `federation-authority-not-found` (`404`, deterministic),
     `federation-authority-unavailable` (`503`, not sent), and
     `federation-command-outcome-unknown` (`504`).

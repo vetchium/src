@@ -15,6 +15,7 @@ import (
 
 	"backend/internal/dbvalue"
 	"backend/internal/federation/commands"
+	"backend/internal/shardtest"
 )
 
 // Applications to one Opening run one at a time, on the Opening's row lock
@@ -55,7 +56,9 @@ func (f *fixture) applyOnce(id pgtype.UUID) error {
 	}
 	response, err := f.executor.Execute(context.Background(), commands.Command{
 		CommandID: id, CorrelationID: id, SourceTenantID: "sgp",
-		Kind: federationspec.HubApplyKind,
+		InitiatorCountryShardID: shardtest.Sender,
+		AuthorityCountryShardID: shardtest.Number,
+		Kind:                    federationspec.HubApplyKind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalOrg, DID: f.orgDID,
 		},

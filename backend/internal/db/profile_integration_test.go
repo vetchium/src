@@ -505,7 +505,7 @@ func TestHubProfileQueryLifecycleIntegration(t *testing.T) {
 
 	commandID := profileTestUUID(t)
 	command := sqlc.RecordFederationCommandResultParams{
-		CommandID: commandID, SourceTenantID: "deu", Kind: "test-command",
+		CommandID: commandID, SourceCountryShardID: 101, Kind: "test-command",
 		AggregateID: dbvalue.FormatUUID(did), RequestDigest: make([]byte, 32),
 		ResponseStatus: 200, ResponseBody: []byte(`{"ok":true}`),
 	}

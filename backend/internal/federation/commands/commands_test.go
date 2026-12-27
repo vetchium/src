@@ -11,6 +11,8 @@ import (
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationproblem "github.com/vetchium/src/typespec/problem/federation"
 
+	federationspec "github.com/vetchium/src/typespec/federation"
+
 	"backend/internal/dbvalue"
 )
 
@@ -111,14 +113,26 @@ func TestWireRoundTripPreservesTheCommand(t *testing.T) {
 		CommandID: commandID, CorrelationID: correlationID,
 		Kind: "test-command", Authority: testPrincipal(t),
 		AggregateID: "aggregate", Payload: json.RawMessage(`{"a":1}`),
+		InitiatorCountryShardID: 101,
 	}
-	wire := wireRequest(command)
+	relayed := wireRequest(command)
+	if fields := relayed.Validate(); len(fields) != 0 {
+		t.Fatalf("relay request invalid: %v", fields)
+	}
+	wire := federationspec.ExecuteCommandRequest{
+		RelayCommandRequest: relayed, DestinationCountryShardID: 102,
+	}
 	if fields := wire.Validate(); len(fields) != 0 {
 		t.Fatalf("wire request invalid: %v", fields)
 	}
 	back, err := FromWire(wire, "usa1")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if back.InitiatorCountryShardID != 101 ||
+		back.AuthorityCountryShardID != 102 {
+		t.Fatalf("numbers = %d, %d", back.InitiatorCountryShardID,
+			back.AuthorityCountryShardID)
 	}
 	if back.CommandID != command.CommandID ||
 		back.CorrelationID != command.CorrelationID ||

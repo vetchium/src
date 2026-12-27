@@ -87,7 +87,9 @@ func (f *fixture) chatRequest(ctx context.Context, hubDID, commandID pgtype.UUID
 	}
 	response, err := f.executor.Execute(ctx, commands.Command{
 		CommandID: commandID, CorrelationID: commandID, SourceTenantID: "sgp",
-		Kind: federationspec.HubChatRequestKind,
+		InitiatorCountryShardID: shardtest.Sender,
+		AuthorityCountryShardID: shardtest.Number,
+		Kind:                    federationspec.HubChatRequestKind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalOrg, DID: f.orgDID,
 		},

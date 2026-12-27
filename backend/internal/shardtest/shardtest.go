@@ -90,8 +90,11 @@ func (k Keys) StoredSubkey(context.Context, int32, string) ([32]byte, error) {
 	return k, nil
 }
 
-// Holders is an events.ShardTable that maps each number to its tenant.
+// Holders is a msgcheck.Table that maps each number to its tenant. It is its
+// own newest copy.
 type Holders map[directoryspec.CountryShardID]directoryspec.TenantID
+
+func (h Holders) Refresh(context.Context) error { return nil }
 
 func (h Holders) Tenant(
 	number directoryspec.CountryShardID,
@@ -103,6 +106,23 @@ func (h Holders) Tenant(
 // Number is the number that tests give their accounts where any number other
 // than the column default's 1 would show a write that names none.
 const Number int32 = 2
+
+// Sender and Elsewhere are the numbers of accounts that send messages to a
+// test's tenant: Sender in the tenant sgp, Elsewhere in deu.
+const (
+	Sender    int32 = 101
+	Elsewhere int32 = 102
+)
+
+// Receiving is the table of a test whose accounts of number Number are at
+// tenant and whose senders are Sender and Elsewhere.
+func Receiving(tenant directoryspec.TenantID) Holders {
+	return Holders{
+		directoryspec.CountryShardID(Number):    tenant,
+		directoryspec.CountryShardID(Sender):    "sgp",
+		directoryspec.CountryShardID(Elsewhere): "deu",
+	}
+}
 
 // OwnerPool is a pool of the schema owner, closed with t, whose rows default
 // to Number.

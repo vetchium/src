@@ -32,3 +32,8 @@ BRIEF "Common rules".
 - No federation table or envelope holds a tenant id.
 
 ## Carried over
+
+From T29: the receiver checks are in `backend/internal/federation/msgcheck`
+(one `Checker` for a command or a whole batch). The relay takes a body with no
+destination number and adds it. `shardtest.Receiving` is the table of a test
+receiver. An account's number must match its local row, also in test helpers.

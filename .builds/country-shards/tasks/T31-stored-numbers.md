@@ -34,3 +34,7 @@ BRIEF "Common rules".
 - `git grep "TEMPORARY(T31)"` finds nothing.
 
 ## Carried over
+
+From T29: command handlers still store `Command.SourceTenantID` (checked to
+hold the source number) and have no `TEMPORARY(T31)` mark. Find them with
+`git grep SourceTenantID` and store `Command.InitiatorCountryShardID`.

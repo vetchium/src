@@ -14,6 +14,7 @@ import type {
 import type {
   CommandResult,
   ExecuteCommandRequest,
+  RelayCommandRequest,
 } from "typespec/federation/commands";
 import type {
   DeliverEventRequest,
@@ -1335,16 +1336,29 @@ function commandRequest(
     authority_principal_did: authorityDID,
     aggregate_id: `e2e-${randomUUID()}`,
     payload: { probe: randomUUID() },
+    source_country_shard_id: countryShardID("sgp"),
+    destination_country_shard_id: countryShardID("usa1"),
     ...overrides,
   };
 }
 
-// The authority's digest: the principal, then the payload re-encoded with
-// sorted keys, which JSON.stringify matches for a flat ASCII payload.
+// The relay finds the destination number itself.
+function relayBody({
+  destination_country_shard_id: _,
+  ...body
+}: ExecuteCommandRequest): RelayCommandRequest {
+  return body;
+}
+
+// The authority's digest: the principal, the numbers, then the payload
+// re-encoded with sorted keys, which JSON.stringify matches for a flat ASCII
+// payload.
 function commandDigest(request: ExecuteCommandRequest): string {
   return createHash("sha256")
     .update(
       `${request.authority_principal_type}\0${request.authority_principal_did}\0` +
+        `${request.source_country_shard_id}\0` +
+        `${request.destination_country_shard_id}\0` +
         JSON.stringify(request.payload),
     )
     .digest("hex");
@@ -1352,17 +1366,16 @@ function commandDigest(request: ExecuteCommandRequest): string {
 
 function seedCommandResult(
   tenant: TestTenant,
-  source: TestTenant,
   request: ExecuteCommandRequest,
   responseBody = '{"seeded":true}',
 ): void {
   sqlScalarForTenant(
     tenant,
     `INSERT INTO vetchium.federation_command_ledger (
-       command_id, source_tenant_id, kind, aggregate_id, request_digest,
+       command_id, source_country_shard_id, kind, aggregate_id, request_digest,
        response_status, response_body, country_shard_id
      ) VALUES (
-       ${sqlLiteral(request.command_id)}, ${sqlLiteral(source)},
+       ${sqlLiteral(request.command_id)}, ${request.source_country_shard_id},
        ${sqlLiteral(request.kind)}, ${sqlLiteral(request.aggregate_id)},
        decode(${sqlLiteral(commandDigest(request))}, 'hex'), 201,
        convert_to(${sqlLiteral(responseBody)}, 'UTF8'),
@@ -1399,7 +1412,7 @@ function expectCommandProblem(
 test("mesh command relay refuses callers without the relay credential", async ({
   apiCoverage,
 }) => {
-  const body = commandRequest(randomHubUserDID());
+  const body = relayBody(commandRequest(randomHubUserDID()));
   for (const authorization of [null, "wrong-credential"]) {
     const response = meshRelayRequest("sgp", COMMAND_RELAY, body, apiCoverage, {
       authorization,
@@ -1422,7 +1435,7 @@ test("mesh command relay rejects malformed JSON and an invalid field", async ({
   const invalid = meshRelayRequest(
     "sgp",
     COMMAND_RELAY,
-    commandRequest(randomHubUserDID(), { kind: "Not_A_Kind" }),
+    relayBody(commandRequest(randomHubUserDID(), { kind: "Not_A_Kind" })),
     apiCoverage,
   );
   expectCommandProblem(invalid, 400, "validation-failed");
@@ -1435,7 +1448,7 @@ test("mesh command relay reports an authority principal the directory does not k
   const response = meshRelayRequest(
     "sgp",
     COMMAND_RELAY,
-    commandRequest(randomHubUserDID()),
+    relayBody(commandRequest(randomHubUserDID())),
     apiCoverage,
   );
   expectCommandProblem(response, 404, "federation-authority-not-found");
@@ -1449,7 +1462,7 @@ test("mesh command relay reports the authority unavailable when routing fails", 
   const response = meshRelayRequest(
     "ind1",
     COMMAND_RELAY,
-    commandRequest(randomHubUserDID()),
+    relayBody(commandRequest(randomHubUserDID())),
     apiCoverage,
   );
   expectCommandProblem(response, 503, "federation-authority-unavailable");
@@ -1469,12 +1482,12 @@ test("mesh command relay delivers to the authority's home tenant, which replays 
     seedGlobalHubPrincipal(stale, "usa1", staleAlias);
     const seeded = commandRequest(homed.hubUserDID);
     aggregates.push(seeded.aggregate_id);
-    seedCommandResult("usa1", "sgp", seeded);
+    seedCommandResult("usa1", seeded);
 
     const replayed = meshRelayRequest(
       "sgp",
       COMMAND_RELAY,
-      seeded,
+      relayBody(seeded),
       apiCoverage,
     );
     expect(replayed.status, JSON.stringify(replayed.body)).toBe(200);
@@ -1486,7 +1499,7 @@ test("mesh command relay delivers to the authority's home tenant, which replays 
     const changed = meshRelayRequest(
       "sgp",
       COMMAND_RELAY,
-      { ...seeded, payload: { probe: randomUUID() } },
+      relayBody({ ...seeded, payload: { probe: randomUUID() } }),
       apiCoverage,
     );
     expectCommandProblem(changed, 409, "federation-command-conflict");
@@ -1498,7 +1511,7 @@ test("mesh command relay delivers to the authority's home tenant, which replays 
     const refused = meshRelayRequest(
       "sgp",
       COMMAND_RELAY,
-      unknownKind,
+      relayBody(unknownKind),
       apiCoverage,
     );
     expectCommandProblem(refused, 400, "validation-failed");
@@ -1508,7 +1521,7 @@ test("mesh command relay delivers to the authority's home tenant, which replays 
     const misdirected = meshRelayRequest(
       "sgp",
       COMMAND_RELAY,
-      commandRequest(stale),
+      relayBody(commandRequest(stale)),
       apiCoverage,
     );
     expectCommandProblem(misdirected, 421, "federation-authority-misdirected");
@@ -1517,9 +1530,14 @@ test("mesh command relay delivers to the authority's home tenant, which replays 
     // which leaves the relay unsure whether the command ran.
     const unreadable = commandRequest(homed.hubUserDID);
     aggregates.push(unreadable.aggregate_id);
-    seedCommandResult("usa1", "sgp", unreadable, "not json");
+    seedCommandResult("usa1", unreadable, "not json");
     expectCommandProblem(
-      meshRelayRequest("sgp", COMMAND_RELAY, unreadable, apiCoverage),
+      meshRelayRequest(
+        "sgp",
+        COMMAND_RELAY,
+        relayBody(unreadable),
+        apiCoverage,
+      ),
       504,
       "federation-command-outcome-unknown",
     );
@@ -1556,7 +1574,7 @@ test("mesh command peer replays stored results for the calling tenant and refuse
   try {
     const seeded = commandRequest(homed.hubUserDID);
     aggregates.push(seeded.aggregate_id);
-    seedCommandResult("usa1", "sgp", seeded);
+    seedCommandResult("usa1", seeded);
     const peer = (body: unknown, rawBody?: string) =>
       meshPeerRequest("sgp", "usa1", body, apiCoverage, {
         path: COMMAND_PEER,
@@ -1569,11 +1587,38 @@ test("mesh command peer replays stored results for the calling tenant and refuse
       status: 201,
       body: { seeded: true },
     });
-    // The result belongs to the tenant that sent the command.
+    // The result is only for the tenant that holds the source number.
     const otherCaller = meshPeerRequest("deu", "usa1", seeded, apiCoverage, {
       path: COMMAND_PEER,
     });
-    expectCommandProblem(otherCaller, 409, "federation-command-conflict");
+    expect(otherCaller.status, JSON.stringify(otherCaller.body)).toBe(200);
+    expect(otherCaller.body).toMatchObject({
+      status: 403,
+      body: {
+        type: "vetchium-problem-details/federation-initiator-mismatch",
+      },
+    });
+    // Under its own number, the same command id is another command.
+    expectCommandProblem(
+      meshPeerRequest(
+        "deu",
+        "usa1",
+        { ...seeded, source_country_shard_id: countryShardID("deu") },
+        apiCoverage,
+        { path: COMMAND_PEER },
+      ),
+      409,
+      "federation-command-conflict",
+    );
+    // A number that usa1 does not hold is not its destination.
+    expectCommandProblem(
+      peer({
+        ...seeded,
+        destination_country_shard_id: countryShardID("sgp"),
+      }),
+      421,
+      "federation-authority-misdirected",
+    );
     expectCommandProblem(
       peer({ ...seeded, payload: { probe: randomUUID() } }),
       409,
