@@ -280,6 +280,10 @@ CREATE UNIQUE INDEX org_domains_one_released_idx
     ON vetchium.org_domains (domain)
     WHERE released_at IS NOT NULL;
 
+-- A sign-in lookup filters on the domain alone, which neither partial index
+-- above serves.
+CREATE INDEX org_domains_domain_idx ON vetchium.org_domains (domain);
+
 -- +goose StatementBegin
 CREATE FUNCTION vetchium.enforce_org_principal_transition()
 RETURNS trigger
