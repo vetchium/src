@@ -56,7 +56,8 @@ func Search(s *hubruntime.Server) http.HandlerFunc {
 		}
 		result, err := s.OpeningSearch.Search(r.Context(), openingsearch.SearchRequest{
 			Query: query, Scope: scopeOf(request.Scope),
-			PaginationKey: request.PaginationKey,
+			PaginationKey:    request.PaginationKey,
+			RetryUnavailable: isSet(request.RetryUnavailable),
 		})
 		if errors.Is(err, openingsearch.ErrInvalidPaginationKey) {
 			s.Problem(r.Context(), w, problem.InvalidPaginationKeyError)
@@ -83,6 +84,7 @@ func SuggestOrgs(s *hubruntime.Server) http.HandlerFunc {
 		}
 		result, err := s.OpeningSearch.Suggest(r.Context(), openingsearch.SuggestRequest{
 			Query: request.SuggestOpeningOrgsQuery, Scope: scopeOf(request.Scope),
+			RetryUnavailable: isSet(request.RetryUnavailable),
 		})
 		if err != nil {
 			s.InternalError(r.Context(), w, "suggest Opening Orgs", err)
@@ -94,6 +96,8 @@ func SuggestOrgs(s *hubruntime.Server) http.HandlerFunc {
 		})
 	}
 }
+
+func isSet(flag *bool) bool { return flag != nil && *flag }
 
 func scopeOf(scope *openingsspec.OpeningSearchScope) openingsspec.OpeningSearchScope {
 	if scope == nil {

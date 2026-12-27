@@ -3,7 +3,9 @@ package openingsearch
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	openingsspec "github.com/vetchium/src/typespec/hub/openings"
 	"github.com/vetchium/src/typespec/orgs"
 
+	"backend/internal/answercache"
 	"backend/internal/fanout"
 )
 
@@ -42,7 +45,12 @@ type Searcher struct {
 	Tenants []directory.TenantID
 	// Deadline bounds each remote call; zero means fanout.DefaultDeadline.
 	Deadline time.Duration
-	Log      *slog.Logger
+	// Cache keeps the answers of other tenants to searches by fixed filters,
+	// and Pauses the tenants that did not answer. Both are shared by every
+	// request of the process; nil turns one off.
+	Cache  *answercache.Cache
+	Pauses *Pauses
+	Log    *slog.Logger
 }
 
 // SearchRequest is one page of a Hub user's search. Query has no position:
@@ -51,6 +59,8 @@ type SearchRequest struct {
 	Query         openingsspec.OpeningSearchQuery
 	Scope         openingsspec.OpeningSearchScope
 	PaginationKey *common.PaginationKey
+	// RetryUnavailable asks paused tenants too.
+	RetryUnavailable bool
 }
 
 type SearchResult struct {
@@ -69,15 +79,17 @@ func (s Searcher) scope(scope openingsspec.OpeningSearchScope) []directory.Tenan
 
 // gather asks every tenant of asked together. The home tenant answers from its
 // database without a deadline of its own, and its failure fails the request.
-// Another tenant that fails or is late is unavailable.
+// Another tenant that fails or is late is unavailable, and so is a paused one,
+// which is not asked unless retry is set. A request that its caller cancelled
+// says nothing about any tenant.
 func gather[R any](
-	ctx context.Context, s Searcher, asked []directory.TenantID,
+	ctx context.Context, s Searcher, asked []directory.TenantID, retry bool,
 	local func(context.Context) (R, error),
 	remote func(context.Context, directory.TenantID) (R, error),
 ) (map[directory.TenantID]R, []directory.TenantID, error) {
 	remotes := map[directory.TenantID]struct{}{}
 	for _, tenant := range asked {
-		if tenant != s.Home {
+		if tenant != s.Home && (retry || !s.Pauses.paused(tenant)) {
 			remotes[tenant] = struct{}{}
 		}
 	}
@@ -105,13 +117,19 @@ func gather[R any](
 	for _, tenant := range asked {
 		result, ok := results[tenant]
 		switch {
+		case tenant == s.Home:
 		case !ok:
+			unavailable = append(unavailable, tenant)
 		case result.Err != nil:
 			// The error names the relay or a problem type, never the query.
 			s.Log.WarnContext(ctx, "Opening search tenant did not answer",
 				"tenant", string(tenant), "error", result.Err)
+			if isNoAnswer(result.Err) {
+				s.Pauses.failed(tenant)
+			}
 			unavailable = append(unavailable, tenant)
 		default:
+			s.Pauses.answered(tenant)
 			answers[tenant] = result.Value
 		}
 	}
@@ -169,6 +187,36 @@ func merge(streams []*stream, limit int) []openingsspec.OpeningSearchResult {
 	}
 }
 
+// cacheKey names another tenant's answer to query, for the searches whose
+// answer may be kept: by fixed filters only. A keyword or an ideal-job text is
+// one user's own, and the home tenant's Openings are read from its database.
+func (s Searcher) cacheKey(
+	tenant directory.TenantID, query openingsspec.OpeningSearchQuery,
+) (string, bool) {
+	if s.Cache == nil || tenant == s.Home || query.Keyword != nil ||
+		query.IdealJobText != nil ||
+		query.EffectiveSort() == openingsspec.SortIdealJobMatch {
+		return "", false
+	}
+	data, err := json.Marshal(struct {
+		Tenant  directory.TenantID
+		Filters filters
+		Sort    openingsspec.OpeningSearchSort
+		After   *openingsspec.OpeningSearchPosition
+		Limit   int32
+	}{tenant, filtersFor(query), query.EffectiveSort(), query.After, query.EffectiveLimit()})
+	return string(data), err == nil
+}
+
+func (s Searcher) cached(key string) (openingsspec.TenantSearchOpeningsResponse, bool) {
+	var answer openingsspec.TenantSearchOpeningsResponse
+	data, ok := s.Cache.Get(key)
+	if !ok || json.Unmarshal(data, &answer) != nil {
+		return openingsspec.TenantSearchOpeningsResponse{}, false
+	}
+	return answer, true
+}
+
 // Search answers one page. It never logs the query or the ideal-job text
 // (OPN-SRCH-008).
 func (s Searcher) Search(ctx context.Context, request SearchRequest) (SearchResult, error) {
@@ -185,15 +233,29 @@ func (s Searcher) Search(ctx context.Context, request SearchRequest) (SearchResu
 	// Built before any call: a call that the deadline left behind can still
 	// read its query while the places change below.
 	queries := map[directory.TenantID]openingsspec.OpeningSearchQuery{}
+	cached := map[directory.TenantID]openingsspec.TenantSearchOpeningsResponse{}
+	keys := map[directory.TenantID]string{}
+	uncached := []directory.TenantID{}
 	for _, tenant := range scope {
-		if !places[tenant].End {
-			asked = append(asked, tenant)
-			query := request.Query
-			query.After = places[tenant].After
-			queries[tenant] = query
+		if places[tenant].End {
+			continue
 		}
+		asked = append(asked, tenant)
+		query := request.Query
+		query.After = places[tenant].After
+		queries[tenant] = query
+		// A tenant with a kept answer is not asked, and not missing while
+		// paused.
+		if key, ok := s.cacheKey(tenant, query); ok {
+			if answer, hit := s.cached(key); hit {
+				cached[tenant] = answer
+				continue
+			}
+			keys[tenant] = key
+		}
+		uncached = append(uncached, tenant)
 	}
-	answers, unavailable, err := gather(ctx, s, asked,
+	answers, unavailable, err := gather(ctx, s, uncached, request.RetryUnavailable,
 		func(ctx context.Context) (openingsspec.TenantSearchOpeningsResponse, error) {
 			return s.Local.Page(ctx, queries[s.Home])
 		},
@@ -205,6 +267,16 @@ func (s Searcher) Search(ctx context.Context, request SearchRequest) (SearchResu
 	if err != nil {
 		return SearchResult{}, err
 	}
+	for tenant, key := range keys {
+		if answer, ok := answers[tenant]; ok {
+			data, err := json.Marshal(answer)
+			if err != nil {
+				return SearchResult{}, err
+			}
+			s.Cache.Put(key, data)
+		}
+	}
+	maps.Copy(answers, cached)
 	streams := []*stream{}
 	for _, tenant := range asked {
 		if answer, ok := answers[tenant]; ok {
@@ -244,6 +316,8 @@ func (s Searcher) Search(ctx context.Context, request SearchRequest) (SearchResu
 type SuggestRequest struct {
 	Query openingsspec.SuggestOpeningOrgsQuery
 	Scope openingsspec.OpeningSearchScope
+	// RetryUnavailable asks paused tenants too.
+	RetryUnavailable bool
 }
 
 type SuggestResult struct {
@@ -255,7 +329,7 @@ type SuggestResult struct {
 // logs the query.
 func (s Searcher) Suggest(ctx context.Context, request SuggestRequest) (SuggestResult, error) {
 	asked := s.scope(request.Scope)
-	answers, unavailable, err := gather(ctx, s, asked,
+	answers, unavailable, err := gather(ctx, s, asked, request.RetryUnavailable,
 		func(ctx context.Context) (openingsspec.TenantSuggestOpeningOrgsResponse, error) {
 			return s.Local.Suggestions(ctx, request.Query)
 		},

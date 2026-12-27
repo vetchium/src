@@ -18,6 +18,7 @@ import (
 	subscriptionspec "github.com/vetchium/src/typespec/hub/subscriptions"
 	orgsubscriptionspec "github.com/vetchium/src/typespec/orgs/subscriptions"
 
+	"backend/internal/answercache"
 	"backend/internal/countrytable"
 )
 
@@ -144,7 +145,21 @@ type HubAPIServer struct {
 	RememberedSessionTTL time.Duration
 	PublicBaseURL        string
 	OfferedPlans         []subscriptionspec.Plan
+	OpeningSearchCache   OpeningSearchCache
 }
+
+// OpeningSearchCache bounds the answers of other tenants that each hub-api
+// process keeps in memory (agent-guides/openings.md).
+type OpeningSearchCache struct {
+	TTL      time.Duration
+	MaxBytes int
+}
+
+// The cache of a config that names none.
+const (
+	defaultOpeningSearchCacheTTL      = 5 * time.Minute
+	defaultOpeningSearchCacheMaxBytes = 32 << 20
+)
 
 type OrgsAPIServer struct {
 	Signup countrytable.Admission
@@ -400,6 +415,35 @@ type fileHubAPIServer struct {
 	RememberedSessionTTL string                  `json:"rememberedSessionTTL"`
 	PublicBaseURL        string                  `json:"publicBaseURL"`
 	OfferedPlans         []string                `json:"offeredPlans"`
+	OpeningSearchCache   *fileOpeningSearchCache `json:"openingSearchCache"`
+}
+
+type fileOpeningSearchCache struct {
+	TTL      string `json:"ttl"`
+	MaxBytes int    `json:"maxBytes"`
+}
+
+func parseOpeningSearchCache(raw *fileOpeningSearchCache) (OpeningSearchCache, error) {
+	if raw == nil {
+		return OpeningSearchCache{
+			TTL:      defaultOpeningSearchCacheTTL,
+			MaxBytes: defaultOpeningSearchCacheMaxBytes,
+		}, nil
+	}
+	ttl, err := positiveDuration("hubAPIServer.openingSearchCache.ttl", raw.TTL)
+	if err != nil {
+		return OpeningSearchCache{}, err
+	}
+	// A cached answer holds signed logo links, which must outlive it.
+	if ttl > answercache.MaxTTL {
+		return OpeningSearchCache{}, fmt.Errorf(
+			"hubAPIServer.openingSearchCache.ttl must be at most %s", answercache.MaxTTL)
+	}
+	if raw.MaxBytes <= 0 {
+		return OpeningSearchCache{}, fmt.Errorf(
+			"hubAPIServer.openingSearchCache.maxBytes must be positive")
+	}
+	return OpeningSearchCache{TTL: ttl, MaxBytes: raw.MaxBytes}, nil
 }
 
 type fileOrgsAPIServer struct {
@@ -701,6 +745,10 @@ func LoadFile(path string) (Config, error) {
 		return Config{}, configError(path, err)
 	}
 	offeredPlans, err := parseOfferedPlans(raw.HubAPIServer.OfferedPlans)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	searchCache, err := parseOpeningSearchCache(raw.HubAPIServer.OpeningSearchCache)
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
@@ -1103,6 +1151,7 @@ func LoadFile(path string) (Config, error) {
 			RememberedSessionTTL: rememberedSessionTTL,
 			PublicBaseURL:        hubBaseURL,
 			OfferedPlans:         offeredPlans,
+			OpeningSearchCache:   searchCache,
 		},
 		ObjectStorage: ObjectStorage{
 			PrivateBaseURL: privateObjectURL,

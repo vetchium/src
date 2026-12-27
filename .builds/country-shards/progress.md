@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T38
+current: T39
 phase: implement
 
 ## Tasks
@@ -63,7 +63,7 @@ T35 done Database: Refuse a second country_shard in a transaction
 
 T36 done Openings: Return sort values and compare text by bytes
 T37 done Openings: Search every tenant and merge the answers
-T38 todo Openings: Cache answers and pause tenants that do not answer
+T38 done Openings: Cache answers and pause tenants that do not answer
 T39 todo Hub portal: Search the Openings of every tenant
 
 ### M8 Proof and finish

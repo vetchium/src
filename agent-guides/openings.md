@@ -424,6 +424,20 @@ transition takes or returns one.
   its `sort_name`, by which hub-api merges.
 - **OPN-SRCH-008** Neither operation stores, logs, or audits the query, the
   ideal-job text, or the viewer, at hub-api, the relay, or the peer.
+- **OPN-SRCH-017** A tenant that did not answer is paused for 30 seconds for
+  every search and suggestion of the hub-api process: it is not asked and is
+  named in `unavailable_locations`. `retry_unavailable` asks it anyway, and an
+  answer ends the pause. A cancelled request and a `validation-failed` answer
+  pause nothing.
+- **OPN-SRCH-018** Each hub-api process keeps other tenants' pages in memory
+  (`backend/internal/answercache`) and serves them without asking, paused
+  tenant or not. Key: tenant, every filter, `sort`, position, and page size.
+  Keep only answers to searches by fixed filters: never one with a `keyword`
+  or `ideal_job_text`, never suggestions, the home tenant's own results, or a
+  failure. An entry holds no viewer data. `hubAPIServer.openingSearchCache`
+  sets `ttl` (default `5m`, at most `7m`) and `maxBytes` (default 33554432);
+  the oldest entries go first. A closed Opening can stay listed for that time.
+  Logo links are signed for 15 minutes so that they outlive an entry twice.
 - **OPN-SRCH-009** hub-ui `/openings`, with a navigation entry "Openings"
   after Home, offers every OPN-SRCH-004 filter: a keyword box; no region
   picker; a one-Org typeahead from `suggest-opening-orgs` (at least two

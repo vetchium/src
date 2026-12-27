@@ -908,6 +908,46 @@ func TestLoadFileRejectsOfferedPlansRules(t *testing.T) {
 	}
 }
 
+func TestOpeningSearchCacheHasDefaultsAndBounds(t *testing.T) {
+	passwordFile := filepath.Join(t.TempDir(), "password")
+	const plans = `"offeredPlans": ["hub-free-tier", "hub-silver-tier"]`
+	load := func(cache string) (Config, error) {
+		t.Helper()
+		path := writeConfig(t, passwordFile, "")
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cache != "" {
+			contents = []byte(strings.Replace(string(contents), plans,
+				plans+`, "openingSearchCache": `+cache, 1))
+		}
+		if err := os.WriteFile(path, contents, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return LoadFile(path)
+	}
+	for cache, want := range map[string]OpeningSearchCache{
+		"":                                {TTL: 5 * time.Minute, MaxBytes: 32 << 20},
+		`{"ttl": "7m", "maxBytes": 1024}`: {TTL: 7 * time.Minute, MaxBytes: 1024},
+	} {
+		cfg, err := load(cache)
+		if err != nil || cfg.HubAPIServer.OpeningSearchCache != want {
+			t.Fatalf("cache %q = %+v, %v", cache, cfg.HubAPIServer.OpeningSearchCache, err)
+		}
+	}
+	for cache, want := range map[string]string{
+		`{"ttl": "8m", "maxBytes": 1024}`: "at most 7m0s",
+		`{"ttl": "0s", "maxBytes": 1024}`: "must be positive",
+		`{"ttl": "5m", "maxBytes": 0}`:    "maxBytes must be positive",
+		`{"maxBytes": 1024}`:              "openingSearchCache.ttl",
+	} {
+		if _, err := load(cache); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("cache %s: error = %v, want %q", cache, err, want)
+		}
+	}
+}
+
 func TestLoadFileRejectsMissingOfferedPlans(t *testing.T) {
 	passwordFile := filepath.Join(t.TempDir(), "password")
 	path := writeConfig(t, passwordFile, "")

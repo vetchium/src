@@ -7,6 +7,7 @@ import (
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
 
+	"backend/internal/answercache"
 	"backend/internal/apiserver"
 	"backend/internal/appconfig"
 	"backend/internal/blocksclient"
@@ -184,7 +185,10 @@ func run(log *slog.Logger, address string) error {
 			Remote:  openingsearch.Relay{Client: openings},
 			Home:    directoryspec.TenantID(cfg.TenantID),
 			Tenants: countries.TenantIDs(),
-			Log:     log,
+			Cache: answercache.New(cfg.HubAPIServer.OpeningSearchCache.TTL,
+				cfg.HubAPIServer.OpeningSearchCache.MaxBytes, nil),
+			Pauses: openingsearch.NewPauses(nil),
+			Log:    log,
 		},
 		Pictures:         pictures,
 		PictureURLs:      pictures,

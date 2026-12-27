@@ -916,6 +916,46 @@ test("search-openings and suggest-opening-orgs find the Openings of another coun
   }
 });
 
+test("search-openings keeps another tenant's answer by fixed filters for every user, and no other answer", async ({
+  request,
+}) => {
+  const emails = [viewerEmail(), viewerEmail()];
+  const created: TestOrg[] = [];
+  const hub = new HubAPI(request, "sgp");
+  try {
+    const [first, second] = emails.map(
+      (email, index) =>
+        seedActiveHubUser("sgp", email, `Cache reader ${index}`).sessionToken,
+    );
+    if (first === undefined || second === undefined) {
+      throw new Error("missing Hub session");
+    }
+    const word = token();
+    const remote = await createOrg(request, "usa1", created);
+    const early = await publishOpening(remote, content(`${word} early`));
+    const fixed: SearchOpeningsRequest = { org_domain: remote.org.domain };
+    expect(numbers(await search(hub, first, fixed))).toEqual([
+      early.opening_number,
+    ]);
+    const late = await publishOpening(remote, content(`${word} late`));
+    const both = [late.opening_number, early.opening_number];
+    // The same search is answered from memory, for this user as for another.
+    expect(numbers(await search(hub, second, fixed))).toEqual([
+      early.opening_number,
+    ]);
+    // Another page size is another answer, and a keyword is never kept.
+    expect(numbers(await search(hub, second, { ...fixed, limit: 5 }))).toEqual(
+      both,
+    );
+    expect(
+      numbers(await search(hub, second, { ...fixed, keyword: word })),
+    ).toEqual(both);
+  } finally {
+    await cleanupOrgs(created);
+    for (const email of emails) cleanupHubUser(email, "sgp");
+  }
+});
+
 test("search-openings and suggest-opening-orgs reject malformed, invalid, and unauthenticated requests", async ({
   request,
 }) => {
