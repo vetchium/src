@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DeliverEventRequest } from "typespec/federation/events";
+import { EventOriginMismatchError } from "typespec/problem/federation/events";
 import {
   cleanupGlobalHubPrincipal,
   cleanupHubUser,
@@ -35,6 +36,11 @@ function outcome(response: MeshResponse): { status: number; body: string } {
   return { status: response.status, body: JSON.stringify(response.body) };
 }
 
+function expectOriginMismatch(sent: { status: number; body: string }): void {
+  expect(sent.status, sent.body).toBe(EventOriginMismatchError.status);
+  expect(JSON.parse(sent.body).type).toBe(EventOriginMismatchError.type);
+}
+
 test("a number is refused from a tenant that does not hold it, and follows its holder between two attempts of one message", async ({
   apiCoverage,
 }) => {
@@ -67,8 +73,7 @@ test("a number is refused from a tenant that does not hold it, and follows its h
     seedGlobalHubPrincipal(reader.hubUserDID, "usa1", alias);
 
     // deu claims sgp's number.
-    const spoofed = deliver("deu");
-    expect(spoofed.body).toContain("problem");
+    expectOriginMismatch(deliver("deu"));
     expect(receipts()).toBe("0");
 
     // sgp sent it once before and usa1 kept the receipt.
@@ -79,7 +84,7 @@ test("a number is refused from a tenant that does not hold it, and follows its h
     // message (CS-MSG-004), and the old holder no longer speaks for it.
     setHolder(sgp, "deu");
     expect(deliver("deu").body).toContain('"duplicate"');
-    expect(deliver("sgp").body).toContain("problem");
+    expectOriginMismatch(deliver("sgp"));
     expect(receipts()).toBe("1");
   } finally {
     setHolder(sgp, "sgp");

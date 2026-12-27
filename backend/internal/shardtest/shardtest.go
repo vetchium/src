@@ -103,9 +103,9 @@ func (h Holders) Tenant(
 	return tenant, known
 }
 
-// Number is the number that tests give their accounts where any number other
-// than the column default's 1 would show a write that names none. It is one that
-// a message can carry.
+// Number is the number that tests give their accounts. No column defaults to a
+// number of its own, so a write that names none fails. It is one that a message
+// can carry.
 const Number int32 = 103
 
 // Sender and Elsewhere are the numbers of accounts that send messages to a

@@ -451,7 +451,18 @@ test("with the directory down, a request that names an account to look up fails 
       headers: { "Idempotency-Key": completeKey },
       data: { signup_token: token, password: `Password!${randomUUID()}` },
     });
-    expect(complete.status(), await complete.text()).not.toBe(201);
+    expect(complete.status(), await complete.text()).toBe(202);
+    expect(await complete.json()).toEqual({
+      operation_id: expect.any(String),
+    });
+    expect(
+      sqlScalarForTenant(
+        "sgp",
+        `SELECT count(*) FROM vetchium.hub_users
+         WHERE email_address = ${sqlLiteral(newEmail)}
+           AND hub_user_state = 'active'`,
+      ),
+    ).toBe("0");
     // An alias is accepted as a pending operation, and the worker cannot
     // finish it: it has tried and failed, and tries again.
     const alias = await hub.setAlias(
@@ -499,8 +510,17 @@ test("with the directory down, a request that names an account to look up fails 
       { challenge_id, code },
       { token: user.token, idempotencyKey: cast.key(user) },
     );
-    expect(confirmed.status(), await confirmed.text()).not.toBe(200);
-    expect(confirmed.status()).not.toBe(204);
+    expect(confirmed.status(), await confirmed.text()).toBe(202);
+    expect(await confirmed.json()).toEqual({
+      operation_id: expect.any(String),
+    });
+    expect(
+      sqlScalarForTenant(
+        "sgp",
+        `SELECT email_address FROM vetchium.hub_users
+         WHERE hub_user_did = ${sqlLiteral(user.did)}::uuid`,
+      ),
+    ).toBe(user.email);
     const org = await new OrgsAPI(request, "sgp").post(
       "/request-signup",
       {

@@ -166,6 +166,63 @@ test("the compiled OpenAPI document carries the Hub interview states", async () 
   );
 });
 
+// Names every property that an operation's parameters, request, or responses,
+// problems included, can carry, with the schemas it refers to.
+function memberNames(
+  document: { components: { schemas: Record<string, unknown> } },
+  operation: unknown,
+): Set<string> {
+  const names = new Set<string>();
+  const seen = new Set<string>();
+  const walk = (node: unknown) => {
+    if (typeof node !== "object" || node === null) return;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "$ref" && typeof value === "string" && !seen.has(value)) {
+        seen.add(value);
+        walk(document.components.schemas[value.split("/").at(-1) ?? ""]);
+      }
+      if (key === "properties" && typeof value === "object" && value !== null) {
+        for (const name of Object.keys(value)) names.add(name);
+      }
+      walk(value);
+    }
+  };
+  walk(operation);
+  return names;
+}
+
+// CS-GEN-004: users see the data country and the location, never a number.
+test("no Hub, Orgs, or Admin operation carries a country_shard", async () => {
+  const document = JSON.parse(
+    await readFile(
+      path.join(root, "tsp-output", "schema", "openapi.json"),
+      "utf8",
+    ),
+  );
+  const found: string[] = [];
+  let browser = 0;
+  let tenantToTenant = 0;
+  for (const [route, operations] of Object.entries(document.paths)) {
+    for (const [method, operation] of Object.entries(operations as object)) {
+      const numbered = [...memberNames(document, operation)].filter((name) =>
+        name.includes("country_shard"),
+      );
+      if (/^\/api\/(hub|orgs|admin)\//.test(route)) {
+        browser += 1;
+        if (numbered.length > 0) {
+          found.push(`${method} ${route}: ${numbered.join(", ")}`);
+        }
+      } else if (numbered.length > 0) {
+        tenantToTenant += 1;
+      }
+    }
+  }
+  assert.deepEqual(found, []);
+  // The walk reaches the operations and follows their references.
+  assert.ok(browser > 200, `${browser} browser operations`);
+  assert.ok(tenantToTenant > 0, "no operation between services has a number");
+});
+
 test("the compiled OpenAPI document carries the Capability vocabulary", async () => {
   const schema = await namespacedSchema("Orgs.Marketplace.Capability");
   assert.deepEqual(schema["x-vetchium-known-values"], capabilityValues);
