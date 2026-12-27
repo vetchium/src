@@ -620,8 +620,7 @@ typespec-check-ready: typespec-deps
 	cd typespec && npm run format:check
 	cd typespec && npm run typecheck
 	cd typespec && npm run test:ts
-	# Failure ignored until TypeSpec ships tar 8: docs/todo.md.
-	-cd typespec && npm audit --audit-level=high
+	cd typespec && npm audit --audit-level=high
 	cd typespec && npm run compile
 	cd typespec && npm run test:openapi
 
