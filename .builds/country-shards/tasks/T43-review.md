@@ -34,7 +34,7 @@ BRIEF "Common rules", and all of `make test`.
 ## Notes
 
 Rounds 1 and 2 (A to D) are fixed. Round 3 found only the minor findings of
-section E, which are fixed. Next: run the full suite.
+section E, which are fixed. All of `make test` passed on `6ad2639f`.
 
 ### E. Round 3, all minor
 
