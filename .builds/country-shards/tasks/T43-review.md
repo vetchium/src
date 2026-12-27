@@ -33,8 +33,9 @@ BRIEF "Common rules", and all of `make test`.
 
 ## Notes
 
-Round 1 is finished: all five reviewers reported. NO finding below is fixed yet.
-Next: fix A, then B and C (Sonnet agents, one after another), run the full
+Round 1 is finished: all five reviewers reported. Every finding of A is fixed;
+none of B or C is fixed yet.
+Next: fix B and C (Sonnet agents, one after another), run the full
 suite, then start round 2 with new Opus reviewers.
 
 "Read" means that the main session also confirmed the code path by reading.
