@@ -55,8 +55,10 @@ which owns the directory commands, digest key, and claim protocol.
   completion) may reveal the home region. There is no unauthenticated
   homed-elsewhere answer at login — it would be an account-enumeration oracle.
   `find-hub-account` names a tenant for every address, made up for an unknown
-  one, so it tests nothing either
-  ([`country-shards.md`](country-shards.md), CS-LOG-003).
+  one ([`country-shards.md`](country-shards.md), CS-LOG-003). It hides accounts
+  only in part, which is accepted: an unlikely or changing answer can help a
+  person guess whether an address has an account
+  ([design, section 6](../docs/shard-design/README.md)).
 - **GU-SIG-002** Find the account of the address before the idempotent
   transaction opens: a local user that is not `provisioning`, else
   `resolve-hub-account-email` naming another tenant. Call the directory for
@@ -205,10 +207,10 @@ Federated routing and migration use `federation.md`. In addition:
 
 - Follow edges belong to the follower; mutual connections need a deterministic
   owner. Applications, interviews, and offers stay with the hiring Org.
-- A destination rechecks its active email-domain allowlist and must offer the
-  user's plan before handover. Resolve destination email collisions
-  explicitly; equal emails never merge accounts. Preserve the DID and permanent
-  handle.
+- A migration moves a whole `country_shard`, never one account (CS-GEN-001).
+  The destination must offer every plan that the accounts of the number hold
+  before the move. The signup allowlist gates signup only. Preserve each DID
+  and permanent handle; equal emails never merge accounts.
 - Derive expansion reports from aggregate tenant counts by residence and
   activity; never centralize individual business data for reporting.
 

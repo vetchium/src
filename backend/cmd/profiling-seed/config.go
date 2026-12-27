@@ -23,8 +23,8 @@ const (
 )
 
 // regionTable lists the profiling tenants and the countries of their users,
-// two each, so that every tenant holds two country shard numbers. Each country
-// must be one that Hub signup offers the tenant.
+// two each, so that the seeded accounts of every tenant use two country shard
+// numbers. Each country must be one that Hub signup offers the tenant.
 var regionTable = []struct {
 	id        string
 	countries []string

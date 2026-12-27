@@ -132,7 +132,7 @@ therefore run one at a time.
 commands against one Opening. Median applications each second of three runs, on
 an Apple M3 Pro (12 cores, 36 GB) with PostgreSQL in Docker:
 
-| Parallel applicants | Before Q1 to Q4 and Q6 (`69ee4328`) | After |
+| Parallel applicants | Before Q1 to Q4 and Q6 | After |
 | --- | ---: | ---: |
 | 1 | 162 | 159 |
 | 8 | 284 | 281 |
@@ -212,6 +212,10 @@ counted no deadlock. Times are in milliseconds.
 | Sign-in lookup (`find-hub-account`, `find-org`) | 24 | 10.1 | 15.7 | 20.7 |
 | Opening search with fixed filters: other tenants' answers from the cache | 60 | 4.6 | 14.3 | 17.7 |
 | Opening search with a keyword: every tenant asked, no cache | 60 | 18.6 | 33.4 | 39.8 |
+
+The apply and chat rows include repeats, answered `409`, that end early: each
+takes the users in turn and starts again after the last. The sign-in row mixes
+two requests, the password and the second factor.
 
 The cache keeps an answer for 5 minutes, so the first search of the run filled
 it. All four tenants answered.

@@ -67,9 +67,10 @@ code, targets, or text: it can be any Linux or macOS machine.
 ## Deployment
 
 - **PRF-DEP-001** `make profiling GLOBAL_IP=… SGP_IP=… DEU_IP=…` deploys the
-  hosts once and runs the selected sizings on them (PRF-SIZ-008). The only
-  profiling commands are `make profiling` and `make profiling-clean`; the
-  seeder, the load, and `info` are internal goals of `deploy/profiling/Makefile`.
+  hosts once and runs the selected sizings on them (PRF-SIZ-008). The
+  profiling commands are `make profiling`, `make profiling-clean`, and, after a
+  deploy, `make -C deploy/profiling contention` (PRF-LOAD-015). The seeder, the
+  load, and `info` are internal goals of `deploy/profiling/Makefile`.
   Optional: `VMSIZING`, `VMSIZING_FILE`, `LOAD_HOSTS`, `TAG` (default `latest`),
   `REGISTRY`, `PROFILING_SSH_USER` (default
   `$USER`), `PROFILING_SSH_OPTS` (extra `ssh` options for every host and load
@@ -182,8 +183,8 @@ code, targets, or text: it can be any Linux or macOS machine.
 - **PRF-SEED-008** The `seed` goal runs the seeder on the control host
   through SSH local forwards to each host's PostgreSQL, which binds
   `127.0.0.1:5432` only.
-- **PRF-SEED-009** Each tenant holds two country shard numbers: `sgp` SG and
-  MY, `deu` DE and AT. Account `n` takes the first country when `n` is odd and
+- **PRF-SEED-009** The seeded accounts of each tenant use two country shard
+  numbers: `sgp` SG and MY, `deu` DE and AT. Account `n` takes the first country when `n` is odd and
   the second when it is even, and one transaction writes one number. The
   deploy's `country-shards apply` comes first. The services create the key of
   each number (CS-KEY-001); the seeder writes none.

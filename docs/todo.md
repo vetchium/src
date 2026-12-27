@@ -109,7 +109,7 @@ Each item: what is not done, and what must be decided first.
 - The Preferences ideal-job editor in hub-ui shows "Unsaved changes" but does
   not block leaving, because it does not call `useUnsavedChangesGuard`.
 - Timeline fan-out inserts one Timeline row for each follower, and sends one
-  event for each post and tenant (PST-TL-009). Options at scale, each only after
+  event for each post and `country_shard` (PST-TL-009). Options at scale, each only after
   a profiling run shows the need:
   - for an account above a follower limit, insert no rows and merge its newest
     posts into the page at read time;
@@ -183,6 +183,11 @@ Each item: what is not done, and what must be decided first.
 
 ## Orgs
 
+- Fault: a second signup request for an email address replaces the
+  `org_signup_request_id` of the first (`CreateOrgSignupRequest`), also while a
+  completion of the first is in progress. That completion needs the old id, so
+  the signup gets stuck. Decide whether a request with a completion in progress
+  refuses replacement or keeps its id.
 - Production DNS verification uses `1.1.1.1:53`. Confirm it, or run a
   validating resolver per tenant, before launch.
 - Org check-now is meant to be rate-limited at ingress, but no Traefik rate

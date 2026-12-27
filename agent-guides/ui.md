@@ -126,8 +126,8 @@ design (layout, saving, states, copy) is in [`ux.md`](ux.md).
   (`createSessionAPIOrigin`, `createRegionalSessionStorage`).
 - Signed-out flows (sign-in, TOTP, forgot and reset password, signup, emailed
   links) pass their region explicitly, which sends no token. A sign-in carries
-  its region through the challenge to the session. The picker, a link, or
-  another tab never decides where a token goes.
+  its region through the challenge to the session. A link or another tab never
+  decides where a token goes.
 - Emailed links carry `country` and `location`
   ([`country-shards.md`](country-shards.md), CS-SGN-004); read them only with
   `regionFromEmailLink`. A missing or unknown pair shows the invalid-link state;

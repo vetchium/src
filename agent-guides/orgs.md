@@ -237,7 +237,8 @@ by the `workers` schedule and check-now.
   explains the two emails, the TXT record, and the private link before
   submission. The sent state offers no way to change the address.
 - Sign-in and forgot password ask for the domain and email address and find the
-  tenant with `find-org`; neither asks for a region.
+  tenant with `find-org`; neither asks for a tenant or a country, except by
+  CS-LOG-006 ([`country-shards.md`](country-shards.md)).
 - `orgs-ui` provides signup request, the private-link
   completion page (which requires accepting the terms), the public terms
   page, sign-in, the TOTP

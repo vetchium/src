@@ -389,11 +389,6 @@ The 134 tables:
   record of a password reset for an unknown email address. Those rows use the
   number 0. A migration never copies them. A constraint refuses 0 in all other
   tables.
-- Two shared ledgers, `idempotency_ledger` and `audit_events`, also hold rows
-  that belong to no account. Examples are an admin's idempotency record, and the
-  record of a password reset for an unknown email address. Those rows use the
-  number 0. A migration never copies them. A constraint refuses 0 in all other
-  tables.
 - An audit event about an account uses the number of that account, also when an
   admin did the action.
 - `audit_events.tenant_id` records where the event occurred, and a migration

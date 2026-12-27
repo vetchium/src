@@ -2,8 +2,8 @@
 
 Applies to global identity and routing, the global directory and its claims,
 the identity digest key, tenant-to-tenant commands, cross-tenant projections,
-principal migration, and every workflow whose authoritative data lives outside
-the caller's tenant. Deployment, certificates, and networks are in
+`country_shard` migration, and every workflow whose authoritative data lives
+outside the caller's tenant. Deployment, certificates, and networks are in
 [`mesh-topology.md`](mesh-topology.md); Hub signup and account email changes
 are in [`hub-signup.md`](hub-signup.md).
 
@@ -28,9 +28,11 @@ are in [`hub-signup.md`](hub-signup.md).
   certificate and applies certificate-derived identity middleware to every
   route. Never register a peer endpoint on the relay mux or expose a relay
   credential to a peer.
-- The browser talks only to its authenticated home tenant. Browser-facing
-  APIs and portals never receive mesh or coordinator credentials, and
-  directory endpoints never appear on portal ingress. Tenant Hub APIs and
+- A signed-in browser talks only to its home tenant. Before sign-in it also
+  calls the account lookups ([`country-shards.md`](country-shards.md),
+  CS-LOG-002). Browser-facing APIs and portals never receive mesh or
+  coordinator credentials, and directory endpoints never appear on portal
+  ingress. Tenant Hub APIs and
   workers call their local mesh API with the relay credential; only the mesh
   API calls the coordinator, with the tenant's mTLS identity.
 - The coordinator and its database are mesh-internal.
@@ -56,17 +58,14 @@ are in [`hub-signup.md`](hub-signup.md).
   separate global claim that may be released and immediately reassigned.
   Handle and alias syntax are disjoint so one `/u/<slug>` lookup is
   unambiguous.
-- A global route is versioned. A cache may choose a destination but never
-  authorizes a caller. Re-resolve on expiry, on relocation responses, and
-  before a security-sensitive homing decision.
-- A message's tenant comes from this tenant's copy of the table at each
-  attempt. A receiver proves the sender by the mTLS certificate and CS-MSG-003
-  ([`country-shards.md`](country-shards.md)), in
-  `backend/internal/federation/msgcheck`.
-- Local authoritative reads continue during a global outage. A remote read may
-  use an unexpired cached route, otherwise it fails within a configured
-  timeout. Every uniqueness decision fails closed when the directory is
-  unavailable.
+- An account's number and the tenant's copy of the table choose a destination
+  (CS-CPY, CS-MSG-001 and CS-MSG-002 in
+  [`country-shards.md`](country-shards.md)). A stored number never authorizes
+  a caller. A receiver proves the sender by the mTLS certificate and
+  CS-MSG-003, in `backend/internal/federation/msgcheck`.
+- Local authoritative reads continue during a global outage. CS-CPY-003 lists
+  the remote work that continues. Every uniqueness decision fails closed when
+  the directory is unavailable.
 - Every directory mutation runs inside `runCommand`
   (`backend/internal/globaldirectory`), which writes the command ledger,
   `global_audit_events`, and `global_outbox_events` in the same transaction.
@@ -502,9 +501,9 @@ Global uniqueness is a directory invariant, so signup, slug, and account-email
 changes use reservation/finalization state machines, not outbox-only writes.
 
 - Signup atomically reserves a provisioning DID, permanent handle, account
-  email digest, and home tenant. The tenant then creates a non-loginable local
-  account. A conditional global transition activates the route; only then may
-  the local account become active and mint a session.
+  email digest, and `country_shard` number. The tenant then creates a
+  non-loginable local account. A conditional global transition activates the
+  route; only then may the local account become active and mint a session.
 - Persist signup completion before contacting the directory: its encrypted
   provisioning payload, request digest, account email digest, DID, handle, and
   stable reserve and activate command ids live in the tenant operation row.
@@ -546,10 +545,12 @@ changes use reservation/finalization state machines, not outbox-only writes.
     conditional release of the new alias in one transaction — never leave a
     paid slug on a downgraded profile. Downgrade cleanup and this compensation
     are both release requests on the same retryable protocol.
-- Principal migration freezes source writes, copies authoritative state and
-  both sides of the reliability ledgers, verifies the copy, performs one
-  versioned global routing flip, and keeps forwarding evidence for stale
-  callers. Never reuse account-deletion cascades for migration cleanup.
+- Migration moves a whole `country_shard`, never one account, and is not built
+  ([design, section 10](../docs/shard-design/README.md)). It stops writes to
+  the number, copies its rows, reliability ledgers, and files, verifies the
+  copy, and changes the tenant of the number in the directory. A stale caller
+  then gets CS-MSG-002. Never reuse account-deletion cascades for migration
+  cleanup.
 
 ## Reads and privacy
 
@@ -573,11 +574,12 @@ changes use reservation/finalization state machines, not outbox-only writes.
 ## Verification
 
 - Test command loss before and after send, lost responses, duplicate and
-  changed-digest delivery, recovery-worker replay, stale routing, migration
-  during retry, out-of-order events, directory outage, and receiver outage.
+  changed-digest delivery, recovery-worker replay, a stale table, a number
+  that moves during a retry, out-of-order events, directory outage, and
+  receiver outage.
 - Assert every committed mutation has exactly one audit event and one
   replayable outcome, and retries create no duplicate business rows or audit
   events.
-- Exercise certificate rejection, tenant-identity mismatch, expired routes,
-  unauthorized homing claims, and the absence of private fields on every mesh
+- Exercise certificate rejection, tenant-identity mismatch, a number that the
+  caller does not hold, and the absence of private fields on every mesh
   response.

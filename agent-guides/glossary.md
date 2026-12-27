@@ -7,8 +7,11 @@ Applies to product terms in prompts, specifications, code, and UI text.
 - Hub user — an individual with a profile, in the Hub portal.
 - Org — an employer or agency, in the Orgs portal; also called a company.
 - Org user — a person acting inside one org; tenant-local, not a federation principal; unique per (org, email), so one email may belong to users of several orgs.
-- Admin — a platform maintainer; tenant-local, scoped to one country.
-- Principal — a Hub user or an org: the two things that own data, are routable, and can migrate.
+- Admin — a platform maintainer; tenant-local.
+- Principal — a Hub user or an org: the two things that own data and are routable.
+- Account — a principal that has signed up.
+- Data country — the primary country selected at signup; it decides where the account's data is stored.
+- `country_shard` — all accounts of one data country in one tenant, with a permanent number ([`country-shards.md`](country-shards.md)).
 - DID (`_did`) — a principal's stable, opaque, never-reused UUID; encodes no location and never leaves the backend and private mesh (browser APIs use a Hub user's handle or an org's domain).
 - OID (`_oid`) — a seeded configuration id (language, plan, capability, opening tag), byte-identical in every tenant, never minted at runtime.
 - Handle — a Hub user's globally unique, permanent, generated name in the canonical `/u/<handle>` URL; never reassigned.
@@ -17,8 +20,8 @@ Applies to product terms in prompts, specifications, code, and UI text.
 - Alias — one optional, globally unique, human-chosen `/u/<alias>` label from the Silver plan; not canonical, released immediately when changed, deleted, or lost on downgrade.
 - Follow — one-way interest for network-opportunity discovery and warm endorsement suggestions; not evidence of working together and grants no endorsement privilege.
 - Domain — an org's DNS-verified domain; globally unique, owned by one org at a time; one is primary.
-- Home tenant — the tenant holding a principal's authoritative rows and credentials; every principal is single-homed.
-- Migration — moving a principal to another tenant: a fenced flip of one versioned global routing row.
+- Home tenant — the tenant that holds a principal's `country_shard`, authoritative rows, and credentials; every principal is single-homed.
+- Migration — moving a `country_shard` to another tenant; one account never moves alone. Not built.
 
 ## Orgs
 

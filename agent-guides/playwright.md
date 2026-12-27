@@ -59,8 +59,9 @@ count. Any test may run at any moment, on any worker, repeatedly.
   `apiOrigin(tenant)` (`lib/portals.ts`). Admin stays at
   `admin-ui.<region>.localhost`, the config `baseURL` (`PLAYWRIGHT_BASE_URL`
   overrides it).
-- A test signing in through a portal explicitly chooses its region on the page.
-  `rememberRegion` sets preferences only for flows that use preselection.
+- A test signing in through a portal fills the email address, or the Org domain,
+  and chooses no region. `chooseRegion` (`lib/region-ui.ts`) sets the region
+  select of Hub user search.
 - Read emailed links with `emailedLinkToken` (checks `location=`) and open them
   as emailed; build one with `linkPlace`.
 
