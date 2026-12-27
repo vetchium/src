@@ -7,8 +7,8 @@ which owns the directory commands, digest key, and claim protocol.
 ## Signup ownership
 
 - Signup is one form at `/signup`: display name, email, data country, and
-  the region. The country selects the first eligible region the country table
-  lists for it, shown as a summary with Change when there is another. The preferred
+  where the data is stored (CS-SGN-001). With several eligible tenants a
+  location field starts on the first one the country table lists. The preferred
   language is the header's language at submit; never ask for it again.
 - Nothing typed leaves the browser, or enters a URL, before submit.
 - Send email, display name, and every later signup request only to the chosen

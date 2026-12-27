@@ -13,9 +13,3 @@ export function eligibleRegions(
     return region?.hubSignupEnabled ? [region] : [];
   });
 }
-
-export function recommendedRegion(
-  country: string | undefined,
-): PortalRegion | undefined {
-  return eligibleRegions(country)[0];
-}

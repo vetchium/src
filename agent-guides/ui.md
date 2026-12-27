@@ -116,8 +116,8 @@ design (layout, saving, states, copy) is in [`ux.md`](ux.md).
   `@vetchium/portal-ui/account-lookup`, CS-LOG-002) and the request only to
   the tenant it names; they show `HomeCountryFields` only when no tenant can
   look accounts up. Orgs sign-in and forgot-password send only to the chosen
-  region and show `RegionPicker` first; Hub signup fills the region from the
-  chosen country and lets it be changed
+  region and show `RegionPicker` first; Hub signup takes the region from the
+  chosen country and shows `DataLocation`
   ([`hub-signup.md`](hub-signup.md)), and Orgs signup lists eligible regions
   directly. Orgs sign-in starts empty, ignores remembered and link regions, and
   requires an explicit choice before submission. The sign-in that ends Hub

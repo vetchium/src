@@ -116,18 +116,15 @@ export const en = {
     countryHelp:
       "Shown on your profile. You can still apply to jobs worldwide.",
     countryPlaceholder: "Select a country",
-    regionLabel: "Account region",
-    regionHelp:
-      "Where your account is stored. You pick it when you sign in, and can't change it later.",
-    change: "Change",
-    changeRegionLabel: "Change account region",
-    recommendedRegion: "{{region}} (recommended)",
+    location: "Location of your data",
+    stored: "Your data will be stored in {{location}}.",
+    staysPut:
+      "Changing the country on your profile later does not move your data.",
     noRegions: "Signup isn't open in this country yet.",
     action: "Email me a link",
     sentTitle: "Check your email",
     sentBody:
       "If <strong>{{email}}</strong> can be used, a link to finish signup is on its way.",
-    accountRegion: "Account region: {{region}}",
     resend: "Send again",
     resent: "Sent again. Only the newest link works.",
     differentEmail: "Use a different email",
@@ -139,7 +136,8 @@ export const en = {
     documentTitle: "Complete signup | Vetchium",
     title: "Set your password",
     deadLinkTitle: "This link doesn't work",
-    description: "Account region: {{region}}. You'll be signed in right away.",
+    description:
+      "Your data will be stored in {{location}}. You'll be signed in right away.",
     missingToken: "This signup link is incomplete.",
     creatingFor: "Creating account for <strong>{{email}}</strong>",
     loading: "Loading signup link",
@@ -232,9 +230,9 @@ export const en = {
     openingNotFound:
       "This Opening was not found. It may have been closed or removed.",
     signupCountryNotAvailable:
-      "This region does not accept signup for that country. Choose another region.",
+      "This location does not accept signup for that country. Choose another location or try again later.",
     signupUnavailable:
-      "This region is not accepting signup for your country. Choose another region.",
+      "This location is not accepting signup for your country. Choose another location or try again later.",
     generic: "Something went wrong. Please try again.",
     invalidCredentials: "The email address or password is incorrect.",
     userDisabled:

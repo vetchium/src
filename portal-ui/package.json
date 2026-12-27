@@ -10,6 +10,7 @@
     "./account-lookup": "./src/account-lookup.ts",
     "./api": "./src/api.ts",
     "./auth": "./src/auth.tsx",
+    "./data-location": "./src/data-location.tsx",
     "./date-time": "./src/date-time.ts",
     "./document-title": "./src/document-title.ts",
     "./errors": "./src/errors.tsx",

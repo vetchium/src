@@ -10,16 +10,14 @@ export function apiOrigin(tenant: TestTenant): string {
   return `http://${tenant}.api.vetchium.localhost`;
 }
 
-// Regional preferences used by signup and password recovery.
+// The Orgs regional preference used by signup and password recovery.
 const regionKeys = {
-  hub: "vetchium.hub.region",
   orgs: "vetchium.orgs.region",
 } as const;
 
 /**
  * Starts every page in `context` with `tenant` remembered as the portal's
- * preference. Sign-in ignores it: Orgs requires a choice on the page, and Hub
- * looks the account up.
+ * preference. Orgs sign-in ignores it and requires a choice on the page.
  */
 export async function rememberRegion(
   context: BrowserContext,

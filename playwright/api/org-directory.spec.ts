@@ -17,6 +17,7 @@ import { meshRelayRequest } from "../lib/mesh.ts";
 
 const ROUTES = [
   "resolve-org-domain",
+  "resolve-org-sign-in-domain",
   "resolve-principal",
   "reserve-org-principal",
   "activate-org-principal",
@@ -126,6 +127,7 @@ async function activeOrg(call: Call, tenant: TestTenant, domain: string) {
 function invalidBody(route: Route): unknown {
   switch (route) {
     case "resolve-org-domain":
+    case "resolve-org-sign-in-domain":
       return { domain: "localhost" };
     case "resolve-principal":
       return { principal_type: "org", principal_did: "not-a-uuid" };
@@ -180,6 +182,11 @@ for (const transport of transports) {
       const domain = uniqueOrgDomain();
       const dids: string[] = [];
       try {
+        expectProblem(
+          await call("usa1", "resolve-org-sign-in-domain", { domain }),
+          404,
+          "vetchium-problem-details/directory-entry-not-found",
+        );
         const reserve = reservation("sgp", domain);
         dids.push(reserve.org_did);
         expectOrg(
@@ -273,6 +280,21 @@ for (const transport of transports) {
           "active",
           null,
         );
+        // A released domain routes nothing, but still finds its last Org at
+        // sign-in.
+        expectProblem(
+          await call("usa1", "resolve-org-domain", { domain }),
+          404,
+          "vetchium-problem-details/directory-entry-not-found",
+        );
+        const lastOwner = await call("usa1", "resolve-org-sign-in-domain", {
+          domain,
+        });
+        expect(lastOwner.status, JSON.stringify(lastOwner.body)).toBe(200);
+        expect(lastOwner.body).toMatchObject({
+          org_did: reserve.org_did,
+          country_shard_id: countryShardID("sgp"),
+        });
         const claim = {
           command_id: randomUUID(),
           org_did: reserve.org_did,

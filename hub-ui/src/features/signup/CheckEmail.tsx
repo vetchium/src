@@ -9,7 +9,7 @@ import { APIErrorAlert } from "../../components/common/APIErrorAlert";
  * whether the address could be used. */
 export function CheckEmail({
   email,
-  region,
+  location,
   resending,
   resent,
   error,
@@ -17,7 +17,7 @@ export function CheckEmail({
   onDifferentEmail,
 }: {
   email: string;
-  region: string;
+  location: string;
   resending: boolean;
   resent: boolean;
   error: unknown;
@@ -54,7 +54,7 @@ export function CheckEmail({
         />
       </Typography.Text>
       <Typography.Text type="secondary">
-        {t("signup.accountRegion", { region })}
+        {t("signup.stored", { location: t(`location.${location}`) })}
       </Typography.Text>
       {resent ? (
         <Alert type="success" showIcon title={t("signup.resent")} />

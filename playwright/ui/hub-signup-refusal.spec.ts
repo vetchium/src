@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { stubSignupDetails } from "../lib/hub-ui-stubs.ts";
 import { HUB_PORTAL, linkPlace } from "../lib/portals.ts";
 
-test("a signup completion policy refusal offers a new region choice", async ({
+test("a signup completion policy refusal offers to start signup again", async ({
   page,
 }) => {
   await stubSignupDetails(page);
@@ -28,7 +28,7 @@ test("a signup completion policy refusal offers a new region choice", async ({
     .click();
   await expect(
     page.getByText(
-      "This region is not accepting signup for your country. Choose another region.",
+      "This location is not accepting signup for your country. Choose another location or try again later.",
     ),
   ).toBeVisible();
   await page.getByRole("link", { name: "Start signup again" }).click();

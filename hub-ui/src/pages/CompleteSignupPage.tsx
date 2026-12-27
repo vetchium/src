@@ -22,11 +22,10 @@ import { hubAPI } from "../api/hub";
 import { useIdempotencyKey } from "../api/idempotency";
 import { usePendingOperations } from "../app/PendingOperationContext";
 import { usePreferences } from "../app/PreferencesContext";
-import { regionStore, regionTable } from "../app/regions";
+import { regionTable } from "../app/regions";
 import { useAuth } from "../auth/AuthContext";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { FieldLabel } from "../components/common/FieldLabel";
-import { regionName } from "../features/regions/names";
 import { countryName } from "../i18n/countries";
 
 interface AccountValues {
@@ -68,7 +67,6 @@ function HomedElsewhere({ error }: { error: unknown }) {
 
 export function CompleteSignupPage() {
   const { t } = useTranslation();
-  const { language } = usePreferences();
   const auth = useAuth();
   const navigate = useNavigate();
   const [search] = useSearchParams();
@@ -113,7 +111,6 @@ export function CompleteSignupPage() {
             return null;
           }
           key.rotate();
-          regionStore.remember(tenantId);
           setCreated(true);
         }
         setWaiting(false);
@@ -196,7 +193,7 @@ export function CompleteSignupPage() {
               {created ? null : (
                 <Typography.Text type="secondary">
                   {t("completeSignup.description", {
-                    region: regionName(t, region, language),
+                    location: t(`location.${region.location}`),
                   })}
                 </Typography.Text>
               )}

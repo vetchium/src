@@ -57,6 +57,11 @@ const email = (page: Page) =>
   page.getByRole("textbox", { name: "Email", exact: true });
 const country = (page: Page) =>
   page.getByRole("combobox", { name: "Country you live in" });
+const location = (page: Page) =>
+  page.getByRole("combobox", { name: "Location of your data" });
+const storage = (page: Page) => page.getByTestId("signup-location");
+const storedIn = (place: string) =>
+  `Your data will be stored in ${place}. Changing the country on your profile later does not move your data.`;
 const send = (page: Page) =>
   page.getByRole("button", { name: "Email me a link" }).click();
 
@@ -169,14 +174,35 @@ test("each signup field explains itself to the keyboard and the pointer", async 
   );
   await page.keyboard.press("Escape");
   await searchAndChooseOption(page, country(page), "Singapore");
-  await page
-    .getByRole("button", { name: "About Account region", exact: true })
-    .click();
+  // One tenant holds Singapore: the location is stated, not asked.
+  await expect(storage(page)).toHaveText(storedIn("Singapore"));
+  await expect(location(page)).toHaveCount(0);
+});
+
+test("a changed country moves the second request to its tenant", async ({
+  page,
+}) => {
+  const requests = await stubSignup(page);
+  await fillForm(page);
+  await send(page);
   await expect(
-    page.getByText(
-      "Where your account is stored. You pick it when you sign in, and can't change it later.",
-    ),
+    page.getByRole("heading", { name: "Check your email" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Use a different email" }).click();
+  await searchAndChooseOption(page, country(page), "India");
+  await expect(storage(page)).toHaveText(storedIn("India"));
+  await send(page);
+  await expect(
+    page.getByText("Your data will be stored in India.", { exact: true }),
+  ).toBeVisible();
+
+  expect(requests.map((request) => new URL(request.url()).host)).toEqual([
+    "sgp.api.vetchium.localhost",
+    "ind1.api.vetchium.localhost",
+  ]);
+  expect(body(requests[0]).data_country).toBe("SG");
+  expect(body(requests[1]).data_country).toBe("IN");
+  expect(key(requests[1])).not.toBe(key(requests[0]));
 });
 
 test("the header's language when sent is the email's language, with no second language field", async ({
@@ -239,7 +265,7 @@ test("a sent link can be sent again or to another address", async ({
   await expect(email(page)).toBeFocused();
   await expect(email(page)).toHaveValue("typo@example.com");
   await expect(name(page)).toHaveValue(" Example Person ");
-  await expect(page.getByTestId("signup-region")).toHaveText("Singapore");
+  await expect(storage(page)).toHaveText(storedIn("Singapore"));
   await email(page).fill("right@example.com");
   await send(page);
   await expect(page.getByText("right@example.com")).toBeVisible();
@@ -266,24 +292,20 @@ test("a refused email domain is the email field's error", async ({ page }) => {
   expect(key(requests[1])).not.toBe(key(requests[0]));
 });
 
-test("a region that refuses signup opens the region choice", async ({
+test("after a location refuses signup, another can be chosen", async ({
   page,
 }) => {
   const requests = await stubSignup(page, refused(SignupUnavailableError));
-  // Two regions hold Canada in CI, so there is another one to choose.
+  // Two tenants hold Canada in CI, so there is another one to choose.
   await fillForm(page, "person@example.com", "Canada");
   await send(page);
   await expect(page.getByRole("alert")).toContainText(
-    "This region is not accepting signup for your country. Choose another region.",
+    "This location is not accepting signup for your country. Choose another location or try again later.",
   );
-  await chooseOption(
-    page,
-    page.getByRole("combobox", { name: "Account region" }),
-    "Singapore",
-  );
+  await chooseOption(page, location(page), "Singapore");
   await send(page);
   await expect(
-    page.getByText("Account region: Singapore", { exact: true }),
+    page.getByText("Your data will be stored in Singapore.", { exact: true }),
   ).toBeVisible();
   expect(new URL(requests[1]?.url() ?? "").host).toBe(
     "sgp.api.vetchium.localhost",

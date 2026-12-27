@@ -122,18 +122,15 @@ export const de = {
     countryHelp:
       "In Ihrem Profil sichtbar. Sie können sich trotzdem weltweit bewerben.",
     countryPlaceholder: "Land auswählen",
-    regionLabel: "Kontoregion",
-    regionHelp:
-      "Hier wird Ihr Konto gespeichert. Sie wählen sie bei der Anmeldung und können sie später nicht ändern.",
-    change: "Ändern",
-    changeRegionLabel: "Kontoregion ändern",
-    recommendedRegion: "{{region}} (empfohlen)",
+    location: "Standort Ihrer Daten",
+    stored: "Ihre Daten werden hier gespeichert: {{location}}.",
+    staysPut:
+      "Ändern Sie später das Land in Ihrem Profil, bleiben Ihre Daten dort.",
     noRegions: "In diesem Land ist noch keine Registrierung möglich.",
     action: "Link per E-Mail senden",
     sentTitle: "E-Mails prüfen",
     sentBody:
       "Wenn <strong>{{email}}</strong> verwendet werden kann, ist ein Link zum Abschluss der Registrierung unterwegs.",
-    accountRegion: "Kontoregion: {{region}}",
     resend: "Erneut senden",
     resent: "Erneut gesendet. Nur der neueste Link funktioniert.",
     differentEmail: "Andere E-Mail verwenden",
@@ -145,7 +142,8 @@ export const de = {
     documentTitle: "Registrierung abschließen | Vetchium",
     title: "Passwort festlegen",
     deadLinkTitle: "Dieser Link funktioniert nicht",
-    description: "Kontoregion: {{region}}. Sie werden direkt angemeldet.",
+    description:
+      "Ihre Daten werden hier gespeichert: {{location}}. Sie werden direkt angemeldet.",
     missingToken: "Dieser Registrierungslink ist unvollständig.",
     creatingFor: "Konto wird erstellt für <strong>{{email}}</strong>",
     loading: "Registrierungslink wird geladen",
@@ -243,9 +241,9 @@ export const de = {
     openingNotFound:
       "Diese Stelle wurde nicht gefunden. Sie wurde möglicherweise geschlossen oder entfernt.",
     signupCountryNotAvailable:
-      "Diese Region nimmt für dieses Land keine Registrierungen an. Wählen Sie eine andere Region.",
+      "Dieser Standort nimmt für dieses Land keine Registrierungen an. Wählen Sie einen anderen Standort oder versuchen Sie es später erneut.",
     signupUnavailable:
-      "Diese Region nimmt derzeit keine Registrierungen aus Ihrem Land an. Wählen Sie eine andere Region.",
+      "Dieser Standort nimmt derzeit keine Registrierungen aus Ihrem Land an. Wählen Sie einen anderen Standort oder versuchen Sie es später erneut.",
     generic: "Ein Fehler ist aufgetreten. Versuchen Sie es erneut.",
     invalidCredentials: "Die E-Mail-Adresse oder das Passwort ist falsch.",
     userDisabled:

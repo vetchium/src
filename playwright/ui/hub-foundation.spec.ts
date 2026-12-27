@@ -1,7 +1,7 @@
 import { expect, type Locator, test } from "@playwright/test";
 import { stubShellReads } from "../lib/hub-ui-stubs.ts";
 import { expectContinuousNavigationEdge } from "../lib/navigation-edge.ts";
-import { HUB_PORTAL, rememberRegion } from "../lib/portals.ts";
+import { HUB_PORTAL } from "../lib/portals.ts";
 import { searchAndChooseOption } from "../lib/region-ui.ts";
 
 const sessionKey = "vetchium.hub.session";
@@ -557,10 +557,8 @@ test("signup localizes CLDR country names", async ({ page }) => {
 });
 
 test("password sign in stores the returned session and opens the home page", async ({
-  context,
   page,
 }) => {
-  await rememberRegion(context, "hub", "sgp");
   await stubShellReads(page);
   await provideOwnProfile(page);
   await provideMyInfo(page);
@@ -632,10 +630,8 @@ test("an old session asks for password confirmation before security settings", a
 });
 
 test("recovery-code sign in uses text input and can restart", async ({
-  context,
   page,
 }) => {
-  await rememberRegion(context, "hub", "sgp");
   await provideHomeTenant(page);
   await page.route("**/api/hub/login", async (route) => {
     await route.fulfill({

@@ -300,6 +300,18 @@ test("the lookups refuse a malformed request", async ({ request }) => {
       data: {},
     });
     expect(response.status()).toBe(400);
+    expect(await response.json()).toMatchObject({
+      type: "vetchium-problem-details/validation-failed",
+    });
+
+    const unknownField = await request.post(
+      `${apiOrigin("sgp")}${lookup.path}`,
+      { data: { unexpected: true } },
+    );
+    expect(unknownField.status()).toBe(400);
+    expect(await unknownField.json()).toMatchObject({
+      type: "vetchium-problem-details/invalid-json",
+    });
   }
 });
 

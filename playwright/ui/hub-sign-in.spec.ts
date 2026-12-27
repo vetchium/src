@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { TestTenant } from "../lib/admin-db.ts";
-import { HUB_PORTAL, rememberRegion } from "../lib/portals.ts";
+import { HUB_PORTAL } from "../lib/portals.ts";
 import {
   chooseOption,
   cleanupBrowserIdempotency,
@@ -84,19 +84,17 @@ for (const [tenant, residentCountry] of [
 }
 
 test("users of different tenants sign in one after the other in one browser", async ({
-  context,
   hubUser,
   page,
 }) => {
   const first = await hubUser("usa1", { residentCountry: "US" });
   const second = await hubUser("sgp");
-  await rememberRegion(context, "hub", "deu");
   await page.goto(`${HUB_PORTAL}/login`);
   await signIn(page, first);
   await signOut(page);
   const hosts = recordRegionalAPIHosts(page);
   await signIn(page, second);
-  // The remembered tenant of the first user does not skip the lookup.
+  // The tenant of the first user's session does not skip the lookup.
   expect(hosts.slice(0, 2)).toEqual([apiHost("sgp"), apiHost("sgp")]);
 });
 
@@ -107,10 +105,20 @@ test("a mistyped address and a wrong password show the same error", async ({
   const user = await hubUser("usa1", { residentCountry: "US" });
   await page.goto(`${HUB_PORTAL}/login`);
   const alert = page.getByRole("alert");
-  await submitSignIn(page, `mistyped-${user.email}`, user.password);
-  await expect(alert).toHaveText(wrongCredentials);
-  await submitSignIn(page, user.email, `Wrong!${user.password}`);
-  await expect(alert).toHaveText(wrongCredentials);
+  // The first error stays up until the next submit renders, and the button
+  // ignores clicks while it loads: each attempt waits for its own answer.
+  const refused = async (email: string, password: string) => {
+    const answer = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/api/hub/login"),
+    );
+    await submitSignIn(page, email, password);
+    expect((await answer).status()).toBe(401);
+    await expect(alert).toHaveText(wrongCredentials);
+  };
+  await refused(`mistyped-${user.email}`, user.password);
+  await refused(user.email, `Wrong!${user.password}`);
   await signIn(page, user);
 });
 

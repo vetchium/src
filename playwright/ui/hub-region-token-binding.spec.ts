@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Page, Request } from "@playwright/test";
 import { HubAPI } from "../lib/hub-api.ts";
-import { HUB_PORTAL, linkPlace, rememberRegion } from "../lib/portals.ts";
+import { HUB_PORTAL, linkPlace } from "../lib/portals.ts";
 import {
   cleanupBrowserIdempotency,
   cleanupPasswordResetLedger,
@@ -49,14 +49,12 @@ async function expectSessionStillWorksAtSgp(
 }
 
 test("a signed-in user's token is not sent to the region a reset link names", async ({
-  context,
   hubUser,
   page,
   request,
 }) => {
   const user = await hubUser("sgp");
   const resetToken = randomBytes(32).toString("hex");
-  await rememberRegion(context, "hub", "sgp");
   await signInAtSgp(page, user);
 
   const deu = recordRequests(page, "deu.api.vetchium.localhost");
@@ -79,14 +77,12 @@ test("a signed-in user's token is not sent to the region a reset link names", as
 });
 
 test("a signed-in user's token is not sent with a forgot-password request for another tenant", async ({
-  context,
   hubUser,
   page,
   request,
 }) => {
   const user = await hubUser("sgp");
   const other = await hubUser("usa1", { residentCountry: "US" });
-  await rememberRegion(context, "hub", "sgp");
   await signInAtSgp(page, user);
 
   const usa1 = recordRequests(page, "usa1.api.vetchium.localhost");

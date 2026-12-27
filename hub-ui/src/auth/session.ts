@@ -3,7 +3,7 @@ import { isOpaqueToken } from "typespec/common/authentication";
 import { isCountryCode } from "typespec/common/countries";
 import type { AuthenticatedSessionResponse } from "typespec/hub/auth/types";
 import { isFrontendLocale, isHubHandle } from "typespec/hub/types";
-import { regionStore, regionTable } from "../app/regions";
+import { regionTable } from "../app/regions";
 
 export interface StoredSession extends AuthenticatedSessionResponse {
   remembered: boolean;
@@ -63,7 +63,7 @@ export function readSession(): HubSession | null {
 }
 
 /** Stores a session issued by `tenantId`, the region the sign-in was sent
- * to, and remembers that region for the next sign-in page. */
+ * to. */
 export function storeSession(
   session: AuthenticatedSessionResponse,
   { remembered, tenantId }: SessionMetadata,
@@ -77,7 +77,6 @@ export function storeSession(
     remembered,
   };
   storage.store({ tenantId, session: stored }, remembered);
-  regionStore.remember(tenantId);
   return { ...stored, tenantId };
 }
 

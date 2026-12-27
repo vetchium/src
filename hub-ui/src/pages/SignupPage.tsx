@@ -1,5 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
+import { DataLocation } from "@vetchium/portal-ui/data-location";
 import { fieldErrors, localized } from "@vetchium/portal-ui/localized";
+import { findRegion } from "@vetchium/portal-ui/region-selection";
 import {
   Button,
   Card,
@@ -20,22 +22,24 @@ import {
   normalizeRequestSignupRequest,
   type RequestSignupRequest,
 } from "typespec/hub/auth/signup";
-import { SignupCountryNotAvailableError } from "typespec/problem/common";
-import {
-  SignupDomainNotAllowedError,
-  SignupUnavailableError,
-} from "typespec/problem/hub/signup";
+import { SignupDomainNotAllowedError } from "typespec/problem/hub/signup";
 import { isProblem } from "../api/client";
 import { hubAPI } from "../api/hub";
 import { useIdempotencyKey } from "../api/idempotency";
 import { usePreferences } from "../app/PreferencesContext";
+import { regionTable } from "../app/regions";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { FieldLabel } from "../components/common/FieldLabel";
-import { regionNameOf } from "../features/regions/names";
 import { CheckEmail } from "../features/signup/CheckEmail";
-import { RegionChoice } from "../features/signup/RegionChoice";
-import { eligibleRegions, recommendedRegion } from "../features/signup/regions";
+import { eligibleRegions } from "../features/signup/regions";
 import { countryOptions } from "../i18n/countries";
+
+const locationTranslations = {
+  location: "signup.location",
+  stored: "signup.stored",
+  staysPut: "signup.staysPut",
+  locationNames: "location",
+} as const;
 
 type SignupValues = Pick<
   RequestSignupRequest,
@@ -57,7 +61,6 @@ export function SignupPage() {
   const emailInput = useRef<InputRef>(null);
   const country = Form.useWatch("data_country", form);
   const [chosen, setChosen] = useState<string>();
-  const [choosing, setChoosing] = useState(false);
   const [sent, setSent] = useState<Submission>();
   const [resent, setResent] = useState(false);
   const [editingEmail, setEditingEmail] = useState(false);
@@ -65,11 +68,8 @@ export function SignupPage() {
   const lastPayload = useRef<string | null>(null);
 
   const options = eligibleRegions(country);
-  const recommended = recommendedRegion(country);
   const selected =
-    options.find((region) => region.tenantId === chosen) ??
-    recommended ??
-    options[0];
+    options.find((region) => region.tenantId === chosen) ?? options[0];
 
   const signup = useMutation({
     mutationFn: ({ values, tenantId }: Submission) => {
@@ -93,12 +93,6 @@ export function SignupPage() {
     },
     onError: (error) => {
       if (sent !== undefined) return;
-      if (
-        isProblem(error, SignupUnavailableError.type) ||
-        isProblem(error, SignupCountryNotAvailableError.type)
-      ) {
-        setChoosing(true);
-      }
       if (!isProblem(error, SignupDomainNotAllowedError.type)) return;
       form.setFields([
         {
@@ -127,7 +121,7 @@ export function SignupPage() {
       {sent === undefined ? null : (
         <CheckEmail
           email={sent.values.email_address.trim()}
-          region={regionNameOf(t, sent.tenantId, language)}
+          location={findRegion(regionTable, sent.tenantId)?.location ?? ""}
           resending={signup.isPending}
           resent={resent && !signup.isPending && !signup.isError}
           error={signup.error}
@@ -238,22 +232,17 @@ export function SignupPage() {
                 showSearch={{ optionFilterProp: "label" }}
                 placeholder={t("signup.countryPlaceholder")}
                 options={countryOptions(language)}
-                onChange={() => {
-                  setChosen(undefined);
-                  setChoosing(false);
-                }}
+                onChange={() => setChosen(undefined)}
               />
             </Form.Item>
             <Space orientation="vertical" size="middle" className="full-width">
               {selected === undefined ? null : (
-                <RegionChoice
-                  options={options}
+                <DataLocation
+                  regions={options}
                   selected={selected}
-                  recommended={recommended}
-                  choosing={choosing}
                   disabled={signup.isPending}
-                  onChangeRequested={() => setChoosing(true)}
                   onSelect={setChosen}
+                  translations={locationTranslations}
                 />
               )}
               {refusedEmail ? null : <APIErrorAlert error={signup.error} />}
