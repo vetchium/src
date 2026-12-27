@@ -164,7 +164,8 @@ are in [`hub-signup.md`](hub-signup.md).
   and serves only sign-in lookups. The activation of another Org on the domain,
   and a claim by another active Org, delete the released row in the same
   statement; a reservation and its expiry leave it. The Org's own reclaim
-  clears `released_at`.
+  clears `released_at`. A claim and a release first take the domain's advisory
+  lock (`LockOrgDomain`), after the `org_principals` row lock.
 - **GU-DIR-002** `reserve-hub-principal` carries `account_email_digest` and
   `digest_key_id` and inserts a `provisioning` claim in the same statement as
   the principal and handle. Insert the claim before the handle so an email

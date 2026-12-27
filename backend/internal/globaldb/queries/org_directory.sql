@@ -102,6 +102,14 @@ LEFT JOIN vetchium.org_domains AS d
 WHERE p.org_did = sqlc.arg(org_did)
 FOR UPDATE OF p;
 
+-- Orders the claims and releases of one domain. Without it a claim that waits
+-- for a release in progress leaves the released row that it must delete, and
+-- two claims can deadlock on each other's rows.
+-- name: LockOrgDomain :exec
+SELECT pg_advisory_xact_lock(
+    hashtextextended('org-domain:' || sqlc.arg(domain)::text, 0)
+);
+
 -- An active Org takes a domain: its own released row is used again, and the
 -- released row of another Org goes. A unique violation means that another Org
 -- holds the domain, and then nothing changes.

@@ -5,7 +5,7 @@ which changes remove waits. Use it to pick query optimizations. The candidates
 in section 3 are built, except Q5, which is a measurement.
 
 The inventory covers every query in `backend/internal/db/queries/` (779,
-tenant) and `backend/internal/globaldb/queries/` (39, coordinator). It leaves
+tenant) and `backend/internal/globaldb/queries/` (40, coordinator). It leaves
 out the profiling seeder. `country_shard_id` is now part of primary keys and
 foreign keys ([`shard-design/README.md`](shard-design/README.md)). That changed
 no lock mode.
@@ -31,9 +31,9 @@ Each query has one class: the strongest lock behavior in its text.
 | `UPDATE` or `DELETE`, no locking clause | 209 | On the same row |
 | Locking clause that waits | 123 | On the same row |
 | `SKIP LOCKED` (workers) | 46 | The claim skips locked rows. Later writes in the statement can wait |
-| Advisory lock | 4 | 3 wait on the same key. `TryLockHubCountApplication` never waits |
+| Advisory lock | 5 | 4 wait on the same key. `TryLockHubCountApplication` never waits |
 | Partition maintenance | 2 | Yes, for at most the 1 s `lock_timeout` |
-| Total | 818 | |
+| Total | 819 | |
 
 About 400 queries (reads and inserts) run without a row-lock wait in normal
 use. An insert often runs in a transaction that already holds a lock, such as
@@ -158,6 +158,7 @@ A later change to the apply path must keep two things:
 | Post and follower counts | Requests insert delta rows. One worker applies the sums, so no counter row is hot |
 | Idempotency, command, and event advisory locks | The key is one request, command, or event. Only its duplicates wait |
 | `lockUser` in `hubfollows.go` | One user's follows and blocks wait for each other. The lock fixes the row-lock order |
+| `LockOrgDomain` | The key is one domain. Only its claims and releases wait |
 | `LockOrgAICredits` | Reserve and settle use separate transactions, so no lock is held during the model call |
 | `SKIP LOCKED` claims | Workers take different rows |
 | `FOR SHARE` in the fan-out queries | It orders the insert against an unfollow. Two fan-outs do not block each other |
@@ -414,4 +415,4 @@ marks `FOR SHARE`.
 | Insert | 39 | `CreateFederationOperation`, `CreateFederationCommandOperation`, `CreateFederationOutboxEvent`, `CreateFederationOutboxEvents`, `RecordFederationInboxReceipt`, `QueueHubApplicationEmail`, `AuditDroppedHubApplicationNotice`, `InsertHubApplicationNotice`, `InsertHubFollowerDelta`, `InsertHubFollowLog`, `InsertHubPost`, `InsertHubQuotePost`, `InsertHubPostQuoteDelta`, `InsertHubPostRepeatDelta`, `InsertHubPostAuditEvent`, `InsertPendingHubReplyText`, `InsertHubPostReplyDelta`, `CreateIdempotency`, `CreateOrgAIUsageReservation`, `BuyOrgAICreditPack`, `ReadOrgAIUsageTextForAdmin`, `RecordOrgApplicationChanges`, `AssignOrgEngagement`, `CreateOrgContactForHubRequest`, `AuditHubAgencyMessageDeleted`, `InsertHubMessageNotice`, `QueueHubMessageEmail`, `CreateOrgConversationFromRequest`, `PrepareOrgOfferLetterUpload`, `CreateOrgPipelineTemplate`, `RecordProviderApplicationChange`, `ReserveHubPrincipal`, `InsertHubAlias`, `InsertCommandResult`, `InsertGlobalAuditEvent`, `InsertGlobalOutboxEvent`, `InsertAbandonedHubAccountEmailChangeTombstone`, `ReserveOrgPrincipal`, `AddCountryShards` |
 | Upsert | 27 | `CreateAdminInvitation`, `CreateAdminPasswordReset`, `CreateAdminTOTPEnrollment`, `RecordFederationCommandResult`, `AdvanceFederationEventWatermark`, `AdvanceFederationShardEventWatermark`, `UpsertHubApplicationProjection`, `InsertHubUserBlock`, `IncrementHubChatRequestCreations`, `ApplyHubRelationshipChanged`, `CreateHubPasswordReset`, `CreateHubSignupRequest`, `InsertHubTimelineEntry`, `InsertHubTimelineEntries`, `CreateHubTOTPEnrollment`, `UpsertCorrectedActivityFact`, `EnsureOrgApplicant`, `CreateOrgContact`, `UpsertHubAgencyPointer`, `RecordHubSentChatRequest`, `UpsertOrgEngagementProjection`, `InviteOrgUsers`, `CreateOrgPasswordReset`, `CreateOrgSignupRequest`, `CreateOrgTOTPEnrollment`, `RememberAccountCountryShard`, `StoreCountryShards` |
 | Insert, `ON CONFLICT DO NOTHING` | 16 | `InsertHubUserMute`, `RecordHubChatRequestSend`, `EnsureHubRelationship`, `InsertHubPostQuote`, `InsertHubRepeatPost`, `InsertHubPostRepeat`, `InsertHubPostReply`, `CreateHubSignupDomain`, `RecordHubSubscriptionExpiryNotice`, `InsertActivityFact`, `GrantOrgAICredits`, `CreateOrgChatRequestOpeningBlock`, `CreateOrgEngagement`, `CreateOrgListing`, `CreateCountryShardKey`, `EnsureHubRelationshipCopy` |
-| Advisory lock | 4 | `TryLockHubCountApplication`, `LockIdempotency`, `LockOrgAICredits`, `AcquireCommandLock` |
+| Advisory lock | 5 | `TryLockHubCountApplication`, `LockIdempotency`, `LockOrgAICredits`, `AcquireCommandLock`, `LockOrgDomain` |

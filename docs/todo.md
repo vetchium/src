@@ -87,6 +87,10 @@ Each item: what is not done, and what must be decided first.
   withdrawal, and paid content after a downgrade.
 - Account deletion does not exist. It must release the global account-email
   claim.
+- Message emails: `queue_hub_message_emails.go` drops the notice of a user who
+  is not active without an audit event, so `audit_required` would refuse the
+  commit and the queue would stop there. No user can leave `active` today.
+  Audit the dropped notice before accounts can be disabled.
 - Block and unfollow events: the receiver does not check `OwnerHandle`, and
   unfollow reads by it.
 - `validGetMany` (`internal/postsclient`) does not compare the owner handle of

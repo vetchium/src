@@ -15,6 +15,7 @@ import (
 
 	"backend/internal/dbvalue"
 	"backend/internal/directoryclient/directorytest"
+	"backend/internal/globaldb/sqlc"
 )
 
 const claimConflict = "vetchium-problem-details/directory-claim-conflict"
@@ -224,6 +225,70 @@ func TestReleasedOrgDomainIntegration(t *testing.T) {
 	d.assertOwners(domain, third.did, third.did)
 	d.assertOwners("third.example.com", "", "")
 	d.assertRows(domain, 1)
+}
+
+// A claim that waits for a release still deletes the released row, so that the
+// new owner can release the domain later.
+func TestOrgDomainClaimDuringReleaseIntegration(t *testing.T) {
+	d := newReleasedDomains(t)
+	const domain orgs.OrgDomain = "handed-over.example.com"
+	const previous orgs.OrgDomain = "previous.example.com"
+
+	d.signUp(releaser, domain)
+	d.signUp(successor, previous)
+	d.release(successor, previous)
+
+	tx, err := d.pool.Begin(d.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(d.ctx) }()
+	releaserDID, err := dbvalue.ParseUUID(string(releaser.did))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := sqlc.New(tx)
+	if err := lockOrgDomain(d.ctx, q, domain); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := q.MarkOrgDomainReleased(d.ctx, sqlc.MarkOrgDomainReleasedParams{
+		OrgDid: releaserDID, Domain: string(domain),
+	}); err != nil || rows != 1 {
+		t.Fatalf("released rows = %d, %v", rows, err)
+	}
+
+	type result struct {
+		outcome OrgOutcome
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		outcome, err := d.claim(successor, domain)
+		done <- result{outcome, err}
+	}()
+	pid := int32(tx.Conn().PgConn().PID())
+	for waiting := false; !waiting; {
+		if err := d.pool.QueryRow(d.ctx, `SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity
+            WHERE $1 = ANY (pg_blocking_pids(pid)))`, pid).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case early := <-done:
+			t.Fatalf("the claim did not wait: %+v, %v", early.outcome, early.err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := tx.Commit(d.ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	claimed := <-done
+	assertOrgSuccess(t, claimed.outcome, claimed.err,
+		directoryspec.PrincipalActive, domain)
+	d.assertRows(domain, 1)
+	d.release(successor, domain)
+	d.assertOwners(domain, "", successor.did)
 }
 
 func TestReleasedOrgDomainRaceIntegration(t *testing.T) {

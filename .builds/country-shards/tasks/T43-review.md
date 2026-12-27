@@ -36,6 +36,13 @@ BRIEF "Common rules", and all of `make test`.
 Rounds 1 and 2 (A to D) are fixed. Round 3 found only the minor findings of
 section E, which are fixed. All of `make test` passed on `6ad2639f`.
 
+### F. Round 4, all minor
+
+Security had no finding.
+
+1. FIXED. `ClaimOrgDomain` waiting for a release left the released row of the last Org, so the new owner could never release. `LockOrgDomain` orders both commands.
+2. FIXED 654ddf53. The TypeSpec audit was still ignored, and the demo video item in `docs/todo.md` was false.
+
 ### E. Round 3, all minor
 
 1. FIXED 7786c45c. Six peer reads in `handlers/mesh/` (`agency_profile.go`, `conversations.go`, `hub_applications.go`, `listings.go`, two in `provider_work.go`) refuse on `HomeTenantID != caller` from a possibly old copy of `country_shards`. CS-MSG-003 and design section 8: a final refusal needs a current table. Use one helper with `peerViewer`.

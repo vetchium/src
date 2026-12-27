@@ -197,6 +197,9 @@ func (s *Service) ReleaseOrgDomain(
 				response, err := orgCommandResponse(ctx, q, did)
 				return orgMutation{response: response}, nil, err
 			}
+			if err := lockOrgDomain(ctx, q, request.Domain); err != nil {
+				return orgMutation{}, nil, err
+			}
 			if _, err := q.MarkOrgDomainReleased(ctx, sqlc.MarkOrgDomainReleasedParams{
 				OrgDid: did, Domain: string(request.Domain),
 			}); err != nil {
@@ -232,6 +235,9 @@ func (s *Service) ClaimOrgDomain(
 				return orgMutation{}, details(
 					coordinatorproblem.DirectoryStateConflictError,
 				), nil
+			}
+			if err := lockOrgDomain(ctx, q, request.Domain); err != nil {
+				return orgMutation{}, nil, err
 			}
 			err = q.ClaimOrgDomainRow(ctx, sqlc.ClaimOrgDomainRowParams{
 				Domain: string(request.Domain), OrgDid: did,
@@ -272,6 +278,16 @@ func lockActiveOrg(
 		), nil
 	}
 	return locked, nil, nil
+}
+
+// lockOrgDomain comes after lockActiveOrg in every command that needs both.
+func lockOrgDomain(
+	ctx context.Context, q *sqlc.Queries, domain orgs.OrgDomain,
+) error {
+	if err := q.LockOrgDomain(ctx, string(domain)); err != nil {
+		return fmt.Errorf("lock Org domain: %w", err)
+	}
+	return nil
 }
 
 func recordOrgDomainChange(
