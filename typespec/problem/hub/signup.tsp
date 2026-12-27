@@ -50,7 +50,7 @@ model HubAccountHomedElsewhereDetails {
   data_country: Vetchium.CountryCode;
 
   /** The location of the account's tenant in the country table. The portal
-   * names it in the viewer's language and selects it for sign-in. */
+   * names it in the viewer's language. */
   location: string;
 
   instance?: string;

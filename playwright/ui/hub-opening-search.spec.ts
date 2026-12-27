@@ -494,6 +494,46 @@ test("a failed Try again keeps the results, the warning, and the paging", async 
   ).toBeFocused();
 });
 
+test("the error's Try again keeps the focus in the page when a location is missing", async ({
+  hubUser,
+  page,
+}) => {
+  await signIn(page, await hubUser("sgp"));
+  let failNext = false;
+  let missing: string[] = [];
+  await page.route("**/api/hub/search-openings", (route) => {
+    if (failNext) {
+      failNext = false;
+      return route.fulfill({ status: 500 });
+    }
+    return route.fulfill({
+      json: {
+        openings: [],
+        next_pagination_key: "next-page",
+        unavailable_locations: missing,
+      },
+    });
+  });
+  await page.clock.install();
+  await page.goto(`${HUB_PORTAL}/openings`);
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByRole("button", { name: "Previous" })).toBeVisible();
+
+  // The first page is stale by now, so going back reads it again, in vain.
+  await page.clock.fastForward("01:00");
+  failNext = true;
+  await page.getByRole("button", { name: "Previous" }).click();
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  missing = ["germany"];
+  await retry.press("Enter");
+
+  await expect(page.getByRole("alert")).toContainText("No answer from Germany");
+  await expect(
+    page.getByRole("heading", { name: "Results", level: 2 }),
+  ).toBeFocused();
+});
+
 test("the match sort says where the ideal job goes, only to a user who saved one", async ({
   hubUser,
   page,

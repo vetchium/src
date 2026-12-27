@@ -1,4 +1,3 @@
-import { findRegion } from "@vetchium/portal-ui/region-selection";
 import type { PortalRegion } from "@vetchium/portal-ui/regions";
 import type { TFunction } from "i18next";
 import type { FrontendLocale } from "typespec/hub/types";
@@ -23,14 +22,4 @@ export function regionName(
     country: countryName(region.hostingCountry, locale),
     tenantId: region.tenantId,
   });
-}
-
-/** `regionName` for a tenant id, which stands in for an unknown region. */
-export function regionNameOf(
-  t: TFunction,
-  tenantId: string,
-  locale: FrontendLocale,
-): string {
-  const region = findRegion(regionTable, tenantId);
-  return region === undefined ? tenantId : regionName(t, region, locale);
 }

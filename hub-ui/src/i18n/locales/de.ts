@@ -1156,7 +1156,7 @@ export const de = {
     loading: "Bewerbungen werden geladen",
     back: "Alle Bewerbungen",
     otherRegion:
-      "Dieser Link gehört zu einem Konto in einer anderen Region. Melden Sie sich ab und in dieser Region an, um dessen Bewerbungen zu sehen.",
+      "Dieser Link gehört zu einem anderen Konto. Melden Sie sich ab und mit der E-Mail-Adresse dieses Kontos an, um dessen Bewerbungen zu sehen.",
     stillPending:
       "Das dauert länger als üblich. Ihre Anfrage bleibt erhalten; öffnen Sie diese Seite gleich noch einmal, um das Ergebnis zu sehen.",
     tabs: {

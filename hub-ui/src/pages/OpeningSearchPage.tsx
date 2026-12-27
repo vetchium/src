@@ -135,14 +135,18 @@ export function OpeningSearchPage() {
   const results = idealJobMissing ? undefined : result.data;
   const missing = results?.unavailable_locations ?? [];
   const resultsHeading = useRef<HTMLHeadingElement>(null);
-  // A retry that succeeds removes its own button. The focus then goes to the
-  // results, unless the user has moved it elsewhere meanwhile.
+  // A retry can remove its own button: any success removes the error's, and
+  // only an answer from every location removes the warning's. The focus then
+  // goes to the results, unless the user has moved it elsewhere meanwhile.
   const retry = async (
     button: HTMLElement,
+    pressed: "error" | "warning",
     read: () => ReturnType<typeof result.refetch>,
   ) => {
     const next = await read();
-    const gone = next.isSuccess && next.data.unavailable_locations.length === 0;
+    const gone =
+      next.isSuccess &&
+      (pressed === "error" || next.data.unavailable_locations.length === 0);
     const focused = document.activeElement;
     if (gone && (focused === button || focused === document.body)) {
       resultsHeading.current?.focus();
@@ -463,7 +467,7 @@ export function OpeningSearchPage() {
               <Button
                 loading={result.isFetching}
                 onClick={(event) =>
-                  retry(event.currentTarget, () => result.refetch())
+                  retry(event.currentTarget, "error", () => result.refetch())
                 }
               >
                 {t("common.retry")}
@@ -485,7 +489,11 @@ export function OpeningSearchPage() {
               <Button
                 loading={result.isFetching}
                 onClick={(event) =>
-                  retry(event.currentTarget, result.tryMissingLocations)
+                  retry(
+                    event.currentTarget,
+                    "warning",
+                    result.tryMissingLocations,
+                  )
                 }
               >
                 {t("common.retry")}

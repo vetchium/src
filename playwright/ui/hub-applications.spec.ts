@@ -876,7 +876,7 @@ test("an unreachable Org shows a retry state, and the retry succeeds", async ({
   });
 });
 
-test("the emailed Applications link opens the page and explains another region's link", async ({
+test("the emailed Applications link opens the page and explains another account's link", async ({
   page,
   request,
   hubUser,
@@ -889,11 +889,11 @@ test("the emailed Applications link opens the page and explains another region's
       page.getByRole("heading", { name: "Applications", level: 1 }),
     ).toBeVisible();
     await expect(
-      page.getByText(/This link is for an account in another region/),
+      page.getByText(/This link belongs to another account/),
     ).toHaveCount(0);
     await page.goto(`${HUB_PORTAL}/applications?${linkPlace("deu")}`);
     await expect(
-      page.getByText(/This link is for an account in another region/),
+      page.getByText(/This link belongs to another account/),
     ).toBeVisible();
   });
 });

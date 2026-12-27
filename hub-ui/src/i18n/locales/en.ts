@@ -1101,7 +1101,7 @@ export const en = {
     loading: "Loading applications",
     back: "All applications",
     otherRegion:
-      "This link is for an account in another region. Sign out and sign in to that region to see its applications.",
+      "This link belongs to another account. Sign out and sign in with that account's email address to see its applications.",
     stillPending:
       "This is taking longer than usual. Your request was kept; open this page again in a moment to see the result.",
     tabs: {
