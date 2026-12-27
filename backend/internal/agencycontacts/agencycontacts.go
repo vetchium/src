@@ -54,6 +54,7 @@ func SyncPointer(
 ) error {
 	row, err := q.NextOrgContactPointer(ctx, sqlc.NextOrgContactPointerParams{
 		OrgDid: orgDID, HubUserDid: hubDID,
+		NewMessage: notice == NoticeMessage,
 	})
 	if err != nil {
 		return fmt.Errorf("take agency pointer version: %w", err)
@@ -62,7 +63,7 @@ func SyncPointer(
 		AgencyOrgDID:            orgs.OrgDID(dbvalue.FormatUUID(row.OrgDid)),
 		HubUserDID:              hub.HubUserDID(dbvalue.FormatUUID(row.HubUserDid)),
 		Present:                 true,
-		NewAgencyMessage:        notice == NoticeMessage,
+		AgencyMessageCount:      row.AgencyMessageCount,
 		NewAgencyRequest:        notice == NoticeRequest,
 		RequestAcceptedByAgency: notice == NoticeRequestAccepted,
 	}
@@ -285,9 +286,19 @@ func applyPointer(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	if err != nil {
 		return fmt.Errorf("encode pointer suggestions: %w", err)
 	}
-	unreadCount := int32(0)
-	if payload.NewAgencyMessage {
-		unreadCount = 1
+	// Events of one pair apply one at a time, under its watermark, and a
+	// superseded one never applies; the count of the newer one covers it.
+	seen, err := q.GetHubAgencyPointerMessageCount(ctx,
+		sqlc.GetHubAgencyPointerMessageCountParams{
+			HubUserDid: hubDID, AgencyOrgDid: orgDID,
+		})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read agency message count: %w", err)
+	}
+	newMessages := payload.AgencyMessageCount - seen
+	// A lower count is of a Contact that was created again.
+	if newMessages < 0 {
+		newMessages = payload.AgencyMessageCount
 	}
 	var request []byte
 	if payload.Request != nil {
@@ -306,16 +317,17 @@ func applyPointer(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		AgencyMayWriteUntil: dbvalue.NullTimestamp(payload.AgencyMayWriteUntil),
 		HubMayWriteUntil:    dbvalue.NullTimestamp(payload.HubMayWriteUntil),
 		LastActivityAt:      lastActivity,
-		UnreadCount:         unreadCount,
+		UnreadCount:         newMessages,
 		ReadOnlyReason:      readOnly,
 		Suggestions:         suggestionsBytes,
 		PointerVersion:      event.AggregateVersion,
-		IncrementUnread:     payload.NewAgencyMessage,
+		AgencyMessageCount:  payload.AgencyMessageCount,
 	}); err != nil {
 		return fmt.Errorf("upsert agency pointer: %w", err)
 	}
 
-	if kind := noticeKind(payload); kind != "" && payload.AgencyDisplayName != "" {
+	kind := noticeKind(payload, newMessages)
+	if kind != "" && payload.AgencyDisplayName != "" {
 		if err := q.InsertHubMessageNotice(ctx, sqlc.InsertHubMessageNoticeParams{
 			HubUserDid:        hubDID,
 			Kind:              kind,
@@ -341,9 +353,11 @@ const (
 	NoticeKindRequestAccepted = "request_accepted"
 )
 
-func noticeKind(payload federationspec.AgencyPointerChangedPayload) string {
+func noticeKind(
+	payload federationspec.AgencyPointerChangedPayload, newMessages int32,
+) string {
 	switch {
-	case payload.NewAgencyMessage:
+	case newMessages > 0:
 		return NoticeKindMessage
 	case payload.NewAgencyRequest:
 		return NoticeKindRequest

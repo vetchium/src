@@ -67,6 +67,13 @@ Applies to PostgreSQL access, `backend/internal/db/`, migrations, and seeds.
   `make test-go-static`, reports a `Begin` on a pool and a write query on
   pool-bound Queries. A function that begins a transaction on the global
   database outside the coordinator carries `//vetchium:global-database`.
+- PostgreSQL refuses a second number and a row of another number (CS-WRT-004).
+  The loop after the `audit_required` loop adds the three triggers of
+  `vetchium.require_country_shard()`, only to the parent of a partitioned
+  table: a partition takes them when it is attached, and
+  `make migration-check` fails on a table without them. A session of the table
+  owner is exempt; `SET ROLE vetchium_app` is not, and a cascade of the
+  application is not, although it runs as the owner.
 - A handler commits once per request. Two commits only where an external call
   must sit between them (an object-store upload, an identity-provider
   exchange), and then never hold a transaction open across that call. A

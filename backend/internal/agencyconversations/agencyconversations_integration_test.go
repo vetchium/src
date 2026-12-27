@@ -318,7 +318,7 @@ func TestHubReplyRecordsTheMessageAndKeepsSuggestionsIntegration(t *testing.T) {
 	}
 	version, current, payload := f.pointer(t, hubDID)
 	if version != current || !payload.Present || !payload.HasConversation ||
-		payload.NewAgencyMessage || len(payload.Suggestions) != 1 ||
+		payload.AgencyMessageCount != 0 || len(payload.Suggestions) != 1 ||
 		payload.Suggestions[0].ConsumerDomain != "client.example" ||
 		payload.Suggestions[0].OpeningNumber != 7 ||
 		payload.Suggestions[0].SentAt.IsZero() {
@@ -560,7 +560,7 @@ func TestHubAcceptOpensTheConversationWithTheRequestIntegration(t *testing.T) {
 		t.Fatalf("audit events carrying the note = %s", got)
 	}
 	_, _, pointer := f.pointer(t, hubDID)
-	if !pointer.HasConversation || pointer.NewAgencyMessage ||
+	if !pointer.HasConversation || pointer.AgencyMessageCount != 0 ||
 		pointer.Request == nil || pointer.Request.State != contacts.ChatRequestAccepted ||
 		len(pointer.Suggestions) != 1 || pointer.Suggestions[0].OpeningNumber != 9 ||
 		pointer.AgencyMayWriteUntil == nil || pointer.HubMayWriteUntil == nil {

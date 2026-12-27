@@ -32,3 +32,9 @@ BRIEF "Common rules".
 - Runs in `make test`.
 
 ## Carried over
+
+From T35:
+
+- A transaction names one country_shard, and triggers refuse a row of another.
+  A copy tool that runs as the table owner is exempt; a test of it with
+  `SET ROLE vetchium_app` is not.

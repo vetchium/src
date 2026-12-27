@@ -4,6 +4,7 @@ import type {
   EmailChangeChallenge,
   RequestEmailChangeRequest,
 } from "typespec/hub/auth/email_change";
+import type { OperationStatus } from "typespec/hub/operations/operations";
 import type { PostID } from "typespec/hub/posts/posts";
 import {
   accountCountryShardID,
@@ -13,7 +14,10 @@ import {
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { startService, stopService } from "../lib/ci-stack.ts";
-import { uniqueOrgDomain } from "../lib/dev-dns.ts";
+import {
+  deleteOrgVerificationRecord,
+  uniqueOrgDomain,
+} from "../lib/dev-dns.ts";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
 import {
   expectState,
@@ -26,12 +30,27 @@ import {
   expectReply,
   expectTimeline,
   HubPostsAPI,
+  HubQuotesAPI,
   HubRepliesAPI,
   type PostUser,
 } from "../lib/hub-posts.ts";
 import { login, mailTexts } from "../lib/hub-signup.ts";
-import { cleanupOrg, OrgsAPI, orgsIdempotencyKey } from "../lib/orgs-api.ts";
-import { apiOrigin, emailedLinkToken, HUB_PORTAL } from "../lib/portals.ts";
+import {
+  cleanupOrg,
+  loginOrg,
+  OrgsAPI,
+  orgsIdempotencyKey,
+  type SignedUpOrg,
+  signupOrg,
+} from "../lib/orgs-api.ts";
+import { publishedOpening } from "../lib/orgs-applications.ts";
+import { onSilver } from "../lib/orgs-marketplace.ts";
+import {
+  apiOrigin,
+  emailedLinkToken,
+  HUB_PORTAL,
+  ORGS_PORTAL,
+} from "../lib/portals.ts";
 
 const COORDINATOR = "global-coordinator";
 
@@ -76,6 +95,7 @@ function api(request: APIRequestContext, tenant: TestTenant) {
   return {
     hub,
     posts: new HubPostsAPI(hub),
+    quotes: new HubQuotesAPI(hub),
     replies: new HubRepliesAPI(hub),
     follows: new HubFollowsAPI(hub),
   };
@@ -191,6 +211,89 @@ test("with the directory down, work inside one tenant continues, also between tw
   } finally {
     await start(COORDINATOR);
     cast.cleanup();
+  }
+});
+
+test("with the directory down, a local account is found by its alias and a local Org by its domain, and an Org user signs in", async ({
+  request,
+}) => {
+  const cast = new Cast(request);
+  const orgs = new OrgsAPI(request, "sgp");
+  let org: SignedUpOrg | undefined;
+  try {
+    const author = await cast.silver("sgp", "Aliased");
+    const reader = await cast.user("sgp", "Looker");
+    const alias = `down-${randomUUID().slice(0, 8)}`;
+    const { hub } = api(request, "sgp");
+    const set = await hub.setAlias(
+      { profile_alias: alias },
+      { token: author.token, idempotencyKey: cast.key(author) },
+    );
+    expect(set.status(), await set.text()).toBe(202);
+    const { operation_id } = (await set.json()) as { operation_id: string };
+    await expect
+      .poll(
+        async () => {
+          const status = await hub.operationStatus(
+            { operation_id },
+            author.token,
+          );
+          return ((await status.json()) as OperationStatus).state;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe("succeeded");
+    org = await signupOrg(orgs);
+    const owner = await loginOrg(orgs, org);
+    await onSilver(orgs, owner);
+    const { opening } = await publishedOpening(orgs, owner, org);
+
+    stop(COORDINATOR);
+
+    // Neither name was looked up before, so only the tenant's own rows can
+    // answer for them (CS-CPY-003).
+    await followSettled(
+      api(request, "sgp").follows,
+      reader.token,
+      alias,
+      cast.key(reader),
+    );
+    await expectPost(
+      await api(request, "sgp").quotes.create(
+        {
+          target: {
+            type: "opening",
+            org_domain: org.domain,
+            opening_number: opening.opening_number,
+          },
+          body: "Found while the directory is down",
+        },
+        reader,
+      ),
+      201,
+    );
+
+    // The lookup before sign-in needs the directory. The page then asks for
+    // the data country, and that tenant signs the user in.
+    const found = await request.post(`${apiOrigin("sgp")}/api/orgs/find-org`, {
+      headers: { Origin: ORGS_PORTAL },
+      data: { domain: org.domain },
+    });
+    expect(found.status(), await found.text()).toBe(503);
+    await loginOrg(orgs, org);
+    const reset = await orgs.post(
+      "/request-password-reset",
+      { domain: org.domain, email_address: org.emailAddress },
+      { idempotencyKey: orgsIdempotencyKey() },
+    );
+    expect(reset.status(), await reset.text()).toBe(202);
+  } finally {
+    await start(COORDINATOR);
+    cast.cleanup();
+    if (org !== undefined) {
+      cleanupOrg(org.domain, "sgp");
+      await deleteOrgVerificationRecord(org.domain);
+    }
   }
 });
 

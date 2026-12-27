@@ -184,7 +184,13 @@ model AgencyPointerChangedPayload {
   last_activity_at?: utcDateTime;
   read_only_reason?: Vetchium.Orgs.Marketplace.Contacts.ConversationReadOnlyReason;
   suggestions?: AgencyPointerSuggestion[];
-  new_agency_message?: boolean;
+
+  /**
+   * How many messages the agency has sent since the Contact was created;
+   * absent when none. The Hub user's tenant adds the increase to its unread
+   * count, so an event that a later one supersedes loses no message.
+   */
+  agency_message_count?: int32;
 
   /** Until when the agency may write; absent when it may not (MKT-REQ-004). */
   agency_may_write_until?: utcDateTime;

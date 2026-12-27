@@ -148,7 +148,7 @@ func TestAnyAgencyUserAcceptsAHubRequestOnceIntegration(t *testing.T) {
 	}
 	pointer := f.latestPointer(t, c)
 	if !pointer.RequestAcceptedByAgency || !pointer.HasConversation ||
-		pointer.NewAgencyRequest || pointer.NewAgencyMessage ||
+		pointer.NewAgencyRequest || pointer.AgencyMessageCount != 0 ||
 		pointer.Request == nil || pointer.Request.State != contacts.ChatRequestAccepted {
 		t.Fatalf("pointer = %+v", pointer)
 	}

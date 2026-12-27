@@ -68,15 +68,30 @@ $$;
 -- +goose StatementEnd
 
 -- Names the country_shard that the rest of the transaction writes
--- (CS-WRT-001).
+-- (CS-WRT-001). A transaction names one: a second is refused (CS-WRT-004).
 -- +goose StatementBegin
 CREATE FUNCTION vetchium.use_country_shard(country_shard_id integer)
 RETURNS void
-LANGUAGE sql
+LANGUAGE plpgsql
 AS $$
-    SELECT pg_catalog.set_config(
+DECLARE
+    -- What this transaction named. A default of the session, which a test
+    -- gives its seeding connections, names nothing.
+    named text := NULLIF(pg_catalog.current_setting(
+        'vetchium.named_country_shard_id', true
+    ), '');
+BEGIN
+    IF named::integer <> country_shard_id THEN
+        RAISE EXCEPTION 'transaction names country_shard % and then %',
+            named, country_shard_id
+            USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+    PERFORM pg_catalog.set_config(
+        'vetchium.named_country_shard_id', country_shard_id::text, true
+    ), pg_catalog.set_config(
         'vetchium.country_shard_id', country_shard_id::text, true
     );
+END;
 $$;
 -- +goose StatementEnd
 
@@ -4582,6 +4597,10 @@ CREATE TABLE vetchium.org_contacts (
     last_note_number integer NOT NULL DEFAULT 0 CHECK (last_note_number >= 0),
     last_request_number integer NOT NULL DEFAULT 0
         CHECK (last_request_number >= 0),
+    -- The agency's messages since the Contact was created, which every pointer
+    -- event carries.
+    agency_message_count integer NOT NULL DEFAULT 0
+        CHECK (agency_message_count >= 0),
     -- A `sender` decline stops that direction's requests until the instant
     -- (MKT-REQ-007): the agency's after the Hub user declined, the Hub
     -- user's after the agency did.
@@ -4906,6 +4925,9 @@ CREATE TABLE vetchium.hub_agency_pointers (
     hub_may_write_until timestamptz,
     last_activity_at timestamptz NOT NULL DEFAULT now(),
     unread_count integer NOT NULL DEFAULT 0 CHECK (unread_count >= 0),
+    -- The agency's message count in the newest pointer event.
+    agency_message_count integer NOT NULL DEFAULT 0
+        CHECK (agency_message_count >= 0),
     read_only_reason text CHECK (
         read_only_reason IS NULL OR read_only_reason IN (
             'hub_user_deleted', 'agency_deleted'
@@ -5730,6 +5752,93 @@ AFTER INSERT ON vetchium.federation_outbox
 DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION vetchium.require_audit();
 
+-- Refuses a row of another country_shard than the transaction's (CS-WRT-004).
+-- The triggers call it for such a row only, so a correct write runs no
+-- PL/pgSQL. Exempt is a session of the table owner. Both roles are checked: a
+-- foreign key cascade of the application runs as the table owner
+-- (current_user), and a test acts as the application with SET ROLE
+-- (current_user again). A replication session runs no origin triggers.
+-- +goose StatementBegin
+CREATE FUNCTION vetchium.require_country_shard()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    owner oid;
+BEGIN
+    SELECT c.relowner INTO owner
+    FROM pg_catalog.pg_class AS c WHERE c.oid = TG_RELID;
+    IF pg_catalog.pg_has_role(session_user, owner, 'MEMBER')
+        AND pg_catalog.pg_has_role(current_user, owner, 'MEMBER') THEN
+        IF TG_OP = 'DELETE' THEN
+            RETURN OLD;
+        END IF;
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION '% of % with another country_shard than the transaction''s',
+        TG_OP, TG_TABLE_NAME
+        USING ERRCODE = 'integrity_constraint_violation';
+END;
+$$;
+-- +goose StatementEnd
+
+-- Every table with a country_shard_id gets the three triggers, except
+-- country_shards and account_country_shards: they copy the directory, so their
+-- number is data and not the number of the writer (make migration-check names
+-- both). The two ledgers also hold rows with 0 (CS-TBL-002). The number of a
+-- row never changes. A partition takes the triggers of its parent when it is
+-- attached, so only the parent gets them here.
+-- +goose StatementBegin
+DO $$
+DECLARE
+    guarded record;
+    new_differs text;
+    old_differs text;
+BEGIN
+    FOR guarded IN
+        SELECT c.oid::regclass AS name, c.relname
+        FROM pg_catalog.pg_class AS c
+        JOIN pg_catalog.pg_attribute AS a ON a.attrelid = c.oid
+            AND a.attname = 'country_shard_id' AND NOT a.attisdropped
+        WHERE c.relnamespace = 'vetchium'::regnamespace
+          AND c.relkind IN ('r', 'p')
+          AND NOT c.relispartition
+          AND c.relname NOT IN ('country_shards', 'account_country_shards')
+    LOOP
+        new_differs := '(NEW.country_shard_id IS DISTINCT FROM '
+            'vetchium.current_country_shard_id())';
+        old_differs := '(OLD.country_shard_id IS DISTINCT FROM '
+            'vetchium.current_country_shard_id())';
+        IF guarded.relname IN ('audit_events', 'idempotency_ledger') THEN
+            new_differs := '(' || new_differs
+                || ' AND NEW.country_shard_id <> 0)';
+            old_differs := '(' || old_differs
+                || ' AND OLD.country_shard_id <> 0)';
+        END IF;
+        EXECUTE pg_catalog.format(
+            'CREATE TRIGGER country_shard_insert BEFORE INSERT ON %s '
+            'FOR EACH ROW WHEN (%s) '
+            'EXECUTE FUNCTION vetchium.require_country_shard()',
+            guarded.name, new_differs
+        );
+        EXECUTE pg_catalog.format(
+            'CREATE TRIGGER country_shard_update BEFORE UPDATE ON %s '
+            'FOR EACH ROW WHEN (%s OR %s OR '
+            'OLD.country_shard_id IS DISTINCT FROM NEW.country_shard_id) '
+            'EXECUTE FUNCTION vetchium.require_country_shard()',
+            guarded.name, old_differs, new_differs
+        );
+        EXECUTE pg_catalog.format(
+            'CREATE TRIGGER country_shard_delete BEFORE DELETE ON %s '
+            'FOR EACH ROW WHEN (%s) '
+            'EXECUTE FUNCTION vetchium.require_country_shard()',
+            guarded.name, old_differs
+        );
+    END LOOP;
+END;
+$$;
+-- +goose StatementEnd
+
 -- +goose Down
 DROP TABLE IF EXISTS vetchium.country_shard_keys;
 DROP TABLE IF EXISTS vetchium.account_country_shards;
@@ -5953,6 +6062,7 @@ DROP FUNCTION IF EXISTS vetchium.array_is_distinct(text[]);
 DROP FUNCTION IF EXISTS vetchium.current_country_shard_id();
 DROP FUNCTION IF EXISTS vetchium.use_country_shard(integer);
 DROP FUNCTION IF EXISTS vetchium.require_audit();
+DROP FUNCTION IF EXISTS vetchium.require_country_shard();
 DROP FUNCTION IF EXISTS vetchium.touch_hub_relationship();
 DROP FUNCTION IF EXISTS vetchium.mark_transaction_audited();
 -- +goose StatementBegin

@@ -85,13 +85,26 @@ WITH picked AS MATERIALIZED (
     WHERE t.parent_reply_id IS NOT NULL
     GROUP BY t.post_id, t.parent_reply_id
     HAVING sum(t.child_delta) <> 0 OR sum(GREATEST(t.child_row_delta, 0)) <> 0
+), parent_locks AS MATERIALIZED (
+    -- In reply_id order, the order in which the post cleanup locks the reply
+    -- rows that it deletes (DeleteHubPostReplyLeaves), so the two cannot
+    -- deadlock.
+    SELECT r.post_id, r.reply_id
+    FROM vetchium.hub_post_replies AS r
+    JOIN per_parent AS pr
+      ON pr.post_id = r.post_id AND pr.parent_reply_id = r.reply_id
+    WHERE r.country_shard_id = sqlc.arg(country_shard_id)
+    ORDER BY r.post_id, r.reply_id
+    FOR NO KEY UPDATE OF r
 ), parents AS (
     UPDATE vetchium.hub_post_replies AS r
     SET child_count = GREATEST(r.child_count + pr.child_delta, 0),
         child_row_count = r.child_row_count + pr.child_row_delta
     FROM per_parent AS pr
-    WHERE r.post_id = pr.post_id
-      AND r.reply_id = pr.parent_reply_id
+    JOIN parent_locks AS l
+      ON l.post_id = pr.post_id AND l.reply_id = pr.parent_reply_id
+    WHERE r.post_id = l.post_id
+      AND r.reply_id = l.reply_id
     RETURNING r.reply_id
 )
 SELECT (SELECT count(*) FROM taken)::bigint AS delta_rows,

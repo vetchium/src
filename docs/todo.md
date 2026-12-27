@@ -29,6 +29,14 @@ Each item: what is not done, and what must be decided first.
   `subscriptions.AllowsLogo`. Rely on the downgrade removing the logo, or pass
   the entitlement in from Go.
 
+## Marketplace
+
+- Agency notification emails for a new chat request and for an accepted one
+  (MKT-REQ-010): the pointer event carries each as a flag, so a later event of
+  the pair that overtakes it drops the email. The unread message count no
+  longer depends on such a flag. Decide whether the Hub user's tenant derives
+  both notices from the request in the pointer.
+
 ## Data country
 
 - `country_shard`, sign-in without a tenant choice, and Opening search over all

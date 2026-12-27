@@ -456,7 +456,11 @@ export interface AgencyPointerChangedPayload {
   last_activity_at?: string;
   read_only_reason?: ConversationReadOnlyReason;
   suggestions?: AgencyPointerSuggestion[];
-  new_agency_message?: boolean;
+  /**
+   * How many messages the agency has sent since the Contact was created;
+   * absent when none.
+   */
+  agency_message_count?: number;
   /** Until when the agency may write; absent when it may not. */
   agency_may_write_until?: string;
   /** Until when the Hub user may write; absent when they may not. */
@@ -776,6 +780,8 @@ export function validateAgencyPointerChangedPayload(
   const fields: string[] = [];
   if (!isOrgDID(payload.agency_org_did)) fields.push("agency_org_did");
   if (!isHubUserDID(payload.hub_user_did)) fields.push("hub_user_did");
+  if ((payload.agency_message_count ?? 0) < 0)
+    fields.push("agency_message_count");
   if (payload.request !== undefined)
     fields.push(...validateAgencyPointerRequest(payload.request));
   return fields;

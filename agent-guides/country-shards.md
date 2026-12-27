@@ -104,8 +104,12 @@ when a task names a section. Mesh protocol rules are in
   share a transaction: the row passes 0 explicitly.
 - **CS-WRT-004** PostgreSQL refuses, for the application role, a row whose
   number differs from the transaction's (except 0 in the two ledgers), a write
-  without a number, and a second number in one transaction. The checks are row
-  triggers, so logical replication does not run them.
+  without a number, a change of a row's number, and a second number in one
+  transaction. The checks are row triggers on every table with a
+  `country_shard_id` except `country_shards` and `account_country_shards`, so
+  `COPY` and cascades run them and logical replication does not. A new table
+  joins by the loop at the end of the migration. A writer that they refuse is
+  wrong: correct it, never exclude its table or name a second number.
 - **CS-WRT-005** A worker job uses one transaction for each `country_shard`. It
   first reads which numbers have due rows, then takes a bounded batch for each,
   filtered on `country_shard_id`. One failing number does not stop the others.

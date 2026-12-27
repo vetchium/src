@@ -52,17 +52,6 @@ func Run(
 	return tx.Commit(ctx)
 }
 
-// Use names number for the rows that follow in tx, which already names another.
-// Only a transaction that writes the rows of two accounts needs it.
-func Use(ctx context.Context, tx pgx.Tx, number int32) error {
-	if _, err := tx.Exec(
-		ctx, "SELECT vetchium.use_country_shard($1)", number,
-	); err != nil {
-		return fmt.Errorf("name country shard: %w", err)
-	}
-	return nil
-}
-
 // Statement runs one write query in a transaction that names number, with the
 // outcome that the statement would have on its own: a query that returns no
 // row still commits what it wrote.

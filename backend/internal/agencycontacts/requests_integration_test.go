@@ -173,7 +173,7 @@ func TestSyncPointerCarriesTheRequestWithoutItsNoteIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(payload.Validate()) != 0 || payload.HasConversation ||
-		!payload.NewAgencyRequest || payload.NewAgencyMessage ||
+		!payload.NewAgencyRequest || payload.AgencyMessageCount != 0 ||
 		payload.AgencyDisplayName != "Talent Scouts" || payload.AgencyDomain == "" ||
 		payload.LastActivityAt == nil || payload.Request == nil ||
 		payload.Request.RequestNumber != contacts.ChatRequestNumber(number) ||

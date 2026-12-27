@@ -31,3 +31,9 @@ BRIEF "Common rules".
 - Every number in the documents comes from a run.
 
 ## Carried over
+
+From T35:
+
+- The triggers cost 1.2% on an insert of 10,000 timeline rows (design section
+  15, `TestCountryShardTriggerCost`). The seeder writes in `shardtx.Run` with
+  one number each; a second number in one transaction is now refused.

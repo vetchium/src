@@ -743,5 +743,17 @@ A test on 2026-12-22 copied the rows of one shard number between two PostgreSQL
 | Rows of another number in the new database | 0 |
 
 The test shows that PostgreSQL can copy rows by one number while users work.
-Not tested: files, encryption keys, a country of real size, and the cost of the
-check on each write.
+Not tested: files, encryption keys, and a country of real size.
+
+A test on 2026-12-27 measured the check on each write, as the application role on
+PostgreSQL 19.0 on one laptop, with 100 transactions of each kind
+(`TestCountryShardTriggerCost`). Each transaction also wrote one audit event.
+The times are medians.
+
+| Transaction | Without the triggers | With the triggers |
+| --- | ---: | ---: |
+| Insert 10,000 Timeline rows and commit | 151.6 ms | 153.5 ms |
+| Insert one Timeline row and commit | 1.11 ms | 1.12 ms |
+
+The difference is within the noise of the test. A row with the correct number
+starts no function: the condition of the trigger is all that runs.

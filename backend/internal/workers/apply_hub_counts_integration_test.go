@@ -3,6 +3,7 @@ package workers
 import (
 	"strconv"
 	"testing"
+	"time"
 
 	"backend/internal/postid"
 )
@@ -293,5 +294,66 @@ func TestApplyHubCountsLosesNothingBesideConcurrentWritersIntegration(t *testing
 	}
 	if got := f.postCounts(post); got != "0/"+want+"/0" {
 		t.Fatalf("post counts = %s, want 0/%s/0", got, want)
+	}
+}
+
+// The cleanup of a removed post locks reply rows in reply_id order. The count
+// job locks the parents that it updates in the same order, so the two cannot
+// deadlock (PST-RPL-013, PST-RPL-014).
+func TestApplyHubCountsLocksParentRepliesInCleanupOrderIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	f.clearCountState()
+	t.Cleanup(f.clearCountState)
+	post := f.newPost(f.newUser(), false)
+	first, second := f.newReplyID(), f.newReplyID()
+	if first > second {
+		first, second = second, first
+	}
+	// The later id goes in first, so a scan in stored order meets it first.
+	for _, id := range []string{second, first} {
+		f.exec(`INSERT INTO vetchium.hub_post_replies
+            (post_id, reply_id, author_hub_user_did, author_handle,
+             author_country_shard_id, body)
+            VALUES ($1, $2, gen_random_uuid(), 'replier', 103, 'a reply')`,
+			post, id)
+		f.postDelta(post, id, 0, 1, 1, 0, 0)
+	}
+
+	cleanup, err := f.owner.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cleanup.Rollback(f.ctx) }()
+	lock := func(reply, wait string) error {
+		_, err := cleanup.Exec(f.ctx, `SELECT 1 FROM vetchium.hub_post_replies
+            WHERE post_id = $1 AND reply_id = $2 FOR UPDATE`+wait, post, reply)
+		return err
+	}
+	if err := lock(first, ""); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.worker().applyHubCounts(f.ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for f.scalar(`SELECT count(*)::text FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`) == "0" {
+		if time.Now().After(deadline) {
+			t.Fatal("the count job did not wait for the locked reply")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := lock(second, " NOWAIT"); err != nil {
+		t.Fatalf("the count job holds a later reply while it waits: %v", err)
+	}
+	if err := cleanup.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{first, second} {
+		if got := f.childCountsOf(post, id); got != "1/1" {
+			t.Fatalf("child counts = %s, want 1/1", got)
+		}
 	}
 }

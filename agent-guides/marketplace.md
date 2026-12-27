@@ -76,7 +76,11 @@ Compose with [`hiring-pipeline.md`](hiring-pipeline.md),
   suggestions (consumer domain, opening number, sent at). It never holds
   message, note, or request-note text. The agency's outbox creates, updates,
   and deletes it; the new-message, new-request, and request-accepted events
-  also trigger the notification email (MKT-CNV-008). A pointer with neither
+  also trigger the notification email (MKT-CNV-008). Events of a pair can
+  arrive out of order, and a superseded one never applies: each carries the
+  Contact's count of agency messages, and the Hub user's tenant adds the
+  increase to its unread count. Only a read by the Hub user, or the end of
+  the conversation, lowers that count. A pointer with neither
   a conversation nor a request exists only so the requests setting and
   deletion notices reach the agency (MKT-DAT-006, MKT-DAT-012); no Hub API,
   page, or email reveals it (MKT-CON-006).

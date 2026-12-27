@@ -556,16 +556,20 @@ WHERE c.org_did = sqlc.arg(org_did)
 -- carries (MKT-DAT-003): the conversation's recorded agency name and domain,
 -- last activity, read-only reason, and window, while one exists. Every
 -- pointer event carries a new version, so the Hub user's tenant applies each
--- one.
+-- one. A new agency message raises the count that the events carry.
 -- name: NextOrgContactPointer :one
 WITH bumped AS (
     UPDATE vetchium.org_contacts AS c
-    SET pointer_version = c.pointer_version + 1
+    SET pointer_version = c.pointer_version + 1,
+        agency_message_count = c.agency_message_count
+            + sqlc.arg(new_message)::boolean::integer
     WHERE c.org_did = sqlc.arg(org_did)
       AND c.hub_user_did = sqlc.arg(hub_user_did)
-    RETURNING c.org_did, c.hub_user_did, c.pointer_version
+    RETURNING c.org_did, c.hub_user_did, c.pointer_version,
+        c.agency_message_count
 )
 SELECT bumped.org_did, bumped.hub_user_did, bumped.pointer_version,
+    bumped.agency_message_count,
     (conv.org_did IS NOT NULL)::boolean AS has_conversation,
     conv.recorded_agency_name, conv.recorded_agency_domain,
     conv.last_activity_at, conv.read_only_reason, conv.hub_activity_at,
@@ -600,12 +604,22 @@ FROM vetchium.hub_users AS u
 WHERE u.hub_user_did = sqlc.arg(hub_user_did)
   AND u.hub_user_state = 'active';
 
+-- The count of agency messages in the newest pointer event that the Hub
+-- user's tenant applied.
+-- name: GetHubAgencyPointerMessageCount :one
+SELECT agency_message_count
+FROM vetchium.hub_agency_pointers
+WHERE hub_user_did = sqlc.arg(hub_user_did)
+  AND agency_org_did = sqlc.arg(agency_org_did);
+
+-- unread_count is the number of messages that the event adds. Only a read by
+-- the Hub user lowers the count, or the end of the conversation.
 -- name: UpsertHubAgencyPointer :execrows
 INSERT INTO vetchium.hub_agency_pointers (
     hub_user_did, agency_org_did, agency_display_name, agency_domain,
     has_conversation, has_request, request, agency_may_write_until,
     hub_may_write_until, last_activity_at, unread_count,
-    read_only_reason, suggestions, pointer_version
+    read_only_reason, suggestions, pointer_version, agency_message_count
 )
 VALUES (
     sqlc.arg(hub_user_did), sqlc.arg(agency_org_did),
@@ -614,7 +628,7 @@ VALUES (
     sqlc.narg(request)::jsonb, sqlc.narg(agency_may_write_until),
     sqlc.narg(hub_may_write_until), sqlc.arg(last_activity_at),
     sqlc.arg(unread_count), sqlc.narg(read_only_reason), sqlc.arg(suggestions),
-    sqlc.arg(pointer_version)
+    sqlc.arg(pointer_version), sqlc.arg(agency_message_count)
 )
 ON CONFLICT (hub_user_did, agency_org_did, country_shard_id) DO UPDATE
 SET agency_display_name = EXCLUDED.agency_display_name,
@@ -625,7 +639,10 @@ SET agency_display_name = EXCLUDED.agency_display_name,
     agency_may_write_until = EXCLUDED.agency_may_write_until,
     hub_may_write_until = EXCLUDED.hub_may_write_until,
     last_activity_at = EXCLUDED.last_activity_at,
-    unread_count = CASE WHEN sqlc.arg(increment_unread)::boolean THEN vetchium.hub_agency_pointers.unread_count + 1 ELSE EXCLUDED.unread_count END,
+    unread_count = CASE WHEN EXCLUDED.has_conversation
+        THEN vetchium.hub_agency_pointers.unread_count + EXCLUDED.unread_count
+        ELSE 0 END,
+    agency_message_count = EXCLUDED.agency_message_count,
     read_only_reason = EXCLUDED.read_only_reason,
     suggestions = EXCLUDED.suggestions,
     pointer_version = EXCLUDED.pointer_version

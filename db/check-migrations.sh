@@ -137,6 +137,27 @@ WHERE o.attnum IS NOT NULL AND NOT EXISTS (
     WHERE k.conrelid = o.oid AND k.contype = 'c'
       AND pg_get_constraintdef(k.oid) = 'CHECK ((' || allowed.rule || '))'
 )
+UNION ALL
+-- CS-WRT-004. Read every table with the column, not only the owned ones: the
+-- two copies of the directory are the only tables that may go without.
+SELECT c.relname || ': no ' || required.tgname || ' trigger'
+FROM pg_class AS c
+JOIN pg_attribute AS a ON a.attrelid = c.oid
+    AND a.attname = 'country_shard_id' AND NOT a.attisdropped
+CROSS JOIN (
+    VALUES ('country_shard_insert'), ('country_shard_update'),
+        ('country_shard_delete')
+) AS required (tgname)
+WHERE c.relnamespace = 'vetchium'::regnamespace
+  AND c.relkind IN ('r', 'p')
+  AND NOT c.relispartition
+  AND c.relname NOT IN ('country_shards', 'account_country_shards')
+  AND NOT EXISTS (
+      SELECT 1 FROM pg_trigger AS t
+      WHERE t.tgrelid = c.oid AND t.tgname = required.tgname
+        AND t.tgenabled = 'O'
+        AND t.tgfoid = 'vetchium.require_country_shard'::regproc
+  )
 ORDER BY 1;
 SQL
     )
@@ -284,6 +305,8 @@ INSERT INTO vetchium.audit_events (
 COMMIT;
 SQL
     expect_accepted "$database" "an unaudited outbox claim and move to history" <<'SQL'
+BEGIN;
+SELECT vetchium.use_country_shard(1);
 UPDATE vetchium.federation_outbox SET attempt_count = attempt_count + 1;
 WITH moved AS (
     DELETE FROM vetchium.federation_outbox RETURNING *
@@ -297,6 +320,7 @@ SELECT event_id, kind, destination_principal_type, destination_principal_did,
     aggregate_type, aggregate_id, aggregate_version, attempt_count,
     created_at, now(), 'applied', country_shard_id
 FROM moved;
+COMMIT;
 SQL
     expect_denied "$database" "updating the outbox history" <<'SQL'
 UPDATE vetchium.federation_outbox_history SET kind = 'rewritten';

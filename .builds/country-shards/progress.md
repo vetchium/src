@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T35
+current: T36
 phase: implement
 
 ## Tasks
@@ -57,7 +57,7 @@ T34 done Playwright: Cover messages between numbers, tenants, and moved numbers
 
 ### M6 One number for each transaction
 
-T35 todo Database: Refuse a second country_shard in a transaction
+T35 done Database: Refuse a second country_shard in a transaction
 
 ### M7 Opening search over all tenants
 
