@@ -4,12 +4,11 @@ This document lists which SQL queries take locks, which rows are shared, and
 which changes remove waits. Use it to pick query optimizations. The candidates
 in section 3 are built, except Q5, which is a measurement.
 
-The inventory covers commit `1f7c74d5`: every query in
-`backend/internal/db/queries/` (772, tenant) and
-`backend/internal/globaldb/queries/` (39, coordinator). It leaves out the
-profiling seeder. `country_shard_id` is now part of primary keys and foreign
-keys ([`shard-design/README.md`](shard-design/README.md)). That changed no lock
-mode.
+The inventory covers every query in `backend/internal/db/queries/` (779,
+tenant) and `backend/internal/globaldb/queries/` (39, coordinator). It leaves
+out the profiling seeder. `country_shard_id` is now part of primary keys and
+foreign keys ([`shard-design/README.md`](shard-design/README.md)). That changed
+no lock mode.
 
 Measured: Q5, and a small load run on one laptop (section 5). Still open:
 
@@ -26,7 +25,7 @@ Each query has one class: the strongest lock behavior in its text.
 
 | Class | Queries | Can it wait for another transaction? |
 | --- | ---: | --- |
-| Read, no lock | 345 | No |
+| Read, no lock | 352 | No |
 | Insert, no upsert | 55 | On a duplicate key, or on a parent row locked `FOR UPDATE` |
 | Upsert (`ON CONFLICT DO UPDATE`) | 27 | On the same key, or on a parent row locked `FOR UPDATE` |
 | `UPDATE` or `DELETE`, no locking clause | 209 | On the same row |
@@ -34,7 +33,7 @@ Each query has one class: the strongest lock behavior in its text.
 | `SKIP LOCKED` (workers) | 46 | The claim skips locked rows. Later writes in the statement can wait |
 | Advisory lock | 4 | 3 wait on the same key. `TryLockHubCountApplication` never waits |
 | Partition maintenance | 2 | Yes, for at most the 1 s `lock_timeout` |
-| Total | 811 | |
+| Total | 818 | |
 
 About 400 queries (reads and inserts) run without a row-lock wait in normal
 use. An insert often runs in a transaction that already holds a lock, such as
