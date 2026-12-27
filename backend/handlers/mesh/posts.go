@@ -18,7 +18,6 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/dbvalue"
 	"backend/internal/fanout"
-	"backend/internal/federation/msgcheck"
 	"backend/internal/meshapi"
 	"backend/internal/meshidentity"
 	"backend/internal/postread"
@@ -66,25 +65,8 @@ func peerViewer(
 		s.Problem(r.Context(), w, hubproblem.ProfileNotFoundError)
 		return false
 	}
-	viewer, details, err := s.Directory.ResolvePrincipal(
-		r.Context(), directoryspec.ResolvePrincipalRequest{
-			PrincipalType: directoryspec.PrincipalHubUser,
-			PrincipalDID:  directoryspec.PrincipalDID(did),
-		},
-	)
-	if err != nil {
-		s.Problem(r.Context(), w, hubproblem.ProfileUnavailableError)
-		return false
-	}
-	if details != nil {
-		writeProfileDirectoryProblem(s, w, r, details.Type)
-		return false
-	}
-	// The table is loaded again before a refusal: the number may have moved
-	// to the caller since the copy was read.
-	held, err := msgcheck.New(s.Shards, nil).Holds(
-		r.Context(), int32(viewer.CountryShardID), string(caller),
-	)
+	held, err := callerHolds(r.Context(), s, caller,
+		directoryspec.PrincipalHubUser, directoryspec.PrincipalDID(did))
 	if err != nil {
 		s.Problem(r.Context(), w, hubproblem.ProfileUnavailableError)
 		return false

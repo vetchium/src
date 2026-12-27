@@ -8,7 +8,6 @@ import (
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	"github.com/vetchium/src/typespec/orgs/marketplace/work"
 	"github.com/vetchium/src/typespec/problem"
-	coordinatorproblem "github.com/vetchium/src/typespec/problem/global-coordinator"
 	orgsproblem "github.com/vetchium/src/typespec/problem/orgs"
 
 	"backend/internal/apiserver"
@@ -91,19 +90,16 @@ func peerWork[R any, PR interface {
 		if !apiserver.Decode(s, w, r, PR(&request)) {
 			return
 		}
-		resolved, details, err := s.Directory.ResolvePrincipal(r.Context(),
-			directoryspec.ResolvePrincipalRequest{
-				PrincipalType: directoryspec.PrincipalOrg,
-				PrincipalDID:  directoryspec.PrincipalDID(provider(request)),
-			})
-		if err != nil || (details != nil &&
-			details.Type != coordinatorproblem.DirectoryEntryNotFoundError.Type) {
-			listingTenantUnavailable(s, w, r, caller, err, details)
+		held, err := callerHolds(r.Context(), s, caller,
+			directoryspec.PrincipalOrg,
+			directoryspec.PrincipalDID(provider(request)))
+		if err != nil {
+			listingTenantUnavailable(s, w, r, caller, err, nil)
 			return
 		}
 		var result O
 		switch {
-		case details != nil || resolved.HomeTenantID != caller:
+		case !held:
 			if empty == nil {
 				s.Problem(r.Context(), w, orgsproblem.EngagementWorkNotFoundError)
 				return
@@ -301,17 +297,14 @@ func PeerGetActivityStatement(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		resolved, details, err := s.Directory.ResolvePrincipal(r.Context(),
-			directoryspec.ResolvePrincipalRequest{
-				PrincipalType: directoryspec.PrincipalOrg,
-				PrincipalDID:  directoryspec.PrincipalDID(string(request.ProviderOrgDID)),
-			})
-		if err != nil || (details != nil &&
-			details.Type != coordinatorproblem.DirectoryEntryNotFoundError.Type) {
-			listingTenantUnavailable(s, w, r, caller, err, details)
+		held, err := callerHolds(r.Context(), s, caller,
+			directoryspec.PrincipalOrg,
+			directoryspec.PrincipalDID(request.ProviderOrgDID))
+		if err != nil {
+			listingTenantUnavailable(s, w, r, caller, err, nil)
 			return
 		}
-		if details != nil || resolved.HomeTenantID != caller {
+		if !held {
 			s.Problem(r.Context(), w, orgsproblem.EngagementNotFoundError)
 			return
 		}

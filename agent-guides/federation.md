@@ -566,6 +566,10 @@ changes use reservation/finalization state machines, not outbox-only writes.
   answer then costs none of the caller's deadline (CS-CPY-003). The local Hub
   API sends the viewer DID and permanent handle from its session. The relay
   compares the handle with its own user; no peer read uses or checks it.
+- Every peer read that only one account's tenant may make checks the caller the
+  same way, for a Hub user or an Org (`callerHolds` in
+  `backend/handlers/mesh`). It loads the table before a refusal (CS-MSG-003).
+  When it cannot tell, it answers that the tenant is unavailable.
 - Return only fields allowed for that audience. Complete work email addresses,
   exact verification instants, credentials, security state, and private
   account settings never cross the mesh.

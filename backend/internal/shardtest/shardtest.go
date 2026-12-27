@@ -6,6 +6,7 @@ import (
 	"context"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -101,6 +102,40 @@ func (h Holders) Tenant(
 ) (directoryspec.TenantID, bool) {
 	tenant, known := h[number]
 	return tenant, known
+}
+
+// Stale is a msgcheck.Table that answers from Old until it is loaded, then
+// from Fresh. With Err the load fails and Old stays. Loads counts the loads.
+type Stale struct {
+	Old, Fresh Holders
+	Err        error
+	Loads      atomic.Int32
+}
+
+func (s *Stale) Tenant(
+	number directoryspec.CountryShardID,
+) (directoryspec.TenantID, bool) {
+	if s.Loads.Load() > 0 && s.Err == nil {
+		return s.Fresh.Tenant(number)
+	}
+	return s.Old.Tenant(number)
+}
+
+func (s *Stale) Refresh(context.Context) error {
+	s.Loads.Add(1)
+	return s.Err
+}
+
+// All is a msgcheck.Table that gives its tenant every number, for a test in
+// which no number moves.
+type All directoryspec.TenantID
+
+func (All) Refresh(context.Context) error { return nil }
+
+func (a All) Tenant(
+	directoryspec.CountryShardID,
+) (directoryspec.TenantID, bool) {
+	return directoryspec.TenantID(a), true
 }
 
 // Number is the number that tests give their accounts. No column defaults to a
