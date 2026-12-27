@@ -101,11 +101,6 @@ test("an emailed Hub reset link resets the password at the region it names", asy
     ).toBeVisible();
     expect(new Set(hosts)).toEqual(new Set(["sgp.api.vetchium.localhost"]));
     await login(request, "sgp", user.email, password);
-
-    // Even a completed reset does not preselect the next sign-in region.
-    const next = await context.newPage();
-    await next.goto(`${HUB_PORTAL}/login`);
-    await expect(next.getByRole("button", { name: "Sign in" })).toBeDisabled();
   } finally {
     cleanupPasswordResetLedger("hub", "sgp", resetToken);
   }

@@ -7,11 +7,13 @@
     "node": ">=22.13.0"
   },
   "exports": {
+    "./account-lookup": "./src/account-lookup.ts",
     "./api": "./src/api.ts",
     "./auth": "./src/auth.tsx",
     "./date-time": "./src/date-time.ts",
     "./document-title": "./src/document-title.ts",
     "./errors": "./src/errors.tsx",
+    "./home-country-fields": "./src/home-country-fields.tsx",
     "./idempotency": "./src/idempotency.ts",
     "./inbox": "./src/inbox.tsx",
     "./localization": "./src/localization.ts",

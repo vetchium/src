@@ -204,11 +204,6 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
     ).toBeVisible({ timeout: 15_000 });
     await expect(link).toHaveURL(`${HUB_PORTAL}/`);
     expect(new Set(linkHosts)).toEqual(new Set(["sgp.api.vetchium.localhost"]));
-
-    // Signup's own sign-in does not preselect the next sign-in's region.
-    const other = await context.newPage();
-    await other.goto(`${HUB_PORTAL}/login`);
-    await expect(other.getByRole("button", { name: "Sign in" })).toBeDisabled();
   } finally {
     cleanupBrowserIdempotency("sgp", "hub:request-signup", signupKeys);
     if (token !== undefined) {
@@ -268,5 +263,5 @@ test("a completion homed elsewhere links to sign-in there", async ({
   await expect(signIn).toHaveAttribute("href", signInPath);
   await signIn.click();
   await expect(page).toHaveURL(`${HUB_PORTAL}${signInPath}`);
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
 });

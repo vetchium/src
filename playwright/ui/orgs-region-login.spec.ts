@@ -1,12 +1,69 @@
 import { accountMenu } from "../lib/orgs-ui.ts";
-import { ORGS_PORTAL } from "../lib/portals.ts";
+import { ORGS_PORTAL, rememberRegion } from "../lib/portals.ts";
 import {
   chooseRegion,
   expect,
   expectSelectedRegion,
   recordRegionalAPIHosts,
+  regionPicker,
   test,
 } from "../lib/region-ui.ts";
+
+test("Org sign-in requires a fresh region choice despite saved preferences and links", async ({
+  context,
+  page,
+}) => {
+  await rememberRegion(context, "orgs", "sgp");
+  const hosts = recordRegionalAPIHosts(page);
+  for (const query of [
+    "",
+    "?region=deu",
+    "?region=nowhere",
+    "?region=deu&region=deu",
+  ]) {
+    await page.goto(`${ORGS_PORTAL}/login${query}`);
+    await expect(regionPicker(page)).toBeVisible();
+    await expect(regionPicker(page).locator("..")).not.toHaveAttribute(
+      "title",
+      /\((sgp|deu|usa1|ind1)\)$/,
+    );
+    const submit = page.getByRole("button", { name: "Sign in" });
+    await expect(submit).toBeDisabled();
+    await page.getByLabel("Organization domain").fill("unknown.example");
+    await page.getByLabel("Email address").fill("unknown@example.com");
+    const password = page.getByLabel("Password", { exact: true });
+    await password.fill("Wrong-password");
+    await expect(submit).toBeDisabled();
+    await password.press("Enter");
+    await chooseRegion(page, "deu");
+    await expectSelectedRegion(page, "deu");
+    await expect(submit).toBeEnabled();
+  }
+  expect(hosts).toEqual([]);
+});
+
+test("Org sign-in never preselects a region from browser locale", async ({
+  browser,
+}) => {
+  for (const locale of ["de-DE", "en-IN", "en-US", "ja-JP", "en"]) {
+    const context = await browser.newContext({ locale });
+    try {
+      const page = await context.newPage();
+      await page.goto(`${ORGS_PORTAL}/login`);
+      await expect(
+        page.getByRole("combobox").first().locator(".."),
+      ).not.toHaveAttribute("title", /\((sgp|deu|usa1|ind1)\)$/);
+      await expect(
+        page.getByRole("button", {
+          name: locale === "de-DE" ? "Anmelden" : "Sign in",
+          exact: true,
+        }),
+      ).toBeDisabled();
+    } finally {
+      await context.close();
+    }
+  }
+});
 
 test("an Org sign-in fails identically for wrong region and password and needs an explicit correction", async ({
   context,

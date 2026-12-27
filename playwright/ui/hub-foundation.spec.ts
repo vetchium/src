@@ -2,7 +2,7 @@ import { expect, type Locator, test } from "@playwright/test";
 import { stubShellReads } from "../lib/hub-ui-stubs.ts";
 import { expectContinuousNavigationEdge } from "../lib/navigation-edge.ts";
 import { HUB_PORTAL, rememberRegion } from "../lib/portals.ts";
-import { chooseRegion, searchAndChooseOption } from "../lib/region-ui.ts";
+import { searchAndChooseOption } from "../lib/region-ui.ts";
 
 const sessionKey = "vetchium.hub.session";
 const sessionToken = "s".repeat(64);
@@ -51,6 +51,17 @@ async function provideMySubscription(page: import("@playwright/test").Page) {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify(mySubscription()),
+    });
+  });
+}
+
+/** A stubbed sign-in has no account for the real lookup to find. */
+async function provideHomeTenant(page: import("@playwright/test").Page) {
+  await page.route("**/api/hub/find-hub-account", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ tenant_id: "sgp" }),
     });
   });
 }
@@ -554,6 +565,7 @@ test("password sign in stores the returned session and opens the home page", asy
   await provideOwnProfile(page);
   await provideMyInfo(page);
   await provideMySubscription(page);
+  await provideHomeTenant(page);
   await page.route("**/api/hub/login", async (route) => {
     await route.fulfill({
       status: 200,
@@ -573,7 +585,6 @@ test("password sign in stores the returned session and opens the home page", asy
     .getByRole("textbox", { name: "Email address" })
     .fill("person@example.com");
   await page.getByLabel("Password", { exact: true }).fill("a valid password");
-  await chooseRegion(page, "sgp");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/`);
   await expect(
@@ -625,6 +636,7 @@ test("recovery-code sign in uses text input and can restart", async ({
   page,
 }) => {
   await rememberRegion(context, "hub", "sgp");
+  await provideHomeTenant(page);
   await page.route("**/api/hub/login", async (route) => {
     await route.fulfill({
       status: 200,
@@ -641,7 +653,6 @@ test("recovery-code sign in uses text input and can restart", async ({
     .getByRole("textbox", { name: "Email address" })
     .fill("person@example.com");
   await page.getByLabel("Password", { exact: true }).fill("a valid password");
-  await chooseRegion(page, "sgp");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/login\/two-factor/);
   await page.getByText("Recovery code", { exact: true }).click();

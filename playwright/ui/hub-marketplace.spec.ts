@@ -21,12 +21,7 @@ import {
 } from "../lib/orgs-marketplace.ts";
 import { assign, withWorld } from "../lib/orgs-routing.ts";
 import { HUB_PORTAL } from "../lib/portals.ts";
-import {
-  chooseRegion,
-  expect,
-  type HubTestUser,
-  test,
-} from "../lib/region-ui.ts";
+import { expect, type HubTestUser, test } from "../lib/region-ui.ts";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -40,7 +35,6 @@ async function signIn(page: Page, user: HubTestUser) {
   await page.goto(`${HUB_PORTAL}/login?region=${user.tenant}`);
   await page.getByLabel("Email address").fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
-  await chooseRegion(page, user.tenant);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(
     page.getByRole("heading", { name: /^(Welcome|Hello), / }),

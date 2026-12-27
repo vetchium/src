@@ -17,6 +17,10 @@ import type {
   WithdrawApplicationRequest,
 } from "typespec/hub/applications/applications";
 import type {
+  FindHubAccountRequest,
+  FindHubAccountResponse,
+} from "typespec/hub/auth/account_lookup";
+import type {
   ConfirmEmailChangeRequest,
   EmailChangeChallenge,
   RequestEmailChangeRequest,
@@ -226,6 +230,16 @@ export const hubAPI = {
         tenantId,
       },
     ),
+  findHubAccount: (
+    body: FindHubAccountRequest,
+    tenantId: string,
+    signal: AbortSignal,
+  ) =>
+    apiRequest<FindHubAccountResponse>(`${base}/find-hub-account`, {
+      body,
+      tenantId,
+      signal,
+    }),
   login: (body: LoginRequest, tenantId: string) =>
     apiRequest<LoginResponse>(`${base}/login`, { body, tenantId }),
   verifyTFA: (

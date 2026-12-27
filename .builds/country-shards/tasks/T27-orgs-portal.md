@@ -36,3 +36,5 @@ BRIEF "Common rules".
 From T18: the signup request form of orgs-ui already has a required data country Select (`SignupRequestForm.tsx`, filtered by the region's countries); the completion form asks no country.
 
 From T24: `find-org` answers `404` `vetchium-problem-details/org-domain-unknown`, else `{tenant_id}` (see T25, "From T24").
+
+From T25: `@vetchium/portal-ui/account-lookup` (`homeTenant`, `AccountDirectoryUnavailableError`) and `@vetchium/portal-ui/home-country-fields` (`HomeCountryFields`, translations passed in) are shared; `hub-ui/src/features/regions/useHubHomeTenant.tsx` is the Hub wiring to copy. The lookup takes an `AbortSignal` (`apiRequest` now passes `signal`). Handle the ingress `429` by status, as hub `APIErrorAlert` does. Move the Orgs tests in `orgs-region-login.spec.ts` that expect a region field.

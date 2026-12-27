@@ -111,18 +111,22 @@ design (layout, saving, states, copy) is in [`ux.md`](ux.md).
   Adding a region means rebuilding both portals.
 - Hub and Orgs read no runtime config; the fallback locale is build-time
   `en-US`.
-- No personal data leaves the browser before submit, and then only to the
-  chosen region: sign-in and forgot-password show `RegionPicker` first; Hub
-  signup fills the region from the chosen country and lets it be changed
+- No personal data leaves the browser before submit. Hub sign-in and
+  forgot-password then send the email address to a lookup (`homeTenant` from
+  `@vetchium/portal-ui/account-lookup`, CS-LOG-002) and the request only to
+  the tenant it names; they show `HomeCountryFields` only when no tenant can
+  look accounts up. Orgs sign-in and forgot-password send only to the chosen
+  region and show `RegionPicker` first; Hub signup fills the region from the
+  chosen country and lets it be changed
   ([`hub-signup.md`](hub-signup.md)), and Orgs signup lists eligible regions
-  directly. Sign-in starts empty, ignores remembered and link regions, and
-  requires an explicit choice before submission; the one exception is the
-  sign-in that ends Hub signup, at the emailed link's region. Hub shows a
-  region by its hosting country, adding the tenant id only when two regions
-  share one. Forgot-password preselects the remembered region, else the
-  first region of the browser's country, else the table default.
-- Sign-in failures name invalid credentials or a possibly wrong region together;
-  never identify or suggest the account's home region.
+  directly. Orgs sign-in starts empty, ignores remembered and link regions, and
+  requires an explicit choice before submission. The sign-in that ends Hub
+  signup uses the emailed link's region, without a lookup. Hub shows a region
+  by its hosting country, adding the tenant id only when two regions share
+  one. Orgs forgot-password preselects the remembered region, else the first
+  region of the browser's country, else the table default.
+- A failed sign-in names invalid credentials, on Orgs together with a possibly
+  wrong region; never identify or suggest the account's home region.
 - A session token belongs to the region that issued it; the stored and
   in-memory session carry that region, and session requests go only there
   (`createSessionAPIOrigin`, `createRegionalSessionStorage`).

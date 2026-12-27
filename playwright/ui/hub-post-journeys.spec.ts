@@ -18,12 +18,7 @@ import {
 import { login } from "../lib/hub-signup.ts";
 import { loginOrg, OrgsAPI } from "../lib/orgs-api.ts";
 import { HUB_PORTAL } from "../lib/portals.ts";
-import {
-  chooseRegion,
-  expect,
-  type HubTestUser,
-  test,
-} from "../lib/region-ui.ts";
+import { expect, type HubTestUser, test } from "../lib/region-ui.ts";
 
 // Journey tests (ux.md, "Reachability"): each test starts on Home after
 // sign-in and reaches a posts screen only by clicks. No test here opens a
@@ -36,7 +31,6 @@ async function signIn(page: Page, user: HubTestUser): Promise<void> {
     /\/api\/hub\/posts\/(create|create-quote|reply)$/,
   );
   await page.goto(`${HUB_PORTAL}/login`);
-  await chooseRegion(page, user.tenant);
   await page.getByLabel("Email address").fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
   await page.getByRole("button", { name: "Sign in" }).click();

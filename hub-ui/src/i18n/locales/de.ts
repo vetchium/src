@@ -69,9 +69,17 @@ export const de = {
     singapore: "Singapur",
     "us-east": "USA Ost",
   },
+  homeCountry: {
+    notice:
+      "Wir können Ihr Konto gerade nicht automatisch finden. Wählen Sie das Land, in dem Ihre Daten gespeichert sind, und senden Sie erneut.",
+    country: "Land, in dem Ihre Daten gespeichert sind",
+    countryPlaceholder: "Land auswählen",
+    countryRequired: "Wählen Sie das Land, in dem Ihre Daten gespeichert sind.",
+    location: "Standort Ihrer Daten",
+    locationPlaceholder: "Standort auswählen",
+    locationRequired: "Wählen Sie den Standort Ihrer Daten.",
+  },
   region: {
-    label: "Region",
-    help: "Die Region, in der Sie sich registriert haben.",
     option: "{{country}}",
     sharedOption: "{{country}} ({{tenantId}})",
   },
@@ -239,8 +247,7 @@ export const de = {
     signupUnavailable:
       "Diese Region nimmt derzeit keine Registrierungen aus Ihrem Land an. Wählen Sie eine andere Region.",
     generic: "Ein Fehler ist aufgetreten. Versuchen Sie es erneut.",
-    invalidCredentials:
-      "Die E-Mail-Adresse oder das Passwort ist falsch, oder die falsche Region wurde ausgewählt.",
+    invalidCredentials: "Die E-Mail-Adresse oder das Passwort ist falsch.",
     userDisabled:
       "Dieses Konto wurde deaktiviert. Wenden Sie sich an Ihre Vetchium-Administration.",
     signupDomainNotAllowed:

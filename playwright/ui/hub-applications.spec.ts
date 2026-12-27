@@ -26,7 +26,6 @@ import {
 import { HUB_PORTAL, linkPlace } from "../lib/portals.ts";
 import {
   chooseOption,
-  chooseRegion,
   expect,
   type HubTestUser,
   type OrgTestOrg,
@@ -45,7 +44,6 @@ async function signIn(page: Page, user: HubTestUser) {
   await page.goto(`${HUB_PORTAL}/login?region=sgp`);
   await page.getByLabel("Email address").fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
-  await chooseRegion(page, "sgp");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(
     page.getByRole("heading", { name: /^(Welcome|Hello), / }),

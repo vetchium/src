@@ -190,8 +190,9 @@ browser before entering anything personal; see `ui.md` for the mechanism.
   authoritative and rechecks the table and its own setting.
 - Reject unknown tenant ids at admission, and keep tenant ids open strings, not
   a four-tenant enum.
-- Wrong-region sign-in fails exactly like a wrong password. The chosen region
-  never consults another region or the coordinator to redirect a Hub login.
+- `login` at a tenant that is not the account's fails exactly like a wrong
+  password; it never consults another tenant or the coordinator to redirect.
+  The portal gets the tenant from `find-hub-account` first (CS-LOG-002).
 
 ## Federation and migration
 

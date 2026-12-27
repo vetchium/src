@@ -66,9 +66,17 @@ export const en = {
     singapore: "Singapore",
     "us-east": "US East",
   },
+  homeCountry: {
+    notice:
+      "We cannot find your account automatically right now. Choose the country your data is kept in, then submit again.",
+    country: "Country your data is kept in",
+    countryPlaceholder: "Select a country",
+    countryRequired: "Choose the country your data is kept in.",
+    location: "Location of your data",
+    locationPlaceholder: "Select a location",
+    locationRequired: "Choose the location of your data.",
+  },
   region: {
-    label: "Region",
-    help: "The region you signed up in.",
     option: "{{country}}",
     sharedOption: "{{country}} ({{tenantId}})",
   },
@@ -228,8 +236,7 @@ export const en = {
     signupUnavailable:
       "This region is not accepting signup for your country. Choose another region.",
     generic: "Something went wrong. Please try again.",
-    invalidCredentials:
-      "The email address or password is incorrect, or the selected region is wrong.",
+    invalidCredentials: "The email address or password is incorrect.",
     userDisabled:
       "This account has been disabled. Contact your Vetchium administrator.",
     signupDomainNotAllowed:

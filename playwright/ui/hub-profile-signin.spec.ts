@@ -1,10 +1,5 @@
 import { HUB_PORTAL } from "../lib/portals.ts";
-import {
-  chooseRegion,
-  expect,
-  recordRegionalAPIHosts,
-  test,
-} from "../lib/region-ui.ts";
+import { expect, recordRegionalAPIHosts, test } from "../lib/region-ui.ts";
 
 test("a signed-out visit to a profile signs in first, then shows a profile homed in another region", async ({
   hubUser,
@@ -21,7 +16,6 @@ test("a signed-out visit to a profile signs in first, then shows a profile homed
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
 
-  await chooseRegion(page, "sgp");
   await page.getByLabel("Email address").fill(viewer.email);
   await page.getByLabel("Password", { exact: true }).fill(viewer.password);
   await page.getByRole("button", { name: "Sign in" }).click();

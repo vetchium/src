@@ -18,7 +18,8 @@ const regionKeys = {
 
 /**
  * Starts every page in `context` with `tenant` remembered as the portal's
- * preference. Sign-in ignores this preference and requires a choice on the page.
+ * preference. Sign-in ignores it: Orgs requires a choice on the page, and Hub
+ * looks the account up.
  */
 export async function rememberRegion(
   context: BrowserContext,

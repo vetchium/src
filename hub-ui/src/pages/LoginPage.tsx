@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
+import type { HomeCountryChoice } from "@vetchium/portal-ui/account-lookup";
 import { localized } from "@vetchium/portal-ui/localized";
-import { useExplicitRegionSelection } from "@vetchium/portal-ui/region-picker";
 import { Button, Card, Checkbox, Form, Input, Space, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
@@ -9,7 +9,9 @@ import { hubAPI } from "../api/hub";
 import { useAuth } from "../auth/AuthContext";
 import { safeReturnTo } from "../auth/navigation";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
-import { RegionField } from "../features/regions/RegionField";
+import { useHubHomeTenant } from "../features/regions/useHubHomeTenant";
+
+type LoginValues = LoginRequest & HomeCountryChoice;
 
 export function LoginPage() {
   const { t } = useTranslation();
@@ -17,31 +19,30 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const returnTo = safeReturnTo(search.get("returnTo"));
+  const home = useHubHomeTenant();
   const mutation = useMutation({
-    mutationFn: ({
-      request,
-      tenantId,
-    }: {
-      request: LoginRequest;
-      tenantId: string;
-    }) => hubAPI.login(request, tenantId),
+    // The region the request is sent to also issues the session, so it is
+    // answered with the response rather than looked up again.
+    mutationFn: async ({ data_country, location, ...request }: LoginValues) => {
+      const tenantId = await home.find(request.email_address, {
+        data_country,
+        location,
+      });
+      return { tenantId, response: await hubAPI.login(request, tenantId) };
+    },
   });
-  const [region, setRegion] = useExplicitRegionSelection();
   if (auth.authenticated) return <Navigate replace to={returnTo} />;
 
-  const submit = async (request: LoginRequest) => {
-    // The region the request is sent to also issues the session, so it is
-    // captured once rather than re-read after the response.
-    if (region === undefined) return;
-    const tenantId = region;
+  const submit = async (values: LoginValues) => {
     const attempt = auth.beginAttempt();
-    let response: Awaited<ReturnType<typeof hubAPI.login>>;
+    let result: Awaited<ReturnType<typeof mutation.mutateAsync>>;
     try {
-      response = await mutation.mutateAsync({ request, tenantId });
+      result = await mutation.mutateAsync(values);
     } catch {
       return;
     }
-    const metadata = { remembered: request.remember_me ?? false, tenantId };
+    const { response, tenantId } = result;
+    const metadata = { remembered: values.remember_me ?? false, tenantId };
     if (response.authentication_state === "totp_required") {
       if (auth.beginChallenge(response, metadata, attempt)) {
         navigate(`/login/two-factor?returnTo=${encodeURIComponent(returnTo)}`, {
@@ -64,20 +65,12 @@ export function LoginPage() {
             {t("login.description")}
           </Typography.Text>
         </div>
-        <APIErrorAlert error={mutation.error} />
-        <Form<LoginRequest>
+        <APIErrorAlert error={home.shownError(mutation.error)} />
+        <Form<LoginValues>
           layout="vertical"
           initialValues={{ remember_me: false }}
           onFinish={(values) => void submit(values)}
         >
-          <RegionField
-            value={region}
-            onChange={(value) => {
-              mutation.reset();
-              setRegion(value);
-            }}
-            disabled={mutation.isPending}
-          />
           <Form.Item
             name="email_address"
             label={t("fields.email")}
@@ -100,6 +93,7 @@ export function LoginPage() {
           >
             <Input.Password autoComplete="current-password" />
           </Form.Item>
+          {home.fields(mutation.isPending)}
           <Form.Item name="remember_me" valuePropName="checked">
             <Checkbox>{t("login.rememberMe")}</Checkbox>
           </Form.Item>
@@ -107,7 +101,6 @@ export function LoginPage() {
             type="primary"
             htmlType="submit"
             block
-            disabled={region === undefined}
             loading={mutation.isPending}
           >
             {t("login.action")}
