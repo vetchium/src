@@ -120,14 +120,14 @@ func TestDigestCoversEveryFieldButNotEncoding(t *testing.T) {
 	}
 }
 
-func TestTenantDestinationsDifferInTheDigestAndRoundTripTheWire(t *testing.T) {
+func TestNumberDestinationsDifferInTheDigestAndRoundTripTheWire(t *testing.T) {
 	t.Parallel()
 	eventID, err := dbvalue.NewUUID()
 	if err != nil {
 		t.Fatal(err)
 	}
 	event := Event{
-		EventID: eventID, Kind: "test-event", DestinationTenantID: "sgp",
+		EventID: eventID, Kind: "test-event", DestinationCountryShardID: 101,
 		AggregateType: "test_aggregate", AggregateID: "aggregate",
 		AggregateVersion: 2, Payload: json.RawMessage(`{"a":1}`),
 	}
@@ -136,17 +136,19 @@ func TestTenantDestinationsDifferInTheDigestAndRoundTripTheWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := event
-	other.DestinationTenantID = "deu"
+	other.DestinationCountryShardID = 102
 	if changed, err := digest(other); err != nil || string(changed) == string(base) {
-		t.Fatalf("another tenant kept the digest: %v", err)
+		t.Fatalf("another number kept the digest: %v", err)
 	}
 	request := wireRequest(event)
 	if request.DestinationPrincipalType != "" || request.DestinationPrincipalDID != "" ||
-		request.DestinationTenantID == nil || *request.DestinationTenantID != "sgp" || len(request.Validate()) != 0 {
+		request.DestinationCountryShardID == nil ||
+		*request.DestinationCountryShardID != 101 || len(request.Validate()) != 0 {
 		t.Fatalf("wire request = %+v, %v", request, request.Validate())
 	}
 	back, err := FromWire(request, "usa1")
-	if err != nil || back.DestinationTenantID != "sgp" || back.Destination != (Principal{}) {
+	if err != nil || back.DestinationCountryShardID != 101 ||
+		back.Destination != (Principal{}) {
 		t.Fatalf("round trip = %+v, %v", back, err)
 	}
 }

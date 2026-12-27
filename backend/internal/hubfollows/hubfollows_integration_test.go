@@ -97,6 +97,9 @@ func newFixture(t *testing.T) *fixture {
 	RegisterEvents(eventRegistry)
 	f.receiver = events.NewReceiver(events.ReceiverConfig{
 		Pool: app, TenantID: "sgp", Source: "mesh-api", Registry: eventRegistry,
+		Shards: shardtest.Holders{
+			directoryspec.CountryShardID(shardtest.Number): "sgp", 3: "sgp",
+		},
 	})
 	return f
 }
@@ -228,6 +231,11 @@ func (f *fixture) send(
 ) (commands.Outcome, error) {
 	f.t.Helper()
 	digest := sha256.Sum256([]byte(dbvalue.FormatUUID(followee.DID)))
+	number, err := strconv.Atoi(f.scalar(`SELECT country_shard_id::text
+        FROM vetchium.hub_users WHERE hub_user_did = $1`, follower.DID))
+	if err != nil {
+		f.t.Fatal(err)
+	}
 	return f.sender.Send(f.ctx, commands.Request{
 		Kind: federationspec.HubFollowSetKind,
 		Authority: commands.Principal{
@@ -235,7 +243,7 @@ func (f *fixture) send(
 		},
 		AggregateID: dbvalue.FormatUUID(follower.DID),
 		Owner: commands.Owner{
-			CountryShardID: shardtest.Number,
+			CountryShardID: int32(number),
 			Type:           commands.OwnerHubUser, ID: dbvalue.FormatUUID(follower.DID),
 		},
 		IdempotencyKey: common.IdempotencyKey(f.key()), RequestDigest: digest[:],
@@ -383,8 +391,8 @@ func (f *fixture) deliverID(
 	return outcome
 }
 
-// deliverToTenant delivers an event addressed to this tenant.
-func (f *fixture) deliverToTenant(
+// deliverToShard delivers an event addressed to shardtest.Number.
+func (f *fixture) deliverToShard(
 	kind federationspec.EventKind, aggregate federationspec.AggregateType,
 	aggregateID string, version int64, payload any,
 ) federationspec.EventDeliveryOutcome {
@@ -395,8 +403,8 @@ func (f *fixture) deliverToTenant(
 	}
 	outcome, err := f.receiver.Receive(f.ctx, events.Event{
 		EventID: mustUUID(f.t), SourceTenantID: "sgp", Kind: kind,
-		DestinationTenantID: "sgp",
-		AggregateType:       aggregate, AggregateID: aggregateID,
+		DestinationCountryShardID: shardtest.Number,
+		AggregateType:             aggregate, AggregateID: aggregateID,
 		AggregateVersion: version, Payload: body,
 	})
 	if err != nil {
@@ -1045,7 +1053,7 @@ func (f *fixture) timelineCount(reader, author User) int {
 func (f *fixture) postAdded(
 	author User, postID string, at time.Time, version int64,
 ) federationspec.EventDeliveryOutcome {
-	return f.deliverToTenant(federationspec.HubTimelinePostAddedKind,
+	return f.deliverToShard(federationspec.HubTimelinePostAddedKind,
 		federationspec.AggregateHubPost, postID, version,
 		federationspec.HubTimelinePostAddedPayload{
 			AuthorHubUserDID: didOf(author), AuthorHandle: hub.HubHandle(author.Handle),
@@ -1141,8 +1149,8 @@ func TestTimelinePostAddedInsertsOnlyForAFollowingCopyIntegration(t *testing.T) 
 	}
 }
 
-// One event addressed to the tenant reaches every local reader whose copy of
-// the author is following or pending, and nobody else (PST-TL-005).
+// One event addressed to a number reaches every reader of the number whose
+// copy of the author is following or pending, and nobody else (PST-TL-005).
 func TestTimelinePostAddedReachesEveryFollowingAndPendingReaderIntegration(t *testing.T) {
 	f := newFixture(t)
 	author := f.newUser()
@@ -1175,9 +1183,10 @@ func TestTimelinePostAddedReachesEveryFollowingAndPendingReaderIntegration(t *te
 	}
 	event := events.Event{
 		EventID: mustUUID(t), SourceTenantID: "sgp",
-		Kind:                federationspec.HubTimelinePostAddedKind,
-		DestinationTenantID: "sgp", AggregateType: federationspec.AggregateHubPost,
-		AggregateID: postID, AggregateVersion: 1, Payload: body,
+		Kind:                      federationspec.HubTimelinePostAddedKind,
+		DestinationCountryShardID: shardtest.Number,
+		AggregateType:             federationspec.AggregateHubPost,
+		AggregateID:               postID, AggregateVersion: 1, Payload: body,
 	}
 	outcome, err := f.receiver.Receive(f.ctx, event)
 	if err != nil || outcome != federationspec.EventApplied {
@@ -1209,11 +1218,11 @@ func TestTimelinePostAddedReachesEveryFollowingAndPendingReaderIntegration(t *te
         WHERE author_hub_user_did = $1`, author.DID); got != "2" {
 		t.Fatalf("entries = %s, want 2", got)
 	}
-	// One watermark for the post and the tenant, not one for each reader.
-	if got := f.scalar(`SELECT count(*)::text
-        FROM vetchium.federation_tenant_event_watermarks
-        WHERE kind = 'hub-timeline-post-added' AND destination_tenant_id = 'sgp'
-          AND aggregate_id = $1`, postID); got != "1" {
+	// One watermark for the post and the number, not one for each reader.
+	if got := f.scalar(`SELECT string_agg(country_shard_id::text, ',')
+        FROM vetchium.federation_shard_event_watermarks
+        WHERE kind = 'hub-timeline-post-added' AND aggregate_id = $1`,
+		postID); got != strconv.Itoa(int(shardtest.Number)) {
 		t.Fatalf("watermarks = %s, want 1", got)
 	}
 	if got := f.scalar(`SELECT count(*)::text FROM vetchium.federation_event_watermarks
@@ -1222,7 +1231,9 @@ func TestTimelinePostAddedReachesEveryFollowingAndPendingReaderIntegration(t *te
 	}
 }
 
-func TestTimelinePostAddedReachesReadersOfTwoNumbersIntegration(t *testing.T) {
+// Each number gets its own event of one post: each reaches its own readers
+// only, once, and a redelivery changes nothing.
+func TestTimelinePostAddedReachesTheReadersOfItsNumberOnlyIntegration(t *testing.T) {
 	f := newFixture(t)
 	author := f.newUser()
 	postID := f.newPost(author, time.Now().UTC(), "live")
@@ -1243,22 +1254,50 @@ func TestTimelinePostAddedReachesReadersOfTwoNumbersIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outcome, err := f.receiver.Receive(f.ctx, events.Event{
-		EventID: mustUUID(t), SourceTenantID: "sgp",
-		Kind:                federationspec.HubTimelinePostAddedKind,
-		DestinationTenantID: "sgp", AggregateType: federationspec.AggregateHubPost,
-		AggregateID: postID, AggregateVersion: 1, Payload: body,
-	})
-	if err != nil || outcome != federationspec.EventApplied {
-		t.Fatalf("outcome = %s, %v", outcome, err)
-	}
-	for number, reader := range readers {
-		got := f.scalar(`SELECT string_agg(country_shard_id::text, ',')
+	entries := func(reader User) string {
+		return f.scalar(`SELECT COALESCE(
+                string_agg(country_shard_id::text, ','), '')
             FROM vetchium.hub_timeline_entries WHERE reader_hub_user_did = $1`,
 			reader.DID)
-		if got != strconv.Itoa(int(number)) {
+	}
+	for _, number := range []int32{2, 3} {
+		event := events.Event{
+			EventID: mustUUID(t), SourceTenantID: "sgp",
+			Kind:                      federationspec.HubTimelinePostAddedKind,
+			DestinationCountryShardID: number,
+			AggregateType:             federationspec.AggregateHubPost,
+			AggregateID:               postID, AggregateVersion: 1, Payload: body,
+		}
+		outcome, err := f.receiver.Receive(f.ctx, event)
+		if err != nil || outcome != federationspec.EventApplied {
+			t.Fatalf("number %d: outcome = %s, %v", number, outcome, err)
+		}
+		if number == 2 && entries(readers[3]) != "" {
+			t.Fatal("an event reached a reader of another number")
+		}
+		outcome, err = f.receiver.Receive(f.ctx, event)
+		if err != nil || outcome != federationspec.EventDuplicate {
+			t.Fatalf("number %d: redelivery = %s, %v", number, outcome, err)
+		}
+	}
+	for number, reader := range readers {
+		if got := entries(reader); got != strconv.Itoa(int(number)) {
 			t.Errorf("reader of number %d has entries of %q", number, got)
 		}
+	}
+}
+
+// A follower's relationship holds the follower's number, where the fan-out
+// sends the author's posts.
+func TestFollowStoresTheFollowersNumberIntegration(t *testing.T) {
+	f := newFixture(t)
+	reader, author := f.newUserIn(3), f.newUser()
+	f.follow(reader, author)
+	if got := f.scalar(`SELECT remote_country_shard_id::text
+        FROM vetchium.hub_relationships
+        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+		author.DID, reader.DID); got != "3" {
+		t.Fatalf("follower number = %s, want 3", got)
 	}
 }
 
@@ -2126,7 +2165,7 @@ func (f *fixture) repeatAdded(
 ) federationspec.EventDeliveryOutcome {
 	f.t.Helper()
 	repeatID := f.newPost(repeater, at, "live")
-	return f.deliverToTenant(federationspec.HubTimelinePostAddedKind,
+	return f.deliverToShard(federationspec.HubTimelinePostAddedKind,
 		federationspec.AggregateHubPost, repeatID, 1,
 		federationspec.HubTimelinePostAddedPayload{
 			AuthorHubUserDID: didOf(repeater),

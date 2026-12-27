@@ -799,14 +799,13 @@ CREATE TABLE vetchium.federation_outbox (
     event_id uuid NOT NULL,
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
     destination_principal_type text NOT NULL CHECK (
-        destination_principal_type IN ('hub_user', 'org', 'tenant')
+        destination_principal_type IN ('hub_user', 'org', 'country_shard')
     ),
     destination_principal_did uuid,
-    -- Set for a tenant destination: one event of a post for each tenant
-    -- (hub-timeline-post-added) names the tenant, not a principal.
-    destination_tenant_id text CHECK (
-        destination_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'
-    ),
+    -- Set for a country_shard destination: one event of a post for each
+    -- number (hub-timeline-post-added) names the number, not a principal.
+    destination_country_shard_id integer
+        CHECK (destination_country_shard_id > 0),
     aggregate_type text NOT NULL CHECK (
         length(btrim(aggregate_type)) BETWEEN 1 AND 100
     ),
@@ -826,9 +825,9 @@ CREATE TABLE vetchium.federation_outbox (
         (lease_token IS NULL) = (leased_until IS NULL)
     ),
     CONSTRAINT federation_outbox_destination_check CHECK (
-        (destination_principal_type = 'tenant')
-            = (destination_tenant_id IS NOT NULL)
-        AND (destination_principal_type = 'tenant')
+        (destination_principal_type = 'country_shard')
+            = (destination_country_shard_id IS NOT NULL)
+        AND (destination_principal_type = 'country_shard')
             = (destination_principal_did IS NULL)
     ),
     country_shard_id integer NOT NULL
@@ -865,7 +864,7 @@ CREATE TABLE vetchium.federation_outbox_history (
     kind text NOT NULL,
     destination_principal_type text NOT NULL,
     destination_principal_did uuid,
-    destination_tenant_id text,
+    destination_country_shard_id integer,
     aggregate_type text NOT NULL,
     aggregate_id text NOT NULL,
     aggregate_version bigint NOT NULL,
@@ -1125,24 +1124,23 @@ CREATE TABLE vetchium.federation_event_watermarks (
 CREATE INDEX federation_event_watermarks_updated_idx
     ON vetchium.federation_event_watermarks (updated_at);
 
--- The same watermark for an event addressed to a tenant, which is this one:
--- one row for each kind and aggregate, not for each reader.
-CREATE TABLE vetchium.federation_tenant_event_watermarks (
+-- The same watermark for an event addressed to a country_shard, which is the
+-- row's own: one row for each kind, aggregate, and number, not for each
+-- reader.
+CREATE TABLE vetchium.federation_shard_event_watermarks (
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
-    destination_tenant_id text NOT NULL
-        CHECK (destination_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'),
     aggregate_type text NOT NULL CHECK (length(btrim(aggregate_type)) > 0),
     aggregate_id text NOT NULL CHECK (length(btrim(aggregate_id)) > 0),
     aggregate_version bigint NOT NULL CHECK (aggregate_version > 0),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (kind, destination_tenant_id, aggregate_type, aggregate_id, country_shard_id),
+    PRIMARY KEY (kind, aggregate_type, aggregate_id, country_shard_id),
     country_shard_id integer NOT NULL
         DEFAULT vetchium.current_country_shard_id()
         CHECK (country_shard_id > 0)
 );
 
-CREATE INDEX federation_tenant_event_watermarks_updated_idx
-    ON vetchium.federation_tenant_event_watermarks (updated_at);
+CREATE INDEX federation_shard_event_watermarks_updated_idx
+    ON vetchium.federation_shard_event_watermarks (updated_at);
 
 -- This tenant's copy of the directory's country_shards (CS-CPY-001). The
 -- directory enforces what makes a row unique.
@@ -5004,6 +5002,10 @@ CREATE TABLE vetchium.hub_relationships (
     remote_handle text NOT NULL,
     -- Routing hint only (federation.md); never authoritative.
     remote_tenant_id text NOT NULL,
+    -- The remote follower's number, which the fan-out sends to (CS-MSG-006);
+    -- 0 on a row that has never held a follower.
+    remote_country_shard_id integer NOT NULL DEFAULT 0
+        CHECK (remote_country_shard_id >= 0),
     is_follower boolean NOT NULL DEFAULT false,
     followed_at timestamptz,
     -- The highest follow_seq applied from the remote follower.
@@ -5021,6 +5023,7 @@ CREATE TABLE vetchium.hub_relationships (
     CHECK (is_follower = (followed_at IS NOT NULL)),
     CHECK (is_blocked = (blocked_at IS NOT NULL)),
     CHECK (NOT (is_follower AND is_blocked)),
+    CHECK (NOT is_follower OR remote_country_shard_id > 0),
     country_shard_id integer NOT NULL
         DEFAULT vetchium.current_country_shard_id()
         CHECK (country_shard_id > 0),
@@ -5031,10 +5034,10 @@ CREATE TABLE vetchium.hub_relationships (
 CREATE INDEX hub_relationships_blocks_idx ON vetchium.hub_relationships
     (local_hub_user_did, blocked_at DESC, remote_hub_user_did)
     WHERE is_blocked;
--- The fan-out reads the distinct tenants of an author's followers by skipping
--- from one tenant to the next (PST-TL-003).
+-- The fan-out reads the distinct numbers of an author's followers by skipping
+-- from one number to the next (PST-TL-003).
 CREATE INDEX hub_relationships_followers_idx ON vetchium.hub_relationships
-    (local_hub_user_did, remote_tenant_id) WHERE is_follower;
+    (local_hub_user_did, remote_country_shard_id) WHERE is_follower;
 -- The reap-hub-relationships scan (PST-REL-015).
 CREATE INDEX hub_relationships_idle_idx ON vetchium.hub_relationships
     (updated_at) WHERE NOT is_follower AND NOT is_blocked
@@ -5873,7 +5876,7 @@ DROP TABLE IF EXISTS vetchium.orgs;
 DROP TYPE IF EXISTS vetchium.org_state;
 DROP TYPE IF EXISTS vetchium.org_billing_interval;
 DROP TABLE IF EXISTS vetchium.org_plans;
-DROP TABLE IF EXISTS vetchium.federation_tenant_event_watermarks;
+DROP TABLE IF EXISTS vetchium.federation_shard_event_watermarks;
 DROP TABLE IF EXISTS vetchium.federation_event_watermarks;
 DROP TABLE IF EXISTS vetchium.federation_inbox;
 DROP TABLE IF EXISTS vetchium.federation_outbox_history;

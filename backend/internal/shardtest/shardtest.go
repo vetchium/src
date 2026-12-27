@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	directoryspec "github.com/vetchium/src/typespec/directory"
 )
 
 // Name makes every row that config's connections insert without a
@@ -87,6 +88,16 @@ func (k Keys) Subkey(context.Context, int32, string) ([32]byte, error) {
 
 func (k Keys) StoredSubkey(context.Context, int32, string) ([32]byte, error) {
 	return k, nil
+}
+
+// Holders is an events.ShardTable that maps each number to its tenant.
+type Holders map[directoryspec.CountryShardID]directoryspec.TenantID
+
+func (h Holders) Tenant(
+	number directoryspec.CountryShardID,
+) (directoryspec.TenantID, bool) {
+	tenant, known := h[number]
+	return tenant, known
 }
 
 // Number is the number that tests give their accounts where any number other

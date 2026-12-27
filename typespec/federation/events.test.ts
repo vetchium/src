@@ -29,21 +29,30 @@ test("event kinds and aggregate types are closed name syntaxes", () => {
   assert.equal(isAggregateType(`a${"b".repeat(100)}`), false);
 });
 
-test("a tenant destination excludes the principal fields", () => {
+test("a country_shard destination excludes the principal fields", () => {
   const { destination_principal_type, destination_principal_did, ...rest } =
     valid;
   void destination_principal_type;
   void destination_principal_did;
   assert.deepEqual(
-    validateDeliverEventRequest({ ...rest, destination_tenant_id: "sgp" }),
+    validateDeliverEventRequest({
+      ...rest,
+      destination_country_shard_id: 101,
+    }),
     [],
   );
   assert.deepEqual(
-    validateDeliverEventRequest({ ...rest, destination_tenant_id: "Sgp-1" }),
-    ["destination_tenant_id"],
+    validateDeliverEventRequest({
+      ...rest,
+      destination_country_shard_id: 100,
+    }),
+    ["destination_country_shard_id"],
   );
   assert.deepEqual(
-    validateDeliverEventRequest({ ...valid, destination_tenant_id: "sgp" }),
+    validateDeliverEventRequest({
+      ...valid,
+      destination_country_shard_id: 101,
+    }),
     ["destination_principal_type", "destination_principal_did"],
   );
   assert.deepEqual(validateDeliverEventRequest(rest as DeliverEventRequest), [
@@ -51,11 +60,14 @@ test("a tenant destination excludes the principal fields", () => {
   ]);
 });
 
-test("an empty tenant destination is present and invalid", () => {
+test("a zero country_shard destination is present and invalid", () => {
   assert.deepEqual(
-    validateDeliverEventRequest({ ...valid, destination_tenant_id: "" }),
+    validateDeliverEventRequest({
+      ...valid,
+      destination_country_shard_id: 0,
+    }),
     [
-      "destination_tenant_id",
+      "destination_country_shard_id",
       "destination_principal_type",
       "destination_principal_did",
     ],
@@ -65,8 +77,11 @@ test("an empty tenant destination is present and invalid", () => {
   void destination_principal_type;
   void destination_principal_did;
   assert.deepEqual(
-    validateDeliverEventRequest({ ...rest, destination_tenant_id: "" }),
-    ["destination_tenant_id"],
+    validateDeliverEventRequest({
+      ...rest,
+      destination_country_shard_id: 0,
+    }),
+    ["destination_country_shard_id"],
   );
 });
 

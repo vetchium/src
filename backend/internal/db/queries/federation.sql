@@ -365,12 +365,13 @@ RETURNING command_id, source_tenant_id, kind, aggregate_id, request_digest,
 -- name: CreateFederationOutboxEvent :exec
 INSERT INTO vetchium.federation_outbox (
     event_id, kind, destination_principal_type, destination_principal_did,
-    destination_tenant_id, aggregate_type, aggregate_id, aggregate_version,
-    payload_bytes
+    destination_country_shard_id, aggregate_type, aggregate_id,
+    aggregate_version, payload_bytes
 )
 VALUES (
     sqlc.arg(event_id), sqlc.arg(kind), sqlc.arg(destination_principal_type),
-    sqlc.narg(destination_principal_did), sqlc.narg(destination_tenant_id),
+    sqlc.narg(destination_principal_did),
+    sqlc.narg(destination_country_shard_id),
     sqlc.arg(aggregate_type),
     sqlc.arg(aggregate_id), sqlc.arg(aggregate_version),
     sqlc.arg(payload_bytes)
@@ -381,14 +382,14 @@ VALUES (
 -- name: CreateFederationOutboxEvents :execrows
 INSERT INTO vetchium.federation_outbox (
     event_id, kind, destination_principal_type, destination_principal_did,
-    destination_tenant_id, aggregate_type, aggregate_id, aggregate_version,
-    payload_bytes
+    destination_country_shard_id, aggregate_type, aggregate_id,
+    aggregate_version, payload_bytes
 )
 SELECT unnest(sqlc.arg(event_ids)::uuid[]),
     unnest(sqlc.arg(kinds)::text[]),
     unnest(sqlc.arg(destination_principal_types)::text[]),
     unnest(sqlc.arg(destination_principal_dids)::uuid[]),
-    NULLIF(unnest(sqlc.arg(destination_tenant_ids)::text[]), ''),
+    NULLIF(unnest(sqlc.arg(destination_country_shard_ids)::integer[]), 0),
     unnest(sqlc.arg(aggregate_types)::text[]),
     unnest(sqlc.arg(aggregate_ids)::text[]),
     unnest(sqlc.arg(aggregate_versions)::bigint[]),
@@ -428,7 +429,7 @@ FROM candidate
 WHERE event.event_id = candidate.event_id
   AND event.country_shard_id = sqlc.arg(country_shard_id)
 RETURNING event.event_id, event.kind, event.destination_principal_type,
-    event.destination_principal_did, event.destination_tenant_id,
+    event.destination_principal_did, event.destination_country_shard_id,
     event.aggregate_type, event.aggregate_id, event.aggregate_version,
     event.payload_bytes, event.attempt_count, event.created_at,
     event.country_shard_id;
@@ -448,17 +449,19 @@ WITH delivered AS (
       AND event.lease_token = sqlc.arg(lease_token)
       AND event.failed_at IS NULL
     RETURNING event.event_id, event.kind, event.destination_principal_type,
-        event.destination_principal_did, event.destination_tenant_id,
+        event.destination_principal_did, event.destination_country_shard_id,
         event.aggregate_type, event.aggregate_id, event.aggregate_version,
         event.attempt_count, event.created_at, event.country_shard_id
 )
 INSERT INTO vetchium.federation_outbox_history (
     event_id, kind, destination_principal_type, destination_principal_did,
-    destination_tenant_id, aggregate_type, aggregate_id, aggregate_version,
-    attempt_count, enqueued_at, delivered_at, outcome, country_shard_id
+    destination_country_shard_id, aggregate_type, aggregate_id,
+    aggregate_version, attempt_count, enqueued_at, delivered_at, outcome,
+    country_shard_id
 )
 SELECT event_id, kind, destination_principal_type, destination_principal_did,
-    destination_tenant_id, aggregate_type, aggregate_id, aggregate_version,
+    destination_country_shard_id, aggregate_type, aggregate_id,
+    aggregate_version,
     attempt_count,
     created_at, now(), delivered.outcome, country_shard_id
 FROM moved
@@ -535,19 +538,17 @@ DO UPDATE SET aggregate_version = EXCLUDED.aggregate_version,
 WHERE watermark.aggregate_version < EXCLUDED.aggregate_version
 RETURNING aggregate_version;
 
--- The same for an event addressed to this tenant.
--- name: AdvanceFederationTenantEventWatermark :one
-INSERT INTO vetchium.federation_tenant_event_watermarks AS watermark (
-    kind, destination_tenant_id, aggregate_type, aggregate_id,
-    aggregate_version
+-- The same for an event addressed to a country_shard, which the transaction
+-- names.
+-- name: AdvanceFederationShardEventWatermark :one
+INSERT INTO vetchium.federation_shard_event_watermarks AS watermark (
+    kind, aggregate_type, aggregate_id, aggregate_version
 )
 VALUES (
-    sqlc.arg(kind), sqlc.arg(destination_tenant_id),
-    sqlc.arg(aggregate_type), sqlc.arg(aggregate_id),
+    sqlc.arg(kind), sqlc.arg(aggregate_type), sqlc.arg(aggregate_id),
     sqlc.arg(aggregate_version)
 )
-ON CONFLICT (kind, destination_tenant_id, aggregate_type, aggregate_id,
-    country_shard_id)
+ON CONFLICT (kind, aggregate_type, aggregate_id, country_shard_id)
 DO UPDATE SET aggregate_version = EXCLUDED.aggregate_version,
     updated_at = now()
 WHERE watermark.aggregate_version < EXCLUDED.aggregate_version

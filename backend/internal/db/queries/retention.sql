@@ -37,10 +37,10 @@ WHERE w.kind = stale.kind
   AND w.aggregate_id = stale.aggregate_id
   AND w.country_shard_id = sqlc.arg(country_shard_id);
 
--- name: DeleteStaleFederationTenantEventWatermarks :execrows
+-- name: DeleteStaleFederationShardEventWatermarks :execrows
 WITH stale AS MATERIALIZED (
-    SELECT s.kind, s.destination_tenant_id, s.aggregate_type, s.aggregate_id
-    FROM vetchium.federation_tenant_event_watermarks AS s
+    SELECT s.kind, s.aggregate_type, s.aggregate_id
+    FROM vetchium.federation_shard_event_watermarks AS s
     WHERE s.updated_at
         < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8)
       AND s.country_shard_id = sqlc.arg(country_shard_id)
@@ -48,10 +48,9 @@ WITH stale AS MATERIALIZED (
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
 )
-DELETE FROM vetchium.federation_tenant_event_watermarks AS w
+DELETE FROM vetchium.federation_shard_event_watermarks AS w
 USING stale
 WHERE w.kind = stale.kind
-  AND w.destination_tenant_id = stale.destination_tenant_id
   AND w.aggregate_type = stale.aggregate_type
   AND w.aggregate_id = stale.aggregate_id
   AND w.country_shard_id = sqlc.arg(country_shard_id);
@@ -89,9 +88,9 @@ SELECT DISTINCT country_shard_id
 FROM vetchium.federation_event_watermarks
 WHERE updated_at < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8);
 
--- name: ListStaleFederationTenantEventWatermarkShards :many
+-- name: ListStaleFederationShardEventWatermarkShards :many
 SELECT DISTINCT country_shard_id
-FROM vetchium.federation_tenant_event_watermarks
+FROM vetchium.federation_shard_event_watermarks
 WHERE updated_at < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8);
 
 -- name: ListExpiredFederationOutboxShards :many

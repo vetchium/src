@@ -272,32 +272,33 @@ func TestHubPostFanOutQueues(t *testing.T) {
 		t.Fatalf("pending = %+v", rows)
 	}
 
-	// The follower tenants are the distinct, sorted tenants of the
+	// The follower numbers are the distinct, sorted numbers of the
 	// relationships with is_follower.
-	if tenants := h.followerTenants(author); len(tenants) != 0 {
-		t.Fatalf("tenants without followers = %v", tenants)
+	if numbers := h.followerShards(author); len(numbers) != 0 {
+		t.Fatalf("numbers without followers = %v", numbers)
 	}
-	for i, tenant := range []string{"tenantc", "tenanta", "tenantc", "tenantb", "tenanta"} {
+	for i, number := range []int32{103, 101, 103, 102, 101} {
 		follower := h.user(fmt.Sprintf("tl-f%d", i))
 		h.ensureRelationship(author, follower, fmt.Sprintf("fol-%d", i))
 		if _, err := h.tx.Exec(h.ctx, `UPDATE vetchium.hub_relationships
-            SET is_follower = true, followed_at = now(), remote_tenant_id = $3
+            SET is_follower = true, followed_at = now(),
+                remote_country_shard_id = $3
             WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
-			author, follower, tenant); err != nil {
+			author, follower, number); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// A relationship that is not a follower names no tenant.
+	// A relationship that is not a follower names no number.
 	other := h.user("tl-nf")
 	h.ensureRelationship(author, other, "not-a-follower")
 	if _, err := h.tx.Exec(h.ctx, `UPDATE vetchium.hub_relationships
-        SET remote_tenant_id = 'tenantz'
+        SET remote_country_shard_id = 199
         WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`, author, other); err != nil {
 		t.Fatal(err)
 	}
-	if tenants := h.followerTenants(author); !slices.Equal(tenants,
-		[]string{"tenanta", "tenantb", "tenantc"}) {
-		t.Fatalf("tenants = %v", tenants)
+	if numbers := h.followerShards(author); !slices.Equal(numbers,
+		[]int32{101, 102, 103}) {
+		t.Fatalf("numbers = %v", numbers)
 	}
 
 	if _, err := h.q.DeleteHubPostFanouts(h.ctx, []string{first}); err != nil {
@@ -308,13 +309,13 @@ func TestHubPostFanOutQueues(t *testing.T) {
 	}
 }
 
-func (h *postsHarness) followerTenants(author pgtype.UUID) []string {
+func (h *postsHarness) followerShards(author pgtype.UUID) []int32 {
 	h.t.Helper()
-	tenants, err := h.q.ListHubFollowerTenants(h.ctx, author)
+	numbers, err := h.q.ListHubFollowerShards(h.ctx, author)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return tenants
+	return numbers
 }
 
 // followCopy gives reader a copy that follows author in the given state.

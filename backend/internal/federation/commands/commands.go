@@ -49,11 +49,15 @@ type Command struct {
 	// in process, this tenant.
 	SourceTenantID string
 	// TenantID is the executing (authority) tenant.
-	TenantID    string
-	Kind        federationspec.CommandKind
-	Authority   Principal
-	AggregateID string
-	Payload     json.RawMessage
+	TenantID string
+	// InitiatorCountryShardID is the initiator's number, which the executor
+	// reads before it runs a handler. It is not part of the command on the
+	// wire or in its digest.
+	InitiatorCountryShardID int32
+	Kind                    federationspec.CommandKind
+	Authority               Principal
+	AggregateID             string
+	Payload                 json.RawMessage
 }
 
 // Result is a Handler's typed outcome. Build it with Succeeded or Rejected.

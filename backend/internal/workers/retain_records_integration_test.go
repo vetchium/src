@@ -34,7 +34,7 @@ func TestPruneFederationHistoryDeletesOldRowsInBoundedCommitsIntegration(t *test
 	t.Cleanup(func() {
 		f.exec(`DELETE FROM vetchium.federation_inbox WHERE kind = $1`, retentionTestMarker)
 		f.exec(`DELETE FROM vetchium.federation_event_watermarks WHERE kind = $1`, retentionTestMarker)
-		f.exec(`DELETE FROM vetchium.federation_tenant_event_watermarks WHERE kind = $1`, retentionTestMarker)
+		f.exec(`DELETE FROM vetchium.federation_shard_event_watermarks WHERE kind = $1`, retentionTestMarker)
 		f.exec(`DELETE FROM vetchium.federation_outbox WHERE kind = $1`, retentionTestMarker)
 		f.exec(`DELETE FROM vetchium.federation_operations WHERE kind = $1`, retentionTestMarker)
 	})
@@ -54,10 +54,9 @@ func TestPruneFederationHistoryDeletesOldRowsInBoundedCommitsIntegration(t *test
         SELECT $1, $2, 'x', g::text, 1,
             CASE WHEN g <= 1200 THEN now() - interval '400 days' ELSE now() END
         FROM generate_series(1, 1202) AS g`, retentionTestMarker, user)
-	f.exec(`INSERT INTO vetchium.federation_tenant_event_watermarks
-        (kind, destination_tenant_id, aggregate_type, aggregate_id,
-         aggregate_version, updated_at)
-        SELECT $1, 'sgp', 'x', g::text, 1,
+	f.exec(`INSERT INTO vetchium.federation_shard_event_watermarks
+        (kind, aggregate_type, aggregate_id, aggregate_version, updated_at)
+        SELECT $1, 'x', g::text, 1,
             CASE WHEN g <= 1100 THEN now() - interval '400 days' ELSE now() END
         FROM generate_series(1, 1101) AS g`, retentionTestMarker)
 
@@ -114,22 +113,22 @@ func TestPruneFederationHistoryDeletesOldRowsInBoundedCommitsIntegration(t *test
 			` WHERE ` + where)
 	}
 	for table, want := range map[string]string{
-		"federation_inbox":                   "3",
-		"federation_event_watermarks":        "2",
-		"federation_tenant_event_watermarks": "1",
-		"federation_outbox":                  "3",
-		"federation_operations":              "2",
+		"federation_inbox":                  "3",
+		"federation_event_watermarks":       "2",
+		"federation_shard_event_watermarks": "1",
+		"federation_outbox":                 "3",
+		"federation_operations":             "2",
 	} {
 		if got := left(table, "kind = '"+retentionTestMarker+"'"); got != want {
 			t.Errorf("%s rows left = %s, want %s", table, got, want)
 		}
 	}
 	for table, want := range map[string]string{
-		"federation_inbox":                   "[1000 500]",
-		"federation_event_watermarks":        "[1000 200]",
-		"federation_tenant_event_watermarks": "[1000 100]",
-		"federation_outbox":                  "[1000 101]",
-		"federation_operations":              "[1000 100]",
+		"federation_inbox":                  "[1000 500]",
+		"federation_event_watermarks":       "[1000 200]",
+		"federation_shard_event_watermarks": "[1000 100]",
+		"federation_outbox":                 "[1000 101]",
+		"federation_operations":             "[1000 100]",
 	} {
 		if got := f.auditCounts("federation.history.pruned", table); got != want {
 			t.Errorf("%s audit counts = %s, want %s", table, got, want)

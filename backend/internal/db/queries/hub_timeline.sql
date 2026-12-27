@@ -23,15 +23,6 @@ SET author_hub_user_did = EXCLUDED.author_hub_user_did,
 WHERE e.repeater_hub_user_did IS NOT NULL
   AND e.author_hub_user_did = EXCLUDED.author_hub_user_did;
 
--- The numbers of the local users whose copy of the author is pending or
--- following.
--- name: ListHubTimelineReaderShards :many
-SELECT DISTINCT country_shard_id
-FROM vetchium.hub_relationship_copies
-WHERE remote_hub_user_did = sqlc.arg(author_hub_user_did)
-  AND follow_state IN ('pending', 'following')
-ORDER BY country_shard_id;
-
 -- The direct entry of one post for every local reader whose copy of the
 -- author is pending or following, in one statement (PST-TL-005). The share
 -- lock orders the insert against an unfollow or block, which updates the copy
@@ -259,35 +250,36 @@ WHERE f.post_id IN (
 ORDER BY f.created_at, f.post_id
 FOR UPDATE OF f SKIP LOCKED;
 
--- The distinct tenants of the author's followers (PST-TL-003), found by
--- skipping from one tenant to the next in hub_relationships_followers_idx, so
--- the cost follows the number of tenants and not of followers.
--- name: ListHubFollowerTenants :many
-WITH RECURSIVE tenants AS (
+-- The distinct numbers of the author's followers (PST-TL-003), found by
+-- skipping from one number to the next in hub_relationships_followers_idx, so
+-- the cost follows the number of numbers and not of followers.
+-- name: ListHubFollowerShards :many
+WITH RECURSIVE numbers AS (
     (
-        SELECT r.remote_tenant_id
+        SELECT r.remote_country_shard_id
         FROM vetchium.hub_relationships AS r
         WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
-          AND r.is_follower AND r.remote_tenant_id <> ''
-        ORDER BY r.remote_tenant_id
+          AND r.is_follower
+        ORDER BY r.remote_country_shard_id
         LIMIT 1
     )
     UNION ALL
     SELECT (
-        SELECT r.remote_tenant_id
+        SELECT r.remote_country_shard_id
         FROM vetchium.hub_relationships AS r
         WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
-          AND r.is_follower AND r.remote_tenant_id > t.remote_tenant_id
-        ORDER BY r.remote_tenant_id
+          AND r.is_follower
+          AND r.remote_country_shard_id > n.remote_country_shard_id
+        ORDER BY r.remote_country_shard_id
         LIMIT 1
     )
-    FROM tenants AS t
-    WHERE t.remote_tenant_id IS NOT NULL
+    FROM numbers AS n
+    WHERE n.remote_country_shard_id IS NOT NULL
 )
-SELECT t.remote_tenant_id::text AS tenant_id
-FROM tenants AS t
-WHERE t.remote_tenant_id IS NOT NULL
-ORDER BY t.remote_tenant_id;
+SELECT n.remote_country_shard_id::integer AS follower_country_shard_id
+FROM numbers AS n
+WHERE n.remote_country_shard_id IS NOT NULL
+ORDER BY n.remote_country_shard_id;
 
 -- Ends the fan-out of posts, whether it finished or the post is no longer
 -- live.

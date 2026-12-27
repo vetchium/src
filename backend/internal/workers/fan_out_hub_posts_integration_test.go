@@ -14,19 +14,21 @@ func (f *postsFixture) clearFanOutAudit() {
 	f.exec(`DELETE FROM vetchium.audit_events WHERE action = 'hub.post.fanned-out'`)
 }
 
-// followersIn adds count followers of author whose tenant hint is tenant.
-func (f *postsFixture) followersIn(author pgtype.UUID, tenant string, count int) {
+// followersIn adds count followers of author who have the number.
+func (f *postsFixture) followersIn(author pgtype.UUID, number int32, count int) {
 	f.t.Helper()
 	f.exec(`INSERT INTO vetchium.hub_relationships
         (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
-         is_follower, followed_at)
-        SELECT $1, overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, 'follower', $2, true, now()
-        FROM generate_series(1, $3::int)`, author, tenant, count)
+         is_follower, followed_at, remote_country_shard_id)
+        SELECT $1, overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid,
+            'follower', 'sgp', true, now(), $2
+        FROM generate_series(1, $3::int)`, author, number, count)
 }
 
-// A post gets one event for each tenant that has followers, however many
-// followers each has, and the fan-out ends in the same commit (PST-TL-003).
-func TestFanOutHubPostsSendsOneEventForEachFollowerTenantIntegration(t *testing.T) {
+// A post gets one event for each number that has followers, however many
+// followers each has, and none for the author's own number, whose readers get
+// the entry in the same commit, which ends the fan-out (PST-TL-003).
+func TestFanOutHubPostsSendsOneEventForEachFollowerNumberIntegration(t *testing.T) {
 	f := newPostsFixture(t)
 	f.clearFanOutAudit()
 	t.Cleanup(f.clearFanOutAudit)
@@ -35,23 +37,37 @@ func TestFanOutHubPostsSendsOneEventForEachFollowerTenantIntegration(t *testing.
 	t.Cleanup(func() {
 		f.exec(`DELETE FROM vetchium.federation_outbox WHERE aggregate_id = $1`, post)
 	})
-	f.followersIn(author, "sgp", 2500)
-	f.followersIn(author, "deu", 5)
-	f.followersIn(author, "usa1", 1)
-	// A relationship that does not follow names no tenant.
+	f.followersIn(author, 101, 2500)
+	f.followersIn(author, 102, 5)
+	f.followersIn(author, 103, 1)
+	f.followersIn(author, shardtest.Number, 1)
+	// A relationship that does not follow names no number.
 	f.exec(`INSERT INTO vetchium.hub_relationships
-        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id)
-        VALUES ($1, overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, 'stranger', 'ind1')`, author)
+        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
+         remote_country_shard_id)
+        VALUES ($1, overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid,
+            'stranger', 'ind1', 104)`, author)
+	reader := f.newUser()
+	f.exec(`INSERT INTO vetchium.hub_relationship_copies
+        (local_hub_user_did, remote_hub_user_did, remote_handle,
+         remote_tenant_id, follow_state, follow_seq, followed_at)
+        VALUES ($1, $2, 'author', 'sgp', 'following', 1, now())`, reader, author)
 
 	if err := f.worker().fanOutHubPosts(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.scalar(`SELECT string_agg(destination_tenant_id, ',' ORDER BY destination_tenant_id)
+	if got := f.scalar(`SELECT string_agg(destination_country_shard_id::text, ','
+            ORDER BY destination_country_shard_id)
         FROM vetchium.federation_outbox
         WHERE kind = 'hub-timeline-post-added' AND aggregate_id = $1
-          AND aggregate_type = 'hub_post' AND destination_principal_type = 'tenant'
-          AND destination_principal_did IS NULL`, post); got != "deu,sgp,usa1" {
-		t.Fatalf("destination tenants = %q", got)
+          AND aggregate_type = 'hub_post'
+          AND destination_principal_type = 'country_shard'
+          AND destination_principal_did IS NULL`, post); got != "101,102,103" {
+		t.Fatalf("destination numbers = %q", got)
+	}
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_timeline_entries
+        WHERE reader_hub_user_did = $1 AND post_id = $2`, reader, post); got != "1" {
+		t.Fatalf("entries of the reader with the author's number = %s", got)
 	}
 	if got := f.fanOutEvents(post); got != "3" {
 		t.Fatalf("events = %s, want 3", got)
@@ -59,7 +75,7 @@ func TestFanOutHubPostsSendsOneEventForEachFollowerTenantIntegration(t *testing.
 	if got := f.fanOutDone(post); got != "true" {
 		t.Fatalf("fanout done = %s", got)
 	}
-	if got := f.auditCounts("hub.post.fanned-out", post); got != "[3]" {
+	if got := f.auditCounts("hub.post.fanned-out", post); got != "[4]" {
 		t.Fatalf("audit counts = %s", got)
 	}
 
@@ -103,7 +119,7 @@ func TestFanOutHubPostsMarksARemovedPostDoneWithoutEventsIntegration(t *testing.
 	t.Cleanup(func() {
 		f.exec(`DELETE FROM vetchium.federation_outbox WHERE aggregate_id = $1`, post)
 	})
-	f.followersIn(author, "sgp", 3)
+	f.followersIn(author, 101, 3)
 
 	if err := f.worker().fanOutHubPosts(f.ctx); err != nil {
 		t.Fatal(err)
@@ -140,7 +156,7 @@ func TestFanOutHubPostsRunKeepsCommittingWithinItsBudgetIntegration(t *testing.T
 	f.clearFanOutAudit()
 	t.Cleanup(f.clearFanOutAudit)
 	author := f.newUser()
-	f.followersIn(author, "sgp", 2)
+	f.followersIn(author, 101, 2)
 	posts := []string{}
 	for range 2*(hubFanOutOldestPosts+hubFanOutNewestPosts) + 30 {
 		posts = append(posts, f.newPost(author, false))
@@ -179,13 +195,13 @@ func TestFanOutHubPostsBacklogDoesNotStarveNewerPostsIntegration(t *testing.T) {
 	f.clearFanOutAudit()
 	t.Cleanup(f.clearFanOutAudit)
 	large := f.newUser()
-	f.followersIn(large, "sgp", 3)
+	f.followersIn(large, 101, 3)
 	posts := []string{}
 	for range hubFanOutOldestPosts + hubFanOutNewestPosts + 20 {
 		posts = append(posts, f.newPost(large, false))
 	}
 	small := f.newUser()
-	f.followersIn(small, "sgp", 3)
+	f.followersIn(small, 101, 3)
 	newer := f.newPost(small, false)
 	posts = append(posts, newer)
 	t.Cleanup(func() {
@@ -239,8 +255,8 @@ func TestFanOutHubPostsSendsARepeatWithRepeatOfIntegration(t *testing.T) {
 	repeater, owner := f.newUser(), f.newUser()
 	original := f.newPost(owner, false)
 	repeat := f.newRepeat(repeater, owner, original)
-	f.followersIn(repeater, "sgp", 2)
-	f.followersIn(repeater, "deu", 1)
+	f.followersIn(repeater, 101, 2)
+	f.followersIn(repeater, 102, 1)
 	t.Cleanup(func() {
 		f.exec(`DELETE FROM vetchium.federation_outbox WHERE aggregate_id = $1`, repeat)
 	})
@@ -266,7 +282,7 @@ func TestFanOutHubPostsSendsARepeatWithRepeatOfIntegration(t *testing.T) {
 	}
 	// A plain post carries no repeat_of.
 	post := f.newPost(owner, false)
-	f.followersIn(owner, "sgp", 1)
+	f.followersIn(owner, 101, 1)
 	t.Cleanup(func() {
 		f.exec(`DELETE FROM vetchium.federation_outbox WHERE aggregate_id = $1`, post)
 	})
@@ -287,7 +303,7 @@ func TestFanOutHubPostsStopsAnUndoneRepeatIntegration(t *testing.T) {
 	repeater, owner := f.newUser(), f.newUser()
 	original := f.newPost(owner, false)
 	repeat := f.newRepeat(repeater, owner, original)
-	f.followersIn(repeater, "sgp", 3)
+	f.followersIn(repeater, 101, 3)
 	t.Cleanup(func() {
 		f.exec(`DELETE FROM vetchium.federation_outbox WHERE aggregate_id = $1`, repeat)
 	})

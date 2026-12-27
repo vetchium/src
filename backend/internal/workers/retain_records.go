@@ -85,13 +85,13 @@ func (w *Worker) pruneFederationHistory(ctx context.Context) error {
 						Batch: retentionBatch,
 					})
 			}},
-		{table: "federation_tenant_event_watermarks",
+		{table: "federation_shard_event_watermarks",
 			shards: func(ctx context.Context) ([]int32, error) {
-				return read.ListStaleFederationTenantEventWatermarkShards(ctx, keep)
+				return read.ListStaleFederationShardEventWatermarkShards(ctx, keep)
 			},
 			run: func(ctx context.Context, q *sqlc.Queries, number int32) (int64, error) {
-				return q.DeleteStaleFederationTenantEventWatermarks(ctx,
-					sqlc.DeleteStaleFederationTenantEventWatermarksParams{
+				return q.DeleteStaleFederationShardEventWatermarks(ctx,
+					sqlc.DeleteStaleFederationShardEventWatermarksParams{
 						CountryShardID: number, RetentionSeconds: keep,
 						Batch: retentionBatch,
 					})

@@ -1,11 +1,11 @@
 import {
+  type CountryShardID,
   isCommandID,
+  isCountryShardID,
   isPrincipalDID,
   isPrincipalType,
-  isTenantID,
   type PrincipalDID,
   type PrincipalType,
-  type TenantID,
 } from "../directory/directory.ts";
 import type { Details } from "../problem/details.ts";
 import { isCommandKind } from "./commands.ts";
@@ -35,9 +35,9 @@ export interface DeliverEventRequest {
   kind: EventKind;
   destination_principal_type?: PrincipalType;
   destination_principal_did?: PrincipalDID;
-  /** Addresses a tenant instead of a principal; excludes the two principal
-   * fields. */
-  destination_tenant_id?: TenantID;
+  /** Addresses a country_shard instead of a principal; excludes the two
+   * principal fields. */
+  destination_country_shard_id?: CountryShardID;
   aggregate_type: AggregateType;
   aggregate_id: string;
   aggregate_version: number;
@@ -50,9 +50,9 @@ export function validateDeliverEventRequest(
   const fields: string[] = [];
   if (!isEventID(request.event_id)) fields.push("event_id");
   if (!isEventKind(request.kind)) fields.push("kind");
-  if (request.destination_tenant_id !== undefined) {
-    if (!isTenantID(request.destination_tenant_id)) {
-      fields.push("destination_tenant_id");
+  if (request.destination_country_shard_id !== undefined) {
+    if (!isCountryShardID(request.destination_country_shard_id)) {
+      fields.push("destination_country_shard_id");
     }
     if (request.destination_principal_type !== undefined) {
       fields.push("destination_principal_type");

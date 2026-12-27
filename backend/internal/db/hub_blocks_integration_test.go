@@ -293,8 +293,9 @@ func TestHubUserBlockClearsFollowAndUnblockRestoresNone(t *testing.T) {
 	a, b := h.user("blk-a8"), h.user("blk-b8")
 	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_relationships
         (local_hub_user_did, remote_hub_user_did, remote_handle,
-         remote_tenant_id, is_follower, followed_at, follower_seq)
-        VALUES ($1, $2, 'blk-b8', 'tenant-a', true, now(), 4)`, a, b); err != nil {
+         remote_tenant_id, is_follower, followed_at, follower_seq,
+         remote_country_shard_id)
+        VALUES ($1, $2, 'blk-b8', 'tenant-a', true, now(), 4, 101)`, a, b); err != nil {
 		t.Fatal(err)
 	}
 	row, err := h.q.InsertHubUserBlock(h.ctx, sqlc.InsertHubUserBlockParams{

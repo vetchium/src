@@ -3,6 +3,7 @@ package mesh
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
@@ -22,9 +23,10 @@ import (
 const maxRoutingCalls = 8
 
 // RelayDeliverEvents routes a batch of outbox events from this tenant's
-// workers to their destination principals' home tenants, or to the tenant an
-// event names. It resolves each distinct destination principal once and no
-// tenant destination, receives the events this tenant homes in process, and
+// workers to their destination principals' home tenants, or to the tenant that
+// holds the number an event names. It resolves each distinct destination
+// principal once, takes a number's tenant from the country_shard table,
+// receives the events this tenant homes in process, and
 // sends each other tenant's events in one peer call; the answer holds one
 // result for each event.
 //
@@ -89,7 +91,7 @@ func routeEvents(
 	homes := map[principalKey]*destinationHome{}
 	for i, request := range requests {
 		results[i].EventID = request.EventID
-		if request.DestinationTenantID != nil {
+		if request.DestinationCountryShardID != nil {
 			continue
 		}
 		key := principalKey{
@@ -123,8 +125,13 @@ func routeEvents(
 	groups := map[directoryspec.TenantID][]int{}
 	for i, request := range requests {
 		var home *destinationHome
-		if request.DestinationTenantID != nil {
-			home = &destinationHome{tenant: *request.DestinationTenantID, found: true}
+		if number := request.DestinationCountryShardID; number != nil {
+			home = &destinationHome{}
+			home.tenant, home.found = s.Shards.Tenant(*number)
+			if !home.found {
+				// The copy of the table is behind; the event is retried.
+				home.err = fmt.Errorf("country_shard %d is not known", *number)
+			}
 		} else {
 			home = homes[principalKey{
 				request.DestinationPrincipalType, request.DestinationPrincipalDID,

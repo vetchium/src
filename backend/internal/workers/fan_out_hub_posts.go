@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"backend/internal/db/sqlc"
@@ -31,11 +32,11 @@ func fanOutBudget(timer time.Duration) time.Duration {
 	return timer * 3 / 4
 }
 
-// fanOutHubPosts sends hub-timeline-post-added for each new live post,
-// quote, or Repeat to each tenant that has followers of the author
-// (PST-TL-003). It keeps committing while posts are pending and its time
-// budget lasts, and always makes one commit. Each commit claims at most 100
-// posts.
+// fanOutHubPosts adds each new live post, quote, or Repeat to the Timelines of
+// the readers who have the author's number, and sends hub-timeline-post-added
+// to each other number that has followers of the author (PST-TL-003). It keeps
+// committing while posts are pending and its time budget lasts, and always
+// makes one commit. Each commit claims at most 100 posts.
 func (w *Worker) fanOutHubPosts(ctx context.Context) error {
 	budget := w.fanOutBudget
 	if budget <= 0 {
@@ -76,20 +77,31 @@ func (w *Worker) fanOutHubPostPage(
 		return false, nil
 	}
 	postIDs := make([]string, len(posts))
-	tenantCounts := make([]int, len(posts))
+	numberCounts := make([]int, len(posts))
 	var outgoing []events.Outgoing
 	for index, post := range posts {
 		postIDs[index] = post.PostID
 		if post.State != sqlc.VetchiumHubPostStateLive {
 			continue
 		}
-		tenants, err := q.ListHubFollowerTenants(ctx, post.AuthorHubUserDid)
+		numbers, err := q.ListHubFollowerShards(ctx, post.AuthorHubUserDid)
 		if err != nil {
 			return false, err
 		}
-		tenantCounts[index] = len(tenants)
+		numberCounts[index] = len(numbers)
+		timelinePost := w.timelinePost(post)
+		// The author's own number needs no event. It is written even before it
+		// has a follower: a pending copy may already be there (PST-TL-005).
+		if err := hubfollows.AddTimelineEntries(
+			ctx, q, number, timelinePost,
+		); err != nil {
+			return false, err
+		}
+		numbers = slices.DeleteFunc(numbers, func(follower int32) bool {
+			return follower == number
+		})
 		outgoing = append(outgoing,
-			hubfollows.TimelinePostEvents(w.timelinePost(post), tenants)...)
+			hubfollows.TimelinePostEvents(timelinePost, numbers)...)
 	}
 	if err := events.EnqueueAll(ctx, q, outgoing); err != nil {
 		return false, err
@@ -99,7 +111,7 @@ func (w *Worker) fanOutHubPostPage(
 	}
 	for index, post := range posts {
 		payload, err := json.Marshal(map[string]any{
-			"schema_version": 2, "count": tenantCounts[index],
+			"schema_version": 2, "count": numberCounts[index],
 		})
 		if err != nil {
 			return false, err

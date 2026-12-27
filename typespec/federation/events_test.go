@@ -50,24 +50,24 @@ func TestDeliverEventRequestValidation(t *testing.T) {
 			r.DestinationPrincipalType = ""
 			r.DestinationPrincipalDID = ""
 		}, []string{"destination_principal_type"}},
-		{"tenant destination syntax", func(r *DeliverEventRequest) {
+		{"number destination below the first", func(r *DeliverEventRequest) {
 			r.DestinationPrincipalType = ""
 			r.DestinationPrincipalDID = ""
-			r.DestinationTenantID = tenantID("Sgp-1")
-		}, []string{"destination_tenant_id"}},
-		{"empty tenant destination beside a principal", func(r *DeliverEventRequest) {
-			r.DestinationTenantID = tenantID("")
+			r.DestinationCountryShardID = shardID(100)
+		}, []string{"destination_country_shard_id"}},
+		{"zero number destination beside a principal", func(r *DeliverEventRequest) {
+			r.DestinationCountryShardID = shardID(0)
 		}, []string{
-			"destination_tenant_id", "destination_principal_type",
+			"destination_country_shard_id", "destination_principal_type",
 			"destination_principal_did",
 		}},
-		{"empty tenant destination alone", func(r *DeliverEventRequest) {
+		{"zero number destination alone", func(r *DeliverEventRequest) {
 			r.DestinationPrincipalType = ""
 			r.DestinationPrincipalDID = ""
-			r.DestinationTenantID = tenantID("")
-		}, []string{"destination_tenant_id"}},
-		{"tenant destination with a principal", func(r *DeliverEventRequest) {
-			r.DestinationTenantID = tenantID("sgp")
+			r.DestinationCountryShardID = shardID(0)
+		}, []string{"destination_country_shard_id"}},
+		{"number destination with a principal", func(r *DeliverEventRequest) {
+			r.DestinationCountryShardID = shardID(101)
 		}, []string{"destination_principal_type", "destination_principal_did"}},
 		{"aggregate type syntax", func(r *DeliverEventRequest) {
 			r.AggregateType = "Org-Application"
@@ -107,14 +107,14 @@ func TestDeliverEventRequestValidation(t *testing.T) {
 	}
 }
 
-func TestDeliverEventRequestAcceptsATenantDestination(t *testing.T) {
+func TestDeliverEventRequestAcceptsANumberDestination(t *testing.T) {
 	t.Parallel()
 	request := validEvent()
 	request.DestinationPrincipalType = ""
 	request.DestinationPrincipalDID = ""
-	request.DestinationTenantID = tenantID("sgp")
+	request.DestinationCountryShardID = shardID(101)
 	if fields := request.Validate(); len(fields) != 0 {
-		t.Fatalf("tenant destination rejected: %v", fields)
+		t.Fatalf("number destination rejected: %v", fields)
 	}
 	encoded, err := json.Marshal(request)
 	if err != nil || strings.Contains(string(encoded), "destination_principal") {
@@ -197,15 +197,15 @@ func TestEventDeliveryResultEncodesOneAnswer(t *testing.T) {
 	}
 }
 
-func tenantID(value string) *directory.TenantID {
-	id := directory.TenantID(value)
+func shardID(value int32) *directory.CountryShardID {
+	id := directory.CountryShardID(value)
 	return &id
 }
 
-// An empty destination_tenant_id on the wire is present and invalid, not an
-// absent field, so a request that also names a principal is not accepted as
+// A zero destination_country_shard_id on the wire is present and invalid, not
+// an absent field, so a request that also names a principal is not accepted as
 // the principal form.
-func TestDeliverEventRequestDecodesAnEmptyTenantAsInvalid(t *testing.T) {
+func TestDeliverEventRequestDecodesAZeroNumberAsInvalid(t *testing.T) {
 	t.Parallel()
 	request := validEvent()
 	encoded, err := json.Marshal(request)
@@ -213,11 +213,14 @@ func TestDeliverEventRequestDecodesAnEmptyTenantAsInvalid(t *testing.T) {
 		t.Fatal(err)
 	}
 	var decoded DeliverEventRequest
-	body := strings.Replace(string(encoded), `{`, `{"destination_tenant_id":"",`, 1)
+	body := strings.Replace(
+		string(encoded), `{`, `{"destination_country_shard_id":0,`, 1,
+	)
 	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if fields := decoded.Validate(); len(fields) == 0 || fields[0] != "destination_tenant_id" {
-		t.Fatalf("fields = %v, want destination_tenant_id flagged", fields)
+	if fields := decoded.Validate(); len(fields) == 0 ||
+		fields[0] != "destination_country_shard_id" {
+		t.Fatalf("fields = %v, want the number flagged", fields)
 	}
 }

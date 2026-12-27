@@ -167,7 +167,9 @@ func run(log *slog.Logger, address string) error {
 		Events: events.NewReceiver(events.ReceiverConfig{
 			Pool: pool, TenantID: cfg.TenantID, Source: "mesh-api",
 			Registry: eventkinds.Registry(), Directory: directory,
+			Shards: shards,
 		}),
+		Shards: shards,
 		EventPeers: events.NewPeer(
 			coordinatorTLS, cfg.MeshAPIServer.EventPeerTimeout,
 		),

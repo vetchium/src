@@ -147,13 +147,13 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 	for i, row := range rows {
 		claims[i] = claimedEvent{row: row, event: Event{
 			EventID: row.EventID, SourceTenantID: d.config.TenantID,
-			Kind:                federationspec.EventKind(row.Kind),
-			Destination:         claimedDestination(row),
-			DestinationTenantID: row.DestinationTenantID.String,
-			AggregateType:       federationspec.AggregateType(row.AggregateType),
-			AggregateID:         row.AggregateID,
-			AggregateVersion:    row.AggregateVersion,
-			Payload:             row.PayloadBytes,
+			Kind:                      federationspec.EventKind(row.Kind),
+			Destination:               claimedDestination(row),
+			DestinationCountryShardID: row.DestinationCountryShardID.Int32,
+			AggregateType:             federationspec.AggregateType(row.AggregateType),
+			AggregateID:               row.AggregateID,
+			AggregateVersion:          row.AggregateVersion,
+			Payload:                   row.PayloadBytes,
 		}}
 	}
 
@@ -268,7 +268,7 @@ func (d *Deliverer) deliverLocally(
 ) ([]int, error) {
 	type destination struct {
 		principal Principal
-		tenantID  string
+		number    int32
 	}
 	// The destination's number, or 0 for one that another tenant homes.
 	local := map[destination]int32{}
@@ -277,18 +277,20 @@ func (d *Deliverer) deliverLocally(
 		if settled[i].fail {
 			continue
 		}
-		key := destination{claim.event.Destination, claim.event.DestinationTenantID}
+		key := destination{
+			claim.event.Destination, claim.event.DestinationCountryShardID,
+		}
 		number, known := local[key]
 		if !known {
-			if key.tenantID == "" {
+			if key.number == 0 {
 				var err error
 				number, err = d.config.Receiver.CountryShard(ctx, key.principal)
 				if err != nil {
 					settled[i] = disposition{reason: "locate destination: " + err.Error()}
 					continue
 				}
-			} else if d.config.Receiver.IsLocalTenant(key.tenantID) {
-				number = tenantEventNumber
+			} else if d.config.Receiver.HoldsShard(key.number) {
+				number = key.number
 			}
 			local[key] = number
 		}
@@ -359,9 +361,9 @@ func (d *Deliverer) applyLocally(
 }
 
 // claimedDestination is the principal of a claimed row, or the zero value for
-// a row addressed to a tenant.
+// a row addressed to a country_shard.
 func claimedDestination(row sqlc.ClaimFederationOutboxEventsRow) Principal {
-	if row.DestinationTenantID.Valid {
+	if row.DestinationCountryShardID.Valid {
 		return Principal{}
 	}
 	return Principal{

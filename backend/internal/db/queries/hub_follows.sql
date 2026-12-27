@@ -53,7 +53,8 @@ WITH prev AS (
         followed_at = CASE WHEN r.is_follower THEN r.followed_at ELSE now() END,
         follower_seq = sqlc.arg(follower_seq),
         remote_handle = sqlc.arg(remote_handle),
-        remote_tenant_id = sqlc.arg(remote_tenant_id)
+        remote_tenant_id = sqlc.arg(remote_tenant_id),
+        remote_country_shard_id = sqlc.arg(remote_country_shard_id)
     WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
       AND r.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
       AND NOT r.is_blocked
@@ -301,7 +302,7 @@ WITH doomed AS (
     FOR UPDATE SKIP LOCKED
 )
 UPDATE vetchium.hub_relationships AS r
-SET remote_handle = '', remote_tenant_id = ''
+SET remote_handle = '', remote_tenant_id = '', remote_country_shard_id = 0
 FROM doomed
 WHERE r.local_hub_user_did = doomed.local_hub_user_did
   AND r.remote_hub_user_did = doomed.remote_hub_user_did

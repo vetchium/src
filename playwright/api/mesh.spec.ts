@@ -1910,7 +1910,7 @@ test("mesh event peer drops duplicates from the sending tenant and refuses what 
     expectEventProblem(results[3], unknownKind.event_id, "validation-failed", [
       "kind",
     ]);
-    // A tenant destination is accepted only by the tenant it names.
+    // A number destination is accepted only by the tenant that holds it.
     const {
       destination_principal_type: _type,
       destination_principal_did: _did,
@@ -1918,12 +1918,12 @@ test("mesh event peer drops duplicates from the sending tenant and refuses what 
     } = eventRequest(homed.hubUserDID);
     const forAnotherTenant: DeliverEventRequest = {
       ...principalFree,
-      destination_tenant_id: "deu",
+      destination_country_shard_id: countryShardID("deu"),
     };
     aggregates.push(forAnotherTenant.aggregate_id);
-    const [tenantElsewhere] = eventResults(peer(eventBatch(forAnotherTenant)));
+    const [heldElsewhere] = eventResults(peer(eventBatch(forAnotherTenant)));
     expectEventProblem(
-      tenantElsewhere,
+      heldElsewhere,
       forAnotherTenant.event_id,
       "federation-destination-misdirected",
     );

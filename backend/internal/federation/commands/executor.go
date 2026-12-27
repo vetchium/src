@@ -77,6 +77,7 @@ type Executor struct {
 type initiatorHome struct {
 	principal Principal
 	tenantID  string
+	number    int32
 	found     bool
 	err       error
 }
@@ -158,31 +159,33 @@ func (e *Executor) resolveInitiator(
 			details.Type)
 	default:
 		home.tenantID, home.found = string(resolved.HomeTenantID), true
+		home.number = int32(resolved.CountryShardID)
 	}
 	return home
 }
 
 // initiatorHomed reports whether the command's initiator is homed at the
-// tenant that sent it: this tenant's database proves a local initiator, the
-// directory a remote one.
+// tenant that sent it, and its number: this tenant's database proves a local
+// initiator, the directory a remote one.
 func (e *Executor) initiatorHomed(
 	ctx context.Context, q *sqlc.Queries, command Command,
 	initiator Principal, home *initiatorHome,
-) (bool, error) {
+) (bool, int32, error) {
 	if command.SourceTenantID == e.tenantID {
 		number, err := e.locator.CountryShard(ctx, q, initiator)
 		if err != nil {
-			return false, fmt.Errorf("locate federation command initiator: %w", err)
+			return false, 0, fmt.Errorf("locate federation command initiator: %w", err)
 		}
-		return number != 0, nil
+		return number != 0, number, nil
 	}
 	if home == nil || home.principal != initiator {
-		return false, errors.New("federation command initiator not resolved")
+		return false, 0, errors.New("federation command initiator not resolved")
 	}
 	if home.err != nil {
-		return false, home.err
+		return false, 0, home.err
 	}
-	return home.found && home.tenantID == command.SourceTenantID, nil
+	return home.found && home.tenantID == command.SourceTenantID,
+		home.number, nil
 }
 
 // executeInTx returns ErrMisdirected before writing anything, so a sender
@@ -240,7 +243,9 @@ func (e *Executor) executeInTx(
 		response, err = rejection(details)
 	} else {
 		var homed bool
-		homed, err = e.initiatorHomed(ctx, q, command, initiator, home)
+		homed, command.InitiatorCountryShardID, err = e.initiatorHomed(
+			ctx, q, command, initiator, home,
+		)
 		switch {
 		case err != nil:
 		case homed:

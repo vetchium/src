@@ -157,6 +157,7 @@ func authorityInitiator(command Command) (Principal, bool) {
 // fixedDirectory homes every principal at home, or answers notFound or err.
 type fixedDirectory struct {
 	home     directoryspec.TenantID
+	number   directoryspec.CountryShardID
 	notFound bool
 	err      error
 	calls    *atomic.Int32
@@ -177,8 +178,9 @@ func (d fixedDirectory) ResolvePrincipal(
 	}
 	return directoryclient.PrincipalRoute{
 		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
-			PrincipalType: request.PrincipalType,
-			PrincipalDID:  request.PrincipalDID,
+			PrincipalType:  request.PrincipalType,
+			PrincipalDID:   request.PrincipalDID,
+			CountryShardID: d.number,
 		},
 		HomeTenantID: d.home,
 	}, nil, nil
@@ -665,6 +667,49 @@ func TestRemoteCommandOutcomesAndRecovery(t *testing.T) {
 			t.Fatal("operation not failed")
 		}
 	})
+}
+
+// A handler sees the initiator's number: the directory's answer for another
+// tenant, this tenant's row for itself.
+func TestExecutorGivesTheHandlerTheInitiatorsNumber(t *testing.T) {
+	owner, app := integrationPools(t)
+	principal := seedHubUser(t, owner)
+	var number, calls atomic.Int32
+	rename := renameHandler(&calls)
+	registry := NewRegistry()
+	registry.Register(testKind,
+		func(ctx context.Context, tx pgx.Tx, command Command) (Result, error) {
+			number.Store(command.InitiatorCountryShardID)
+			return rename(ctx, tx, command)
+		}, authorityInitiator)
+	for name, test := range map[string]struct {
+		source string
+		want   int32
+	}{
+		"another tenant": {"usa1", 107},
+		"this tenant":    {"sgp", 1},
+	} {
+		executor := NewExecutor(ExecutorConfig{
+			Pool: app, TenantID: "sgp", Registry: registry,
+			Locator:   fixedLocator(true),
+			Directory: fixedDirectory{home: "usa1", number: 107},
+		})
+		commandID, err := dbvalue.NewUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := executor.Execute(context.Background(), Command{
+			CommandID: commandID, CorrelationID: commandID,
+			SourceTenantID: test.source, Kind: testKind, Authority: principal,
+			AggregateID: dbvalue.FormatUUID(principal.DID),
+			Payload:     json.RawMessage(`{"display_name":"Numbered"}`),
+		}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := number.Load(); got != test.want {
+			t.Errorf("%s: number = %d, want %d", name, got, test.want)
+		}
+	}
 }
 
 // A command runs only for an initiator the sending tenant homes: the

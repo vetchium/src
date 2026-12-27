@@ -26,6 +26,7 @@ import (
 	"backend/internal/directoryclient"
 	"backend/internal/federation/events"
 	"backend/internal/meshapi"
+	"backend/internal/shardtest"
 )
 
 const (
@@ -217,7 +218,8 @@ func TestRelayDeliverEventsGroupsByHomeTenantAndResolvesEachPrincipalOnce(t *tes
 	}
 }
 
-func TestRelayDeliverEventsSendsATenantDestinationWithoutADirectoryLookup(t *testing.T) {
+// A number that no tenant holds is left for a retry, and reaches no peer.
+func TestRelayDeliverEventsSendsANumberDestinationWithoutADirectoryLookup(t *testing.T) {
 	t.Parallel()
 	coordinator, lookups := eventCoordinator(t, map[string]string{didUSA: "usa1"})
 	peers := &eventPeersStub{answer: func(
@@ -225,25 +227,30 @@ func TestRelayDeliverEventsSendsATenantDestinationWithoutADirectoryLookup(t *tes
 	) (events.Delivery, error) {
 		return events.Delivery{Outcome: federationspec.EventApplied}, nil
 	}}
-	toTenant := func(n int, tenant string) federationspec.DeliverEventRequest {
+	toNumber := func(n int, number int32) federationspec.DeliverEventRequest {
 		request := testEvent(n, didUSA)
 		request.DestinationPrincipalType, request.DestinationPrincipalDID = "", ""
-		id := directoryspec.TenantID(tenant)
-		request.DestinationTenantID = &id
+		id := directoryspec.CountryShardID(number)
+		request.DestinationCountryShardID = &id
 		return request
 	}
 	requests := []federationspec.DeliverEventRequest{
-		toTenant(1, "deu"), testEvent(2, didUSA), toTenant(3, "deu"), toTenant(4, "usa1"),
+		toNumber(1, 101), testEvent(2, didUSA), toNumber(3, 101),
+		toNumber(4, 102), toNumber(5, 199),
 	}
+	server := eventRelayServer(coordinator.URL, peers)
+	server.Shards = shardtest.Holders{101: "deu", 102: "usa1"}
 	results := eventResults(t, eventRelayCall(
-		eventRelayServer(coordinator.URL, peers), eventsBody(requests...),
-		testCredential,
+		server, eventsBody(requests...), testCredential,
 	))
-	for i, result := range results {
+	for i, result := range results[:4] {
 		if result.EventID != requests[i].EventID ||
 			result.Outcome != federationspec.EventApplied {
 			t.Fatalf("result %d = %+v", i, result)
 		}
+	}
+	if results[4].Outcome != "" || results[4].Problem == nil {
+		t.Fatalf("unknown number = %+v", results[4])
 	}
 	if lookups.Load() != 1 {
 		t.Fatalf("directory lookups = %d, want 1 for the one principal", lookups.Load())

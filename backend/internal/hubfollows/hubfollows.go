@@ -374,7 +374,8 @@ func handleSet(
 		set, err := q.SetHubFollower(ctx, sqlc.SetHubFollowerParams{
 			LocalHubUserDid: followee, RemoteHubUserDid: follower,
 			FollowerSeq: payload.FollowSeq, RemoteHandle: string(payload.FollowerHandle),
-			RemoteTenantID: command.SourceTenantID,
+			RemoteTenantID:       command.SourceTenantID,
+			RemoteCountryShardID: command.InitiatorCountryShardID,
 		})
 		if err != nil {
 			return commands.Result{}, fmt.Errorf("set follower: %w", err)

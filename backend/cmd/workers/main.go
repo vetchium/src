@@ -198,7 +198,7 @@ func run(log *slog.Logger) error {
 		Pool: pool, TenantID: cfg.TenantID,
 		Receiver: events.NewReceiver(events.ReceiverConfig{
 			Pool: pool, TenantID: cfg.TenantID, Source: "workers",
-			Registry: eventkinds.Registry(),
+			Registry: eventkinds.Registry(), Shards: shards,
 		}),
 		Relay: events.NewRelay(
 			cfg.MeshAPIServer.BaseURL, meshCredential,

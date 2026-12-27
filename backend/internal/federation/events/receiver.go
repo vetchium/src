@@ -60,6 +60,15 @@ type ReceiverConfig struct {
 	// Directory proves where the origin of an event from another tenant is
 	// homed. Only mesh-api, which receives such events, needs it.
 	Directory PrincipalDirectory
+	// Shards tells which country_shards this tenant holds, for events
+	// addressed to a number.
+	Shards ShardTable
+}
+
+// ShardTable answers which tenant holds a number; countryshards.Table
+// satisfies it.
+type ShardTable interface {
+	Tenant(directoryspec.CountryShardID) (directoryspec.TenantID, bool)
 }
 
 // originHome is where the directory homes a remote event's origin, resolved
@@ -93,16 +102,13 @@ func (r *Receiver) CountryShard(
 	return r.config.Locator.CountryShard(ctx, sqlc.New(r.config.Pool), principal)
 }
 
-// IsLocalTenant reports whether tenantID is this tenant.
-func (r *Receiver) IsLocalTenant(tenantID string) bool {
-	return tenantID == r.config.TenantID
+// HoldsShard reports whether this tenant holds number.
+func (r *Receiver) HoldsShard(number int32) bool {
+	tenant, known := r.config.Shards.Tenant(
+		directoryspec.CountryShardID(number),
+	)
+	return known && string(tenant) == r.config.TenantID
 }
-
-// tenantEventNumber is the number of the receipt and watermark of an event for
-// a tenant, which belongs to no account.
-//
-// TEMPORARY(T22): every event then names a destination number.
-const tenantEventNumber int32 = 1
 
 // Receive applies event in its own transaction, which names the number of the
 // destination account. The origin of an event from another tenant is resolved
@@ -144,15 +150,17 @@ func (r *Receiver) ReceiveBatch(ctx context.Context, events []Event) []Received 
 func (r *Receiver) receive(
 	ctx context.Context, event Event, home *originHome,
 ) (federationspec.EventDeliveryOutcome, error) {
-	number := tenantEventNumber
-	if event.DestinationTenantID == "" {
-		// A destination that is not homed here has the number 0; such an event
-		// writes nothing.
+	// A destination that is not homed here has the number 0; such an event
+	// writes nothing.
+	var number int32
+	if event.DestinationCountryShardID == 0 {
 		var err error
 		number, err = r.CountryShard(ctx, event.Destination)
 		if err != nil {
 			return "", fmt.Errorf("locate federation event destination: %w", err)
 		}
+	} else if r.HoldsShard(event.DestinationCountryShardID) {
+		number = event.DestinationCountryShardID
 	}
 	tx, err := shardtx.Begin(ctx, r.config.Pool, number)
 	if err != nil {
@@ -307,7 +315,7 @@ func (r *Receiver) receiveInTx(
 	ctx context.Context, tx pgx.Tx, event Event, home *originHome,
 ) (federationspec.EventDeliveryOutcome, error) {
 	event.TenantID = r.config.TenantID
-	if !validDestination(event.Destination, event.DestinationTenantID) {
+	if !validDestination(event.Destination, event.DestinationCountryShardID) {
 		return "", fmt.Errorf("invalid federation event destination")
 	}
 	q := sqlc.New(tx)
@@ -336,10 +344,10 @@ func (r *Receiver) receiveInTx(
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("read federation inbox receipt: %w", err)
 	}
-	toTenant := event.DestinationTenantID != ""
-	number := tenantEventNumber
-	if toTenant {
-		if !r.IsLocalTenant(event.DestinationTenantID) {
+	toShard := event.DestinationCountryShardID != 0
+	number := event.DestinationCountryShardID
+	if toShard {
+		if !r.HoldsShard(number) {
 			return "", ErrMisdirected
 		}
 	} else {
@@ -355,7 +363,7 @@ func (r *Receiver) receiveInTx(
 	if !ok {
 		return "", ErrUnsupportedKind
 	}
-	if entry.tenantDestination != toTenant {
+	if entry.shardDestination != toShard {
 		return "", ErrWrongDestinationForm
 	}
 	if err := r.originHomed(ctx, q, event, entry, home); err != nil {
@@ -400,18 +408,17 @@ func (r *Receiver) receiveInTx(
 
 // advanceWatermark returns pgx.ErrNoRows when a version of the aggregate at
 // least as new was already applied. The watermark is kept for the destination
-// principal, or for the tenant when the event is addressed to one.
+// principal, or for the number when the event is addressed to one.
 func (r *Receiver) advanceWatermark(
 	ctx context.Context, q *sqlc.Queries, event Event, entry registration,
 ) error {
-	if event.DestinationTenantID != "" {
-		_, err := q.AdvanceFederationTenantEventWatermark(ctx,
-			sqlc.AdvanceFederationTenantEventWatermarkParams{
-				Kind:                string(entry.watermarkKind),
-				DestinationTenantID: event.DestinationTenantID,
-				AggregateType:       string(event.AggregateType),
-				AggregateID:         event.AggregateID,
-				AggregateVersion:    event.AggregateVersion,
+	if event.DestinationCountryShardID != 0 {
+		_, err := q.AdvanceFederationShardEventWatermark(ctx,
+			sqlc.AdvanceFederationShardEventWatermarkParams{
+				Kind:             string(entry.watermarkKind),
+				AggregateType:    string(event.AggregateType),
+				AggregateID:      event.AggregateID,
+				AggregateVersion: event.AggregateVersion,
 			})
 		return err
 	}

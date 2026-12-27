@@ -84,5 +84,7 @@ type Server struct {
 	Commands          *commands.Executor
 	CommandPeers      CommandPeers
 	Events            *events.Receiver
-	EventPeers        EventPeers
+	// Shards gives the tenant of a number that an event names.
+	Shards     events.ShardTable
+	EventPeers EventPeers
 }
