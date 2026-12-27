@@ -111,11 +111,16 @@ export interface Provider {
 export async function withProvider(
   request: ConstructorParameters<typeof OrgsAPI>[0],
   body: (provider: Provider) => Promise<void>,
-  options: { tenant?: TestTenant; silver?: boolean; name?: string } = {},
+  options: {
+    tenant?: TestTenant;
+    dataCountry?: string;
+    silver?: boolean;
+    name?: string;
+  } = {},
 ): Promise<void> {
   const tenant = options.tenant ?? "sgp";
   const api = new OrgsAPI(request, tenant);
-  const org = await signupOrg(api);
+  const org = await signupOrg(api, undefined, options.dataCountry);
   try {
     const owner = await loginOrg(api, org);
     if (options.silver !== false) await onSilver(api, owner);
@@ -239,6 +244,7 @@ export async function withPair(
     consumer?: TestTenant;
     provider?: TestTenant;
     capabilities?: Capability[];
+    providerCountry?: string;
   },
   body: (pair: Pair) => Promise<void>,
 ): Promise<void> {
@@ -259,7 +265,12 @@ export async function withPair(
           }
           await body({ consumer, provider });
         },
-        { tenant: options.provider ?? "deu" },
+        {
+          tenant: options.provider ?? "deu",
+          ...(options.providerCountry === undefined
+            ? {}
+            : { dataCountry: options.providerCountry }),
+        },
       );
     },
     { tenant: options.consumer ?? "sgp" },

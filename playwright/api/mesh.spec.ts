@@ -50,6 +50,7 @@ import {
   EVENT_RELAY_PATH,
   meshPeerRequest,
   meshRelayRequest,
+  seedEventReceipt,
 } from "../lib/mesh.ts";
 
 // Crockford base32 without i, l, o, u, matching the Hub handle suffix shape.
@@ -1709,50 +1710,6 @@ function eventRequest(
     payload: { probe: randomUUID() },
     ...overrides,
   };
-}
-
-// The receiver's digest: kind, both numbers, destination, and aggregate, each
-// followed by NUL, the version as a big-endian int64, then the payload re-encoded with
-// sorted keys, which JSON.stringify matches for a flat ASCII payload.
-function eventDigest(request: DeliverEventRequest): string {
-  const version = Buffer.alloc(8);
-  version.writeBigInt64BE(BigInt(request.aggregate_version));
-  return createHash("sha256")
-    .update(
-      [
-        request.kind,
-        request.source_country_shard_id,
-        request.destination_country_shard_id,
-        request.destination_principal_type,
-        request.destination_principal_did,
-        request.aggregate_type,
-        request.aggregate_id,
-      ]
-        .map((part) => `${part}\0`)
-        .join(""),
-    )
-    .update(version)
-    .update(JSON.stringify(request.payload))
-    .digest("hex");
-}
-
-function seedEventReceipt(
-  tenant: TestTenant,
-  request: DeliverEventRequest,
-): void {
-  sqlScalarForTenant(
-    tenant,
-    `INSERT INTO vetchium.federation_inbox (
-       event_id, source_country_shard_id, kind, aggregate_type, aggregate_id,
-       aggregate_version, payload_digest, applied, country_shard_id
-     ) VALUES (
-       ${sqlLiteral(request.event_id)}, ${request.source_country_shard_id},
-       ${sqlLiteral(request.kind)}, ${sqlLiteral(request.aggregate_type)},
-       ${sqlLiteral(request.aggregate_id)}, ${request.aggregate_version},
-       decode(${sqlLiteral(eventDigest(request))}, 'hex'), true,
-       ${tenantShardSQL(tenant)}
-     )`,
-  );
 }
 
 function eventReceiptCount(tenant: TestTenant, aggregateID: string): string {

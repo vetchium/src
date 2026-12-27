@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,9 +8,10 @@ import type {
   DeliverEventsResponse,
   RelayEventRequest,
 } from "typespec/federation/events";
-import type { TestTenant } from "./admin-db.ts";
+import { sqlLiteral, sqlScalarForTenant, type TestTenant } from "./admin-db.ts";
 import type { APIObservation } from "./admin-fixtures.ts";
 import { ciLoopbackPort } from "./ci-stack.ts";
+import { tenantShardSQL } from "./country-shard-sql.ts";
 
 const secretsDirectory = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -209,5 +211,49 @@ export function meshPeerDeliverEvent(
     meshPeerRequest(from, to, { events: [event] }, observations, {
       path: EVENT_PEER_PATH,
     }),
+  );
+}
+
+// The receiver's digest: kind, both numbers, destination, and aggregate, each
+// followed by NUL, the version as a big-endian int64, then the payload re-encoded with
+// sorted keys, which JSON.stringify matches for a flat ASCII payload.
+function eventDigest(request: DeliverEventRequest): string {
+  const version = Buffer.alloc(8);
+  version.writeBigInt64BE(BigInt(request.aggregate_version));
+  return createHash("sha256")
+    .update(
+      [
+        request.kind,
+        request.source_country_shard_id,
+        request.destination_country_shard_id,
+        request.destination_principal_type,
+        request.destination_principal_did,
+        request.aggregate_type,
+        request.aggregate_id,
+      ]
+        .map((part) => `${part}\0`)
+        .join(""),
+    )
+    .update(version)
+    .update(JSON.stringify(request.payload))
+    .digest("hex");
+}
+
+export function seedEventReceipt(
+  tenant: TestTenant,
+  request: DeliverEventRequest,
+): void {
+  sqlScalarForTenant(
+    tenant,
+    `INSERT INTO vetchium.federation_inbox (
+       event_id, source_country_shard_id, kind, aggregate_type, aggregate_id,
+       aggregate_version, payload_digest, applied, country_shard_id
+     ) VALUES (
+       ${sqlLiteral(request.event_id)}, ${request.source_country_shard_id},
+       ${sqlLiteral(request.kind)}, ${sqlLiteral(request.aggregate_type)},
+       ${sqlLiteral(request.aggregate_id)}, ${request.aggregate_version},
+       decode(${sqlLiteral(eventDigest(request))}, 'hex'), true,
+       ${tenantShardSQL(tenant)}
+     )`,
   );
 }

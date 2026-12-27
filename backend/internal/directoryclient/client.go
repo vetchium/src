@@ -61,6 +61,7 @@ type Client struct {
 	// Set by UseTenantCopy; a client without them keeps no accounts.
 	tenantID directoryspec.TenantID
 	accounts AccountCache
+	local    LocalAccounts
 	log      *slog.Logger
 }
 
@@ -96,7 +97,7 @@ func newClient(
 	return client
 }
 
-func (c *Client) ResolveProfileSlug(
+func (c *Client) askProfileSlug(
 	ctx context.Context, request directoryspec.ResolveProfileSlugRequest,
 ) (ProfileSlugRoute, *problem.Details, error) {
 	var result ProfileSlugRoute
@@ -165,12 +166,6 @@ func (c *Client) command(ctx context.Context, operation string, request any) (Ou
 		PrincipalCommandResponse: *body, HomeTenantID: tenantID,
 	}
 	return outcome, nil
-}
-
-func (c *Client) ResolveOrgDomain(
-	ctx context.Context, request directoryspec.ResolveOrgDomainRequest,
-) (OrgDomainRoute, *problem.Details, error) {
-	return c.resolveOrgDomain(ctx, "resolve-org-domain", request)
 }
 
 // ResolveOrgSignInDomain also finds the last Org of a released domain

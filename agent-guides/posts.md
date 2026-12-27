@@ -407,9 +407,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   (`/mesh/users/search`, peer `/api/mesh/users/search`) with the viewer's DID
   and handle (PST-RD-003) and a 2-second deadline. A region that does not
   answer returns `hub-user-search-unavailable` (`503`). The other region
-  checks the viewer in the global directory, so a directory outage also
-  returns `hub-user-search-unavailable`. A search of the viewer's own region
-  needs no directory.
+  checks the viewer as PST-RD-003 does, so a directory outage fails the search
+  only when that region has not looked the viewer up. A search of the viewer's
+  own region needs no directory.
 - **PST-SRC-006** Each result has the handle, the active alias, the display
   name, and the picture URL, and the viewer's relationship to the user from
   the viewer's own tenant: `follow`, `blocked`, `muted`, and

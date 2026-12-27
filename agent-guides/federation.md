@@ -536,14 +536,17 @@ changes use reservation/finalization state machines, not outbox-only writes.
 
 ## Reads and privacy
 
-- A tenant resolves a profile slug locally first. For a remote result it uses
-  the global directory and requests the permitted read-only representation
-  from the home tenant over the mesh.
+- A tenant resolves a handle, alias, or Org domain in the global directory,
+  and from its own rows when the directory does not answer, so work inside one
+  tenant continues. For a remote result it requests the permitted read-only
+  representation from the home tenant over the mesh.
 - Before returning an authenticated-only representation, the home tenant
   verifies the asserted viewer is homed by the calling tenant. The local Hub
   API sends the viewer DID and permanent handle from its session; the home
   tenant resolves the handle in the global directory to match the DID and the
-  caller's mTLS tenant.
+  caller's mTLS tenant. When the directory does not answer, its stored number
+  for the viewer's account must be one the caller holds, and the handle goes
+  unchecked (CS-CPY-003).
 - Return only fields allowed for that audience. Complete work email addresses,
   exact verification instants, credentials, security state, and private
   account settings never cross the mesh.

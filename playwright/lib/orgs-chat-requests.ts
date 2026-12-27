@@ -61,8 +61,9 @@ export async function withAgency(
   request: Parameters<typeof withPair>[0],
   body: (agency: Agency) => Promise<void>,
   agencyName?: string,
+  pairOptions: Parameters<typeof withPair>[1] = {},
 ): Promise<void> {
-  await withPair(request, {}, async (pair) => {
+  await withPair(request, pairOptions, async (pair) => {
     const { consumer, provider } = pair;
     // The engagement keeps the provider's name from when it starts.
     if (agencyName !== undefined) await setDisplayName(provider, agencyName);

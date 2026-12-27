@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/vetchium/src/typespec/common"
 	directoryspec "github.com/vetchium/src/typespec/directory"
+	"github.com/vetchium/src/typespec/hub"
+	"github.com/vetchium/src/typespec/orgs"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
@@ -127,4 +129,44 @@ func (a *Accounts) Remember(
 		return fmt.Errorf("store account country_shard: %w", err)
 	}
 	return nil
+}
+
+// ProfileSlug returns the local account that a handle or alias names.
+func (a *Accounts) ProfileSlug(
+	ctx context.Context, slug string,
+) (directoryspec.ResolveProfileSlugResponse, bool, error) {
+	var found directoryspec.ResolveProfileSlugResponse
+	row, err := a.queries.GetLocalProfileSlug(ctx, slug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return found, false, nil
+	}
+	if err != nil {
+		return found, false, fmt.Errorf("get local profile slug: %w", err)
+	}
+	found.HubUserDID = hub.HubUserDID(dbvalue.FormatUUID(row.HubUserDid))
+	found.Slug = slug
+	found.Kind = directoryspec.ProfileSlugKindAlias
+	if row.IsHandle {
+		found.Kind = directoryspec.ProfileSlugKindHandle
+	}
+	found.CountryShardID = ID(row.CountryShardID)
+	return found, true, nil
+}
+
+// OrgDomain returns the local Org that holds a domain.
+func (a *Accounts) OrgDomain(
+	ctx context.Context, domain string,
+) (directoryspec.ResolveOrgDomainResponse, bool, error) {
+	var found directoryspec.ResolveOrgDomainResponse
+	row, err := a.queries.GetLocalOrgDomain(ctx, domain)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return found, false, nil
+	}
+	if err != nil {
+		return found, false, fmt.Errorf("get local Org domain: %w", err)
+	}
+	found.OrgDID = orgs.OrgDID(dbvalue.FormatUUID(row.OrgDid))
+	found.Domain = orgs.OrgDomain(domain)
+	found.CountryShardID = ID(row.CountryShardID)
+	return found, true, nil
 }

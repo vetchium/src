@@ -65,7 +65,8 @@ func (c *Client) UseTenantCopy(
 	db countryshards.Database, tenantID, process string, log *slog.Logger,
 ) *countryshards.Table {
 	c.tenantID = directoryspec.TenantID(tenantID)
-	c.accounts = countryshards.NewAccounts(db)
+	accounts := countryshards.NewAccounts(db)
+	c.accounts, c.local = accounts, accounts
 	c.shards = countryshards.NewTable(
 		c, countryshards.NewStore(db, tenantID, process), c.tenantID,
 	)

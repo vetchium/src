@@ -360,6 +360,7 @@ export class HubRepeatsAPI {
 export interface PostUser {
   tenant: TestTenant;
   email: string;
+  password: string;
   handle: string;
   did: string;
   token: string;
@@ -386,6 +387,7 @@ export class Cast {
     const created: PostUser = {
       tenant,
       email,
+      password: "",
       handle: "",
       did: "",
       token: "",
@@ -398,6 +400,7 @@ export class Cast {
     });
     created.handle = signedUp.handle;
     created.did = signedUp.hubUserDID;
+    created.password = signedUp.password;
     created.token = await login(this.request, tenant, email, signedUp.password);
     return created;
   }

@@ -71,3 +71,21 @@ WHERE account_country_shards.country_shard_id <> excluded.country_shard_id;
 -- name: ForgetAccountCountryShard :exec
 DELETE FROM vetchium.account_country_shards
 WHERE account_did = sqlc.arg(account_did);
+
+-- name: GetLocalProfileSlug :one
+-- What the directory would answer for a handle or alias of a local account.
+SELECT hub_user_did, (handle = sqlc.arg(slug)::text)::boolean AS is_handle,
+    country_shard_id
+FROM vetchium.hub_users
+WHERE (handle = sqlc.arg(slug)::text OR profile_alias = sqlc.arg(slug)::text)
+  AND hub_user_state <> 'provisioning';
+
+-- name: GetLocalOrgDomain :one
+-- What the directory would answer for a domain of a local Org.
+SELECT o.org_did, o.country_shard_id
+FROM vetchium.org_domains AS d
+JOIN vetchium.orgs AS o
+  ON o.org_did = d.org_did AND o.country_shard_id = d.country_shard_id
+WHERE d.domain = sqlc.arg(domain)::text
+  AND d.domain_state IN ('verified', 'failing', 'releasing')
+  AND o.org_state <> 'provisioning';

@@ -108,6 +108,11 @@ Commands are in [`verification.md`](verification.md).
   the host renews an address. Keep the image tag and `playwright-core` on the
   `@playwright/test` version.
 - Read a download with `createReadStream()`; a remote browser has no `path()`.
+- A test that stops a container or changes what every other test depends on
+  goes in `playwright/degraded/` (own config, `workers: 1`, run by
+  `make playwright-test-run` after the other suites). It stops a service with
+  `stopService` and always starts it again with `startService`, also after a
+  failure, and restores any directory change.
 - Run SQL through `sqlScalarForTenant` and `globalSQLScalar`, which reuse one
   psql session per worker; reach other containers with `docker exec` on
   `ciContainer(service)`. Never `docker compose exec` per call: loading the

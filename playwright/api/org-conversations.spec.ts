@@ -16,6 +16,7 @@ import type {
 import { expectProblem } from "../lib/admin-api.ts";
 import {
   AUDIT_FAULT_LOCK,
+  accountCountryShardID,
   auditEventJSONForTenant,
   auditFaultTable,
   hubAuditEventsByIdempotencyKey,
@@ -24,6 +25,7 @@ import {
   type TestTenant,
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
+import { hubIdempotencyKey } from "../lib/hub-api.ts";
 import { cleanupApplicant, seedApplicant } from "../lib/hub-applicant.ts";
 import {
   addOrgMember,
@@ -1186,4 +1188,45 @@ test("MKT-HUB-001: the Hub counts and filters conversations awaiting the person:
     expect(replied.status(), await replied.text()).toBe(200);
     expect(await count()).toEqual({ requests_received: 0, unread: 0 });
   });
+});
+
+test("a chat between an agency and a person of two countries of one tenant goes both ways", async ({
+  request,
+}) => {
+  await withAgency(
+    request,
+    async (agency) => {
+      const { provider } = agency.pair;
+      const [opening] = agency.openings;
+      const applicant = agency.person("sgp");
+      expect(accountCountryShardID("sgp", "org", agency.did)).not.toBe(
+        accountCountryShardID("sgp", "hub", applicant.did),
+      );
+      const { request: asked } = await openConversation(
+        provider,
+        applicant,
+        opening,
+        "Hello from the next country.",
+      );
+      const handle = asked.hub_user_handle;
+      const replied = await applicant.hub.replyToConversation(
+        applicant.token,
+        { agency_domain: provider.org.domain, text: "Hello back." },
+        hubIdempotencyKey(),
+      );
+      expect(replied.status(), await replied.text()).toBe(200);
+      await expect
+        .poll(async () => {
+          const got = await provider.api.getConversation(provider.owner, {
+            handle,
+          });
+          return ((await got.json()) as ConversationDetail).messages.map(
+            (message) => message.text,
+          );
+        })
+        .toEqual(["Hello back.", undefined]);
+    },
+    undefined,
+    { provider: "sgp", providerCountry: "MY" },
+  );
 });

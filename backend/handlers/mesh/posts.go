@@ -53,6 +53,8 @@ func relayViewer(
 }
 
 // peerViewer checks that the calling tenant homes the viewer (PST-RD-003).
+// Without the directory, the stored answer for the viewer's account proves
+// that; the handle, which no read after this check uses, goes unchecked.
 func peerViewer(
 	s *meshapi.Server, w http.ResponseWriter, r *http.Request,
 	did hubspec.HubUserDID, handle hubspec.HubHandle,
@@ -65,7 +67,16 @@ func peerViewer(
 	viewer, details, err := s.Directory.ResolveProfileSlug(
 		r.Context(), directoryspec.ResolveProfileSlugRequest{Slug: string(handle)},
 	)
-	if err != nil {
+	if err != nil || (details != nil && details.Status >= 500) {
+		known, knownDetails, knownErr := s.Directory.ResolvePrincipal(
+			r.Context(), directoryspec.ResolvePrincipalRequest{
+				PrincipalType: directoryspec.PrincipalHubUser,
+				PrincipalDID:  directoryspec.PrincipalDID(did),
+			},
+		)
+		if knownErr == nil && knownDetails == nil && known.HomeTenantID == caller {
+			return true
+		}
 		s.Problem(r.Context(), w, hubproblem.ProfileUnavailableError)
 		return false
 	}

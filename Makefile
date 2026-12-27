@@ -657,6 +657,7 @@ api-coverage-prepare:
 playwright-test-run:
 	$(MAKE) --no-print-directory api-coverage-prepare
 	cd playwright && API_COVERAGE_DIR="$(API_COVERAGE_DIR)" npm test
+	cd playwright && API_COVERAGE_DIR="$(API_COVERAGE_DIR)" npm run test:degraded
 
 api-coverage-report:
 	@test -f "$(OPENAPI_DOCUMENT)" || { \

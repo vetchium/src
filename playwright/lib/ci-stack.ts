@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,4 +55,34 @@ export function ciLoopbackPort(service: string, containerPort: number): number {
   throw new Error(
     `${composeFile} must publish ${service}:${containerPort} on 127.0.0.1`,
   );
+}
+
+function docker(...args: string[]): string {
+  return execFileSync("docker", args, { encoding: "utf8" }).trim();
+}
+
+/**
+ * Stops a service of the CI stack. Only the degraded suite may do this, and it
+ * must start the service again in afterAll or finally.
+ */
+export function stopService(service: string): void {
+  docker("stop", ciContainer(service));
+}
+
+/** Starts a stopped service and waits until its healthcheck passes. */
+export async function startService(service: string): Promise<void> {
+  const container = ciContainer(service);
+  docker("start", container);
+  const deadline = Date.now() + 60_000;
+  // A service without a healthcheck reports its run state.
+  const format =
+    "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}";
+  for (;;) {
+    const state = docker("inspect", "--format", format, container);
+    if (state === "healthy" || state === "running") return;
+    if (Date.now() > deadline) {
+      throw new Error(`${container} is ${state} after start`);
+    }
+    await new Promise((done) => setTimeout(done, 250));
+  }
 }

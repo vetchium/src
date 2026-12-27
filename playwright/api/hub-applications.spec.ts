@@ -34,6 +34,7 @@ import type { PipelineStage } from "typespec/orgs/hiring/pipelines";
 import type { OrgOpening } from "typespec/orgs/openings/types";
 import { expectProblem } from "../lib/admin-api.ts";
 import {
+  accountCountryShardID,
   cleanupGlobalHubPrincipal,
   cleanupHubUser,
   moveGlobalPrincipal,
@@ -118,9 +119,10 @@ interface World {
 async function newOrg(
   request: APIRequestContext,
   tenant: TestTenant,
+  dataCountry?: string,
 ): Promise<World> {
   const api = new OrgsAPI(request, tenant);
-  const org = await signupOrg(api);
+  const org = await signupOrg(api, undefined, dataCountry);
   const owner = await loginOrg(api, org);
   return { tenant, api, org, owner, did: orgDID(org.domain, tenant) };
 }
@@ -204,11 +206,13 @@ async function withWorlds(
   applicantTenant: TestTenant,
   orgTenants: TestTenant[],
   body: (applicant: Applicant, worlds: World[], first: World) => Promise<void>,
+  orgCountry?: string,
 ): Promise<void> {
   const applicant = seedApplicant(request, applicantTenant);
   const worlds: World[] = [];
   try {
-    for (const tenant of orgTenants) worlds.push(await newOrg(request, tenant));
+    for (const tenant of orgTenants)
+      worlds.push(await newOrg(request, tenant, orgCountry));
     const [first] = worlds;
     if (!first) throw new Error("withWorlds needs an Org");
     await body(applicant, worlds, first);
@@ -1732,5 +1736,37 @@ test("an authority refuses a command for an applicant the sending tenant does no
         "usa1",
       );
     },
+  );
+});
+
+test("a Hub user applies to an Org of another country of their own tenant", async ({
+  request,
+}) => {
+  test.setTimeout(90_000);
+  await withWorlds(
+    request,
+    "sgp",
+    ["sgp"],
+    async (applicant, _worlds, world) => {
+      expect(accountCountryShardID("sgp", "org", world.did)).not.toBe(
+        accountCountryShardID("sgp", "hub", applicant.did),
+      );
+      const opening = await publish(world, "Neighbouring Engineer");
+      const created = await expectCreated(
+        await apply(applicant, world.org.domain, opening.opening_number),
+        world.org.domain,
+        opening.opening_number,
+      );
+      const detail = await world.api.getApplication(world.owner, {
+        opening_number: opening.opening_number,
+        application_number: created.application_number,
+      });
+      expect(detail.status(), await detail.text()).toBe(200);
+      expect(((await detail.json()) as ApplicationDetail).snapshot.handle).toBe(
+        applicant.handle,
+      );
+      expect((await myApplication(applicant, created)).status).toBe("applied");
+    },
+    "MY",
   );
 });

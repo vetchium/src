@@ -64,7 +64,8 @@ when a task names a section. Mesh protocol rules are in
   `hub-account-deleted` deletes it. It holds no email hash, handle, or domain.
 - **CS-CPY-003** Stored commands and events, and reads of a remote account, work
   without the directory when both tenants know both accounts. A lookup by
-  handle, alias, or domain needs the directory.
+  handle, alias, or domain needs the directory, except for a local account,
+  which resolves from its own row.
 
 ## Tenant tables
 
