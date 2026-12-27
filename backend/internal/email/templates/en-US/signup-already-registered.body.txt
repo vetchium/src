@@ -2,7 +2,7 @@ Hello {{.DisplayName}},
 
 Someone requested to sign up for Vetchium with this email address, but you
 already have an account for {{.CountryName}}, stored in {{.LocationName}}.
-Sign in there instead:
+Sign in instead:
 
 {{.ActionURL}}
 

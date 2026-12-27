@@ -212,9 +212,7 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
   }
 });
 
-test("a completion homed elsewhere links to sign-in there", async ({
-  page,
-}) => {
+test("a completion homed elsewhere links to sign-in", async ({ page }) => {
   const token = "b".repeat(64);
   const password = `Str0ng!${randomUUID()}`;
   await stubSignupDetails(page);
@@ -249,6 +247,11 @@ test("a completion homed elsewhere links to sign-in there", async ({
   await expect(
     notice.getByText(
       "You already have a Vetchium account for Germany, stored in Germany",
+    ),
+  ).toBeVisible();
+  await expect(
+    notice.getByText(
+      "This email address already belongs to that account. Sign in with it instead.",
     ),
   ).toBeVisible();
   const signIn = notice.getByRole("link", { name: "Go to sign in" });

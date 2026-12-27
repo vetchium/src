@@ -161,7 +161,7 @@ export const de = {
       title:
         "Sie haben bereits ein Vetchium-Konto für {{country}}, gespeichert am Standort {{location}}",
       description:
-        "Diese E-Mail-Adresse ist an einem anderen Vetchium-Standort registriert. Melden Sie sich dort an.",
+        "Diese E-Mail-Adresse gehört bereits zu diesem Konto. Melden Sie sich stattdessen damit an.",
       action: "Zur Anmeldung",
     },
   },

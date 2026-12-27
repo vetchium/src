@@ -2,8 +2,7 @@ Hallo {{.DisplayName}},
 
 Jemand hat versucht, sich mit dieser E-Mail-Adresse bei Vetchium zu
 registrieren. Sie haben jedoch bereits ein Konto für {{.CountryName}},
-gespeichert am Standort {{.LocationName}}. Melden Sie sich stattdessen dort
-an:
+gespeichert am Standort {{.LocationName}}. Melden Sie sich stattdessen an:
 
 {{.ActionURL}}
 

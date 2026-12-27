@@ -152,7 +152,7 @@ export const en = {
       title:
         "You already have a Vetchium account for {{country}}, stored in {{location}}",
       description:
-        "This email address is registered at another Vetchium location. Sign in there instead.",
+        "This email address already belongs to that account. Sign in with it instead.",
       action: "Go to sign in",
     },
   },

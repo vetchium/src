@@ -403,7 +403,7 @@ marks `FOR SHARE`.
 | `org_user_passwords` | 1 | `ChangeOrgPassword` |
 | `org_user_permissions` | 1 | `SetOrgUserPermissions` |
 | coordinator `hub_profile_slugs` | 1 | `DeleteHubAlias` |
-| coordinator `org_domains` | 2 | `ClaimOrgDomainRow`, `MarkOrgDomainReleased` |
+| coordinator `org_domains` | 3 | `ActivateOrgPrincipal`, `ClaimOrgDomainRow`, `MarkOrgDomainReleased` |
 | `account_country_shards` | 1 | `ForgetAccountCountryShard` |
 | `hub_signup_requests` | 1 | `SupersedeHubSignupRequest` |
 

@@ -87,7 +87,7 @@ which owns the directory commands, digest key, and claim protocol.
   `hub-account-homed-elsewhere` carrying `data_country` and `location`. When
   the account's tenant is unknown or missing from the country table, return the
   invalid-signup-token problem instead. The portal names both in the viewer's
-  language and offers sign-in there.
+  language and offers sign-in.
 
 ## Identity and profile locality
 
