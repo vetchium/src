@@ -214,6 +214,9 @@ func settle(
 	})
 }
 
+// postForeignKey is the constraint that rejects a reply to a post with no row.
+const postForeignKey = "hub_post_replies_post_id_fkey"
+
 // insertReply inserts the structure row, which the statement itself refuses
 // while the post, or for a sub-reply the parent, is not live: a removal that
 // commits after the receiver's reads then leaves a race window of one
@@ -233,7 +236,7 @@ func insertReply(
 	row, err := sqlc.New(savepoint).InsertHubPostReply(ctx, params)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
-		if pgErr.ConstraintName == "hub_post_replies_post_id_fkey" {
+		if pgErr.ConstraintName == postForeignKey {
 			return 0, hubproblem.HubPostNotFoundError, nil
 		}
 		return 0, hubproblem.HubReplyNotFoundError, nil

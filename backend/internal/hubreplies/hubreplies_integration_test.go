@@ -18,6 +18,7 @@ import (
 	"backend/internal/shardtx"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -598,6 +599,22 @@ func TestSettleDiscardsAPendingReplyOnRejectionIntegration(t *testing.T) {
 		if got := f.auditCount(action, reply); got != want {
 			t.Fatalf("%s events = %s, want %s", action, got, want)
 		}
+	}
+}
+
+// insertReply tells a purged post from a purged parent by this name.
+func TestReplyToAMissingPostNamesThePostForeignKeyIntegration(t *testing.T) {
+	f := newFixture(t)
+	replier := f.newUser()
+	_, err := f.owner.Exec(f.ctx, `INSERT INTO vetchium.hub_post_replies
+            (post_id, reply_id, author_hub_user_did, author_handle,
+             author_country_shard_id, body)
+        VALUES ($1, $2, $3, 'replier', 103, 'a reply')`,
+		f.newID(), f.newID(), replier)
+	var violation *pgconn.PgError
+	if !errors.As(err, &violation) || violation.Code != "23503" ||
+		violation.ConstraintName != postForeignKey {
+		t.Fatalf("err = %v", err)
 	}
 }
 
