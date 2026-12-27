@@ -202,5 +202,9 @@ when a task names a section. Mesh protocol rules are in
 - Every tenant in CI holds at least two countries, and one country has two
   tenants.
 - A test copies one country's rows and files to an empty tenant and compares
-  both sides (R4 of the design). A new table or file type must pass it without a
-  change to the test.
+  both sides (R4 of the design): `playwright/degraded/country-copy.spec.ts`. A
+  new table or file type must pass it without a change to the test. It finds
+  the tables and buckets from the catalog: name the table of a bucket `<name>s`
+  `vetchium.<name>_objects` (`-` becomes `_`), with `object_id`,
+  `content_sha256`, `state` (`uploading` before the file is stored), and
+  `delete_requested_at`.
