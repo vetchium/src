@@ -95,11 +95,6 @@ func (t *Table) Held() []directoryspec.CountryShard {
 	})
 }
 
-// ForCountry returns this tenant's country_shard of a data country.
-func (t *Table) ForCountry(country common.CountryCode) (ID, bool) {
-	return t.Find(country, t.tenantID)
-}
-
 // Find returns the number of a data country's accounts in a tenant.
 func (t *Table) Find(
 	country common.CountryCode, tenantID directoryspec.TenantID,

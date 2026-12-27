@@ -98,8 +98,8 @@ func TestRefreshFailureKeepsTheTable(t *testing.T) {
 		t.Fatal("refresh of a down directory succeeded")
 	}
 	expectTenant(t, table, 101, "sgp")
-	if id, found := table.ForCountry("IN"); !found || id != 101 {
-		t.Fatalf("ForCountry = %d, %t", id, found)
+	if id, found := table.Find("IN", "sgp"); !found || id != 101 {
+		t.Fatalf("Find = %d, %t", id, found)
 	}
 	if held := table.Held(); len(held) != 1 {
 		t.Fatalf("Held = %v", held)
