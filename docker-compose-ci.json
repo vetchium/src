@@ -1623,6 +1623,10 @@
         "target": "hub-api"
       },
       "depends_on": {
+        "seaweedfs-deu": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "db-seed-deu": {
           "condition": "service_completed_successfully",
           "required": true
@@ -1691,6 +1695,10 @@
         "target": "hub-api"
       },
       "depends_on": {
+        "seaweedfs-ind1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "db-seed-ind1": {
           "condition": "service_completed_successfully",
           "required": true
@@ -1763,6 +1771,10 @@
         "target": "hub-api"
       },
       "depends_on": {
+        "seaweedfs-sgp": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "db-seed-sgp": {
           "condition": "service_completed_successfully",
           "required": true
@@ -1831,6 +1843,10 @@
         "target": "hub-api"
       },
       "depends_on": {
+        "seaweedfs-usa1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "db-seed-usa1": {
           "condition": "service_completed_successfully",
           "required": true
@@ -2562,6 +2578,10 @@
         "target": "orgs-api"
       },
       "depends_on": {
+        "seaweedfs-deu": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "ai-dev": {
           "condition": "service_healthy",
           "required": true
@@ -2634,6 +2654,10 @@
         "target": "orgs-api"
       },
       "depends_on": {
+        "seaweedfs-ind1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "ai-dev": {
           "condition": "service_healthy",
           "required": true
@@ -2710,6 +2734,10 @@
         "target": "orgs-api"
       },
       "depends_on": {
+        "seaweedfs-sgp": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "ai-dev": {
           "condition": "service_healthy",
           "required": true
@@ -2782,6 +2810,10 @@
         "target": "orgs-api"
       },
       "depends_on": {
+        "seaweedfs-usa1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "ai-dev": {
           "condition": "service_healthy",
           "required": true
@@ -3384,6 +3416,10 @@
         "target": "workers"
       },
       "depends_on": {
+        "seaweedfs-deu": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "dns-dev": {
           "condition": "service_healthy",
           "required": true
@@ -3456,6 +3492,10 @@
         "target": "workers"
       },
       "depends_on": {
+        "seaweedfs-ind1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "dns-dev": {
           "condition": "service_healthy",
           "required": true
@@ -3532,6 +3572,10 @@
         "target": "workers"
       },
       "depends_on": {
+        "seaweedfs-sgp": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "dns-dev": {
           "condition": "service_healthy",
           "required": true
@@ -3604,6 +3648,10 @@
         "target": "workers"
       },
       "depends_on": {
+        "seaweedfs-usa1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "dns-dev": {
           "condition": "service_healthy",
           "required": true
@@ -3676,6 +3724,10 @@
         "target": "orgs-api"
       },
       "depends_on": {
+        "seaweedfs-sgp": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "dns-dev": {
           "condition": "service_healthy",
           "required": true

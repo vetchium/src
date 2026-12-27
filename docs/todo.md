@@ -39,14 +39,15 @@ Each item: what is not done, and what must be decided first.
 
 ## Data country
 
-- `country_shard`, sign-in without a tenant choice, and Opening search over all
-  tenants: the design, its open decisions, and the build order are in
-  `docs/shard-design/README.md`. Build it before launch, while all data is
-  disposable.
 - Migration of a country between two tenants: the procedure for the admins of
-  both tenants, and its tools. Section 10 of that design lists what it needs.
+  both tenants, and its tools. Section 10 of `docs/shard-design/README.md`
+  lists what it needs. The copy test
+  (`playwright/degraded/country-copy.spec.ts`) copies a small data set while
+  nothing writes.
 - The directory holds handles and email hashes of every country. Decide who
   operates it, and in which country.
+- Not measured: Opening search between real locations, and the events of one
+  post whose followers are in many countries. Measure both on remote hosts.
 
 ## Test coverage
 
@@ -107,9 +108,6 @@ Each item: what is not done, and what must be decided first.
   search in another tenant (OPN-SRCH-014).
 - The Preferences ideal-job editor in hub-ui shows "Unsaved changes" but does
   not block leaving, because it does not call `useUnsavedChangesGuard`.
-- Query lock waits: password hashing under a row lock, `FOR UPDATE` on `orgs`
-  and `hub_users`, and the Org lock on Contacts. The inventory and the
-  undecided candidates are in `docs/query-locking.md`.
 - Timeline fan-out inserts one Timeline row for each follower, and sends one
   event for each post and tenant (PST-TL-009). Options at scale, each only after
   a profiling run shows the need:
@@ -167,10 +165,9 @@ Each item: what is not done, and what must be decided first.
     `hub-relationship-changed`;
   - the scrubbed relationship rows that the reaper keeps for `follower_seq`
     and `version`.
-  With `country_shard`, each tenant also stores the number of the account
-  (`docs/shard-design/README.md`, section 7), and must delete it. A receiver
-  that uses this stored number does not ask the directory, so it does not see
-  that an account is being deleted.
+  It must also remove the account's `account_country_shards` row in every
+  tenant. A receiver that uses this row does not ask the directory, so it does
+  not see that an account is being deleted.
   Delete the watermarks, receipts, and scrubbed rows only after the DID is
   retired, because a late event or command for a live DID needs them.
   Proposal: the directory keeps the account in a `deleting` state while the
@@ -406,6 +403,8 @@ Not built:
 
 ## Demo video
 
+- `make test` stops at `video-demos-check-ready`: `video-demos/` still follows
+  the old signup contract. Update it to the data country, then record again.
 - The agency's chat request and suggestion cards read `Opening #1 at
   hogwarts.test`: `OpeningSuggestion` carries only the client domain and
   number. Show the Opening title there, then record the demo again.

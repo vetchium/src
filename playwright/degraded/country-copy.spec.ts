@@ -328,6 +328,7 @@ test("one data country's rows and files arrive in an empty tenant and are usable
   expect(sourceSQL(TENANT, "SHOW wal_level;")).not.toBe("minimal");
 
   seedHubSignupDomain(signupDomain, TENANT);
+  const started = sourceSQL(TENANT, "SELECT now();");
   const [mexico, states] = [
     await populate(request, COUNTRIES[0]),
     await populate(request, COUNTRIES[1]),
@@ -353,12 +354,13 @@ test("one data country's rows and files arrive in an empty tenant and are usable
   const countryShardID = numberOf(COUNTRIES[0]);
   const otherID = numberOf(COUNTRIES[1]);
 
-  // What the API accepted is delivered before the workers stop.
+  // What this test's API calls accepted is delivered before the workers stop.
+  // Older events can stay pending: other specs delete their accounts while
+  // events for those accounts are still retried.
+  const pending = `failed_at IS NULL AND created_at >= ${sqlLiteral(started)}`;
   for (const id of [countryShardID, otherID]) {
     await expect
-      .poll(() => rows("federation_outbox", id, "failed_at IS NULL"), {
-        timeout: 60_000,
-      })
+      .poll(() => rows("federation_outbox", id, pending), { timeout: 60_000 })
       .toBe(0);
   }
 

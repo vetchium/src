@@ -1,6 +1,8 @@
 # Data country, country_shard, sign-in, and Opening search
 
-Status: design of 2026-12-26. Nothing in this document is built.
+Status: built, 2026-12-27. The migration of a country (section 10) is not built.
+The rules that the code follows are in `agent-guides/`.
+[`country-shards.md`](../../agent-guides/country-shards.md) is the first to read.
 
 ## 1. Requirements
 
@@ -212,19 +214,19 @@ measurement shows that distance makes pages too slow. The costs are:
 
 ## 6. Signup and sign-in
 
-| Screen | Today | New |
-| --- | --- | --- |
-| Hub signup | The user selects a country and a tenant | The user selects the primary country |
-| Org signup | The person selects the Org's country and a tenant | The person selects the Org's primary country |
-| Hub sign-in and forgot password | The user selects a tenant | The user enters the email address. The portal finds the tenant. |
-| Org sign-in and forgot password | The Org user selects a tenant | The Org user enters the Org domain and the email address. The portal finds the tenant from the domain. |
-| Email links | The link names the tenant | The link names the data country and the location |
+| Screen | What the user selects or enters |
+| --- | --- |
+| Hub signup | The primary country |
+| Org signup | The primary country of the Org |
+| Hub sign-in and forgot password | The user enters the email address. The portal finds the tenant. |
+| Org sign-in and forgot password | The Org user enters the Org domain and the email address. The portal finds the tenant from the domain. |
+| Email links | The link names the data country and the location |
 
 ### Signup
 
 - When the country has several tenants, signup also asks for the location.
 - Org signup asks for the country in its first step, because that step selects
-  the tenant. Today it asks at completion.
+  the tenant.
 - The page shows the country where the tenant is. For example, data of France is
   stored in Germany today.
 - The page tells the user that a later profile edit does not move the data.
@@ -232,7 +234,7 @@ measurement shows that distance makes pages too slow. The costs are:
   country that it does not hold.
 - A person can repeat the signup request with another country, for example to
   correct a mistake. The tenant then ends the old request in its own transaction
-  and makes a new one, because a row never changes its number. As today, a Hub
+  and makes a new one, because a row never changes its number. A Hub
   request stays when its completion has started, and the person gets the same
   answer.
 - An email address has one Hub account in all tenants. When a person signs up
@@ -268,26 +270,26 @@ sequenceDiagram
 - The browser accepts only a tenant that is in its own country table.
 - Every sign-in and forgot-password request does the lookup. The browser does
   not skip it for a remembered tenant, because two people with accounts in
-  different tenants can use one browser. One exception stays as today: the
-  sign-in at the end of a signup uses the tenant of the emailed link.
+  different tenants can use one browser. The one exception is the sign-in at
+  the end of a signup, which uses the tenant of the emailed link.
 - The tenant that does the lookup does not store or log the email address.
 - For a Hub user, the lookup uses the keyed email hash. During a change of the
   account email, the lookup finds the old and the new address.
-- A session token is valid only in the tenant that made it, as today.
+- A session token is valid only in the tenant that made it.
 
 For an Org, the lookup uses the Org domain:
 
 - For an unknown domain, the page says that no Org uses it. Org signup already
   shows this, so a made-up answer would hide nothing.
-- Today the directory deletes the domain of an Org that fails its domain checks.
-  The directory must keep the domain with its Org and mark it as released. The
-  users of the suspended Org can then sign in and run the check again.
+- When an Org fails its domain checks, the directory keeps the domain with its
+  Org and marks it as released. The users of the suspended Org can then sign in
+  and run the check again.
 - Only sign-in and forgot password find a released domain. For Org signup and
   every other lookup, the domain is free. The released entry stays while another
   Org only reserves the domain during its signup. It ends when that Org becomes
   active. When the reservation expires, the released entry still works.
 - After another Org claims the domain, the lookup finds only the new Org. The
-  old Org stays suspended today until it can prove another domain, which is not
+  old Org stays suspended until it can prove another domain, which is not
   built. That feature must also restore its sign-in.
 
 ### What the lookup shows about a Hub account
@@ -309,8 +311,7 @@ This makes a guess less certain. It does not hide accounts completely:
 A mistyped address also sends the password to the made-up tenant. Every tenant
 is operated by Vetchium, and no tenant stores or logs a password that fails.
 
-The lookup needs a rate limit for each network address. No rate limit exists
-today.
+Traefik limits each network address to 30 lookups a minute, with a burst of 20.
 
 ### When the directory is down
 
@@ -335,8 +336,9 @@ when the country has several tenants. The country table gives the tenant.
   `caller_tenant_id`.
 
 Two lists name the tenant of a country: `country_shards` and the country table
-of the portals. The country table is deployment configuration, as
-`signup-regions.json` is today. A deployment check compares the two lists. A
+of the portals. The country table is deployment configuration,
+`country-table.json`. `global-coordinator country-shards apply` adds its rows
+to the directory, and `country-shards check` compares the two lists. A
 migration must change both.
 
 ### Each tenant keeps a copy of `country_shards`
@@ -366,34 +368,27 @@ When the directory is down:
 
 ### Tenant database
 
-| Change | Reason |
+| Rule | Reason |
 | --- | --- |
-| Add `country_shard_id` to 111 of the 133 tables | All rows of a country can be found and copied |
-| Put `country_shard_id` last in the primary key, and in foreign keys between these tables | PostgreSQL can filter a live copy only by [replica identity columns](https://www.postgresql.org/docs/19/logical-replication-row-filter.html). A child row always has the number of its parent. |
-| Replace the stored tenant ID of another user with `country_shard_id`, in nine tables | Rows in other tenants stay correct after a migration |
-| In federation tables and message payloads, replace the tenant of the source, of the destination, and of any other account with `country_shard_id` | A message that is sent again after a migration comes from another tenant, but from the same number |
-| Replace three `bigint` identity columns with UUIDv7 | Two tenants can create the same `bigint` |
+| 112 of the 134 tables hold `country_shard_id` for the account that owns the row | All rows of a country can be found and copied |
+| `country_shard_id` is last in the primary key, and part of the foreign keys between these tables | PostgreSQL can filter a live copy only by [replica identity columns](https://www.postgresql.org/docs/19/logical-replication-row-filter.html). A child row always has the number of its parent. |
+| A row stores the number of another user, never its tenant | Rows in other tenants stay correct after a migration |
+| Federation tables and message payloads name the source, the destination, and any other account by number | A message that is sent again after a migration comes from another tenant, but from the same number |
+| No table has a `bigint` identity column that a copy moves | Two tenants can create the same `bigint` |
 
-The 133 tables:
+The 134 tables:
 
 | Tables | Count | `country_shard_id` |
 | --- | ---: | --- |
-| `hub_users`, `orgs`, and the tables that reference them, directly or through another table | 93 | Yes |
-| Shared ledgers, outboxes, signup tables, count deltas, `audit_events`, and `org_conversations` | 18 | Yes |
+| Tables of accounts, shared ledgers, outboxes, signup tables, count deltas, `audit_events`, and `country_shard_keys` | 112 | Yes |
 | Admin accounts, plans, permissions, tag catalogs, and signup domain lists | 20 | No. They belong to the tenant. |
-| `country_shards` and `account_country_shards` | 2 | No. They copy the directory. |
+| `country_shards` and `account_country_shards` | 2 | Copies of the directory, not rows of an account |
 
-- The nine tables are `hub_relationships`, `hub_relationship_copies`,
-  `hub_timeline_entries`, `hub_user_mutes`, `hub_posts`, `hub_post_quotes`,
-  `hub_post_repeats`, `hub_reply_texts`, and `hub_post_replies`.
-- The federation columns are in `federation_command_ledger`,
-  `federation_inbox`, `federation_outbox`, `federation_outbox_history`, and
-  `federation_tenant_event_watermarks`. The payload fields are
-  `follower_tenant_id`, `owner_tenant_id`, and `author_tenant_id`.
-  `hub_signup_completions.conflicting_home_tenant_id` changes in the same way.
-- The three `bigint` columns are in `hub_follow_log`, `hub_post_count_deltas`,
-  and `hub_user_count_deltas`. The two delta tables have no primary key today.
-  They get one.
+- Two shared ledgers, `idempotency_ledger` and `audit_events`, also hold rows
+  that belong to no account. Examples are an admin's idempotency record, and the
+  record of a password reset for an unknown email address. Those rows use the
+  number 0. A migration never copies them. A constraint refuses 0 in all other
+  tables.
 - Two shared ledgers, `idempotency_ledger` and `audit_events`, also hold rows
   that belong to no account. Examples are an admin's idempotency record, and the
   record of a password reset for an unknown email address. Those rows use the
@@ -402,8 +397,8 @@ The 133 tables:
 - An audit event about an account uses the number of that account, also when an
   admin did the action.
 - `audit_events.tenant_id` records where the event occurred, and a migration
-  does not change it. The Admin audit list must not filter on it, or the new
-  tenant does not show the copied events.
+  does not change it. The Admin audit list does not filter on it, so a new
+  tenant shows the copied events.
 
 ### Writes name their `country_shard`
 
@@ -419,11 +414,11 @@ The 133 tables:
 
 ### Encryption
 
-- TOTP secrets and stored payloads use one random key for each `country_shard`.
-  The tenant's root key encrypts that key.
-- Rows with 0 and the secrets of admins use a key of the tenant, as today.
-- Today `DeriveKey` in `backend/internal/credentials` includes the tenant ID.
-  Another tenant cannot read the secrets that it encrypts.
+- TOTP secrets and stored payloads use one random key for each `country_shard`
+  and portal. The tenant's root key of that portal encrypts the key, so a
+  migration seals each key again for the new tenant.
+- Rows with 0, the secrets of admins, pagination keys, and object IDs use a key
+  of the tenant.
 
 ### Files
 
@@ -451,15 +446,14 @@ sequenceDiagram
 
 - A command or an event names one destination `country_shard`. The sender finds
   the tenant from `country_shards` at each attempt.
-- A new post sends one event to each `country_shard` that has followers. Today
-  it sends one event to each tenant (PST-TL-003).
+- A new post sends one event to each `country_shard` that has followers.
 - A tenant refuses a message for a `country_shard` that it does not hold. For
-  commands, the answer `421 federation-authority-misdirected` exists today. The
+  commands, the answer is `421 federation-authority-misdirected`. The
   sender loads `country_shards` again and repeats the message.
 - Two accounts with different numbers in the same tenant use the same commands
   and events as two accounts in different tenants. The tenant calls itself in
   process, with one transaction for each number.
-- Two accounts with the same number can keep the shortcut of today: both sides
+- Two accounts with the same number can have a shortcut: both sides
   in one transaction.
 
 ### How the receiver checks the sender
@@ -509,10 +503,9 @@ sequenceDiagram
 
 - The user selects work countries and other filters, and never a tenant. The
   filter for a work country also finds remote Openings that accept that country
-  or accept the whole world, as today (OPN-SRCH-004).
+  or accept the whole world (OPN-SRCH-004).
 - The home tenant searches its own database and asks all other tenants at the
-  same time. It waits at most 2 seconds. `backend/internal/fanout` does this for
-  other reads today.
+  same time, through `backend/internal/fanout`. It waits at most 2 seconds.
 - When a tenant does not answer, the page shows the other results and names the
   location of the missing tenant, for example "Germany" or "US West". It says
   that Openings of other countries can be missing too.
@@ -520,8 +513,7 @@ sequenceDiagram
   between tenants also carries its sort values: publication time, number of
   matching tags, and match rank. The home tenant needs them to merge and to make
   the position of each tenant.
-- All tenants sort text with `COLLATE "C"`. The two search queries do not do
-  this today.
+- All tenants sort text with `COLLATE "C"`.
 - The match rank uses only the one Opening and the
   search text, so ranks of different tenants can be compared.
 - The merged list removes a second copy of the same Org domain and Opening
@@ -543,7 +535,8 @@ sequenceDiagram
 ### Cache
 
 The home tenant keeps the answers of other tenants in the memory of each API
-server for 5 minutes. This time is a starting value.
+server for 5 minutes. `hubAPIServer.openingSearchCache` sets this time and the
+size of the cache.
 
 | Request | Cached | Reason |
 | --- | --- | --- |
@@ -564,9 +557,9 @@ server for 5 minutes. This time is a starting value.
 ### Best match for the user's ideal job
 
 This search sends the ideal-job text to every tenant, without the user's name or
-account. Today it goes only to the one tenant that the user selects. The page
+account. The page
 must say this next to the control. The receiving tenant does not store or log
-the text, as today (OPN-SRCH-014).
+the text (OPN-SRCH-014).
 
 Hub Home shows three best matches without a choice by the user (PROF-JOB-006).
 Home continues to search only the home tenant, so it sends no text to others.
@@ -601,7 +594,7 @@ migration, and the choice in this design.
 | A choice that breaks a migration | This design |
 | --- | --- |
 | Accounts of several countries under one number | One data country for each `country_shard` |
-| Rows without an owner, such as `idempotency_ledger` today | `country_shard_id` in every owned table and shared ledger |
+| Rows without an owner | `country_shard_id` in every owned table and shared ledger |
 | A stored tenant ID for another user | A `country_shard` number |
 | A number that two tenants can both create | UUIDv7 |
 | A secret that only one tenant can read | One key for each `country_shard` |
@@ -615,6 +608,8 @@ migration, and the choice in this design.
 A migration can add these items later, without a change to stored rows:
 
 - the procedure between the admins of both tenants;
+- sealing each key of the number again with the new tenant's root key, as the
+  copy test does;
 - the copy tool, the comparison of row counts and checksums, and a way to stop
   writes and hide a `country_shard` in one tenant;
 - the answer to a browser or an email link that still uses the old country
@@ -629,12 +624,10 @@ application to an Indian Org belongs to that Org and is stored in India.
 
 | Cost or limit | Response |
 | --- | --- |
-| 111 tables and their foreign keys change | Do it before launch, while all data is disposable |
-| 307 of 688 queries insert rows and need a number | Use the column default |
-| Each write has one more check | Measure it in the profiling environment |
-| A post with followers in 30 countries of `deu` sends 30 events to `deu`, not one | One relay call carries a batch of events. Measure it in the profiling environment. |
+| Each write has one more check | Measured on one laptop (section 15). Not measured in the profiling environment |
+| A post with followers in 30 countries of `deu` sends 30 events to `deu`, not one | One relay call carries a batch of events. Not measured |
 | An Opening search without a cached answer is as slow as the slowest tenant, up to 2 seconds | Measure it between real locations. The 30-second pause limits the effect of a tenant that is down. |
-| The sign-in lookup can help a person guess who has an account | Section 6 lists the limits. Today sign-in shows nothing. |
+| The sign-in lookup can help a person guess who has an account | Section 6 lists the limits |
 | Each uncached Opening search runs in every tenant | The load grows with the number of tenants. Section 12 gives the next step. |
 | A tenant becomes full | Stop signups in it early, and send new users to another tenant of the country. Existing accounts stay, and their data still grows. |
 | Half of a `country_shard` cannot move | Each moved account needs a new number, and other tenants store the old one. Not in this design. |
@@ -652,7 +645,7 @@ application to an Indian Org belongs to that Org and is stored in India.
 | The user selects the shard | A shard is an internal number. A location is a tenant (section 5). |
 | Store only the country code in each row | It does not find the tenant when a country has several |
 | One tenant for each country | About 250 tenants, and most are almost empty. Each one needs servers, backups, admins, and upgrades. |
-| Add `country_shard_id` when the first migration is planned | Every tenant would then change 111 tables with live data |
+| Add `country_shard_id` when the first migration is planned | Every tenant would then change 112 tables with live data |
 
 ### Which database
 
@@ -674,14 +667,14 @@ event in one transaction, and it can copy selected rows while users work.
 | Public copies of Openings in PostgreSQL tables of every tenant, updated by events | Searches are fast and local, but it needs new events, handlers, and a first full copy. Public data leaves the Org's country permanently. |
 | PostgreSQL replication of those tables | Each tenant gets a login to the databases of the others. PostgreSQL has [no privileges on publications](https://www.postgresql.org/docs/19/logical-replication-security.html), so one wrong setting can expose private rows. |
 | One SQLite file for each tenant, copied with Litestream | It exposes no private data. It adds a second database type, a shared store, and a second version of the text search. |
-| Files on the CDN | A CDN cannot search, and anyone can read its files. Only signed-in users can see Openings today. |
+| Files on the CDN | A CDN cannot search, and anyone can read its files. Only signed-in users can see Openings. |
 
 Use the first option later if the search is too slow for users, or if about ten
 tenants make the load too high. The search screen and its API stay the same.
 
 ## 13. Build order
 
-All steps are before launch.
+All steps are built.
 
 | Step | Work | Done when |
 | --- | --- | --- |
@@ -693,40 +686,13 @@ All steps are before launch.
 | 6 | Opening search asks every tenant, with the cache | A search finds an Opening of every tenant, and shows a notice when one tenant is down |
 | 7 | CI test: copy the rows and files of one country to an empty tenant, then compare | Everything of that country arrives, and nothing of another country |
 
-Until step 4, one transaction can still handle a command or an event between two
-local accounts, as today. It names the number of each account before it writes
-that account's rows. Step 5 ends this.
-
 Step 7 is the proof of R4. It is a test, not a migration tool.
 
-Step 6 does not depend on steps 1 to 5.
+## 14. Decisions
 
-### Rules that the build changes
+The build follows these answers.
 
-These rules in `agent-guides/` contradict this design. Each step changes its own
-rules.
-
-| Guide | Rules | What they say today |
-| --- | --- | --- |
-| `hub-signup.md` | GU-SIG-001, Region selection | No answer at sign-in shows another home tenant. The lookup makes this protection weaker (section 6). |
-| `hub-signup.md` | Signup ownership, GU-SIG-003, GU-SIG-005 | Links, emails, and problems name the tenant |
-| `orgs.md` | Home tenant and admission, Signup | Signup lists tenants, accepts every country, and asks for the country at completion |
-| `orgs.md` | Sign-in and account security, Portal | No global lookup of the domain, and a region picker at sign-in |
-| `orgs.md` | Domain re-verification | A release frees the domain. No rule lets sign-in still find it. |
-| `ui.md` | Global portals and regions | The user selects a region before sign-in, and personal data goes only there |
-| `backend.md` | Emailed links and problems | They name a region by tenant ID |
-| `glossary.md` | Migration, Org country, Signup region | A migration moves one account. The Org country does not decide the tenant. |
-| `federation.md` | GU-DIR-001 | The email lookup finds no address of an unfinished email change |
-| `federation.md` | Rules for commands, events, cached routes, reads, and migration | They use the home tenant of each account. The browser talks only to its home tenant. A tenant does not keep a directory answer. |
-| `posts.md` | PST-TL-003, PST-TL-009 | One event for each post and tenant |
-| `posts.md` | PST-REL-001, PST-REL-015, PST-FOL-002, PST-TL-004, PST-RPT-009, PST-RPT-010 | They store or send a tenant ID |
-| `posts.md` | PST-RPL-014 | The delta table has no key |
-| `openings.md` | OPN-SRCH-001, 002, 005 to 010, 013, and 014 | One region for each search, with a region picker. No partial or cached answers, and no stored query. |
-| `openings.md` | OPN-GEN-001 | No other tenant keeps a copy of an Opening. The cache holds search results for 5 minutes. |
-
-## 14. Decisions to confirm
-
-| # | Question | Used in this document |
+| # | Question | Answer |
 | --- | --- | --- |
 | 1 | Can "best match" send the ideal-job text to every tenant? | Yes, with a notice next to the control. The alternative is to search only the home tenant. |
 | 2 | Is it acceptable that the sign-in lookup can help a person guess who has a Hub account? | Yes. The alternative sends the password through the first tenant to the home tenant, and then shows nothing. |
@@ -743,7 +709,13 @@ A test on 2026-12-22 copied the rows of one shard number between two PostgreSQL
 | Rows of another number in the new database | 0 |
 
 The test shows that PostgreSQL can copy rows by one number while users work.
-Not tested: files, encryption keys, and a country of real size.
+
+`playwright/degraded/country-copy.spec.ts` runs with `make test`. It copies the
+rows and files of one country of `sgp` to an empty database and empty buckets,
+and compares both sides. It covers every table that has `country_shard_id`, every
+file bucket, foreign keys, the keys of the country, and one write by the
+application role. It copies a small data set while nothing writes, so it does not
+test a country of real size.
 
 A test on 2026-12-27 measured the check on each write, as the application role on
 PostgreSQL 19.0 on one laptop, with 100 transactions of each kind
@@ -775,3 +747,4 @@ Not measured:
   reachable by SSH and published images of the build.
 - Opening search between real locations.
 - Events between tenants for one post, when followers are in many countries.
+- A copy of a country of real size, or a copy while users write its files.

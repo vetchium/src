@@ -3,7 +3,8 @@
 Professional networking and jobs platform. Each region (tenant) — `sgp`,
 `usa1`, `deu`, `ind1`, more possible — runs an isolated stack: PostgreSQL,
 SeaweedFS, APIs, workers, and the Admin portal. The Hub and Orgs portals are one
-global static site each; the user picks the region at sign-in.
+global static site each. The user picks a data country at signup, and sign-in
+finds the region.
 
 ## Components
 

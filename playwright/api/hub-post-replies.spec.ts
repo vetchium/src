@@ -2383,6 +2383,16 @@ test("mesh reply reads serve a verified viewer and refuse an unverified one, bad
       ["list-author-replies", byAuthor],
     ] as const;
 
+    const listReplies = () =>
+      meshPeerRequest("usa1", "sgp", list, apiCoverage, {
+        path: "/api/mesh/posts/list-replies",
+      }).body as MeshListRepliesResponse;
+    // A worker applies reply counts later. Wait for the sub-reply to be
+    // counted, so the two reads below see the same count.
+    await expect
+      .poll(() => listReplies().replies?.[0]?.child_count, countPoll)
+      .toBe(1);
+
     // usa1 homes the viewer, so a call from usa1 to sgp, directly or through
     // usa1's relay, is served.
     for (const [name, body] of requests) {
@@ -2399,13 +2409,6 @@ test("mesh reply reads serve a verified viewer and refuse an unverified one, bad
       expect(relayed.status, JSON.stringify(relayed.body)).toBe(200);
       expect(relayed.body).toEqual(peer.body);
     }
-    const listReplies = () =>
-      meshPeerRequest("usa1", "sgp", list, apiCoverage, {
-        path: "/api/mesh/posts/list-replies",
-      }).body as MeshListRepliesResponse;
-    await expect
-      .poll(() => listReplies().replies?.[0]?.child_count, countPoll)
-      .toBe(1);
     const listed = listReplies();
     expect(listed.replies).toHaveLength(1);
     expect(listed.replies[0]).toMatchObject({

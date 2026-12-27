@@ -117,6 +117,10 @@ prints the deployed images' tag, then every staging URL, where the Mailpit
 password is, and short notes on mail, signup, administrators, and data;
 `make -C deploy/staging info` prints that summary again.
 
+- Before it starts the coordinator, `make staging` runs `country-shards apply`
+  and `check` with `country-table.json`. A failed check stops the deploy.
+  `apply` never changes or removes a row.
+
 - `.secrets/` and the Docker volumes belong together: the databases and object
   stores were initialized with those secrets. Back up or delete both; never
   delete `.secrets/` alone.

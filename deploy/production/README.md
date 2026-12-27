@@ -80,6 +80,19 @@ make country-shards-check
 assigns are permanent. A row that `check` reports as not in the table is not
 removed by any command.
 
+## Data countries
+
+Each Hub user and Org has a data country, which decides the region that stores
+the account.
+
+- A region holds one `country_shard` for each country that the table gives it.
+- Each region's `config.json` names the table (`countryTableFile`) and how often
+  the APIs and workers read the numbers again (`countryShards.refreshTimer`).
+- Each `traefik.json` limits the two account lookups that run before sign-in
+  (`account-lookup-limit`). Keep the limit.
+- A region's standby databases, PostgreSQL backups, and object backups stay in
+  the country where the region is. The signup pages show that country.
+
 ## Mesh network
 
 Region hosts and the coordinator talk over the public internet with mutual
@@ -201,7 +214,8 @@ Logs are structured JSON. `event=request_error`, `event=worker_job_error`, and
   roll stop-first.
 - Never scale `workers` beyond one replica; there is no task locking.
 - PostgreSQL and SeaweedFS are single instances on node-local storage: set up
-  tested, encrypted, off-host backups before production use.
+  tested, encrypted, off-host backups before production use, in the region's
+  country.
 - A PostgreSQL major-version change needs a dump and restore, or
   `pg_upgrade`: the new image refuses an older data directory.
 - MCP has no public route. Publishing it needs OAuth, TLS, and request limits

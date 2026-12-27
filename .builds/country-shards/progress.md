@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T42
+current: T43
 phase: implement
 
 ## Tasks
@@ -70,7 +70,7 @@ T39 done Hub portal: Search the Openings of every tenant
 
 T40 done Tests: Copy one country to an empty tenant
 T41 done Profiling: Seed country shards and measure the write check
-T42 todo Docs: Finish the country shards build
+T42 done Docs: Finish the country shards build
 T43 todo Review: Fix the findings of the branch review
 
 ## Notes
