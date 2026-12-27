@@ -49,7 +49,7 @@ test("sign-in focuses the required region before credentials", async ({
 /** Signs in using an explicit region choice. */
 async function signIn(
   page: Page,
-  org: SignedUpOrg,
+  org: Pick<SignedUpOrg, "domain" | "emailAddress" | "password">,
   region: "sgp" | "usa1" = "sgp",
 ) {
   await page.goto(`${ORGS_PORTAL}/login?domain=${org.domain}`);
@@ -157,7 +157,7 @@ test("signs an Org up on one request page, then proves DNS and signs in", async 
     await submit.click();
     await expect(page).toHaveURL(`${ORGS_PORTAL}/login?domain=${domain}`);
 
-    await signIn(page, { domain, emailAddress, password, value });
+    await signIn(page, { domain, emailAddress, password });
     await expect(page).toHaveURL(`${ORGS_PORTAL}/`);
     await page.goto(`${ORGS_PORTAL}/company`);
     await expect(page.getByLabel("Company name", { exact: true })).toHaveValue(

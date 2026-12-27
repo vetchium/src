@@ -44,17 +44,21 @@ SELECT u.email_address, u.admin_user_state,
 FROM vetchium.admin_users AS u
 ORDER BY u.email_address`,
 	hubUsers: `
-SELECT u.email_address, u.display_name, u.hub_plan_oid, u.hub_user_state
+SELECT u.email_address, u.display_name, u.hub_plan_oid, u.hub_user_state,
+    s.data_country
 FROM vetchium.hub_users AS u
+JOIN vetchium.country_shards AS s USING (country_shard_id)
 ORDER BY u.email_address`,
 	orgs: `
 SELECT d.domain::text, o.display_name, o.org_plan_oid, o.org_state,
     COALESCE((
         SELECT string_agg(l.capability_oid, ' ' ORDER BY l.capability_oid)
         FROM vetchium.org_listings AS l
-        WHERE l.org_did = o.org_did AND l.listing_state = 'listed'), '')
+        WHERE l.org_did = o.org_did AND l.listing_state = 'listed'), ''),
+    s.data_country
 FROM vetchium.orgs AS o
 JOIN vetchium.org_domains AS d ON d.org_did = o.org_did
+JOIN vetchium.country_shards AS s ON s.country_shard_id = o.country_shard_id
 -- Hiring companies first, then the Orgs that list services.
 ORDER BY EXISTS (
     SELECT 1 FROM vetchium.org_listings AS l WHERE l.org_did = o.org_did),
@@ -100,7 +104,8 @@ func runAccountSummary() error {
 		writeColumns(&out, "    ", lines)
 	}
 
-	fmt.Fprintf(&out, "\nHUB PORTAL  %s\n\n", hubPortalURL)
+	fmt.Fprintf(&out, "\nHUB PORTAL  %s\n", hubPortalURL)
+	fmt.Fprint(&out, "Each row shows the region, then the data country.\n\n")
 	var hubUsers [][]string
 	for _, tenant := range marketplaceSeedTenants {
 		rows, err := read(tenant, accountQueries.hubUsers)
@@ -108,7 +113,7 @@ func runAccountSummary() error {
 			return err
 		}
 		for _, row := range rows {
-			hubUsers = append(hubUsers, []string{tenant, row[0],
+			hubUsers = append(hubUsers, []string{tenant, row[4], row[0],
 				describe(row[1]+", "+planName(row[2], "hub-"), row[3])})
 		}
 	}
@@ -131,8 +136,9 @@ func runAccountSummary() error {
 		}
 		for _, org := range orgs {
 			domain := org[0]
-			fmt.Fprintf(&out, "\n  %s  %s  (%s, %s)\n  %slogin?domain=%s\n", tenant, org[1],
-				orgKind(org[4]), planName(org[2], "org-"), orgsPortalURL, domain)
+			fmt.Fprintf(&out, "\n  %s  %s  (%s, %s, data country %s)\n  %slogin?domain=%s\n",
+				tenant, org[1], orgKind(org[4]), planName(org[2], "org-"), org[5],
+				orgsPortalURL, domain)
 			if org[3] != "active" {
 				fmt.Fprintf(&out, "  Org state: %s\n", org[3])
 			}

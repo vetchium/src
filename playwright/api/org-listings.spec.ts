@@ -6,7 +6,6 @@ import type {
 } from "typespec/orgs/marketplace/listings";
 import { expectProblem } from "../lib/admin-api.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
-import { DEFAULT_COUNTRY } from "../lib/hub-signup.ts";
 import { makePNG } from "../lib/logo-fixtures.ts";
 import { meshPeerRequest, meshRelayRequest } from "../lib/mesh.ts";
 import {
@@ -815,7 +814,7 @@ test("Listing search merges regions in name order and paginates", async ({
                 provider: {
                   domain: sgp.org.domain,
                   display_name: `${token} Alpha`,
-                  country: "SG",
+                  country: sgp.org.dataCountry,
                 },
                 capability: "background_check",
                 headline: `${token} sgp checks`,
@@ -1136,7 +1135,7 @@ test("Listing detail reads local and remote providers", async ({ request }) => {
               provider: {
                 domain: target.org.domain,
                 display_name: `${token} ${target === local ? "Local" : "Remote"}`,
-                country: DEFAULT_COUNTRY[target.api.tenant],
+                country: target.org.dataCountry,
               },
               capability: "background_check",
               description: "We run **structured** interviews.",

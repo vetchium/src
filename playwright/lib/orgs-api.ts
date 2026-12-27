@@ -4,7 +4,7 @@ import {
   randomUUID,
 } from "node:crypto";
 import type { APIRequestContext, APIResponse } from "@playwright/test";
-import { expect } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import type { MyInfoResponse } from "typespec/orgs/account/account";
 import type {
   BuyAICreditPackRequest,
@@ -157,7 +157,7 @@ import {
 } from "./admin-db.ts";
 import { setOrgVerificationRecord, uniqueOrgDomain } from "./dev-dns.ts";
 import { MAILPIT_ORIGIN } from "./hub-api.ts";
-import { DEFAULT_COUNTRY } from "./hub-signup.ts";
+import { nextCountry } from "./hub-signup.ts";
 import { apiOrigin, emailedLinkToken } from "./portals.ts";
 
 export function orgsIdempotencyKey(): string {
@@ -1520,6 +1520,7 @@ export interface PendingOrgSignup {
   emailAddress: string;
   token: string;
   value: string;
+  dataCountry: string;
 }
 
 /** Requests an Org signup and reads both emails, without publishing DNS. */
@@ -1527,6 +1528,17 @@ export async function requestOrgSignup(
   api: OrgsAPI,
   domain: OrgDomain = uniqueOrgDomain(),
   local = "it",
+  dataCountry: string = nextCountry(api.tenant),
+): Promise<PendingOrgSignup> {
+  return test.step(`Org signup at ${api.tenant} from ${dataCountry}`, () =>
+    requestOrgSignupFrom(api, domain, local, dataCountry));
+}
+
+async function requestOrgSignupFrom(
+  api: OrgsAPI,
+  domain: OrgDomain,
+  local: string,
+  dataCountry: string,
 ): Promise<PendingOrgSignup> {
   const emailAddress = `${local}@${domain}`;
   const response = await api.post(
@@ -1534,7 +1546,7 @@ export async function requestOrgSignup(
     {
       email_address: emailAddress,
       preferred_language: "en-US",
-      data_country: DEFAULT_COUNTRY[api.tenant],
+      data_country: dataCountry,
     },
     { idempotencyKey: orgsIdempotencyKey() },
   );
@@ -1546,6 +1558,7 @@ export async function requestOrgSignup(
     emailAddress,
     token: signupToken(link, api.tenant),
     value: recordValue(dns),
+    dataCountry,
   };
 }
 
@@ -1554,14 +1567,16 @@ export interface SignedUpOrg {
   emailAddress: string;
   password: string;
   value: string;
+  dataCountry: string;
 }
 
 /** Signs an Org up end to end: request, publish the record, complete. */
 export async function signupOrg(
   api: OrgsAPI,
   domain: OrgDomain = uniqueOrgDomain(),
+  dataCountry?: string,
 ): Promise<SignedUpOrg> {
-  const pending = await requestOrgSignup(api, domain);
+  const pending = await requestOrgSignup(api, domain, "it", dataCountry);
   await setOrgVerificationRecord(domain, [pending.value]);
   const password = orgPassword();
   const response = await api.post(
@@ -1582,6 +1597,7 @@ export async function signupOrg(
     emailAddress: pending.emailAddress,
     password,
     value: pending.value,
+    dataCountry: pending.dataCountry,
   };
 }
 

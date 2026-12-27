@@ -54,10 +54,11 @@ func loadOrgSeedSettings() (orgSeedSettings, error) {
 	return s, nil
 }
 
-// seededOrgCountries gives each tenant's fixtures a plausible base country;
-// a real Org's country is unrelated to its tenant.
-var seededOrgCountries = map[string]common.CountryCode{
-	"sgp": "SG", "usa1": "US", "deu": "DE", "ind1": "IN",
+// seededOrgCountries gives each tenant's fixture Orgs two of the data
+// countries that it holds. Most start with the first one.
+var seededOrgCountries = map[string][2]common.CountryCode{
+	"sgp": {"SG", "MY"}, "usa1": {"US", "MX"},
+	"deu": {"DE", "AT"}, "ind1": {"IN", "NP"},
 }
 
 // seededOrgDomain names a fixture Org by its kind and number in a tenant, such
@@ -117,14 +118,17 @@ func runOrgSeed() error {
 		settings: settings,
 		client:   &http.Client{Timeout: hubProfileRequestTimeout},
 	}
-	country, ok := seededOrgCountries[settings.tenantID]
+	countries, ok := seededOrgCountries[settings.tenantID]
 	if !ok {
 		return fmt.Errorf("no seeded Org country for tenant %q", settings.tenantID)
 	}
 	for _, org := range seededOrgs {
 		domain := seededOrgDomain(hiringCompanyKind, org.number, settings.tenantID)
 		displayName := hiringCompanyName(settings.tenantID, org.number)
-		if err := seeder.seedOrg(ctx, org.number, domain, displayName, country, org.plan); err != nil {
+		if err := seeder.seedOrg(
+			ctx, org.number, domain, displayName,
+			countries[(org.number-1)%len(countries)], org.plan,
+		); err != nil {
 			return fmt.Errorf("seed %s Org %s: %w", org.label, domain, err)
 		}
 	}

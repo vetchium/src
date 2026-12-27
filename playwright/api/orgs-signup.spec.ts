@@ -277,7 +277,7 @@ test.describe("Org signup completion", () => {
            JOIN vetchium.org_users u USING (org_did)
            WHERE d.domain = '${domain}'`,
         ),
-      ).toBe("Acme Test|SG|en-US|active|active");
+      ).toBe(`Acme Test|${pending.dataCountry}|en-US|active|active`);
       expect(
         orgSQL(
           `SELECT a.terms_version || '|' || u.email_address

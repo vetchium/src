@@ -146,6 +146,7 @@ export interface HubTestUser {
   password: string;
   handle: string;
   displayName: string;
+  dataCountry: string;
   /** Idempotency keys to delete with the user; tests add browser keys. */
   keys: string[];
 }
@@ -207,6 +208,7 @@ export const test = base.extend<RegionFixtures>({
         password: signedUp.password,
         handle: signedUp.handle,
         displayName,
+        dataCountry: signedUp.dataCountry,
         keys: record.keys,
       };
     });

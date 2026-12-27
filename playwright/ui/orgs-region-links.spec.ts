@@ -71,15 +71,16 @@ test("an emailed Orgs reset link resets the password at the region it names", as
   const email = await orgEmailText(request, signedUp.emailAddress, "Reset");
   const resetToken = emailedLinkToken(email, "/reset-password", "sgp");
   if (resetToken === undefined) throw new Error("no sgp reset link");
+  const place = linkPlace("sgp", signedUp.dataCountry);
   expect(email).toContain(
-    `${ORGS_PORTAL}/reset-password?${linkPlace("sgp")}&token=${resetToken}`,
+    `${ORGS_PORTAL}/reset-password?${place}&token=${resetToken}`,
   );
 
   const hosts = recordRegionalAPIHosts(page);
   const password = orgPassword();
   try {
     await page.goto(
-      `${ORGS_PORTAL}/reset-password?${linkPlace("sgp")}&token=${resetToken}`,
+      `${ORGS_PORTAL}/reset-password?${place}&token=${resetToken}`,
     );
     await page.getByLabel("New password").fill(password);
     await page.getByLabel("Confirm password").fill(password);

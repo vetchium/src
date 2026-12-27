@@ -1106,7 +1106,12 @@ test("a new Opening asks once edited, and its creation leaves without asking", a
 
     // The Org's country and language are filled in, which is no edit.
     await openEditorStep(page, "Location");
-    await expect(page.getByTitle("Singapore", { exact: true })).toBeVisible();
+    const orgCountry = new Intl.DisplayNames("en", { type: "region" }).of(
+      org.dataCountry,
+    );
+    await expect(
+      page.getByTitle(orgCountry ?? org.dataCountry, { exact: true }),
+    ).toBeVisible();
     await cancel.click();
     await expect(page).toHaveURL(/\/openings$/);
     await expect(prompt).toHaveCount(0);

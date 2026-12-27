@@ -115,6 +115,11 @@ read back from each region's database, so the list always matches what was
 seeded. `make dev-accounts` prints it again on a running stack. Every account
 uses the password `DevPassword123$`.
 
+Each Hub user and Org has a data country, which the printed list shows. A
+region holds two of them: `SG` and `MY` in `sgp`, `US` and `MX` in `usa1`,
+`DE` and `AT` in `deu`, `IN` and `NP` in `ind1`. Hub users 5 and 7 of each
+region's fixture and its second hiring company (`org2`) are in the second one.
+
 The seeds give each region (`sgp`, `usa1`, `deu`, `ind1`) Admin users with
 each combination of access and state, eight Hub users
 (`dev/hub-seed-profiles/<region>.json`), three hiring companies

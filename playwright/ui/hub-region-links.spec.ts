@@ -82,15 +82,16 @@ test("an emailed Hub reset link resets the password at the region it names", asy
     .toBe(true);
   const resetToken = emailedLinkToken(text, "/reset-password", "sgp");
   if (resetToken === undefined) throw new Error("no sgp reset link");
+  const place = linkPlace("sgp", user.dataCountry);
   expect(text).toContain(
-    `${HUB_PORTAL}/reset-password?${linkPlace("sgp")}&token=${resetToken}`,
+    `${HUB_PORTAL}/reset-password?${place}&token=${resetToken}`,
   );
 
   const hosts = recordRegionalAPIHosts(page);
   const password = `Reset!${randomUUID()}-password`;
   try {
     await page.goto(
-      `${HUB_PORTAL}/reset-password?${linkPlace("sgp")}&token=${resetToken}`,
+      `${HUB_PORTAL}/reset-password?${place}&token=${resetToken}`,
     );
     await page.getByLabel("New password").fill(password);
     await page.getByLabel("Confirm password").fill(password);

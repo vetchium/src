@@ -172,7 +172,7 @@
       "email": "max.schneider@deu.test",
       "displayName": "Maximilian Schneider",
       "preferredLanguage": "de-DE",
-      "residentCountry": "DE",
+      "residentCountry": "AT",
       "dismissJobSearchPrompt": true,
       "plan": "hub-free-tier",
       "workExperience": [
@@ -244,7 +244,7 @@
       "email": "felix.wagner@deu.test",
       "displayName": "Felix Wagner",
       "preferredLanguage": "de-DE",
-      "residentCountry": "DE",
+      "residentCountry": "AT",
       "plan": "hub-free-tier",
       "workExperience": [
         {

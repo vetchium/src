@@ -127,7 +127,7 @@ test("a forgotten password is reset from the emailed link", async ({
     const email = await orgEmailText(request, org.emailAddress, "Reset");
     resetToken = emailedLinkToken(email, "/reset-password", api.tenant);
     expect(resetToken).toBeDefined();
-    const resetLink = `${ORGS_PORTAL}/reset-password?${linkPlace(api.tenant)}&token=${resetToken}`;
+    const resetLink = `${ORGS_PORTAL}/reset-password?${linkPlace(api.tenant, org.dataCountry)}&token=${resetToken}`;
     expect(email).toContain(resetLink);
     const newPassword = orgPassword();
     await page.goto(resetLink);

@@ -601,7 +601,7 @@ test("suggest-opening-orgs matches names and domain prefixes, caps at ten, and s
       .map(({ org }, index) => ({
         domain: org.domain,
         display_name: `${String.fromCharCode(75 - index)} ${word} Co`,
-        country: "SG",
+        country: org.dataCountry,
       }))
       .reverse();
     expect(byName.orgs).toEqual(expected.slice(0, 10));

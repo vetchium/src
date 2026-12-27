@@ -109,7 +109,10 @@ test("a signup request for an address already registered elsewhere sends no link
     seedHubSignupDomain(domain, "usa1");
     const [signupKey, completeKey] = [hubIdempotencyKey(), hubIdempotencyKey()];
     keys.push(signupKey, completeKey);
-    await signup(request, "sgp", email, keys, { displayName: "Sgp Owner" });
+    await signup(request, "sgp", email, keys, {
+      displayName: "Sgp Owner",
+      residentCountry: DEFAULT_COUNTRY.sgp,
+    });
 
     const usa1 = new HubAPI(request, "usa1");
     const requestKey = hubIdempotencyKey();
@@ -164,7 +167,10 @@ test("an existing account's email names its country and location in every locale
   try {
     seedHubSignupDomain(domain, "sgp");
     seedHubSignupDomain(domain, "usa1");
-    await signup(request, "sgp", email, keys, { displayName: "Sgp Owner" });
+    await signup(request, "sgp", email, keys, {
+      displayName: "Sgp Owner",
+      residentCountry: DEFAULT_COUNTRY.sgp,
+    });
     let mails = await orgEmailCount(email);
     for (const [tenant, tenantKeys] of [
       ["sgp", keys],

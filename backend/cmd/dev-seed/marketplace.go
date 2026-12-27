@@ -309,12 +309,12 @@ func (s *marketplaceSeeder) ensureProvider(
 ) error {
 	domain := spec.domain(tenant)
 	origin := s.settings.orgsOrigins[tenant]
-	country, ok := seededOrgCountries[tenant]
+	countries, ok := seededOrgCountries[tenant]
 	if !ok {
 		return fmt.Errorf("no seeded Org country for tenant %q", tenant)
 	}
 	bearer, err := s.signupOrg(ctx, origin, domain,
-		fmt.Sprintf("%s %s", strings.ToUpper(tenant), spec.name), country,
+		fmt.Sprintf("%s %s", strings.ToUpper(tenant), spec.name), countries[0],
 		subscriptionspec.SilverTier)
 	if err != nil {
 		return fmt.Errorf("sign up %s: %w", domain, err)

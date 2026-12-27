@@ -34,3 +34,5 @@ BRIEF "Common rules".
 - No per-account ciphertext uses a key that includes the tenant id.
 
 ## Carried over
+
+- From T20: each CI tenant now has accounts of two data countries. `signup` and `signupOrg` in `playwright/lib/` choose one of them and return it as `dataCountry`; a spec that depends on a number or country must use it, not `DEFAULT_COUNTRY` or `countryShardID(tenant)`.

@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T20
+current: T21
 phase: implement
 
 ## Tasks
@@ -33,7 +33,7 @@ T16 done Backend: Name the country_shard in the shared domain packages
 T17 done Workers: Use one transaction for each country_shard
 T18 done Signup: Carry the data country from the first request
 T19 done Signup: Name the country and location in links and emails
-T20 todo Playwright: Use two countries in each tenant
+T20 done Playwright: Use two countries in each tenant
 T21 todo Credentials: Encrypt stored secrets with one key for each country_shard
 T22 todo Timeline: Send one event to each country_shard with followers
 

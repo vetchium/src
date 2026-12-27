@@ -202,7 +202,7 @@
     { "country": "NI", "tenants": ["sgp"] },
     { "country": "NL", "tenants": ["deu"] },
     { "country": "NO", "tenants": ["deu"] },
-    { "country": "NP", "tenants": ["sgp"] },
+    { "country": "NP", "tenants": ["ind1"] },
     { "country": "NR", "tenants": ["sgp"] },
     { "country": "NU", "tenants": ["sgp"] },
     { "country": "NZ", "tenants": ["sgp"] },
