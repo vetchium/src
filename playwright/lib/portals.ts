@@ -35,9 +35,27 @@ export async function rememberRegion(
   );
 }
 
+const locations = {
+  deu: "germany",
+  ind1: "india",
+  sgp: "singapore",
+  usa1: "us-east",
+} as const;
+
+// A data country that each tenant holds, for a link that a test builds.
+const heldCountries = { deu: "DE", ind1: "IN", sgp: "SG", usa1: "US" } as const;
+
+/** The `country` and `location` that a link for an account names. */
+export function linkPlace(
+  tenant: TestTenant,
+  country: string = heldCountries[tenant],
+): string {
+  return `country=${country}&location=${locations[tenant]}`;
+}
+
 /**
- * Reads the token, and checks the region, of an emailed portal link such as
- * `<portal>/reset-password?region=sgp&token=...`.
+ * Reads the token, and checks the location, of an emailed portal link such as
+ * `<portal>/reset-password?country=SG&location=singapore&token=...`.
  */
 export function emailedLinkToken(
   body: string,
@@ -45,7 +63,9 @@ export function emailedLinkToken(
   tenant: TestTenant,
 ): string | undefined {
   const match = body.match(
-    new RegExp(`${path}\\?region=([a-z0-9-]+)&token=([0-9a-f]{64})`),
+    new RegExp(
+      `${path}\\?country=[A-Z]{2}&location=${locations[tenant]}&token=([0-9a-f]{64})`,
+    ),
   );
-  return match?.[1] === tenant ? match[2] : undefined;
+  return match?.[1];
 }

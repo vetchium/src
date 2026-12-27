@@ -33,6 +33,7 @@ import {
   type SignedUpOrg,
   signupOrg,
 } from "../lib/orgs-api.ts";
+import { linkPlace } from "../lib/portals.ts";
 
 const PREFIX = "vetchium-problem-details/";
 const HUB_NOT_FOUND = `${PREFIX}hub-application-not-found`;
@@ -703,7 +704,7 @@ for (const [applicantTenant, orgTenant, label] of [
         for (const text of texts) {
           expect(text).toContain(orgName);
           expect(text).toContain("Retention Engineer");
-          expect(text).toContain(`/applications?region=${applicantTenant}`);
+          expect(text).toContain(`/applications?${linkPlace(applicantTenant)}`);
           for (const secret of [
             "secret-room",
             "Secret Room",

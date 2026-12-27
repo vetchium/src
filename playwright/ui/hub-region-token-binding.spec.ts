@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Page, Request } from "@playwright/test";
 import { HubAPI } from "../lib/hub-api.ts";
-import { HUB_PORTAL, rememberRegion } from "../lib/portals.ts";
+import { HUB_PORTAL, linkPlace, rememberRegion } from "../lib/portals.ts";
 import {
   chooseRegion,
   cleanupBrowserIdempotency,
@@ -64,7 +64,7 @@ test("a signed-in user's token is not sent to the region a reset link names", as
   const deu = recordRequests(page, "deu.api.vetchium.localhost");
   try {
     await page.goto(
-      `${HUB_PORTAL}/reset-password?region=deu&token=${resetToken}`,
+      `${HUB_PORTAL}/reset-password?${linkPlace("deu")}&token=${resetToken}`,
     );
     const password = `Reset!${randomBytes(8).toString("hex")}-password`;
     await page.getByLabel("New password").fill(password);

@@ -5,7 +5,12 @@ import type { LoginResponse } from "typespec/hub/auth/login";
 import type { CompleteSignupResponse } from "typespec/hub/auth/signup";
 import { hubUserDIDForHandle, type TestTenant } from "./admin-db.ts";
 import { hubIdempotencyKey, MAILPIT_ORIGIN } from "./hub-api.ts";
-import { apiOrigin, emailedLinkToken, HUB_PORTAL } from "./portals.ts";
+import {
+  apiOrigin,
+  emailedLinkToken,
+  HUB_PORTAL,
+  linkPlace,
+} from "./portals.ts";
 
 export interface SignedUpHubUser {
   hubUserDID: string;
@@ -75,7 +80,7 @@ export async function signup(
     },
   });
   expect(response.status(), await response.text()).toBe(202);
-  const link = `${HUB_PORTAL}/complete-signup?region=${tenant}&token=`;
+  const link = `${HUB_PORTAL}/complete-signup?${linkPlace(tenant, residentCountry)}&token=`;
   let text = "";
   await expect
     .poll(

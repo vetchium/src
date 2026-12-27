@@ -1945,7 +1945,9 @@ export function hubSignupCompletionState(
     SELECT COALESCE(
       (SELECT c.state::text || '|' || c.attempt_count::text || '|' ||
               coalesce(c.failure_reason, '') || '|' ||
-              coalesce(c.conflicting_home_tenant_id, '') || '|' ||
+              coalesce((SELECT s.tenant_id FROM vetchium.country_shards AS s
+                WHERE s.country_shard_id = c.conflicting_country_shard_id),
+                '') || '|' ||
               (EXISTS(
                 SELECT 1 FROM vetchium.hub_users AS u
                 WHERE u.email_address = r.email_address

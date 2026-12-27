@@ -27,10 +27,10 @@ import (
 
 var (
 	orgSignupTokenPattern = regexp.MustCompile(
-		`complete-signup\?region=[a-z0-9-]+&token=([0-9a-f]{64})`,
+		`complete-signup\?country=[A-Z]{2}&location=[a-z0-9-]+&token=([0-9a-f]{64})`,
 	)
 	orgInvitationTokenPattern = regexp.MustCompile(
-		`accept-invitation\?region=[a-z0-9-]+&token=([A-Za-z0-9_-]+)`,
+		`accept-invitation\?country=[A-Z]{2}&location=[a-z0-9-]+&token=([A-Za-z0-9_-]+)`,
 	)
 )
 

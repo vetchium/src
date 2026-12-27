@@ -1,5 +1,5 @@
 import { useDateTimeFormat } from "@vetchium/portal-ui/date-time";
-import { regionFromSearchParams } from "@vetchium/portal-ui/region-selection";
+import { regionFromEmailLink } from "@vetchium/portal-ui/region-selection";
 import {
   Alert,
   Badge,
@@ -235,7 +235,7 @@ export function ApplicationsPage() {
   // An emailed link names the region of the account it is for. Requests go to
   // the signed-in session's region only, so a link for another account is
   // explained instead of silently showing this one's applications.
-  const linkRegion = regionFromSearchParams(regionTable, search);
+  const linkRegion = regionFromEmailLink(regionTable, search);
   const otherRegion =
     linkRegion !== null && linkRegion !== readSession()?.tenantId;
   const tabLabel = (label: string, count: number | undefined) =>

@@ -5,11 +5,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/vetchium/src/typespec/common"
 	directoryspec "github.com/vetchium/src/typespec/directory"
@@ -18,7 +20,6 @@ import (
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
 	"backend/internal/apiserver"
-	"backend/internal/countrytable"
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
@@ -37,13 +38,12 @@ type signupEmailPayload struct {
 	ExpiresAt       time.Time `json:"expires_at"`
 }
 
-// signupRegisteredElsewhereEmailPayload deliberately carries no signup link:
-// the recipient already has an account, so the only useful action is signing
-// in at their home region (GU-SIG-003).
-type signupRegisteredElsewhereEmailPayload struct {
-	DisplayName string `json:"display_name"`
-	HomeTenant  string `json:"home_tenant"`
-	SignInURL   string `json:"sign_in_url"`
+// signupAlreadyRegisteredEmailPayload deliberately carries no signup link.
+type signupAlreadyRegisteredEmailPayload struct {
+	DisplayName string             `json:"display_name"`
+	DataCountry common.CountryCode `json:"data_country"`
+	Location    string             `json:"location"`
+	SignInURL   string             `json:"sign_in_url"`
 }
 
 //vetchium:multiple-commits ends a request of another country_shard before it creates the new one
@@ -61,49 +61,33 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 		domain := emailAddress[strings.LastIndexByte(emailAddress, '@')+1:]
 		now := s.CurrentTime()
 
-		// Resolved once, outside the idempotent transaction: this is a
-		// network call, and an errored or not-found result must not block
-		// signup or code delivery (GU-SIG-002). The response stays the
-		// identical 202 either way, so this can never be used to test
-		// whether an address is registered.
-		accountDigest := s.DigestKey.HubAccountEmail(emailAddress)
-		var registeredElsewhereTenantID string
-		resolved, details, err := s.Directory.ResolveHubAccountEmail(
-			r.Context(), directoryspec.ResolveHubAccountEmailRequest{
-				EmailDigest: directoryspec.EmailDigest(
-					hex.EncodeToString(accountDigest),
-				),
-				DigestKeyID: directoryspec.DigestKeyID(s.DigestKey.ID()),
-			},
-		)
-		if err == nil && details == nil &&
-			string(resolved.HomeTenantID) != s.TenantID {
-			registeredElsewhereTenantID = string(resolved.HomeTenantID)
+		account, err := findRegisteredAccount(s, r, emailAddress)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find registered Hub account", err)
+			return
 		}
-		var elsewhereCiphertext []byte
-		if registeredElsewhereTenantID != "" {
-			if _, ok := s.Countries.Tenant(registeredElsewhereTenantID); ok {
-				elsewhereCiphertext, err = encryptElsewherePayload(
-					s, string(request.DisplayName),
-					registeredElsewhereTenantID,
-					handlerauth.EmailLink(s.PublicBaseURL, "/login", registeredElsewhereTenantID, ""),
-				)
-				if err != nil {
-					s.InternalError(
-						r.Context(), w, "encrypt registered-elsewhere notice", err,
-					)
-					return
-				}
-			} else {
+		var registeredCiphertext []byte
+		var registeredElsewhereShard pgtype.Int4
+		if account.shardID != 0 {
+			registeredCiphertext, err = encryptRegisteredPayload(
+				s, r, string(request.DisplayName), account.shardID,
+			)
+			switch {
+			// A failure here takes the normal path (GU-SIG-002): an error
+			// answer would tell the caller that the address has an account.
+			case err != nil:
 				s.WarnContext(
-					r.Context(), "Hub account home tenant missing from country table",
-					"event", "hub_account_home_tenant_unknown",
-					"tenantID", registeredElsewhereTenantID,
+					r.Context(), "cannot name the tenant of a Hub account",
+					"event", "hub_account_home_tenant_unknown", "error", err,
 				)
-				registeredElsewhereTenantID = ""
+			case account.elsewhere:
+				registeredElsewhereShard = pgtype.Int4{
+					Int32: int32(account.shardID), Valid: true,
+				}
 			}
 		}
 
+		location := s.Countries.Location(s.TenantID)
 		// The number of a country that the tenant does not hold is 0: the
 		// request is refused inside the operation, so a replay keeps its answer.
 		admitted := s.Countries.AllowsHubSignup(s.TenantID, request.DataCountry)
@@ -143,7 +127,8 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 				payload, err := json.Marshal(signupEmailPayload{
 					DisplayName: string(request.DisplayName),
 					VerificationURL: handlerauth.EmailLink(
-						s.PublicBaseURL, "/complete-signup", s.TenantID, token,
+						s.PublicBaseURL, "/complete-signup",
+						request.DataCountry, location, token,
 					),
 					ExpiresAt: expiresAt,
 				})
@@ -158,21 +143,19 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 				}
 				result, err := q.CreateHubSignupRequest(
 					r.Context(), sqlc.CreateHubSignupRequestParams{
-						EmailDomain:        domain,
-						EmailAddress:       emailAddress,
-						HubSignupRequestID: requestID,
-						DisplayName:        string(request.DisplayName),
-						PreferredLanguage:  string(request.PreferredLanguage),
-						DataCountry:        string(request.DataCountry),
-						TokenHash:          tokenHash,
-						ExpiresAt:          dbvalue.Timestamp(expiresAt),
-						RegisteredElsewhereTenantID: dbvalue.NullText(
-							nilIfEmpty(registeredElsewhereTenantID),
-						),
-						PayloadCiphertext:          ciphertext,
-						ElsewherePayloadCiphertext: elsewhereCiphertext,
-						TenantID:                   s.TenantID,
-						IdempotencyKey:             dbvalue.Text(string(key)),
+						EmailDomain:                 domain,
+						EmailAddress:                emailAddress,
+						HubSignupRequestID:          requestID,
+						DisplayName:                 string(request.DisplayName),
+						PreferredLanguage:           string(request.PreferredLanguage),
+						DataCountry:                 string(request.DataCountry),
+						TokenHash:                   tokenHash,
+						ExpiresAt:                   dbvalue.Timestamp(expiresAt),
+						RegisteredElsewhereShardID:  registeredElsewhereShard,
+						PayloadCiphertext:           ciphertext,
+						RegisteredPayloadCiphertext: registeredCiphertext,
+						TenantID:                    s.TenantID,
+						IdempotencyKey:              dbvalue.Text(string(key)),
 					},
 				)
 				if err != nil {
@@ -228,24 +211,70 @@ func supersedeOtherCountry(
 	}}, nil
 }
 
-func encryptElsewherePayload(
-	s *hubruntime.Server, displayName, homeTenant, signInURL string,
+type registeredAccount struct {
+	shardID   directoryspec.CountryShardID
+	elsewhere bool
+}
+
+// findRegisteredAccount finds the account of an address, here or in another
+// tenant (GU-SIG-002). It runs outside the idempotent transaction: the lookup
+// in the directory is a network call, and an errored or not-found result must
+// not block signup. The response is the identical 202 either way, so this can
+// never be used to test whether an address is registered.
+func findRegisteredAccount(
+	s *hubruntime.Server, r *http.Request, emailAddress string,
+) (registeredAccount, error) {
+	number, err := s.Queries.GetHubRegisteredAccountShard(
+		r.Context(), emailAddress,
+	)
+	if err == nil {
+		return registeredAccount{
+			shardID: directoryspec.CountryShardID(number),
+		}, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return registeredAccount{}, err
+	}
+	resolved, details, err := s.Directory.ResolveHubAccountEmail(
+		r.Context(), directoryspec.ResolveHubAccountEmailRequest{
+			EmailDigest: directoryspec.EmailDigest(
+				hex.EncodeToString(s.DigestKey.HubAccountEmail(emailAddress)),
+			),
+			DigestKeyID: directoryspec.DigestKeyID(s.DigestKey.ID()),
+		},
+	)
+	if err != nil || details != nil ||
+		string(resolved.HomeTenantID) == s.TenantID {
+		return registeredAccount{}, nil
+	}
+	return registeredAccount{
+		shardID: resolved.CountryShardID, elsewhere: true,
+	}, nil
+}
+
+func encryptRegisteredPayload(
+	s *hubruntime.Server, r *http.Request, displayName string,
+	shardID directoryspec.CountryShardID,
 ) ([]byte, error) {
-	payload, err := json.Marshal(signupRegisteredElsewhereEmailPayload{
-		DisplayName: displayName, HomeTenant: homeTenant,
-		SignInURL: signInURL,
+	shard, err := s.Directory.CountryShard(r.Context(), shardID)
+	if err != nil {
+		return nil, err
+	}
+	location := s.Countries.Location(string(shard.TenantID))
+	if location == "" {
+		return nil, fmt.Errorf("the country table has no tenant %s", shard.TenantID)
+	}
+	payload, err := json.Marshal(signupAlreadyRegisteredEmailPayload{
+		DisplayName: displayName,
+		DataCountry: shard.DataCountry, Location: location,
+		SignInURL: handlerauth.EmailLink(
+			s.PublicBaseURL, "/login", shard.DataCountry, location, "",
+		),
 	})
 	if err != nil {
 		return nil, err
 	}
 	return credentials.Encrypt(s.CredentialSubkey("outbox"), payload)
-}
-
-func nilIfEmpty(value string) *string {
-	if value == "" {
-		return nil
-	}
-	return &value
 }
 
 func GetSignupDetails(s *hubruntime.Server) http.HandlerFunc {
@@ -304,16 +333,27 @@ func CompleteSignup(s *hubruntime.Server) http.HandlerFunc {
 				hubauthn.SignupChallenge,
 			)
 		case errors.As(err, &elsewhere):
-			// The home tenant is unknown only when the coordinator lookup at
-			// completion time itself failed or named a tenant the country
-			// table does not have; either way there is no region to offer
-			// (GU-SIG-005).
-			var home countrytable.Tenant
-			var ok bool
-			if elsewhere.HomeTenantID != "" {
-				home, ok = s.Countries.Tenant(elsewhere.HomeTenantID)
+			// The account is unknown only when the coordinator lookup at
+			// completion time itself failed, and its tenant may be missing
+			// from the country table; either way there is no location to
+			// offer (GU-SIG-005).
+			var shard directoryspec.CountryShard
+			var location string
+			if elsewhere.CountryShardID != 0 {
+				found, err := s.Directory.CountryShard(
+					r.Context(), elsewhere.CountryShardID,
+				)
+				if err != nil {
+					s.WarnContext(
+						r.Context(), "find the homed-elsewhere country_shard",
+						"event", "hub_account_home_tenant_unknown", "error", err,
+					)
+				} else {
+					shard = found
+					location = s.Countries.Location(string(found.TenantID))
+				}
 			}
-			if !ok {
+			if location == "" {
 				s.AuthenticationProblem(
 					r.Context(), w, hubproblem.InvalidSignupTokenError,
 					hubauthn.SignupChallenge,
@@ -321,7 +361,7 @@ func CompleteSignup(s *hubruntime.Server) http.HandlerFunc {
 				return
 			}
 			s.Problem(r.Context(), w, hubproblem.HubAccountHomedElsewhereError(
-				elsewhere.HomeTenantID, home.HostingCountry,
+				shard.DataCountry, location,
 			))
 		case errors.Is(err, signupcompletion.ErrIdempotencyConflict):
 			s.Problem(r.Context(), w, problem.IdempotencyKeyConflictError)

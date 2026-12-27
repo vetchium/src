@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useIdempotencyKey } from "@vetchium/portal-ui/idempotency";
 import { localized } from "@vetchium/portal-ui/localized";
 import { usePendingOperations } from "@vetchium/portal-ui/pending-operations";
-import { regionFromSearchParams } from "@vetchium/portal-ui/region-selection";
+import { regionFromEmailLink } from "@vetchium/portal-ui/region-selection";
 import { Alert, Button, Card, Flex, Form, Input, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
@@ -23,7 +23,7 @@ export function ResetPasswordPage() {
   const { t } = useTranslation();
   const [search] = useSearchParams();
   const token = search.get("token") ?? "";
-  const region = regionFromSearchParams(regionTable, search);
+  const region = regionFromEmailLink(regionTable, search);
   // Persisted per link so that a retry after a lost response replays the
   // reset rather than failing on a token the first attempt already spent.
   const key = useIdempotencyKey(`orgs-password-reset:${token}`);

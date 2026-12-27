@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/vetchium/src/typespec/common"
+	directoryspec "github.com/vetchium/src/typespec/directory"
 	orgsauth "github.com/vetchium/src/typespec/orgs/auth"
 	orgsproblem "github.com/vetchium/src/typespec/problem/orgs"
 
@@ -46,6 +48,18 @@ func RequestPasswordReset(s *orgsruntime.Server) http.HandlerFunc {
 			s.InternalError(r.Context(), w, "find Org account for password reset", err)
 			return
 		}
+		// Number 0 matches no account, and queues no email.
+		var country common.CountryCode
+		if number != 0 {
+			shard, err := s.Directory.CountryShard(
+				r.Context(), directoryspec.CountryShardID(number),
+			)
+			if err != nil {
+				s.InternalError(r.Context(), w, "find Org account country", err)
+				return
+			}
+			country = shard.DataCountry
+		}
 		handlerauth.RunIdempotent(
 			s, w, r, number, "orgs:request-password-reset", binding, key, request,
 			now.Add(24*time.Hour),
@@ -61,7 +75,8 @@ func RequestPasswordReset(s *orgsruntime.Server) http.HandlerFunc {
 					s.CredentialSubkey("outbox"), orgmail.Payload{
 						Domain: string(request.Domain),
 						ActionURL: handlerauth.EmailLink(
-							s.PublicBaseURL, "/reset-password", s.TenantID, token,
+							s.PublicBaseURL, "/reset-password", country,
+							s.Countries.Location(s.TenantID), token,
 						),
 						ExpiresAt: expiresAt,
 					},

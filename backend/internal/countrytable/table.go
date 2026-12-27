@@ -171,3 +171,10 @@ func (t *Table) TenantIDs() []directoryspec.TenantID {
 	}
 	return ids
 }
+
+// Location is the name that links and emails give a tenant, and empty for a
+// tenant that the table does not have.
+func (t *Table) Location(tenant string) string {
+	entry, _ := t.Tenant(tenant)
+	return entry.Location
+}

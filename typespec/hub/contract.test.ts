@@ -251,17 +251,17 @@ test("the homed-elsewhere guard requires every extension member", () => {
     title: "Hub account homed in another region",
     status: 409,
     detail: "This Hub account signs in at another region",
-    tenant_id: "usa1",
-    hosting_country: "US",
+    data_country: "US",
+    location: "us-east",
   };
   assert.equal(isHubAccountHomedElsewhereProblem(problem), true);
-  for (const field of ["tenant_id", "hosting_country"] as const) {
+  for (const field of ["data_country", "location"] as const) {
     const missing: Record<string, unknown> = { ...problem };
     delete missing[field];
     assert.equal(isHubAccountHomedElsewhereProblem(missing), false, field);
   }
   assert.equal(
-    isHubAccountHomedElsewhereProblem({ ...problem, hosting_country: "us" }),
+    isHubAccountHomedElsewhereProblem({ ...problem, data_country: "us" }),
     false,
   );
   assert.equal(isHubAccountHomedElsewhereProblem(null), false);

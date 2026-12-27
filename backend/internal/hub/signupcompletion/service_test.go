@@ -191,6 +191,9 @@ func TestAdvanceFailsWithRegisteredElsewhereAndReplays(t *testing.T) {
 	directory := &fakeDirectory{
 		emailConflict: true,
 		resolveResponse: directoryclient.AccountEmailRoute{
+			ResolveHubAccountEmailResponse: directoryspec.ResolveHubAccountEmailResponse{
+				CountryShardID: 900003, CountryShardVersion: 1,
+			},
 			HomeTenantID: "usa1",
 		},
 	}
@@ -204,14 +207,14 @@ func TestAdvanceFailsWithRegisteredElsewhereAndReplays(t *testing.T) {
 
 	_, err := service.Start(context.Background(), request, key, eligible)
 	var elsewhere *ErrRegisteredElsewhere
-	if !errors.As(err, &elsewhere) || elsewhere.HomeTenantID != "usa1" {
-		t.Fatalf("Start() error = %v, want ErrRegisteredElsewhere{usa1}", err)
+	if !errors.As(err, &elsewhere) || elsewhere.CountryShardID != 900003 {
+		t.Fatalf("Start() error = %v, want ErrRegisteredElsewhere{900003}", err)
 	}
 
 	// A replay of the same request (same token, same idempotency key)
 	// returns the identical outcome without re-deriving it.
 	_, err = service.Start(context.Background(), request, key, eligible)
-	if !errors.As(err, &elsewhere) || elsewhere.HomeTenantID != "usa1" {
+	if !errors.As(err, &elsewhere) || elsewhere.CountryShardID != 900003 {
 		t.Fatalf("replayed Start() error = %v, want the same ErrRegisteredElsewhere", err)
 	}
 
@@ -294,11 +297,11 @@ func createSignupRequest(
 			EmailDomain: "example.com", EmailAddress: email,
 			HubSignupRequestID: requestID, DisplayName: "Replacement User",
 			PreferredLanguage: "en-US", DataCountry: "US",
-			TokenHash:                  tokenHash,
-			ExpiresAt:                  dbvalue.Timestamp(time.Now().Add(24 * time.Hour)),
-			PayloadCiphertext:          []byte("signup"),
-			ElsewherePayloadCiphertext: []byte("elsewhere"),
-			TenantID:                   "sgp",
+			TokenHash:                   tokenHash,
+			ExpiresAt:                   dbvalue.Timestamp(time.Now().Add(24 * time.Hour)),
+			PayloadCiphertext:           []byte("signup"),
+			RegisteredPayloadCiphertext: []byte("elsewhere"),
+			TenantID:                    "sgp",
 		},
 	)
 	if err != nil {

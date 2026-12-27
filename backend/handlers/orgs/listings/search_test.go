@@ -136,6 +136,12 @@ func (d directoryStub) CountryShardID(
 	return 0, d.err
 }
 
+func (d directoryStub) CountryShard(
+	context.Context, directoryspec.CountryShardID,
+) (directoryspec.CountryShard, error) {
+	return directoryspec.CountryShard{}, d.err
+}
+
 func (d directoryStub) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
 ) (directoryclient.PrincipalRoute, *problem.Details, error) {

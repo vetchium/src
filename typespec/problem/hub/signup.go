@@ -29,12 +29,12 @@ var SignupUnavailableError = problem.Details{
 // HubAccountHomedElsewhereDetails.
 type HubAccountHomedElsewhereDetails struct {
 	problem.Details
-	TenantID       string             `json:"tenant_id"`
-	HostingCountry common.CountryCode `json:"hosting_country"`
+	DataCountry common.CountryCode `json:"data_country"`
+	Location    string             `json:"location"`
 }
 
 func HubAccountHomedElsewhereError(
-	tenantID string, hostingCountry common.CountryCode,
+	dataCountry common.CountryCode, location string,
 ) HubAccountHomedElsewhereDetails {
 	return HubAccountHomedElsewhereDetails{
 		Details: problem.Details{
@@ -43,6 +43,6 @@ func HubAccountHomedElsewhereError(
 			Status: 409,
 			Detail: "This Hub account signs in at another region",
 		},
-		TenantID: tenantID, HostingCountry: hostingCountry,
+		DataCountry: dataCountry, Location: location,
 	}
 }

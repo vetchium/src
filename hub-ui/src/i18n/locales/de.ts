@@ -151,9 +151,10 @@ export const de = {
       "Die Kontoerstellung wurde bereits mit einem anderen Passwort begonnen. Geben Sie dieses Passwort ein, um fortzufahren.",
     startAgain: "Registrierung neu beginnen",
     homedElsewhere: {
-      title: "Sie haben bereits ein Vetchium-Konto in {{region}}",
+      title:
+        "Sie haben bereits ein Vetchium-Konto für {{country}}, gespeichert am Standort {{location}}",
       description:
-        "Diese E-Mail-Adresse ist in einer anderen Vetchium-Region registriert. Melden Sie sich dort an.",
+        "Diese E-Mail-Adresse ist an einem anderen Vetchium-Standort registriert. Melden Sie sich dort an.",
       action: "Zur Anmeldung",
     },
   },

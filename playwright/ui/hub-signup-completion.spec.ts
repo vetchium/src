@@ -7,7 +7,7 @@ import type {
 import { IdempotencyKeyConflictError } from "typespec/problem/common";
 import { InvalidSignupTokenError } from "typespec/problem/hub/signup";
 import { stubShellReads, stubSignupDetails } from "../lib/hub-ui-stubs.ts";
-import { HUB_PORTAL } from "../lib/portals.ts";
+import { HUB_PORTAL, linkPlace } from "../lib/portals.ts";
 import { chooseOption } from "../lib/region-ui.ts";
 
 const password = "Str0ng!Passphrase2026";
@@ -28,9 +28,9 @@ async function submit(page: Page, value = password) {
   await page.getByRole("button", { name: "Create account" }).click();
 }
 
-function open(page: Page, region = "usa1") {
+function open(page: Page, tenant: "usa1" = "usa1", linkToken = token) {
   return page.goto(
-    `${HUB_PORTAL}/complete-signup?region=${region}&token=${token}`,
+    `${HUB_PORTAL}/complete-signup?${linkPlace(tenant)}&token=${linkToken}`,
   );
 }
 
@@ -150,8 +150,8 @@ test("a signup completed elsewhere sends the user to their home region instead o
         title: "Hub account homed in another region",
         status: 409,
         detail: "This Hub account signs in at another region",
-        tenant_id: "sgp",
-        hosting_country: "SG",
+        data_country: "SG",
+        location: "singapore",
       },
     });
   });
@@ -162,12 +162,14 @@ test("a signup completed elsewhere sends the user to their home region instead o
   const notice = page.getByTestId("complete-signup-homed-elsewhere");
   await expect(notice).toBeVisible();
   await expect(
-    notice.getByText("You already have a Vetchium account in Singapore"),
+    notice.getByText(
+      "You already have a Vetchium account for Singapore, stored in Singapore",
+    ),
   ).toBeVisible();
   await expect(passwordField(page)).toHaveCount(0);
   await expect(
     notice.getByRole("link", { name: "Go to sign in" }),
-  ).toHaveAttribute("href", "/login?region=sgp");
+  ).toHaveAttribute("href", `/login?${linkPlace("sgp")}`);
   expect(logins).toBe(0);
 });
 
@@ -516,7 +518,7 @@ test("a truncated token is refused without a request", async ({ page }) => {
   page.on("request", (request) => {
     if (request.url().includes("/api/hub/")) sent.push(request.url());
   });
-  await page.goto(`${HUB_PORTAL}/complete-signup?region=usa1&token=abc`);
+  await open(page, "usa1", "abc");
   await expect(
     page.getByRole("heading", { name: "This link doesn't work", level: 1 }),
   ).toBeVisible();

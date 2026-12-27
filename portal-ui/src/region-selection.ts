@@ -97,6 +97,28 @@ export function regionFromSearchParams(
 }
 
 /**
+ * Reads the `country` and `location` an emailed link carries and answers the
+ * region that holds that country's accounts at that location. The link is
+ * attacker-controllable, so only a pair in the compiled-in table is accepted;
+ * anything else is `null`, which the caller presents as an invalid link.
+ */
+export function regionFromEmailLink(
+  table: RegionTable,
+  params: URLSearchParams,
+): string | null {
+  const countries = params.getAll("country");
+  const locations = params.getAll("location");
+  if (countries.length !== 1 || locations.length !== 1) return null;
+  const region = table.tenants.find(
+    (tenant) => tenant.location === locations[0],
+  );
+  if (region === undefined) return null;
+  return countryTenants(table, countries[0]).includes(region.tenantId)
+    ? region.tenantId
+    : null;
+}
+
+/**
  * The API origin for requests made with the stored session: the region that
  * issued its token. A request without a session must name its region
  * explicitly, so neither the picker nor a link can redirect a token, and a

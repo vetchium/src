@@ -1,19 +1,31 @@
 package handlerauth
 
-import "testing"
+import (
+	"testing"
 
-func TestEmailLinkNamesTheRegion(t *testing.T) {
+	"github.com/vetchium/src/typespec/common"
+)
+
+func TestEmailLinkNamesTheCountryAndLocation(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		path, tenant, token, want string
+		path, location, token, want string
+		country                     common.CountryCode
 	}{
 		{
-			"/reset-password", "deu", "a+b/c",
-			"https://vetchium.com/reset-password?region=deu&token=a%2Bb%2Fc",
+			path: "/reset-password", country: "DE", location: "germany",
+			token: "a+b/c",
+			want: "https://vetchium.com/reset-password" +
+				"?country=DE&location=germany&token=a%2Bb%2Fc",
 		},
-		{"/login", "usa1", "", "https://vetchium.com/login?region=usa1"},
+		{
+			path: "/login", country: "MX", location: "us-east",
+			want: "https://vetchium.com/login?country=MX&location=us-east",
+		},
 	} {
-		got := EmailLink("https://vetchium.com", tt.path, tt.tenant, tt.token)
+		got := EmailLink(
+			"https://vetchium.com", tt.path, tt.country, tt.location, tt.token,
+		)
 		if got != tt.want {
 			t.Errorf("EmailLink(%q) = %q, want %q", tt.path, got, tt.want)
 		}

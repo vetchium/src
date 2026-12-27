@@ -11,6 +11,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/vetchium/src/typespec/common"
+	directoryspec "github.com/vetchium/src/typespec/directory"
+
+	"backend/internal/countryshards"
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
@@ -46,6 +50,23 @@ type HubEmailDelivery struct {
 	// PublicBaseURL is the Hub portal's origin, which application notices
 	// link to.
 	PublicBaseURL string
+	// Location is this tenant's name in links, and Shards gives the data
+	// country of a number.
+	Location string
+	Shards   CountryShards
+}
+
+// CountryShards is the stored country_shards table.
+type CountryShards interface {
+	Info(countryshards.ID) (directoryspec.CountryShard, bool)
+}
+
+func (d *HubEmailDelivery) dataCountry(number int32) (common.CountryCode, error) {
+	shard, known := d.Shards.Info(countryshards.ID(number))
+	if !known {
+		return "", fmt.Errorf("unknown country_shard %d", number)
+	}
+	return shard.DataCountry, nil
 }
 
 type hubEmailPayload struct {
@@ -57,10 +78,11 @@ type hubEmailPayload struct {
 	// LeadDays carries the subscription-ending warning's lead time (7 or 1).
 	// Unused by every other kind.
 	LeadDays int `json:"lead_days"`
-	// HomeTenant and SignInURL carry a signup-registered-elsewhere notice's
-	// destination; unused by every other kind.
-	HomeTenant string `json:"home_tenant"`
-	SignInURL  string `json:"sign_in_url"`
+	// DataCountry, Location, and SignInURL carry the account that a
+	// signup-already-registered notice is about; unused by every other kind.
+	DataCountry common.CountryCode `json:"data_country"`
+	Location    string             `json:"location"`
+	SignInURL   string             `json:"sign_in_url"`
 	// OrgName, OpeningTitle, and ApplicationURL carry an application
 	// notice's subject and link; unused by every other kind.
 	OrgName        string `json:"org_name"`
@@ -167,7 +189,8 @@ func (w *Worker) sendClaimedHubEmail(
 			ExpiresAt:    payload.ExpiresAt,
 			Code:         payload.Code,
 			LeadDays:     payload.LeadDays,
-			RegionLabel:  payload.HomeTenant,
+			DataCountry:  payload.DataCountry,
+			Location:     payload.Location,
 			OrgName:      payload.OrgName,
 			OpeningTitle: payload.OpeningTitle,
 			AgencyName:   payload.AgencyName,
@@ -239,13 +262,14 @@ func hubEmailKind(
 			return "", "", fmt.Errorf("signup email has no verification URL")
 		}
 		return email.Signup, payload.VerificationURL, nil
-	case email.SignupRegisteredElsewhere:
-		if payload.SignInURL == "" || payload.HomeTenant == "" {
+	case email.SignupAlreadyRegistered:
+		if payload.SignInURL == "" || payload.DataCountry == "" ||
+			payload.Location == "" {
 			return "", "", fmt.Errorf(
-				"signup-registered-elsewhere email is missing its destination",
+				"signup-already-registered email is missing its account",
 			)
 		}
-		return email.SignupRegisteredElsewhere, payload.SignInURL, nil
+		return email.SignupAlreadyRegistered, payload.SignInURL, nil
 	case email.PasswordReset:
 		if payload.ResetURL == "" {
 			return "", "", fmt.Errorf("password reset email has no reset URL")

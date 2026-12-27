@@ -130,9 +130,11 @@ design (layout, saving, states, copy) is in [`ux.md`](ux.md).
   links) pass their region explicitly, which sends no token. A sign-in carries
   its region through the challenge to the session. The picker, a link, or
   another tab never decides where a token goes.
-- Emailed links carry `region=<tenantId>`; read it only with
-  `regionFromSearchParams`. Missing or unknown shows the invalid-link state;
-  never fall back to another region.
+- Emailed links carry `country` and `location`
+  ([`country-shards.md`](country-shards.md), CS-SGN-004); read them only with
+  `regionFromEmailLink`. A missing or unknown pair shows the invalid-link state;
+  never fall back to another region. The Applications page, which the session's
+  region already serves, ignores such a pair, and sign-in ignores every pair.
 - Security headers come from `@vetchium/portal-ui/portal-build` (static-host
   `_headers` and `_redirects`, nginx include for dev and CI). Never hand-write a
   CSP or noindex rule; change the policy in the portal's `vite.config.ts`. Vite

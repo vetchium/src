@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/vetchium/src/typespec/common"
+	directoryspec "github.com/vetchium/src/typespec/directory"
 	"github.com/vetchium/src/typespec/orgs"
 	"github.com/vetchium/src/typespec/orgs/authorization"
 	subscriptionspec "github.com/vetchium/src/typespec/orgs/subscriptions"
@@ -45,12 +46,14 @@ func userLimitReached(limit int32) *handlerauth.Problem {
 }
 
 func invitationPayload(
-	s *orgsruntime.Server, domain, token string, expiresAt time.Time,
+	s *orgsruntime.Server, country common.CountryCode, domain, token string,
+	expiresAt time.Time,
 ) ([]byte, error) {
 	return orgmail.Encrypt(s.CredentialSubkey("outbox"), orgmail.Payload{
 		Domain: domain,
 		ActionURL: handlerauth.EmailLink(
-			s.PublicBaseURL, "/accept-invitation", s.TenantID, token,
+			s.PublicBaseURL, "/accept-invitation", country,
+			s.Countries.Location(s.TenantID), token,
 		),
 		ExpiresAt: expiresAt,
 	})
@@ -79,6 +82,13 @@ func InviteUsers(s *orgsruntime.Server) http.HandlerFunc {
 		now := s.CurrentTime()
 		expiresAt := now.Add(s.InvitationTTL)
 		type result = handlerauth.Result[users.InviteUsersResponse]
+		shard, err := s.Directory.CountryShard(
+			r.Context(), directoryspec.CountryShardID(identity.CountryShardID),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Org country", err)
+			return
+		}
 		handlerauth.RunIdempotent(
 			s, w, r, identity.CountryShardID, "orgs:invite-users",
 			dbvalue.FormatUUID(identity.UserID), key, request,
@@ -119,7 +129,7 @@ func InviteUsers(s *orgsruntime.Server) http.HandlerFunc {
 						return result{}, nil, err
 					}
 					payload, err := invitationPayload(
-						s, policy.Domain, token, expiresAt,
+						s, shard.DataCountry, policy.Domain, token, expiresAt,
 					)
 					if err != nil {
 						return result{}, nil, err
@@ -268,6 +278,13 @@ func ResendInvitation(s *orgsruntime.Server) http.HandlerFunc {
 		now := s.CurrentTime()
 		expiresAt := now.Add(s.InvitationTTL)
 		type result = handlerauth.Result[users.ResendInvitationResponse]
+		shard, err := s.Directory.CountryShard(
+			r.Context(), directoryspec.CountryShardID(identity.CountryShardID),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Org country", err)
+			return
+		}
 		handlerauth.RunIdempotent(
 			s, w, r, identity.CountryShardID, "orgs:resend-invitation",
 			dbvalue.FormatUUID(identity.UserID), key, request,
@@ -287,7 +304,9 @@ func ResendInvitation(s *orgsruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return result{}, nil, err
 				}
-				payload, err := invitationPayload(s, policy.Domain, token, expiresAt)
+				payload, err := invitationPayload(
+					s, shard.DataCountry, policy.Domain, token, expiresAt,
+				)
 				if err != nil {
 					return result{}, nil, err
 				}

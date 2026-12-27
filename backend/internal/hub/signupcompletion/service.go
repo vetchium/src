@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/vetchium/src/typespec/common"
@@ -46,12 +47,12 @@ var (
 )
 
 // ErrRegisteredElsewhere reports that the account email is already claimed by
-// a Hub user at another tenant (GU-SIG-004). HomeTenantID is empty when the
+// a Hub user at another tenant (GU-SIG-004). CountryShardID is 0 when the
 // coordinator's resolve-hub-account-email lookup itself failed; the caller
 // still fails the completion (reserve-hub-principal already gave a definite
 // conflict), just without naming a region.
 type ErrRegisteredElsewhere struct {
-	HomeTenantID string
+	CountryShardID directoryspec.CountryShardID
 }
 
 func (e *ErrRegisteredElsewhere) Error() string {
@@ -401,7 +402,9 @@ func (s *Service) Advance(
 			if operation.FailureReason.Valid &&
 				operation.FailureReason.String == "email_registered_elsewhere" {
 				return pendingResult(operation), &ErrRegisteredElsewhere{
-					HomeTenantID: operation.ConflictingHomeTenantID.String,
+					CountryShardID: directoryspec.CountryShardID(
+						operation.ConflictingCountryShardID.Int32,
+					),
 				}
 			}
 			return pendingResult(operation), ErrExpired
@@ -455,7 +458,7 @@ func (s *Service) Recover(ctx context.Context) (int, error) {
 func (s *Service) failRegisteredElsewhere(
 	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
 ) (Result, error) {
-	homeTenantID := ""
+	var conflicting pgtype.Int4
 	response, details, err := s.directory.ResolveHubAccountEmail(
 		ctx, directoryspec.ResolveHubAccountEmailRequest{
 			EmailDigest: directoryspec.EmailDigest(
@@ -465,19 +468,17 @@ func (s *Service) failRegisteredElsewhere(
 		},
 	)
 	if err == nil && details == nil {
-		homeTenantID = string(response.HomeTenantID)
-	}
-	var conflictingHomeTenantID *string
-	if homeTenantID != "" {
-		conflictingHomeTenantID = &homeTenantID
+		conflicting = pgtype.Int4{
+			Int32: int32(response.CountryShardID), Valid: true,
+		}
 	}
 	failed, err := shardtx.Statement(ctx, s.pool, operation.CountryShardID,
 		func(q *sqlc.Queries) (sqlc.FailHubSignupCompletionRegisteredElsewhereRow, error) {
 			return q.FailHubSignupCompletionRegisteredElsewhere(
 				ctx, sqlc.FailHubSignupCompletionRegisteredElsewhereParams{
-					OperationID:             operation.OperationID,
-					ConflictingHomeTenantID: dbvalue.NullText(conflictingHomeTenantID),
-					TenantID:                s.tenantID,
+					OperationID:               operation.OperationID,
+					ConflictingCountryShardID: conflicting,
+					TenantID:                  s.tenantID,
 				},
 			)
 		})
@@ -499,7 +500,7 @@ func (s *Service) failRegisteredElsewhere(
 		)
 	}
 	return pendingResult(fromFail(failed)), &ErrRegisteredElsewhere{
-		HomeTenantID: homeTenantID,
+		CountryShardID: directoryspec.CountryShardID(conflicting.Int32),
 	}
 }
 

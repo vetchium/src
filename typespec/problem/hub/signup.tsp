@@ -46,12 +46,12 @@ model HubAccountHomedElsewhereDetails {
   status: 409;
   detail: "This Hub account signs in at another region";
 
-  /** The home region, which the portal selects for sign-in. */
-  tenant_id: string;
+  /** The data country of the account. */
+  data_country: Vetchium.CountryCode;
 
-  /** Where the home region is hosted, so a portal can name it in the
-   * viewer's language. */
-  hosting_country: Vetchium.CountryCode;
+  /** The location of the account's tenant in the country table. The portal
+   * names it in the viewer's language and selects it for sign-in. */
+  location: string;
 
   instance?: string;
 }

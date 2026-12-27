@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { localized } from "@vetchium/portal-ui/localized";
-import { regionFromSearchParams } from "@vetchium/portal-ui/region-selection";
+import { regionFromEmailLink } from "@vetchium/portal-ui/region-selection";
 import { Alert, Button, Card, Form, Input, Space, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
@@ -20,7 +20,7 @@ export function ResetPasswordPage() {
   const { t } = useTranslation();
   const [search] = useSearchParams();
   const token = search.get("token") ?? "";
-  const region = regionFromSearchParams(regionTable, search);
+  const region = regionFromEmailLink(regionTable, search);
   const key = useIdempotencyKey(`hub-password-reset:${token}`);
   const { hold } = usePendingOperations();
   const reset = useMutation({

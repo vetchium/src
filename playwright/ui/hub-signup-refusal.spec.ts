@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { stubSignupDetails } from "../lib/hub-ui-stubs.ts";
-import { HUB_PORTAL } from "../lib/portals.ts";
+import { HUB_PORTAL, linkPlace } from "../lib/portals.ts";
 
 test("a signup completion policy refusal offers a new region choice", async ({
   page,
@@ -18,7 +18,7 @@ test("a signup completion policy refusal offers a new region choice", async ({
     });
   });
   await page.goto(
-    `${HUB_PORTAL}/complete-signup?region=sgp&token=${"a".repeat(64)}`,
+    `${HUB_PORTAL}/complete-signup?${linkPlace("sgp")}&token=${"a".repeat(64)}`,
   );
   await page
     .getByLabel("Password", { exact: true })

@@ -84,11 +84,15 @@ func queueHubApplicationEmail(
 		}
 		return true, tx.Commit(ctx)
 	}
+	country, err := delivery.dataCountry(number)
+	if err != nil {
+		return false, err
+	}
 	payload, err := json.Marshal(hubEmailPayload{
 		DisplayName: row.DisplayName, OrgName: row.OrgDisplayName,
 		OpeningTitle: row.OpeningTitle,
 		ApplicationURL: handlerauth.EmailLink(
-			delivery.PublicBaseURL, "/applications", tenantID, ""),
+			delivery.PublicBaseURL, "/applications", country, delivery.Location, ""),
 	})
 	if err != nil {
 		return false, err

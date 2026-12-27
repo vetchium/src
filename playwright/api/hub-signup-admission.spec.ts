@@ -13,7 +13,12 @@ import {
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { hubIdempotencyKey, MAILPIT_ORIGIN } from "../lib/hub-api.ts";
 import { DEFAULT_COUNTRY, mailTexts, signup } from "../lib/hub-signup.ts";
-import { apiOrigin, emailedLinkToken, HUB_PORTAL } from "../lib/portals.ts";
+import {
+  apiOrigin,
+  emailedLinkToken,
+  HUB_PORTAL,
+  linkPlace,
+} from "../lib/portals.ts";
 
 // Destination admission and global handle claims. The destination region is
 // authoritative: closed regions, country restrictions, and allowlists are
@@ -49,7 +54,9 @@ async function requestSignupToken(
       },
       { timeout: 15_000 },
     )
-    .toContain(`${HUB_PORTAL}/complete-signup?region=${tenant}&token=`);
+    .toContain(
+      `${HUB_PORTAL}/complete-signup?${linkPlace(tenant, DEFAULT_COUNTRY[tenant])}&token=`,
+    );
   const token = emailedLinkToken(text, "/complete-signup", tenant);
   if (token === undefined)
     throw new Error("signup email did not contain a token");

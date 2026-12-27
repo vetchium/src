@@ -35,3 +35,7 @@ BRIEF "Common rules", and all of `make test`.
 From T18: `make test` stops at `video-demos-check-ready`: `video-demos/setup.ts`
 still sends no `data_country` and sends `org_country`. It must not be changed.
 Run the steps of `make test` one by one, `test-static-ready` with `make -k`.
+
+From T19: `linkPlace` in `playwright/lib/portals.ts` defaults to one country
+for each tenant. A spec that compares a whole emailed link must pass the
+account's data country.

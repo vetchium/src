@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { localized } from "@vetchium/portal-ui/localized";
 import {
   findRegion,
-  regionFromSearchParams,
+  regionFromEmailLink,
 } from "@vetchium/portal-ui/region-selection";
 import { Alert, Button, Card, Flex, Form, Input, Spin, Typography } from "antd";
 import { useEffect, useId, useState } from "react";
@@ -45,16 +45,18 @@ function HomedElsewhere({ error }: { error: unknown }) {
         type="info"
         showIcon
         title={t("completeSignup.homedElsewhere.title", {
-          region: countryName(problem.hosting_country, preferences.language),
+          country: countryName(problem.data_country, preferences.language),
+          location: t(`location.${problem.location}`, {
+            defaultValue: problem.location,
+          }),
         })}
         description={t("completeSignup.homedElsewhere.description")}
         action={
           <Link
-            to={
-              findRegion(regionTable, problem.tenant_id) === undefined
-                ? "/login"
-                : `/login?${new URLSearchParams({ region: problem.tenant_id })}`
-            }
+            to={`/login?${new URLSearchParams({
+              country: problem.data_country,
+              location: problem.location,
+            })}`}
           >
             {t("completeSignup.homedElsewhere.action")}
           </Link>
@@ -72,8 +74,7 @@ export function CompleteSignupPage() {
   const [search] = useSearchParams();
   const token = search.get("token") ?? "";
   const region =
-    findRegion(regionTable, regionFromSearchParams(regionTable, search)) ??
-    null;
+    findRegion(regionTable, regionFromEmailLink(regionTable, search)) ?? null;
   const key = useIdempotencyKey(`hub-complete-signup:${token}`);
   const { hold } = usePendingOperations();
   const passwordID = useId();

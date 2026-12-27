@@ -143,9 +143,10 @@ export const en = {
       "Account creation already started with another password. Enter that password to continue.",
     startAgain: "Start signup again",
     homedElsewhere: {
-      title: "You already have a Vetchium account in {{region}}",
+      title:
+        "You already have a Vetchium account for {{country}}, stored in {{location}}",
       description:
-        "This email address is registered at another Vetchium region. Sign in there instead.",
+        "This email address is registered at another Vetchium location. Sign in there instead.",
       action: "Go to sign in",
     },
   },

@@ -1,8 +1,8 @@
 Hello {{.DisplayName}},
 
 Someone requested to sign up for Vetchium with this email address, but you
-already have an account in the {{.RegionLabel}} region. Sign in there
-instead:
+already have an account for {{.CountryName}}, stored in {{.LocationName}}.
+Sign in there instead:
 
 {{.ActionURL}}
 

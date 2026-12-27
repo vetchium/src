@@ -15,7 +15,7 @@ import {
   signupOrg,
 } from "../lib/orgs-api.ts";
 import { accountMenu } from "../lib/orgs-ui.ts";
-import { ORGS_PORTAL } from "../lib/portals.ts";
+import { linkPlace, ORGS_PORTAL } from "../lib/portals.ts";
 import {
   chooseOption,
   chooseRegion,
@@ -118,7 +118,7 @@ test("invites people in bulk, reports each address, and the invitee joins", asyn
       });
       const token = await invitationToken(request, fresh);
       await guest.goto(
-        `${ORGS_PORTAL}/accept-invitation?region=sgp&token=${token}`,
+        `${ORGS_PORTAL}/accept-invitation?${linkPlace("sgp")}&token=${token}`,
       );
       await expect(guest.getByTestId("invitation-domain")).toHaveText(
         org.domain,
@@ -147,7 +147,7 @@ test("invites people in bulk, reports each address, and the invitee joins", asyn
 
 test("an invitation link that cannot be used says so", async ({ page }) => {
   await page.goto(
-    `${ORGS_PORTAL}/accept-invitation?region=sgp&token=${"a".repeat(64)}`,
+    `${ORGS_PORTAL}/accept-invitation?${linkPlace("sgp")}&token=${"a".repeat(64)}`,
   );
   await expect(
     page.getByText("This invitation is invalid, has expired", { exact: false }),

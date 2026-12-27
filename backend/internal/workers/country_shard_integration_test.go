@@ -11,7 +11,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	directoryspec "github.com/vetchium/src/typespec/directory"
+
 	"backend/internal/appconfig"
+	"backend/internal/countryshards"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/email"
@@ -23,6 +26,14 @@ type discardBlobs struct{}
 
 func (discardBlobs) Delete(context.Context, pgtype.UUID) error     { return nil }
 func (discardBlobs) DeleteLogo(context.Context, pgtype.UUID) error { return nil }
+
+type anyShard struct{}
+
+func (anyShard) Info(id countryshards.ID) (directoryspec.CountryShard, bool) {
+	return directoryspec.CountryShard{
+		CountryShardID: id, DataCountry: "SG", TenantID: "sgp",
+	}, true
+}
 
 // Every job takes the due rows of each country_shard in a transaction that
 // names that number (CS-WRT-005). The rows of number 1 and of number 2 are
@@ -253,6 +264,7 @@ func TestWorkerJobsHandleDueRowsOfTwoNumbersIntegration(t *testing.T) {
 			TenantID: "sgp", Renderer: renderer, Sender: &emailSenderStub{},
 			LeaseTTL: time.Minute, MaxAttempts: 3,
 			PublicBaseURL: "https://hub.example",
+			Location:      "singapore", Shards: anyShard{},
 		}, nil, nil)
 	worker.EnableOrgs(appconfig.Workers{}, OrgWork{Email: OrgEmailDelivery{
 		Renderer: orgRenderer, Sender: &emailSenderStub{},

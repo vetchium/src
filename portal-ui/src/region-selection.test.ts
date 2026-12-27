@@ -7,6 +7,7 @@ import {
   createRegionStore,
   createSessionAPIOrigin,
   initialRegion,
+  regionFromEmailLink,
   regionFromSearchParams,
 } from "./region-selection.ts";
 import { parseRegionTable } from "./regions.ts";
@@ -136,6 +137,21 @@ test("a link's region parameter must name exactly one known region", () => {
   assert.equal(read("region=usa1"), null);
   assert.equal(read("region=DEU"), null);
   assert.equal(read("region=deu&region=sgp"), null);
+});
+
+test("an emailed link must name a known country and location pair", () => {
+  const read = (query: string) =>
+    regionFromEmailLink(table, new URLSearchParams(query));
+  assert.equal(read("country=DE&location=germany&token=x"), "deu");
+  assert.equal(read("country=US&location=singapore"), "sgp");
+  assert.equal(read("country=DE&location=singapore"), null);
+  assert.equal(read("country=DE"), null);
+  assert.equal(read("location=germany"), null);
+  assert.equal(read("country=de&location=germany"), null);
+  assert.equal(read("country=DE&location=deu"), null);
+  assert.equal(read("country=DE&country=IN&location=germany"), null);
+  assert.equal(read("country=DE&location=germany&location=india"), null);
+  assert.equal(read("region=deu"), null);
 });
 
 test("session requests go to the session's region and nowhere else", () => {

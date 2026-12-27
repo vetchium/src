@@ -61,8 +61,8 @@ count. Any test may run at any moment, on any worker, repeatedly.
   overrides it).
 - A test signing in through a portal explicitly chooses its region on the page.
   `rememberRegion` sets preferences only for flows that use preselection.
-- Read emailed links with `emailedLinkToken` (checks `region=`) and open them as
-  emailed.
+- Read emailed links with `emailedLinkToken` (checks `location=`) and open them
+  as emailed; build one with `linkPlace`.
 
 ## Required coverage
 

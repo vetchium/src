@@ -3,7 +3,7 @@ import { useDateTimeFormat } from "@vetchium/portal-ui/date-time";
 import { useIdempotencyKey } from "@vetchium/portal-ui/idempotency";
 import { localized } from "@vetchium/portal-ui/localized";
 import { usePendingOperations } from "@vetchium/portal-ui/pending-operations";
-import { regionFromSearchParams } from "@vetchium/portal-ui/region-selection";
+import { regionFromEmailLink } from "@vetchium/portal-ui/region-selection";
 import {
   Alert,
   Button,
@@ -36,7 +36,7 @@ export function AcceptInvitationPage() {
   const { dateTime: formatDateTime } = useDateTimeFormat();
   const [search] = useSearchParams();
   const token = search.get("token") ?? "";
-  const region = regionFromSearchParams(regionTable, search);
+  const region = regionFromEmailLink(regionTable, search);
   const usable = isOpaqueToken(token) && region !== null;
   // Persisted per link so that a retry after a lost response replays the
   // acceptance rather than failing on a token the first attempt consumed.

@@ -12,8 +12,8 @@ which owns the directory commands, digest key, and claim protocol.
   language is the header's language at submit; never ask for it again.
 - Nothing typed leaves the browser, or enters a URL, before submit.
 - Send email, display name, and every later signup request only to the chosen
-  region; it issues and redeems the verification link, which names it with
-  `region=`.
+  region; it issues and redeems the verification link, which names the data
+  country and its location (CS-SGN-004).
 - The destination tenant owns admission. Its signup-enabled setting and active,
   admin-managed email-domain allowlist are authoritative. Check the allowlist
   in SQL at both initiation and completion, and recheck region eligibility at
@@ -48,33 +48,37 @@ which owns the directory commands, digest key, and claim protocol.
 - **GU-SIG-001** Compute the digest in Go and store it on the completion at
   prepare time and on `hub_users.email_digest` (unique). A failed completion
   records `failure_reason` (`expired` or `email_registered_elsewhere`) and, for
-  the latter, the `conflicting_home_tenant_id` when known.
+  the latter, the `conflicting_country_shard_id` when known.
 - The request-time answer is the same `202` whether the address is free,
   registered here, or registered at another tenant, so it never tests
   registration anywhere. Only mailbox-proven flows (the emailed notice, the
   completion) may reveal the home region. There is no unauthenticated
   homed-elsewhere answer at login — it would be an account-enumeration oracle.
-- **GU-SIG-002** Resolve the digest (`resolve-hub-account-email`) before the
-  idempotent transaction opens. When it names another tenant in the region
-  catalog, create no signup request; in the same statement queue a
-  `signup-registered-elsewhere` email and audit `hub.signup.rejected`
-  `{reason: email_registered_elsewhere, home_tenant_id, data_country}`.
-  Not found, this tenant, an unknown tenant, or an error take the normal path —
-  completion fails closed anyway.
-- **GU-SIG-003** The `signup-registered-elsewhere` email names the home region
-  by tenant id and links to sign-in there. It never carries a signup link.
+- **GU-SIG-002** Find the account of the address before the idempotent
+  transaction opens: a local user that is not `provisioning`, else
+  `resolve-hub-account-email` naming another tenant. For an account, create no
+  signup request, queue a `signup-already-registered` email in the same
+  statement, and audit `hub.signup.rejected` with `country_shard_id` and the
+  requested `data_country`; `reason` is `email_already_registered` here and
+  `email_registered_elsewhere` for another tenant. Not found, a tenant outside
+  the country table, or an error take the normal path, which creates nothing for
+  a local user; completion fails closed anyway.
+- **GU-SIG-003** The `signup-already-registered` email names the data country
+  and location of the account and links to sign-in with both (CS-SGN-004). It
+  never carries a signup link.
 - **GU-SIG-004** The completion sends the stored digest and `digest_key_id`
   with `reserve-hub-principal`. Check `directory-email-claim-conflict` before
   the handle-conflict branch and never rotate the handle for it — that loops
-  through rotation and then `202` forever. On that conflict, resolve the home
-  tenant (null on error) and, in one statement, fail the completion,
+  through rotation and then `202` forever. On that conflict, resolve the
+  account's `country_shard_id` (null on error) and, in one statement, fail the
+  completion,
   deactivate the request, and audit `hub.signup.rejected`. A replay of a failed
   completion returns the error its `failure_reason` recorded.
 - **GU-SIG-005** `completeSignup` answers that conflict with `409`
-  `hub-account-homed-elsewhere` carrying `tenant_id` and `hosting_country`.
-  When the home tenant is unknown or missing from the catalog, return the
-  invalid-signup-token problem instead. The portal names the region in the
-  viewer's language from `hosting_country` and offers sign-in there.
+  `hub-account-homed-elsewhere` carrying `data_country` and `location`. When
+  the account's tenant is unknown or missing from the country table, return the
+  invalid-signup-token problem instead. The portal names both in the viewer's
+  language and offers sign-in there.
 
 ## Identity and profile locality
 

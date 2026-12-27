@@ -1316,8 +1316,8 @@ CREATE TABLE vetchium.hub_signup_completions (
     ),
     -- Set only for the email_registered_elsewhere failure, and only when the
     -- coordinator's resolve-hub-account-email lookup itself succeeded.
-    conflicting_home_tenant_id text CHECK (
-        conflicting_home_tenant_id ~ '^[a-z][a-z0-9]{2,15}$'
+    conflicting_country_shard_id integer CHECK (
+        conflicting_country_shard_id > 0
     ),
     provisioning_expires_at timestamptz NOT NULL,
     attempt_count integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
@@ -1336,8 +1336,8 @@ CREATE TABLE vetchium.hub_signup_completions (
     CONSTRAINT hub_signup_completions_failure_check CHECK (
         (state = 'failed') = (failure_reason IS NOT NULL)
     ),
-    CONSTRAINT hub_signup_completions_conflicting_tenant_check CHECK (
-        conflicting_home_tenant_id IS NULL
+    CONSTRAINT hub_signup_completions_conflicting_shard_check CHECK (
+        conflicting_country_shard_id IS NULL
         OR failure_reason = 'email_registered_elsewhere'
     ),
     CONSTRAINT hub_signup_completions_times_check CHECK (
@@ -1481,7 +1481,7 @@ CREATE TABLE vetchium.hub_email_outbox (
     hub_email_outbox_id uuid NOT NULL DEFAULT gen_random_uuid(),
     kind text NOT NULL CHECK (kind IN (
         'signup',
-        'signup-registered-elsewhere',
+        'signup-already-registered',
         'password-reset',
         'professional-email-verification',
         'subscription-ending',

@@ -17,7 +17,7 @@ import {
   signupOrg,
   signupToken,
 } from "../lib/orgs-api.ts";
-import { ORGS_PORTAL, rememberRegion } from "../lib/portals.ts";
+import { linkPlace, ORGS_PORTAL, rememberRegion } from "../lib/portals.ts";
 import { chooseRegion, searchAndChooseOption } from "../lib/region-ui.ts";
 import { uniqueTestID } from "../lib/test-id.ts";
 
@@ -114,7 +114,7 @@ test("signs an Org up on one request page, then proves DNS and signs in", async 
       await orgEmailText(request, emailAddress, "DNS record"),
     );
     const linkEmail = await orgEmailText(request, emailAddress, "Complete");
-    const signupLink = `${ORGS_PORTAL}/complete-signup?region=sgp&token=${signupToken(linkEmail, "sgp")}`;
+    const signupLink = `${ORGS_PORTAL}/complete-signup?${linkPlace("sgp")}&token=${signupToken(linkEmail, "sgp")}`;
     expect(linkEmail).toContain(signupLink);
     await page.goto(signupLink);
     await expect(page.getByTestId("dns-record-name")).toHaveText(
@@ -238,7 +238,9 @@ test("the completion page still submits when the browser cannot check DNS", asyn
     await page.route("http://doh.vetchium.localhost/**", (route) =>
       route.fulfill({ status: 502 }),
     );
-    await page.goto(`${ORGS_PORTAL}/complete-signup?region=sgp&token=${token}`);
+    await page.goto(
+      `${ORGS_PORTAL}/complete-signup?${linkPlace("sgp")}&token=${token}`,
+    );
     await expect(page.getByTestId("signup-record-check")).toHaveAttribute(
       "data-result",
       "inconclusive",

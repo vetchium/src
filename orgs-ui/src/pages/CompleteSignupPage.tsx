@@ -3,7 +3,7 @@ import { useDateTimeFormat } from "@vetchium/portal-ui/date-time";
 import { useIdempotencyKey } from "@vetchium/portal-ui/idempotency";
 import { localized } from "@vetchium/portal-ui/localized";
 import { useHoldNavigation } from "@vetchium/portal-ui/pending-operations";
-import { regionFromSearchParams } from "@vetchium/portal-ui/region-selection";
+import { regionFromEmailLink } from "@vetchium/portal-ui/region-selection";
 import {
   Alert,
   App,
@@ -85,7 +85,7 @@ export function CompleteSignupPage() {
   const { dateTime: formatDateTime } = useDateTimeFormat();
   const [search] = useSearchParams();
   const token = search.get("token") ?? "";
-  const region = regionFromSearchParams(regionTable, search);
+  const region = regionFromEmailLink(regionTable, search);
   const tokenPresent =
     validateGetSignupDetailsRequest({ signup_token: token }).length === 0 &&
     region !== null;

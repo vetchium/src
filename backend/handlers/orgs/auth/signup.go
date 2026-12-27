@@ -167,7 +167,8 @@ func createSignupRequest(
 	linkPayload, err := orgmail.Encrypt(outboxKey, orgmail.Payload{
 		Domain: domain,
 		ActionURL: handlerauth.EmailLink(
-			s.PublicBaseURL, "/complete-signup", s.TenantID, linkToken,
+			s.PublicBaseURL, "/complete-signup",
+			request.DataCountry, s.Countries.Location(s.TenantID), linkToken,
 		),
 		ExpiresAt: expiresAt,
 	})

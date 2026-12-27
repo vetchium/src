@@ -14,6 +14,7 @@ import {
 } from "../lib/orgs-api.ts";
 import {
   emailedLinkToken,
+  linkPlace,
   ORGS_PORTAL,
   rememberRegion,
 } from "../lib/portals.ts";
@@ -33,7 +34,9 @@ async function openCompletion(page: Page) {
       },
     }),
   );
-  await page.goto(`${ORGS_PORTAL}/complete-signup?region=sgp&token=${token}`);
+  await page.goto(
+    `${ORGS_PORTAL}/complete-signup?${linkPlace("sgp")}&token=${token}`,
+  );
   const password = orgPassword();
   await page.getByLabel("Organization name").fill("Mocked Org");
   await page
@@ -124,7 +127,7 @@ test("a forgotten password is reset from the emailed link", async ({
     const email = await orgEmailText(request, org.emailAddress, "Reset");
     resetToken = emailedLinkToken(email, "/reset-password", api.tenant);
     expect(resetToken).toBeDefined();
-    const resetLink = `${ORGS_PORTAL}/reset-password?region=${api.tenant}&token=${resetToken}`;
+    const resetLink = `${ORGS_PORTAL}/reset-password?${linkPlace(api.tenant)}&token=${resetToken}`;
     expect(email).toContain(resetLink);
     const newPassword = orgPassword();
     await page.goto(resetLink);

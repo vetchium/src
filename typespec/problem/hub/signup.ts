@@ -29,8 +29,8 @@ export const HubAccountHomedElsewhereErrorType =
 
 export interface HubAccountHomedElsewhereDetails extends Details {
   type: typeof HubAccountHomedElsewhereErrorType;
-  tenant_id: string;
-  hosting_country: CountryCode;
+  data_country: CountryCode;
+  location: string;
 }
 
 export function isHubAccountHomedElsewhereProblem(
@@ -40,7 +40,7 @@ export function isHubAccountHomedElsewhereProblem(
   const problem = value as Record<string, unknown>;
   return (
     problem.type === HubAccountHomedElsewhereErrorType &&
-    typeof problem.tenant_id === "string" &&
-    isCountryCode(problem.hosting_country)
+    isCountryCode(problem.data_country) &&
+    typeof problem.location === "string"
   );
 }

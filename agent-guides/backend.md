@@ -72,7 +72,9 @@ Applies to API servers and workers under `backend/`.
   region.
 - Expand, then contract: an API addition ships to every region before any
   portal uses it; old behavior goes only after no published portal needs it.
-- Problems and emailed links name a region by tenant id, never by URL.
+- Problems and emailed links name a data country and a location, never a tenant
+  id, a number, or a URL ([`country-shards.md`](country-shards.md),
+  CS-GEN-004).
 - `docker-compose.json` and `docker-compose-ci.json` stay separate, with tenant
   blocks written out. Change both, and mirror new services in the `Tiltfile`.
 - Each API server, `workers`, and `global-coordinator` service in both compose

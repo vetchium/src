@@ -3384,6 +3384,10 @@
         {
           "source": "app_config_deu",
           "target": "/etc/vetchium/config.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -3452,6 +3456,10 @@
         {
           "source": "app_config_ind1",
           "target": "/etc/vetchium/config.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -3520,6 +3528,10 @@
         {
           "source": "app_config_sgp",
           "target": "/etc/vetchium/config.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -3588,6 +3600,10 @@
         {
           "source": "app_config_usa1",
           "target": "/etc/vetchium/config.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {

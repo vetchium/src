@@ -36,6 +36,9 @@ type Directory interface {
 	CountryShardID(
 		context.Context, common.CountryCode, directoryspec.TenantID,
 	) (directoryspec.CountryShardID, error)
+	CountryShard(
+		context.Context, directoryspec.CountryShardID,
+	) (directoryspec.CountryShard, error)
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
 	) (directoryclient.OrgDomainRoute, *problem.Details, error)

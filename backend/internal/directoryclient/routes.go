@@ -106,6 +106,24 @@ func (c *Client) CountryShardID(
 	)
 }
 
+// CountryShard returns the data country and tenant of a number.
+func (c *Client) CountryShard(
+	ctx context.Context, id directoryspec.CountryShardID,
+) (directoryspec.CountryShard, error) {
+	if shard, found := c.shards.Info(id); found {
+		return shard, nil
+	}
+	if err := c.shards.Refresh(ctx); err != nil {
+		return directoryspec.CountryShard{}, err
+	}
+	if shard, found := c.shards.Info(id); found {
+		return shard, nil
+	}
+	return directoryspec.CountryShard{}, fmt.Errorf(
+		"the directory has no country_shard %d", id,
+	)
+}
+
 // cachedPrincipal answers resolve-principal from the stored copy. Any failure
 // to read it falls back to the directory.
 func (c *Client) cachedPrincipal(

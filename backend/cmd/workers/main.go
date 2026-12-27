@@ -4,6 +4,7 @@ import (
 	"log/slog"
 
 	"backend/internal/appconfig"
+	"backend/internal/countrytable"
 	"backend/internal/db"
 	dbsqlc "backend/internal/db/sqlc"
 	"backend/internal/directoryclient"
@@ -80,6 +81,10 @@ func run(log *slog.Logger) error {
 	)
 	shards := directory.UseTenantCopy(pool, cfg.TenantID, "workers", log)
 	shards.Start(ctx, log, cfg.CountryShards.RefreshTimer, shards.Refresh)
+	countries, err := countrytable.Load(cfg.CountryTableFile)
+	if err != nil {
+		return err
+	}
 	accessKey, secretKey, err := cfg.ObjectStorage.Credentials()
 	if err != nil {
 		return err
@@ -119,6 +124,8 @@ func run(log *slog.Logger) error {
 			LeaseTTL:      cfg.Workers.HubEmailLeaseTTL,
 			MaxAttempts:   cfg.Workers.HubEmailMaxAttempts,
 			PublicBaseURL: cfg.HubAPIServer.PublicBaseURL,
+			Location:      countries.Location(cfg.TenantID),
+			Shards:        shards,
 		},
 		signupRecovery,
 		emailChangeRecovery,

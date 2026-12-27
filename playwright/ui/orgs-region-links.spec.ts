@@ -5,7 +5,7 @@ import {
   orgPassword,
   orgsIdempotencyKey,
 } from "../lib/orgs-api.ts";
-import { emailedLinkToken, ORGS_PORTAL } from "../lib/portals.ts";
+import { emailedLinkToken, linkPlace, ORGS_PORTAL } from "../lib/portals.ts";
 import {
   cleanupPasswordResetLedger,
   expect,
@@ -16,14 +16,22 @@ import {
 const token = "a".repeat(64);
 
 const invalidLinks = [
-  { name: "no region", query: `token=${token}` },
-  { name: "an upper-case region", query: `region=SGP&token=${token}` },
-  { name: "an unknown region", query: `region=nowhere&token=${token}` },
+  { name: "no country or location", query: `token=${token}` },
+  { name: "no location", query: `country=SG&token=${token}` },
   {
-    name: "a duplicated region",
-    query: `region=sgp&region=sgp&token=${token}`,
+    name: "an unknown location",
+    query: `country=SG&location=nowhere&token=${token}`,
   },
-  { name: "no token", query: "region=sgp" },
+  {
+    name: "a location that does not hold the country",
+    query: `country=DE&location=singapore&token=${token}`,
+  },
+  {
+    name: "a duplicated country",
+    query: `country=SG&country=SG&location=singapore&token=${token}`,
+  },
+  { name: "only the former region", query: `region=sgp&token=${token}` },
+  { name: "no token", query: "country=SG&location=singapore" },
 ];
 
 for (const { path, message } of [
@@ -64,14 +72,14 @@ test("an emailed Orgs reset link resets the password at the region it names", as
   const resetToken = emailedLinkToken(email, "/reset-password", "sgp");
   if (resetToken === undefined) throw new Error("no sgp reset link");
   expect(email).toContain(
-    `${ORGS_PORTAL}/reset-password?region=sgp&token=${resetToken}`,
+    `${ORGS_PORTAL}/reset-password?${linkPlace("sgp")}&token=${resetToken}`,
   );
 
   const hosts = recordRegionalAPIHosts(page);
   const password = orgPassword();
   try {
     await page.goto(
-      `${ORGS_PORTAL}/reset-password?region=sgp&token=${resetToken}`,
+      `${ORGS_PORTAL}/reset-password?${linkPlace("sgp")}&token=${resetToken}`,
     );
     await page.getByLabel("New password").fill(password);
     await page.getByLabel("Confirm password").fill(password);

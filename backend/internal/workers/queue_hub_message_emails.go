@@ -69,11 +69,15 @@ func queueHubMessageEmail(
 	if !ok {
 		return false, fmt.Errorf("unknown message notice kind %q", row.Kind)
 	}
+	country, err := delivery.dataCountry(number)
+	if err != nil {
+		return false, err
+	}
 	payload, err := json.Marshal(hubEmailPayload{
 		DisplayName: row.DisplayName,
 		AgencyName:  row.AgencyDisplayName,
 		MessagesURL: handlerauth.EmailLink(
-			delivery.PublicBaseURL, "/messages", tenantID, ""),
+			delivery.PublicBaseURL, "/messages", country, delivery.Location, ""),
 	})
 	if err != nil {
 		return false, err
