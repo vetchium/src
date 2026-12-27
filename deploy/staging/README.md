@@ -121,6 +121,9 @@ password is, and short notes on mail, signup, administrators, and data;
   and `check` with `country-table.json`. A failed check stops the deploy.
   `apply` never changes or removes a row.
 
+- A staging database created before `country_shards` needs `make staging-clean`
+  once: that release changes the first migration, which never runs again on an
+  existing database.
 - `.secrets/` and the Docker volumes belong together: the databases and object
   stores were initialized with those secrets. Back up or delete both; never
   delete `.secrets/` alone.

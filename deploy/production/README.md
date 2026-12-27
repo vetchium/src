@@ -8,7 +8,8 @@ PostgreSQL. The Hub and Orgs portals are static sites on a static-file host
 ([Global portals](#global-portals)).
 
 Images come from the registry; nothing is built here. `country-table.json` is
-the country table, mounted into `hub-api` and `orgs-api` for signup admission.
+the country table, mounted into `global-coordinator`, `hub-api`, `orgs-api`,
+and `workers`.
 
 ## Layout
 
@@ -25,6 +26,17 @@ Staging is in [`../staging/`](../staging/README.md). Development and CI use
 `docker-compose.json`, `docker-compose-ci.json`, and `config/` at the
 repository root.
 
+## Order of a first deployment
+
+1. [Deploy the coordinator](#deploy-the-coordinator). On an empty directory the
+   deploy ends with a failed `check`; this is expected.
+2. On the coordinator host, run `make country-shards-apply`, then
+   `make country-shards-check`.
+3. [Deploy each region](#deploy-a-region). `hub-api`, `orgs-api`, and
+   `mesh-api` stay unhealthy until they have read the `country_shards` from the
+   coordinator, so without steps 1 and 2 the deploy does not finish.
+4. Publish the [global portals](#global-portals).
+
 ## Deploy a region
 
 On the Linux host, after its [mesh firewall](#mesh-network) is in place:
@@ -36,10 +48,11 @@ make deploy REGION=sgp TAG=v1.2.3 IDENTITY_DIGEST_KEY_FILE=/path/to/identity_dig
 
 The Makefile initializes Swarm and creates missing secrets: database
 passwords, `<region>_admin_credential_key`, `<region>_orgs_credential_key`,
-`<region>_mesh_credential`, and the three SeaweedFS S3 secrets. It runs
-migrations before `docker stack deploy`; a failed migration leaves the running
-stack untouched. Changing `config.json` or `traefik.json` rolls the services
-that mount it.
+`<region>_mesh_credential`, and the three SeaweedFS S3 secrets. For a running
+region it runs migrations before `docker stack deploy`; a failed migration
+leaves the running stack untouched. A first deploy starts the stack and then
+migrates it. Changing `config.json`, `traefik.json`, or `country-table.json`
+rolls the services that mount it.
 
 | Variable | Notes |
 | --- | --- |
@@ -59,7 +72,8 @@ them from `.env`.
 
 ## Deploy the coordinator
 
-Once, on its own host:
+On its own host, for the first deployment, each new release, and each change of
+`country-table.json`:
 
 ```bash
 make deploy-global-coordinator TAG=v1.2.3 \
@@ -79,6 +93,25 @@ make country-shards-check
 `apply` only adds rows; it never changes or removes one, and the numbers it
 assigns are permanent. A row that `check` reports as not in the table is not
 removed by any command.
+
+## Add a country or a region
+
+A change to `country-table.json` adds a country, another tenant for a country,
+or a region. Never remove a (country, tenant) pair or move it to another tenant:
+no command changes or removes a row of the directory.
+
+1. Make the same change in `portal-ui/src/regions/production.json`. A new region
+   also needs its directory here, its entries in the Hub and Orgs portal region
+   tables, a display name for its `location` in every portal and email locale,
+   and its [mesh network](#mesh-network) items.
+2. From the repository root, run the repository test:
+   `(cd backend && go test ./internal/appconfig)`.
+3. Deploy the coordinator with the new table. Its `check` fails on the missing
+   rows.
+4. On the coordinator host, run `make country-shards-apply`, then
+   `make country-shards-check`.
+5. Deploy every region, a new one included.
+6. Publish the portals.
 
 ## Data countries
 
