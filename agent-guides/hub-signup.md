@@ -178,8 +178,9 @@ which owns the directory commands, digest key, and claim protocol.
 
 ## Region selection
 
-The Hub portal is one global site, so the visitor picks the region in the
-browser before entering anything personal; see `ui.md` for the mechanism.
+The Hub portal is one global site, so the signup form's data country, and
+location where asked, name the tenant in the browser before anything is sent;
+see `ui.md` for the mechanism.
 
 - Eligible regions are the tenants that the compiled-in country table lists for
   the country ([`country-shards.md`](country-shards.md), CS-TAB) with

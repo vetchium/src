@@ -49,7 +49,7 @@ test("agency person page: found by alias at its handle, a note makes the Contact
 
     try {
       // 1. Sign in to Orgs UI as provider owner
-      await signIn(page, provider.org, provider.tenant);
+      await signIn(page, provider.org);
 
       // 2. Contacts offers to find a person while it holds none.
       await page.goto(`${ORGS_PORTAL}/sourcing/contacts`);
@@ -324,7 +324,7 @@ test("an agent works from their own Jobs, looks across the agency by colleague a
       ["org:fulfil_engagements"],
     );
 
-    await signIn(page, provider.org, provider.tenant);
+    await signIn(page, provider.org);
     const dropdown = page.locator(".ant-select-dropdown:visible");
     const row = page.getByRole("row", { name: new RegExp(openingTitle) });
 
@@ -458,7 +458,7 @@ test("chat requests: an agency sends from a Job, meets each refusal, answers peo
     const bo = agency.person("sgp", "Bo Busy");
     const wen = agency.person("sgp", "Wen Waits");
 
-    await signIn(page, provider.org, provider.tenant);
+    await signIn(page, provider.org);
     const fromJob = async (handle: string) => {
       await page.goto(jobPath);
       await page.getByRole("button", { name: "Send chat request" }).click();
@@ -712,7 +712,7 @@ test("Jobs filter by tag under More filters, kept in the URL, and Job detail sho
     });
     expect(revised.status(), await revised.text()).toBe(200);
 
-    await signIn(page, provider.org, provider.tenant);
+    await signIn(page, provider.org);
     await page.goto(`${ORGS_PORTAL}/sourcing/jobs?owner=all`);
     await expect(page.getByRole("link", { name: "Designer" })).toBeVisible();
     await page.getByRole("button", { name: "More filters" }).click();

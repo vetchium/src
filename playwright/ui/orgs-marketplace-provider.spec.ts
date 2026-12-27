@@ -29,7 +29,7 @@ test("shows the plan gate on /listings when on the Free plan", async ({
   await withProvider(
     request,
     async ({ org, tenant }) => {
-      await signIn(page, org, tenant);
+      await signIn(page, org);
       await page.goto(`${ORGS_PORTAL}/listings`);
       await expect(
         page.getByRole("heading", {
@@ -54,7 +54,7 @@ test("creates, edits, publishes, and unlists a service listing", async ({
   await withProvider(
     request,
     async ({ org, tenant }) => {
-      await signIn(page, org, tenant);
+      await signIn(page, org);
       await page.goto(`${ORGS_PORTAL}/listings`);
       await expect(
         page.getByRole("heading", { name: "Listings", exact: true }),
@@ -136,7 +136,7 @@ test("accepts a client proposal, edits own reference, exports statement CSV, and
     );
     await asProvider(pair, proposed.id, 1);
 
-    await signIn(page, pair.provider.org, pair.provider.tenant);
+    await signIn(page, pair.provider.org);
 
     // Open Clients page
     await page.goto(`${ORGS_PORTAL}/interviewing/clients`);
@@ -206,7 +206,7 @@ test("schedules and gives feedback on routed interview work", async ({
     );
     await route(world, appDetail, interview.id);
 
-    await signIn(page, world.pair.provider.org, world.pair.provider.tenant);
+    await signIn(page, world.pair.provider.org);
 
     // Open Work queue page
     await page.goto(`${ORGS_PORTAL}/interviewing/work`);
@@ -328,7 +328,7 @@ test("records a background check outcome on routed work once consent is given", 
       );
     expect(requested.status()).toBe(200);
 
-    await signIn(page, world.pair.provider.org, world.pair.provider.tenant);
+    await signIn(page, world.pair.provider.org);
 
     // Open Work queue page
     await page.goto(`${ORGS_PORTAL}/background-check/work`);

@@ -1,6 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
+import { DataLocation } from "@vetchium/portal-ui/data-location";
 import { useIdempotencyKey } from "@vetchium/portal-ui/idempotency";
 import { localized } from "@vetchium/portal-ui/localized";
+import { findRegion } from "@vetchium/portal-ui/region-selection";
 import { countryTenants } from "@vetchium/portal-ui/regions";
 import {
   Alert,
@@ -13,6 +15,7 @@ import {
   Steps,
   Typography,
 } from "antd";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { CountryCode } from "typespec/common/localization";
 import {
@@ -41,25 +44,42 @@ interface RequestValues {
 
 const localPartID = "signup-local-part";
 
-/** Asks the chosen region for the DNS instructions and the private signup
- * link. The domain comes first and fixes the address's domain, because the
+const locationTranslations = {
+  location: "signup.location",
+  stored: "signup.stored",
+  staysPut: "signup.staysPut",
+  locationNames: "location",
+} as const;
+
+/** The tenants that hold `country` and accept Org signup, the preferred one
+ * first. The destination tenant still decides admission. */
+function eligibleRegions(country: string | undefined) {
+  return countryTenants(regionTable, country).flatMap((tenantId) => {
+    const region = findRegion(regionTable, tenantId);
+    return region?.orgSignupEnabled ? [region] : [];
+  });
+}
+
+/** Asks the tenant for the data country for the DNS instructions and the
+ * private signup link. The domain fixes the address's domain, because the
  * signup claims exactly the address's domain. */
-export function SignupRequestForm({
-  tenantId,
-  onSent,
-  onSubmittingChange,
-}: {
-  tenantId: string | undefined;
-  onSent: () => void;
-  onSubmittingChange: (submitting: boolean) => void;
-}) {
+export function SignupRequestForm({ onSent }: { onSent: () => void }) {
   const { t } = useTranslation();
   const { language } = usePreferences();
+  const [form] = Form.useForm<RequestValues>();
+  const country = Form.useWatch("data_country", form);
+  const [chosen, setChosen] = useState<string>();
+  const options = eligibleRegions(country);
+  const selected =
+    options.find((region) => region.tenantId === chosen) ?? options[0];
+  const tenantId = selected?.tenantId;
+  // Before a country names the tenant, refuse only what every tenant refuses.
   const allowSpecialUseDomains =
     tenantId === undefined
-      ? false
+      ? regionTable.tenants.some(
+          (region) => orgRegionSettings(region.tenantId).allowSpecialUseDomains,
+        )
       : orgRegionSettings(tenantId).allowSpecialUseDomains;
-  const [form] = Form.useForm<RequestValues>();
   const admittedDomain = (value: string): string | null => {
     const normalized = normalizeOrgDomain(value);
     return isOrgDomain(normalized) &&
@@ -69,20 +89,30 @@ export function SignupRequestForm({
   };
   const domain = admittedDomain(Form.useWatch("domain", form) ?? "");
   const key = useIdempotencyKey();
+  const lastPayload = useRef<string | null>(null);
   const signup = useMutation({
-    mutationFn: (request: RequestSignupRequest) => {
-      if (tenantId === undefined) throw new Error("Region is required");
-      onSubmittingChange(true);
+    mutationFn: ({
+      request,
+      tenantId,
+    }: {
+      request: RequestSignupRequest;
+      tenantId: string;
+    }) => {
+      const payload = JSON.stringify([request, tenantId]);
+      if (lastPayload.current !== null && lastPayload.current !== payload) {
+        key.rotate();
+      }
+      lastPayload.current = payload;
       return orgsAPI.requestSignup(request, key.current(), tenantId);
     },
     onSuccess: () => {
       key.rotate();
+      lastPayload.current = null;
       onSent();
     },
     onError: (error) => {
       if (isDefiniteRefusal(error)) key.rotate();
     },
-    onSettled: () => onSubmittingChange(false),
   });
 
   const request = (values: RequestValues): RequestSignupRequest =>
@@ -93,7 +123,7 @@ export function SignupRequestForm({
     });
 
   if (signup.isSuccess && signup.variables !== undefined) {
-    const sent = signup.variables;
+    const sent = signup.variables.request;
     return (
       <Flex orientation="vertical" gap="middle" data-testid="signup-sent">
         <Alert
@@ -128,13 +158,50 @@ export function SignupRequestForm({
       <Form<RequestValues>
         form={form}
         layout="vertical"
-        disabled={tenantId === undefined}
-        onFinish={(values) => signup.mutate(request(values))}
+        onFinish={(values) => {
+          if (tenantId === undefined || signup.isPending) return;
+          signup.mutate({ request: request(values), tenantId });
+        }}
       >
+        <Form.Item
+          name="data_country"
+          label={t("fields.orgCountry")}
+          extra={t("signup.countryHelp")}
+          rules={[
+            { required: true, message: localized("validation.required") },
+            {
+              validator: (_, value: string | undefined) =>
+                value === undefined || eligibleRegions(value).length > 0
+                  ? Promise.resolve()
+                  : Promise.reject(localized("signup.countryNotOpen")),
+            },
+          ]}
+        >
+          <Select
+            autoFocus
+            showSearch={{ optionFilterProp: "label" }}
+            placeholder={t("signup.countryPlaceholder")}
+            options={countryOptions(language)}
+            onChange={() => setChosen(undefined)}
+          />
+        </Form.Item>
+        {selected === undefined ? null : (
+          <Form.Item>
+            <DataLocation
+              regions={options}
+              selected={selected}
+              disabled={signup.isPending}
+              onSelect={setChosen}
+              translations={locationTranslations}
+            />
+          </Form.Item>
+        )}
         <Form.Item
           name="domain"
           label={t("fields.domain")}
           extra={t("signup.domainHelp")}
+          // Which domains are admitted depends on the tenant of the country.
+          dependencies={["data_country"]}
           rules={[
             { required: true, message: localized("validation.required") },
             {
@@ -154,7 +221,7 @@ export function SignupRequestForm({
             },
           ]}
         >
-          <Input autoComplete="off" inputMode="url" autoFocus />
+          <Input autoComplete="off" inputMode="url" />
         </Form.Item>
         <Form.Item
           label={t("signup.emailLabel")}
@@ -208,21 +275,6 @@ export function SignupRequestForm({
               @{shownDomain}
             </Space.Addon>
           </Space.Compact>
-        </Form.Item>
-        <Form.Item
-          name="data_country"
-          label={t("fields.orgCountry")}
-          extra={t("signup.countryHelp")}
-          rules={[
-            { required: true, message: localized("validation.required") },
-          ]}
-        >
-          <Select
-            showSearch={{ optionFilterProp: "label" }}
-            options={countryOptions(language).filter(({ value }) =>
-              countryTenants(regionTable, value).includes(tenantId ?? ""),
-            )}
-          />
         </Form.Item>
         <Typography.Paragraph strong>
           {t("signup.steps.title")}

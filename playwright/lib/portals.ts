@@ -1,4 +1,3 @@
-import type { BrowserContext } from "@playwright/test";
 import type { TestTenant } from "./admin-db.ts";
 
 // One global Hub and Orgs portal serve every region; each region's API lives
@@ -8,30 +7,6 @@ export const ORGS_PORTAL = "http://orgs.vetchium.localhost";
 
 export function apiOrigin(tenant: TestTenant): string {
   return `http://${tenant}.api.vetchium.localhost`;
-}
-
-// The Orgs regional preference used by signup and password recovery.
-const regionKeys = {
-  orgs: "vetchium.orgs.region",
-} as const;
-
-/**
- * Starts every page in `context` with `tenant` remembered as the portal's
- * preference. Orgs sign-in ignores it and requires a choice on the page.
- */
-export async function rememberRegion(
-  context: BrowserContext,
-  portal: keyof typeof regionKeys,
-  tenant: TestTenant,
-): Promise<void> {
-  await context.addInitScript(
-    ([key, value]) => {
-      if (globalThis.localStorage.getItem(key) === null) {
-        globalThis.localStorage.setItem(key, value);
-      }
-    },
-    [regionKeys[portal], tenant] as const,
-  );
 }
 
 const locations = {

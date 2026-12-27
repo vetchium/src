@@ -55,7 +55,6 @@ for (const { path, message } of [
 }
 
 test("an emailed Orgs reset link resets the password at the region it names", async ({
-  context,
   org,
   page,
   request,
@@ -88,10 +87,6 @@ test("an emailed Orgs reset link resets the password at the region it names", as
     await expect(page.getByTestId("reset-password-done")).toBeVisible();
     expect(new Set(hosts)).toEqual(new Set(["sgp.api.vetchium.localhost"]));
     await loginOrg(api, { ...signedUp, password });
-
-    const next = await context.newPage();
-    await next.goto(`${ORGS_PORTAL}/login`);
-    await expect(next.getByRole("button", { name: "Sign in" })).toBeDisabled();
   } finally {
     cleanupPasswordResetLedger("orgs", "sgp", resetToken);
   }

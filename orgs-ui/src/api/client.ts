@@ -39,6 +39,7 @@ interface RequestOptions {
   /** The region a signed-out flow talks to: the page's picker or an emailed
    * link. Such a request carries no session token unless `token` is given. */
   tenantId?: string;
+  signal?: AbortSignal;
   token?: string | null;
 }
 
@@ -70,6 +71,7 @@ export function apiRequest<Response>(
     headers,
     method: options.method,
     origin,
+    signal: options.signal,
     token: options.token,
   });
 }

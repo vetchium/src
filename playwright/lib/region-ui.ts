@@ -33,15 +33,8 @@ const REGION_COUNTRIES = {
   usa1: "United States",
 } as const satisfies Record<TestTenant, string>;
 
-/** How the portal `page` shows names a CI region in English: Hub by its
- * hosting country, Orgs with the tenant id beside it. */
-function regionLabel(page: Page, tenant: TestTenant): string {
-  const country = REGION_COUNTRIES[tenant];
-  return new URL(page.url()).origin === HUB_PORTAL
-    ? country
-    : `${country} (${tenant})`;
-}
-
+/** Hub user search's picker, which names a CI region by its hosting
+ * country. */
 export function regionPicker(page: Page) {
   return page.getByRole("combobox", { name: "Region" });
 }
@@ -74,7 +67,7 @@ export async function searchAndChooseOption(
 }
 
 export function chooseRegion(page: Page, tenant: TestTenant): Promise<void> {
-  return chooseOption(page, regionPicker(page), regionLabel(page, tenant));
+  return chooseOption(page, regionPicker(page), REGION_COUNTRIES[tenant]);
 }
 
 /** antd renders the selected option as the title of the combobox's
@@ -85,7 +78,7 @@ export async function expectSelectedRegion(
 ): Promise<void> {
   await expect(regionPicker(page).locator("..")).toHaveAttribute(
     "title",
-    regionLabel(page, tenant),
+    REGION_COUNTRIES[tenant],
   );
 }
 

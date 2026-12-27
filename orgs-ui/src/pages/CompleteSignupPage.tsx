@@ -37,7 +37,7 @@ import {
 import { getProblemType, isDefiniteRefusal } from "../api/client";
 import { orgsAPI } from "../api/orgs";
 import { loginPath, paths } from "../app/paths";
-import { regionStore, regionTable } from "../app/regions";
+import { regionTable } from "../app/regions";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { DnsRecord } from "../features/domain/DnsRecord";
 import { SignupRecordCheck } from "../features/signup/SignupRecordCheck";
@@ -111,7 +111,6 @@ export function CompleteSignupPage() {
       if ("domain" in result) {
         key.rotate();
         void message.success(t("completeSignup.success"));
-        if (region !== null) regionStore.remember(region);
         navigate(loginPath(result.domain), { replace: true });
       }
     },

@@ -31,9 +31,9 @@ invariant).
 
 ## Home tenant and admission
 
-- The Orgs portal is one global site; signup lists eligible regions on the
-  same page as the domain and email fields. Require a region selection before
-  entering the domain and email ([`ui.md`](ui.md)).
+- The Orgs portal is one global site. Signup asks the Org's primary country
+  first and states where its data will be stored; a location field appears only
+  when several tenants can take that country (CS-SGN-001, [`ui.md`](ui.md)).
 - A tenant accepts an Org only for a data country that the country table gives
   it; it checks this at request (`signup-country-not-available`).
 - The region table's `orgSignupEnabled` is advisory. The destination tenant's
@@ -232,14 +232,15 @@ by the `workers` schedule and check-now.
 
 ## Portal
 
-- The signup request form asks for the data country, among those the region
-  holds, the domain, and then only the address's local part with that domain
-  fixed, and explains the two emails, the TXT
-  record, and the private link before submission. The sent state offers no
-  way to change the address.
-- `orgs-ui` provides region choice, signup request, the private-link
+- The signup request form asks for the data country (and location), the
+  domain, and then only the address's local part with that domain fixed, and
+  explains the two emails, the TXT record, and the private link before
+  submission. The sent state offers no way to change the address.
+- Sign-in and forgot password ask for the domain and email address and find the
+  tenant with `find-org`; neither asks for a region.
+- `orgs-ui` provides signup request, the private-link
   completion page (which requires accepting the terms), the public terms
-  page, sign-in with a mandatory empty region picker, the TOTP
+  page, sign-in, the TOTP
   step, forgot and reset password, the
   signed-in shell, account security, the failing banner, and the suspended
   (restore-domain) screen, plus members and invitations, plans and billing,

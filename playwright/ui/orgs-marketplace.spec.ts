@@ -244,7 +244,7 @@ test("workspaces show the work the Org does and the user may do, and personal pa
 
     // Before the Org is a provider: hiring and administration only, with
     // Listings there so the Org can create its first.
-    await signIn(page, provider.org, provider.tenant);
+    await signIn(page, provider.org);
     await expect(sidebarPage(page, "Openings")).toBeVisible();
     await switcher.click();
     await expect(workspaceOptions).toHaveText(["Hiring", "Administration"]);
@@ -306,7 +306,7 @@ test("workspaces show the work the Org does and the user may do, and personal pa
 
     // Each page still needs its permission: one workspace, no switcher.
     await signOut(page);
-    await signIn(page, member, provider.tenant);
+    await signIn(page, member);
     await expect(sidebarPage(page, "Openings")).toBeVisible();
     await expect(switcher).toHaveCount(0);
     for (const name of ["Listings", "Jobs", "Contacts", "Work queue"]) {
@@ -362,7 +362,7 @@ test.describe("activity statements", () => {
       await expect(factRow.getByRole("cell").first()).toHaveText(shown);
 
       await signOut(page);
-      await signIn(page, provider.org, provider.tenant);
+      await signIn(page, provider.org);
       await page.goto(`${ORGS_PORTAL}/sourcing/clients/${sourcing.id}`);
       await expect(factRow.getByRole("cell").first()).toHaveText(shown);
     });

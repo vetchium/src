@@ -155,7 +155,7 @@ for (const answered of [false, true]) {
         (client) => client.domain,
         answered,
       );
-      await signIn(page, provider.org, provider.tenant);
+      await signIn(page, provider.org);
       await page.goto(`${ORGS_PORTAL}/sourcing/jobs?owner=all`);
       const options = shownOptions(page);
 
@@ -209,7 +209,7 @@ test("Enter picks the Job typed in full before the search answers", async ({
       const { search } = route.request().postDataJSON() as { search?: string };
       if (search === undefined) await route.continue();
     });
-    await signIn(page, provider.org, provider.tenant);
+    await signIn(page, provider.org);
     await page.goto(`${ORGS_PORTAL}/sourcing/contacts/${handle}`);
     await page.getByRole("button", { name: "Send chat request" }).click();
     const dialog = page.getByRole("dialog", { name: "Send chat request" });
@@ -257,7 +257,7 @@ for (const deleted of [false, true]) {
         await route.fulfill({ response, json: { ...body, items } });
       });
       const { provider } = agency.pair;
-      await signIn(page, provider.org, provider.tenant);
+      await signIn(page, provider.org);
       const [{ opening_number }] = agency.openings;
       await page.goto(
         `${ORGS_PORTAL}/sourcing/jobs/${agency.engagementID}/${opening_number}`,

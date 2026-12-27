@@ -133,9 +133,10 @@ export const de = {
     idempotencyConflict:
       "Diese Aktion wurde bereits mit anderen Angaben gesendet. Laden Sie die Seite neu und versuchen Sie es erneut.",
     signupCountryNotAvailable:
-      "Diese Region nimmt für dieses Land keine Registrierungen an. Wählen Sie eine andere Region.",
+      "Dieser Standort nimmt für dieses Land keine Registrierungen an. Wählen Sie einen anderen Standort oder versuchen Sie es später erneut.",
     signupUnavailable:
-      "Diese Region nimmt derzeit keine Registrierungen von Organisationen an.",
+      "Dieser Standort nimmt derzeit keine Registrierungen von Organisationen an.",
+    domainUnknown: "Keine Organisation verwendet diese Domain.",
     signupDomainBlocked:
       "Mit dieser Domain kann keine Organisation registriert werden. Öffentliche E-Mail-Anbieter und reservierte Namen wie .test oder .example werden nicht akzeptiert. Verwenden Sie die eigene Domain Ihrer Organisation.",
     domainAlreadyOwned:
@@ -147,7 +148,7 @@ export const de = {
     directoryUnavailable:
       "Die Inhaberschaft der Domain kann gerade nicht geprüft werden. Versuchen Sie es in einigen Minuten erneut.",
     invalidCredentials:
-      "Die Organisationsdomain, E-Mail-Adresse oder das Passwort ist falsch, oder die falsche Region wurde ausgewählt.",
+      "Die Organisationsdomain, E-Mail-Adresse oder das Passwort ist falsch.",
     userDisabled:
       "Dieses Konto ist deaktiviert. Wenden Sie sich an einen Superadmin Ihrer Organisation.",
     incorrectPassword: "Das Passwort wurde nicht akzeptiert.",
@@ -199,13 +200,15 @@ export const de = {
   signup: {
     countryHelp:
       "Wo die Organisation ihren Sitz hat. Neue Stellenanzeigen übernehmen es als Land der Beschäftigung.",
-    regionDescription:
-      "Wählen Sie, wo die Daten Ihrer Organisation gespeichert werden. Geben Sie anschließend Ihre Domain und E-Mail-Adresse ein.",
-    selectRegion: "Region auswählen",
-    regionLabel: "Region",
-    regionOption: "{{region}} ({{tenant}})",
-    noRegions:
-      "Derzeit nimmt keine Region Registrierungen von Organisationen an.",
+    countryPlaceholder: "Land auswählen",
+    countryNotOpen:
+      "In diesem Land können sich noch keine Organisationen registrieren.",
+    location: "Standort Ihrer Daten",
+    stored:
+      "Die Daten Ihrer Organisation werden hier gespeichert: {{location}}.",
+    staysPut:
+      "Ändern Sie später das Land der Organisation, bleiben ihre Daten dort.",
+    noRegions: "Derzeit können sich keine Organisationen registrieren.",
     documentTitle: "Registrieren | Vetchium für Organisationen",
     title: "Organisation registrieren",
     description:
@@ -332,10 +335,15 @@ export const de = {
     singapore: "Singapur",
     "us-east": "USA Ost",
   },
-  region: {
-    label: "Region",
-    help: "Das Konto Ihrer Organisation befindet sich in genau einer Region. Wählen Sie die Region, in der sie sich registriert hat.",
-    option: "{{country}} ({{tenantId}})",
+  homeCountry: {
+    notice:
+      "Wir können Ihre Organisation gerade nicht automatisch finden. Wählen Sie das Land, in dem ihre Daten liegen, und senden Sie erneut.",
+    country: "Land, in dem die Daten liegen",
+    countryPlaceholder: "Land auswählen",
+    countryRequired: "Wählen Sie das Land, in dem die Daten liegen.",
+    location: "Standort der Daten",
+    locationPlaceholder: "Standort auswählen",
+    locationRequired: "Wählen Sie den Standort der Daten.",
   },
   login: {
     documentTitle: "Anmelden | Vetchium für Organisationen",

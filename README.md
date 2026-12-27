@@ -10,8 +10,8 @@
 A professional networking and jobs platform. Each region (`sgp`, `usa1`, `deu`,
 `ind1`) runs an isolated stack: database, object store, APIs, workers, and the
 Admin portal. The Hub and Orgs portals are one static site each, shared by all
-regions. Hub sign-in finds the region from the email address; on the Orgs
-portal the user picks it.
+regions. Sign-in finds the region from the Hub email address or the Org
+domain.
 
 ## Requirements
 

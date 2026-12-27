@@ -13,7 +13,6 @@ import {
 } from "../lib/orgs-api.ts";
 import { accountMenu, chooseWorkspace, sidebarPage } from "../lib/orgs-ui.ts";
 import { ORGS_PORTAL } from "../lib/portals.ts";
-import { chooseRegion } from "../lib/region-ui.ts";
 
 async function signIn(
   page: Page,
@@ -22,7 +21,6 @@ async function signIn(
   await page.goto(`${ORGS_PORTAL}/login?domain=${user.domain}`);
   await page.getByLabel("Email address").fill(user.emailAddress);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
-  await chooseRegion(page, "sgp");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(accountMenu(page)).toBeVisible();
 }

@@ -1,4 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
+import type { HomeCountryChoice } from "@vetchium/portal-ui/account-lookup";
 import { useIdempotencyKey } from "@vetchium/portal-ui/idempotency";
 import { localized } from "@vetchium/portal-ui/localized";
 import { Alert, Button, Card, Flex, Form, Input, Typography } from "antd";
@@ -13,20 +14,26 @@ import { isDefiniteRefusal } from "../api/client";
 import { orgsAPI } from "../api/orgs";
 import { loginPath } from "../app/paths";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
-import {
-  RegionField,
-  useSelectedRegion,
-} from "../features/regions/RegionField";
+import { useOrgHomeTenant } from "../features/regions/useOrgHomeTenant";
+
+type ForgotPasswordValues = RequestPasswordResetRequest & HomeCountryChoice;
 
 export function ForgotPasswordPage() {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const prefilledDomain = normalizeOrgDomain(searchParams.get("domain") ?? "");
   const key = useIdempotencyKey();
-  const [region, setRegion] = useSelectedRegion();
+  const home = useOrgHomeTenant();
   const request = useMutation({
-    mutationFn: (body: RequestPasswordResetRequest) =>
-      orgsAPI.requestPasswordReset(body, key.current(), region),
+    mutationFn: async ({
+      data_country,
+      location,
+      ...values
+    }: ForgotPasswordValues) => {
+      const body = normalizeRequestPasswordResetRequest(values);
+      const tenantId = await home.find(body.domain, { data_country, location });
+      return orgsAPI.requestPasswordReset(body, key.current(), tenantId);
+    },
     onSuccess: () => key.rotate(),
     onError: (error) => {
       if (isDefiniteRefusal(error)) key.rotate();
@@ -54,19 +61,12 @@ export function ForgotPasswordPage() {
           </div>
         ) : (
           <>
-            <APIErrorAlert error={request.error} />
-            <Form<RequestPasswordResetRequest>
+            <APIErrorAlert error={home.shownError(request.error)} />
+            <Form<ForgotPasswordValues>
               layout="vertical"
               initialValues={{ domain: prefilledDomain }}
-              onFinish={(values) =>
-                request.mutate(normalizeRequestPasswordResetRequest(values))
-              }
+              onFinish={(values) => request.mutate(values)}
             >
-              <RegionField
-                value={region}
-                onChange={setRegion}
-                disabled={request.isPending}
-              />
               <Form.Item
                 name="domain"
                 label={t("fields.domain")}
@@ -101,6 +101,7 @@ export function ForgotPasswordPage() {
               >
                 <Input autoComplete="username" inputMode="email" />
               </Form.Item>
+              {home.fields(request.isPending)}
               <Button
                 type="primary"
                 htmlType="submit"
@@ -114,8 +115,11 @@ export function ForgotPasswordPage() {
         )}
         <Link
           to={loginPath(
-            request.variables?.domain ??
-              (isOrgDomain(prefilledDomain) ? prefilledDomain : undefined),
+            request.variables === undefined
+              ? isOrgDomain(prefilledDomain)
+                ? prefilledDomain
+                : undefined
+              : normalizeOrgDomain(request.variables.domain),
           )}
         >
           {t("common.backToSignIn")}

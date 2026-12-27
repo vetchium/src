@@ -17,8 +17,8 @@ import {
   signupOrg,
   signupToken,
 } from "../lib/orgs-api.ts";
-import { linkPlace, ORGS_PORTAL, rememberRegion } from "../lib/portals.ts";
-import { chooseRegion, searchAndChooseOption } from "../lib/region-ui.ts";
+import { linkPlace, ORGS_PORTAL } from "../lib/portals.ts";
+import { chooseOption, searchAndChooseOption } from "../lib/region-ui.ts";
 import { uniqueTestID } from "../lib/test-id.ts";
 
 // Lifecycle tests wait for the CI re-verification timings (2s checks, 8s
@@ -33,153 +33,190 @@ test("old two-step signup links open the single signup page", async ({
   await expect(page.getByRole("button", { name: /Continue in/ })).toHaveCount(
     0,
   );
-  await expect(page.getByLabel("Organization domain")).toBeDisabled();
+  await expect(countryField(page)).toBeFocused();
+  await expect(page.getByTestId("signup-location")).toHaveCount(0);
 });
 
-test("sign-in focuses the required region before credentials", async ({
+test("sign-in focuses the first field that is still empty", async ({
   page,
 }) => {
   await page.goto(`${ORGS_PORTAL}/login`);
-  await expect(page.getByRole("combobox", { name: "Region" })).toBeFocused();
+  await expect(page.getByLabel("Organization domain")).toBeFocused();
 
   await page.goto(`${ORGS_PORTAL}/login?domain=example.com`);
-  await expect(page.getByRole("combobox", { name: "Region" })).toBeFocused();
+  await expect(page.getByLabel("Email address")).toBeFocused();
 });
 
-/** Signs in using an explicit region choice. */
+const countryField = (page: Page) =>
+  page.getByRole("combobox", { name: "Country" });
+
+const storedIn = (location: string) =>
+  `Your organization's data will be stored in ${location}. Changing the organization's country later does not move its data.`;
+
 async function signIn(
   page: Page,
   org: Pick<SignedUpOrg, "domain" | "emailAddress" | "password">,
-  region: "sgp" | "usa1" = "sgp",
 ) {
   await page.goto(`${ORGS_PORTAL}/login?domain=${org.domain}`);
   await expect(page.getByLabel("Organization domain")).toHaveValue(org.domain);
   await page.getByLabel("Email address").fill(org.emailAddress);
   await page.getByLabel("Password", { exact: true }).fill(org.password);
-  await chooseRegion(page, region);
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
-test("signs an Org up on one request page, then proves DNS and signs in", async ({
-  context,
+test("signup states where the data is stored, and asks only when the country has two locations", async ({
   page,
-  request,
 }) => {
-  const domain = uniqueOrgDomain();
-  const emailAddress = `it@${domain}`;
-  try {
-    await rememberRegion(context, "orgs", "sgp");
-    await page.goto(`${ORGS_PORTAL}/signup`);
-    const region = page.getByRole("combobox", { name: "Region" });
-    await expect(page.getByText("Select a region")).toBeVisible();
-
-    // The steps explain the DNS proof before anything is sent.
-    await expect(page.getByTestId("signup-steps")).toContainText(
-      "Publish the TXT record",
-    );
-    const localPart = page.getByLabel("Your email address");
-    await expect(localPart).toBeDisabled();
-    await region.click();
-    await page.getByText("Singapore (sgp)", { exact: true }).click();
-    await expect(page).toHaveURL(`${ORGS_PORTAL}/signup`);
-    const domainField = page.getByLabel("Organization domain");
-    await expect(domainField).toBeEnabled();
-    await domainField.fill(domain.toUpperCase());
-    await expect(page.getByTestId("signup-email-domain")).toHaveText(
-      `@${domain}`,
-    );
-    await expect(page.getByTestId("signup-steps")).toContainText(domain);
-    await localPart.fill("it");
-    // The country is required, so nothing is sent until it is chosen.
-    const requests: string[] = [];
-    page.on("request", (sent) => {
-      if (sent.url().endsWith("/api/orgs/request-signup"))
-        requests.push(sent.url());
+  const requests: string[] = [];
+  await page.route("**/api/orgs/request-signup", async (route) => {
+    if (route.request().method() === "POST") {
+      requests.push(new URL(route.request().url()).host);
+    }
+    await route.fulfill({
+      status: 202,
+      headers: { "Access-Control-Allow-Origin": ORGS_PORTAL },
     });
-    await page.getByRole("button", { name: "Send signup emails" }).click();
-    await expect(page.getByText("This field is required.")).toBeVisible();
-    expect(requests).toHaveLength(0);
-    await searchAndChooseOption(
-      page,
-      page.getByRole("combobox", { name: "Country" }),
-      "Singapore",
-    );
-    await page.getByRole("button", { name: "Send signup emails" }).click();
-    const sent = page.getByTestId("signup-sent");
-    await expect(sent).toContainText(emailAddress);
-    await expect(sent.getByRole("button")).toHaveCount(0);
-    await expect(region).toHaveCount(0);
+  });
+  await page.goto(`${ORGS_PORTAL}/signup`);
+  const storage = page.getByTestId("signup-location");
+  const location = page.getByRole("combobox", {
+    name: "Location of your data",
+  });
 
-    const value = recordValue(
-      await orgEmailText(request, emailAddress, "DNS record"),
-    );
-    const linkEmail = await orgEmailText(request, emailAddress, "Complete");
-    const signupLink = `${ORGS_PORTAL}/complete-signup?${linkPlace("sgp")}&token=${signupToken(linkEmail, "sgp")}`;
-    expect(linkEmail).toContain(signupLink);
-    await page.goto(signupLink);
-    await expect(page.getByTestId("dns-record-name")).toHaveText(
-      `_vetchium.${domain}`,
-    );
-    await expect(page.getByTestId("dns-record-value")).toHaveText(value);
+  await searchAndChooseOption(page, countryField(page), "Malaysia");
+  await expect(storage).toHaveText(storedIn("Singapore"));
+  await expect(location).toHaveCount(0);
 
-    // The browser's lookup only advises; submitting stays possible.
-    const recordCheck = page.getByTestId("signup-record-check");
-    await expect(recordCheck).toHaveAttribute("data-result", "absent");
-    const password = orgPassword();
-    await page.getByLabel("Organization name").fill("Browser Org");
-    await page.getByLabel("New password").fill(password);
-    await page.getByLabel("Confirm password").fill(password);
-    const submit = page.getByRole("button", {
-      name: "Verify domain and create organization",
-    });
-    await submit.click();
-    await expect(
-      page.getByText("Accept the terms to create the organization."),
-    ).toBeVisible();
-    const terms = page.getByRole("link", {
-      name: "Read the terms for organizations (opens in a new tab)",
-    });
-    await expect(terms).toHaveAttribute("href", "/terms");
-    await expect(terms).toHaveAttribute("target", "_blank");
-    await page
-      .getByRole("checkbox", {
-        name: "I accept the terms for organizations on this organization's behalf.",
-      })
-      .check();
-    await submit.click();
-    await expect(
-      page.getByText("The TXT record is not visible yet", { exact: false }),
-    ).toBeVisible();
+  // Two tenants hold Canada in CI; the table lists the preferred one first.
+  await searchAndChooseOption(page, countryField(page), "Canada");
+  await expect(storage).toHaveText(storedIn("US East"));
+  await chooseOption(page, location, "Singapore");
+  await expect(storage).toHaveText(storedIn("Singapore"));
 
-    await setOrgVerificationRecord(domain, [value]);
-    await recordCheck.getByRole("button", { name: "Check again" }).click();
-    await expect(recordCheck).toHaveAttribute("data-result", "present");
-    await submit.click();
-    await expect(page).toHaveURL(`${ORGS_PORTAL}/login?domain=${domain}`);
-
-    await signIn(page, { domain, emailAddress, password });
-    await expect(page).toHaveURL(`${ORGS_PORTAL}/`);
-    await page.goto(`${ORGS_PORTAL}/company`);
-    await expect(page.getByLabel("Company name", { exact: true })).toHaveValue(
-      "Browser Org",
-    );
-    await expect(page.getByTestId("domain-name")).toHaveText(domain);
-    await expect(page.getByTestId("domain-state")).toHaveAttribute(
-      "data-state",
-      "verified",
-    );
-  } finally {
-    await deleteOrgVerificationRecord(domain);
-    cleanupOrg(domain);
-  }
+  await page.getByLabel("Organization domain").fill("example.com");
+  await page.getByLabel("Your email address").fill("it");
+  await page.getByRole("button", { name: "Send signup emails" }).click();
+  await expect(page.getByTestId("signup-sent")).toBeVisible();
+  expect(requests).toEqual(["sgp.api.vetchium.localhost"]);
 });
+
+// Both data countries of one tenant.
+for (const [code, countryName] of [
+  ["SG", "Singapore"],
+  ["MY", "Malaysia"],
+] as const) {
+  test(`signs an Org of ${countryName} up, proves DNS, and signs in`, async ({
+    page,
+    request,
+  }) => {
+    const domain = uniqueOrgDomain();
+    const emailAddress = `it@${domain}`;
+    try {
+      await page.goto(`${ORGS_PORTAL}/signup`);
+
+      // The steps explain the DNS proof before anything is sent.
+      await expect(page.getByTestId("signup-steps")).toContainText(
+        "Publish the TXT record",
+      );
+      const localPart = page.getByLabel("Your email address");
+      await expect(localPart).toBeDisabled();
+      const domainField = page.getByLabel("Organization domain");
+      await domainField.fill(domain.toUpperCase());
+      // The country is required, so nothing is sent until it is chosen.
+      const requests: string[] = [];
+      page.on("request", (sent) => {
+        if (sent.url().endsWith("/api/orgs/request-signup"))
+          requests.push(sent.url());
+      });
+      await page.getByRole("button", { name: "Send signup emails" }).click();
+      await expect(
+        page.getByText("This field is required.").first(),
+      ).toBeVisible();
+      expect(requests).toHaveLength(0);
+      await searchAndChooseOption(page, countryField(page), countryName);
+      await expect(page.getByTestId("signup-location")).toHaveText(
+        storedIn("Singapore"),
+      );
+      await expect(page.getByTestId("signup-email-domain")).toHaveText(
+        `@${domain}`,
+      );
+      await expect(page.getByTestId("signup-steps")).toContainText(domain);
+      await localPart.fill("it");
+      await page.getByRole("button", { name: "Send signup emails" }).click();
+      const sent = page.getByTestId("signup-sent");
+      await expect(sent).toContainText(emailAddress);
+      await expect(sent.getByRole("button")).toHaveCount(0);
+      await expect(countryField(page)).toHaveCount(0);
+
+      const value = recordValue(
+        await orgEmailText(request, emailAddress, "DNS record"),
+      );
+      const linkEmail = await orgEmailText(request, emailAddress, "Complete");
+      const signupLink = `${ORGS_PORTAL}/complete-signup?${linkPlace("sgp", code)}&token=${signupToken(linkEmail, "sgp")}`;
+      expect(linkEmail).toContain(signupLink);
+      await page.goto(signupLink);
+      await expect(page.getByTestId("dns-record-name")).toHaveText(
+        `_vetchium.${domain}`,
+      );
+      await expect(page.getByTestId("dns-record-value")).toHaveText(value);
+
+      // The browser's lookup only advises; submitting stays possible.
+      const recordCheck = page.getByTestId("signup-record-check");
+      await expect(recordCheck).toHaveAttribute("data-result", "absent");
+      const password = orgPassword();
+      await page.getByLabel("Organization name").fill("Browser Org");
+      await page.getByLabel("New password").fill(password);
+      await page.getByLabel("Confirm password").fill(password);
+      const submit = page.getByRole("button", {
+        name: "Verify domain and create organization",
+      });
+      await submit.click();
+      await expect(
+        page.getByText("Accept the terms to create the organization."),
+      ).toBeVisible();
+      const terms = page.getByRole("link", {
+        name: "Read the terms for organizations (opens in a new tab)",
+      });
+      await expect(terms).toHaveAttribute("href", "/terms");
+      await expect(terms).toHaveAttribute("target", "_blank");
+      await page
+        .getByRole("checkbox", {
+          name: "I accept the terms for organizations on this organization's behalf.",
+        })
+        .check();
+      await submit.click();
+      await expect(
+        page.getByText("The TXT record is not visible yet", { exact: false }),
+      ).toBeVisible();
+
+      await setOrgVerificationRecord(domain, [value]);
+      await recordCheck.getByRole("button", { name: "Check again" }).click();
+      await expect(recordCheck).toHaveAttribute("data-result", "present");
+      await submit.click();
+      await expect(page).toHaveURL(`${ORGS_PORTAL}/login?domain=${domain}`);
+
+      await signIn(page, { domain, emailAddress, password });
+      await expect(page).toHaveURL(`${ORGS_PORTAL}/`);
+      await page.goto(`${ORGS_PORTAL}/company`);
+      await expect(
+        page.getByLabel("Company name", { exact: true }),
+      ).toHaveValue("Browser Org");
+      await expect(page.getByTestId("domain-name")).toHaveText(domain);
+      await expect(page.getByTestId("domain-state")).toHaveAttribute(
+        "data-state",
+        "verified",
+      );
+    } finally {
+      await deleteOrgVerificationRecord(domain);
+      cleanupOrg(domain);
+    }
+  });
+}
 
 test("the signup form validates the domain and the address's local part", async ({
   page,
 }) => {
   await page.goto(`${ORGS_PORTAL}/signup`);
-  await page.getByRole("combobox", { name: "Region" }).click();
-  await page.getByText("Singapore (sgp)", { exact: true }).click();
   const domain = page.getByLabel("Organization domain");
   const localPart = page.getByLabel("Your email address");
   const send = page.getByRole("button", { name: "Send signup emails" });
@@ -207,15 +244,9 @@ test("the signup form validates the domain and the address's local part", async 
 
 test("the signup form shows a domain the region refuses", async ({ page }) => {
   await page.goto(`${ORGS_PORTAL}/signup`);
-  await page.getByRole("combobox", { name: "Region" }).click();
-  await page.getByText("Singapore (sgp)", { exact: true }).click();
   await page.getByLabel("Organization domain").fill("gmail.com");
   await page.getByLabel("Your email address").fill(uniqueTestID("it"));
-  await searchAndChooseOption(
-    page,
-    page.getByRole("combobox", { name: "Country" }),
-    "Singapore",
-  );
+  await searchAndChooseOption(page, countryField(page), "Singapore");
   await page.getByRole("button", { name: "Send signup emails" }).click();
   await expect(
     page.getByText("This domain cannot sign an organization up", {
@@ -266,39 +297,12 @@ test("the completion page still submits when the browser cannot check DNS", asyn
   }
 });
 
-test("requires the user to correct a wrong sign-in region", async ({
-  context,
-  page,
-  request,
-}) => {
-  const org = await signupOrg(new OrgsAPI(request, "sgp"));
-  try {
-    await rememberRegion(context, "orgs", "usa1");
-    await signIn(page, org, "usa1");
-    await expect(page.getByRole("alert")).toContainText(
-      "the selected region is wrong",
-    );
-    await chooseRegion(page, "sgp");
-    await expect(page).toHaveURL(`${ORGS_PORTAL}/login?domain=${org.domain}`);
-    await expect(page.getByLabel("Organization domain")).toHaveValue(
-      org.domain,
-    );
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(`${ORGS_PORTAL}/`);
-  } finally {
-    await deleteOrgVerificationRecord(org.domain);
-    cleanupOrg(org.domain);
-  }
-});
-
 test("a failing domain shows the record and recovers with check-now", async ({
-  context,
   page,
   request,
 }) => {
   const org = await signupOrg(new OrgsAPI(request));
   try {
-    await rememberRegion(context, "orgs", "sgp");
     await signIn(page, org);
     await expect(page).toHaveURL(`${ORGS_PORTAL}/`);
     await deleteOrgVerificationRecord(org.domain);
@@ -324,13 +328,11 @@ test("a failing domain shows the record and recovers with check-now", async ({
 });
 
 test("a suspended Org can only restore its domain", async ({
-  context,
   page,
   request,
 }) => {
   const org = await signupOrg(new OrgsAPI(request));
   try {
-    await rememberRegion(context, "orgs", "sgp");
     await deleteOrgVerificationRecord(org.domain);
     await expect
       .poll(
@@ -365,13 +367,11 @@ test("a suspended Org can only restore its domain", async ({
 });
 
 test("the security page asks for the password when the session is old", async ({
-  context,
   page,
   request,
 }) => {
   const org = await signupOrg(new OrgsAPI(request));
   try {
-    await rememberRegion(context, "orgs", "sgp");
     await signIn(page, org);
     await expect(page).toHaveURL(`${ORGS_PORTAL}/`);
     await page.goto(`${ORGS_PORTAL}/security`);

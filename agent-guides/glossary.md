@@ -94,4 +94,4 @@ Applies to product terms in prompts, specifications, code, and UI text.
 
 - Resident country — a Hub user's self-declared current country, independent of their home tenant.
 - Preferred job countries — up to ten discovery countries, initially the residence, later independently editable; empty means no country filter.
-- Signup region — the tenant a user selects from the configured eligible regions; country recommendations do not force placement.
+- Signup region — the tenant that takes a signup: one that the country table lists for the data country, shown to the user as a location.

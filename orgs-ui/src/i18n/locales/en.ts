@@ -126,9 +126,10 @@ export const en = {
     idempotencyConflict:
       "This action was already submitted with different details. Reload the page and try again.",
     signupCountryNotAvailable:
-      "This region does not accept signup for that country. Choose another region.",
+      "This location does not accept signup for that country. Choose another location or try again later.",
     signupUnavailable:
-      "This region is not accepting organization signups right now.",
+      "This location is not accepting organization signups right now.",
+    domainUnknown: "No organization uses this domain.",
     signupDomainBlocked:
       "This domain cannot sign an organization up. Public email providers and reserved names such as .test or .example are not accepted. Use your organization's own domain.",
     domainAlreadyOwned:
@@ -140,7 +141,7 @@ export const en = {
     directoryUnavailable:
       "Domain ownership cannot be checked right now. Try again in a few minutes.",
     invalidCredentials:
-      "The organization domain, email address, or password is incorrect, or the selected region is wrong.",
+      "The organization domain, email address, or password is incorrect.",
     userDisabled:
       "This account is disabled. Contact a superadmin of your organization.",
     incorrectPassword: "The password was not accepted.",
@@ -190,12 +191,13 @@ export const en = {
   signup: {
     countryHelp:
       "Where the organization is based. New Openings start with it as the employing country.",
-    regionDescription:
-      "Choose where your organization's data will be kept, then enter your domain and email address.",
-    selectRegion: "Select a region",
-    regionLabel: "Region",
-    regionOption: "{{region}} ({{tenant}})",
-    noRegions: "No region accepts organization signups right now.",
+    countryPlaceholder: "Select a country",
+    countryNotOpen: "Organization signup isn't open in this country yet.",
+    location: "Location of your data",
+    stored: "Your organization's data will be stored in {{location}}.",
+    staysPut:
+      "Changing the organization's country later does not move its data.",
+    noRegions: "Organization signup isn't open right now.",
     documentTitle: "Sign up | Vetchium for organizations",
     title: "Sign up your organization",
     description:
@@ -319,10 +321,15 @@ export const en = {
     singapore: "Singapore",
     "us-east": "US East",
   },
-  region: {
-    label: "Region",
-    help: "Your organization's account lives in one region. Choose the region where it signed up.",
-    option: "{{country}} ({{tenantId}})",
+  homeCountry: {
+    notice:
+      "We cannot find your organization automatically right now. Choose the country its data is kept in, then submit again.",
+    country: "Country the data is kept in",
+    countryPlaceholder: "Select a country",
+    countryRequired: "Choose the country the data is kept in.",
+    location: "Location of the data",
+    locationPlaceholder: "Select a location",
+    locationRequired: "Choose the location of the data.",
   },
   login: {
     documentTitle: "Sign in | Vetchium for organizations",

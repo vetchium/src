@@ -23,7 +23,7 @@ import { getProblemType, isDefiniteRefusal } from "../api/client";
 import { orgsAPI } from "../api/orgs";
 import { loginPath, paths } from "../app/paths";
 import { readPreferredLanguage } from "../app/preferences";
-import { regionStore, regionTable } from "../app/regions";
+import { regionTable } from "../app/regions";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 
 interface AcceptValues {
@@ -66,10 +66,7 @@ export function AcceptInvitationPage() {
         release();
       }
     },
-    onSuccess: () => {
-      key.rotate();
-      if (region !== null) regionStore.remember(region);
-    },
+    onSuccess: () => key.rotate(),
     onError: (error) => {
       if (isDefiniteRefusal(error)) key.rotate();
     },

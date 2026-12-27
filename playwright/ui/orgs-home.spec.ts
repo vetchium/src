@@ -253,7 +253,7 @@ test("Home shows an agent the chat requests waiting for the agency, and not a co
       inviteeAddress(provider.org.domain, "viewer"),
     );
 
-    await signIn(page, provider.org, provider.tenant);
+    await signIn(page, provider.org);
     const card = page.getByTestId("home-chat-requests");
     await expect(card).toContainText("Chat requests (2)");
     await expect(card.getByText("Ana Early")).toBeVisible();
@@ -270,7 +270,7 @@ test("Home shows an agent the chat requests waiting for the agency, and not a co
     );
 
     await signOut(page);
-    await signIn(page, colleague, provider.tenant);
+    await signIn(page, colleague);
     await expect(
       page.getByRole("heading", { name: "Home", level: 1 }),
     ).toBeVisible();

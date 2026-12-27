@@ -111,22 +111,16 @@ design (layout, saving, states, copy) is in [`ux.md`](ux.md).
   Adding a region means rebuilding both portals.
 - Hub and Orgs read no runtime config; the fallback locale is build-time
   `en-US`.
-- No personal data leaves the browser before submit. Hub sign-in and
-  forgot-password then send the email address to a lookup (`homeTenant` from
-  `@vetchium/portal-ui/account-lookup`, CS-LOG-002) and the request only to
-  the tenant it names; they show `HomeCountryFields` only when no tenant can
-  look accounts up. Orgs sign-in and forgot-password send only to the chosen
-  region and show `RegionPicker` first; Hub signup takes the region from the
-  chosen country and shows `DataLocation`
-  ([`hub-signup.md`](hub-signup.md)), and Orgs signup lists eligible regions
-  directly. Orgs sign-in starts empty, ignores remembered and link regions, and
-  requires an explicit choice before submission. The sign-in that ends Hub
-  signup uses the emailed link's region, without a lookup. Hub shows a region
-  by its hosting country, adding the tenant id only when two regions share
-  one. Orgs forgot-password preselects the remembered region, else the first
-  region of the browser's country, else the table default.
-- A failed sign-in names invalid credentials, on Orgs together with a possibly
-  wrong region; never identify or suggest the account's home region.
+- No personal data leaves the browser before submit. Sign-in and
+  forgot-password then send the Hub email address, or the Org domain, to a
+  lookup (`homeTenant` from `@vetchium/portal-ui/account-lookup`, CS-LOG-002)
+  and the request only to the tenant it names; they show `HomeCountryFields`
+  only when no tenant can look accounts up. No screen asks for a region or
+  shows a tenant id. Hub and Orgs signup take the region from the chosen data
+  country and show `DataLocation`. The sign-in that ends Hub signup uses the
+  emailed link's region, without a lookup.
+- A failed sign-in names invalid credentials, or on Orgs a domain that no
+  Organization uses; never identify or suggest the account's home region.
 - A session token belongs to the region that issued it; the stored and
   in-memory session carry that region, and session requests go only there
   (`createSessionAPIOrigin`, `createRegionalSessionStorage`).
