@@ -33,10 +33,9 @@ BRIEF "Common rules", and all of `make test`.
 
 ## Notes
 
-Round 1 is finished: all five reviewers reported. Every finding of A is fixed;
-none of B or C is fixed yet.
-Next: fix B and C (Sonnet agents, one after another), run the full
-suite, then start round 2 with new Opus reviewers.
+Round 1 is finished: all five reviewers reported. Every finding of A, B and C
+is fixed.
+Next: run the full suite, then start round 2 with new Opus reviewers.
 
 "Read" means that the main session also confirmed the code path by reading.
 Nothing was reproduced in a running stack, except A8's JSON decoding, which a
@@ -62,30 +61,30 @@ reviewer proved with a throwaway unit test.
 
 ### B. Portals and tests
 
-1. `degraded/directory-down.spec.ts:452`: the test sends `alias`, the contract has `profile_alias`, so it cannot fail. Use `hub.setAlias({ profile_alias })`; assert no success while down and success after the start.
-2. `api/global-directory.spec.ts:1415`: races with the `gone` row that `countryShardID("gone")` in `lib/admin-db.ts` inserts. Ignore tenants outside the CI table.
-3. `hub-ui/src/pages/OpeningSearchPage.tsx:426`: a failed "Try again" removes the results. Keep them, show the error above with a retry. Move the focus when the alert goes away.
-4. CS-LOG-006 question in hub-ui and orgs-ui (en, de, ta): ask for the country chosen at signup.
-5. `CompleteSignupPage.tsx:55`: link to `/login` without the unused parameters; correct its spec.
-6. Picker leftovers: comments in both `api/client.ts:36,39` and `portal-ui/src/region-selection.ts:55`; `/login?region=` in six specs.
-7. Missing browser tests: the Org typeahead note (OPN-SRCH-010), Orgs forgot password without a directory, the Orgs provider search warning.
-8. `api/hub-subscriptions.spec.ts:165`: a worker may take a step, so the count of `hub-api` audit events differs. Count distinct actions from either source.
-9. `degraded/country-copy.spec.ts`: rename `mexico` and `states`; they hold `MY` and `SG`.
+1. FIXED 4944139d. `degraded/directory-down.spec.ts:452`: the test sends `alias`, the contract has `profile_alias`, so it cannot fail. Use `hub.setAlias({ profile_alias })`; assert no success while down and success after the start.
+2. FIXED 4944139d. `api/global-directory.spec.ts:1415`: races with the `gone` row that `countryShardID("gone")` in `lib/admin-db.ts` inserts. Ignore tenants outside the CI table.
+3. FIXED 78a3df8d. `hub-ui/src/pages/OpeningSearchPage.tsx:426`: a failed "Try again" removes the results. Keep them, show the error above with a retry. Move the focus when the alert goes away.
+4. FIXED 78a3df8d. CS-LOG-006 question in hub-ui and orgs-ui (en, de, ta): ask for the country chosen at signup.
+5. FIXED 78a3df8d. `CompleteSignupPage.tsx:55`: link to `/login` without the unused parameters; correct its spec.
+6. FIXED 78a3df8d. Picker leftovers: comments in both `api/client.ts:36,39` and `portal-ui/src/region-selection.ts:55`; `/login?region=` in six specs.
+7. FIXED 78a3df8d. Missing browser tests: the Org typeahead note (OPN-SRCH-010), Orgs forgot password without a directory, the Orgs provider search warning.
+8. FIXED 4944139d. `api/hub-subscriptions.spec.ts:165`: a worker may take a step, so the count of `hub-api` audit events differs. Count distinct actions from either source.
+9. FIXED 4944139d. `degraded/country-copy.spec.ts`: rename `mexico` and `states`; they hold `MY` and `SG`.
 
 ### C. Documents and deployment
 
-1. (read) Old model in `glossary.md:11,21`, `federation.md:31,59-67,532`, `hub-signup.md:198-211`: a number moves, not an account.
-2. (read) `deploy/production/README.md`: state the order coordinator, apply, check, regions, portals, because `HealthGate` keeps the APIs unhealthy without the table. Add the steps to add a country. Line 40 is false for a first deploy. Lines 10-11 miss `workers` and the coordinator.
-3. `hub-signup.md:55`: name the accepted weakness of the lookup (design section 6).
-4. `docs/shard-design/README.md:387,392`: the same bullet twice.
-5. `profiling.md:70` misses the `contention` command. `profiling.md:185`, `README.md:119`, `profiling-seed/config.go:26`: only the seeded accounts use two numbers.
-6. `playwright.md:62` and `ui.md:129` describe the removed picker.
-7. Stale region text in `typespec/orgs/auth/login.tsp:68` and `typespec/problem/{hub,orgs}/signup.*`.
-8. `docs/todo.md:111`: one event for each `country_shard`, not tenant.
-9. `Tiltfile`: add `global-country-shards-apply` and `-check`.
-10. `docs/query-locking.md:195`: apply and chat include repeats that end early, and the sign-in row mixes two requests. Say so. It cites commit `69ee4328`, which a squash merge loses.
-11. `deploy/staging/README.md`: an existing staging database needs `make staging-clean` once.
-12. Add to `docs/todo.md` (on `main`, not fixed here): a second `CreateOrgSignupRequest` replaces the id that a completion in progress needs, so that signup gets stuck.
+1. FIXED 5e660fd7. (read) Old model in `glossary.md:11,21`, `federation.md:31,59-67,532`, `hub-signup.md:198-211`: a number moves, not an account.
+2. FIXED 2668e09d. (read) `deploy/production/README.md`: state the order coordinator, apply, check, regions, portals, because `HealthGate` keeps the APIs unhealthy without the table. Add the steps to add a country. Line 40 is false for a first deploy. Lines 10-11 miss `workers` and the coordinator.
+3. FIXED 5e660fd7. `hub-signup.md:55`: name the accepted weakness of the lookup (design section 6).
+4. FIXED 5e660fd7. `docs/shard-design/README.md:387,392`: the same bullet twice.
+5. FIXED 5e660fd7. `profiling.md:70` misses the `contention` command. `profiling.md:185`, `README.md:119`, `profiling-seed/config.go:26`: only the seeded accounts use two numbers.
+6. FIXED 5e660fd7. `playwright.md:62` and `ui.md:129` describe the removed picker.
+7. FIXED 7b65abf3. Stale region text in `typespec/orgs/auth/login.tsp:68` and `typespec/problem/{hub,orgs}/signup.*`.
+8. FIXED 5e660fd7. `docs/todo.md:111`: one event for each `country_shard`, not tenant.
+9. FIXED 2668e09d. `Tiltfile`: add `global-country-shards-apply` and `-check`.
+10. FIXED 5e660fd7. `docs/query-locking.md:195`: apply and chat include repeats that end early, and the sign-in row mixes two requests. Say so. It cites commit `69ee4328`, which a squash merge loses.
+11. FIXED 2668e09d. `deploy/staging/README.md`: an existing staging database needs `make staging-clean` once.
+12. FIXED 5e660fd7. Add to `docs/todo.md` (on `main`, not fixed here): a second `CreateOrgSignupRequest` replaces the id that a completion in progress needs, so that signup gets stuck.
 
 ### Judged, no change
 
