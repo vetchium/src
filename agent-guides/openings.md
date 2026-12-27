@@ -371,6 +371,9 @@ transition takes or returns one.
   A tenant gives no answer on a transport failure, the 2 second deadline
   (`backend/internal/fanout`), an invalid answer, or a problem: the response
   holds the other results and names its location in `unavailable_locations`.
+  An answer with a first publication more than 5 minutes ahead of the reader's
+  clock is invalid: it would sort first. Search trusts each tenant to answer
+  only for its own Orgs.
   A failure of the home database fails the request. A cancelled request is no
   failure of a tenant.
 - **OPN-SRCH-003** An Org qualifies only under OPN-HUB-004 (active, holding

@@ -144,6 +144,29 @@ func TestRelaySearchSendsOnlyTheQueryAndValidatesTheResponse(t *testing.T) {
 	}
 }
 
+// Another tenant's clock can be a little ahead. A publication further in the
+// future would sort before every real Opening.
+func TestRelaySearchRefusesAPublicationInTheFuture(t *testing.T) {
+	var response atomic.Value
+	client := answering(t, "/mesh/opening-search/search", &response, nil)
+	published := func(ahead time.Duration) string {
+		return page(false, searchItem(searchOrg, strings.Replace(
+			searchOpening(1, ""), "2026-10-10T01:00:01Z",
+			time.Now().Add(ahead).UTC().Format(time.RFC3339), 1)))
+	}
+	response.Store(published(time.Minute))
+	outcome, err := client.RelaySearch(context.Background(), "usa1",
+		openingsspec.OpeningSearchQuery{})
+	if err != nil || outcome.Result == nil || len(outcome.Result.Results) != 1 {
+		t.Fatalf("a small clock difference = %+v, %v", outcome, err)
+	}
+	response.Store(published(time.Hour))
+	if _, err := client.RelaySearch(context.Background(), "usa1",
+		openingsspec.OpeningSearchQuery{}); !errors.Is(err, ErrInvalidResponse) {
+		t.Fatalf("an hour ahead: error = %v", err)
+	}
+}
+
 func TestRelaySuggestOrgsBoundsAndOrdersTheList(t *testing.T) {
 	var response atomic.Value
 	client := answering(t, "/mesh/opening-search/suggest-orgs", &response, nil)

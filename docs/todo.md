@@ -28,8 +28,13 @@ Each item: what is not done, and what must be decided first.
   `org_plan_oid <> 'org-free-tier'`, a second authority beside
   `subscriptions.AllowsLogo`. Rely on the downgrade removing the logo, or pass
   the entitlement in from Go.
+- A mail server's refusal of a recipient can put the address into the worker
+  log: `internal/email/smtp.go` returns the server's text with the error.
 
 ## Marketplace
+
+- A tenant does not check the domains in agency pointer and engagement
+  payloads against the sending Org.
 
 - Agency notification emails for a new chat request and for an accepted one
   (MKT-REQ-010): the pointer event carries each as a flag, so a later event of
@@ -87,6 +92,11 @@ Each item: what is not done, and what must be decided first.
   withdrawal, and paid content after a downgrade.
 - Account deletion does not exist. It must release the global account-email
   claim.
+- Block and unfollow events: the receiver does not check `OwnerHandle`, and
+  unfollow reads by it.
+- `validGetMany` (`internal/postsclient`) does not compare the owner handle of
+  an answer.
+- `hub-timeline-post-added` does not prove the post's author.
 - Identity digest key rotation has no procedure, only the key id check.
 - Many accounts verifying the same professional address or domain is an abuse
   signal; add admin detection and blocking.
@@ -188,6 +198,9 @@ Each item: what is not done, and what must be decided first.
   completion of the first is in progress. That completion needs the old id, so
   the signup gets stuck. Decide whether a request with a completion in progress
   refuses replacement or keeps its id.
+- `ListPendingOrgDomainCommands` orders by `updated_at`, which a failure does
+  not change. 25 commands of one `country_shard` that keep failing hold back
+  the rest of that number.
 - Production DNS verification uses `1.1.1.1:53`. Confirm it, or run a
   validating resolver per tenant, before launch.
 - Org check-now is meant to be rate-limited at ingress, but no Traefik rate

@@ -85,7 +85,7 @@ when a task names a section. Mesh protocol rules are in
   `_country_shard_id`. No row and no payload stores the tenant of an account.
   `audit_events.tenant_id` records where the event occurred; no list filters on
   it.
-- **CS-TBL-005** A key that two tenants can both create is a UUIDv7, never an
+- **CS-TBL-005** A key that two tenants can both create is a UUID, never an
   identity column.
 
 ## Writes

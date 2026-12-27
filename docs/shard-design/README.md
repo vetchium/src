@@ -361,7 +361,8 @@ When the directory is down:
 | Stored commands and events, when both tenants know both accounts | Continue |
 | Stored commands and events, when one tenant does not know an account | Wait, and are sent again |
 | A new request that names a remote account by a handle, alias, or domain that the tenant must look up | Fails, and the user can try again |
-| Reads of a remote profile or post | Work when both tenants know the accounts. Otherwise the item is not available. |
+| Reads of a remote post | Work when both tenants know the accounts. Otherwise the item is not available. |
+| Profile page or profile card of a remote account | Fails. Both read the account by handle, which needs the directory. A local account resolves from its own row. |
 | Sign-in and forgot password | Continue. The page asks for the data country (section 6). |
 | Opening search | Continues. It does not use the directory. |
 | Signup, a new handle or alias, an email change, an Org domain change | Stops |
@@ -509,6 +510,10 @@ sequenceDiagram
   matching tags, and match rank. The home tenant needs them to merge and to make
   the position of each tenant.
 - All tenants sort text with `COLLATE "C"`.
+- Search trusts each tenant to answer only for its own Orgs. The home tenant
+  does not check which tenant holds an Org domain.
+- The home tenant refuses an answer with a publication time more than 5 minutes
+  in the future. Such a result would sort first.
 - The match rank uses only the one Opening and the
   search text, so ranks of different tenants can be compared.
 - The merged list removes a second copy of the same Org domain and Opening
@@ -591,7 +596,7 @@ migration, and the choice in this design.
 | Accounts of several countries under one number | One data country for each `country_shard` |
 | Rows without an owner | `country_shard_id` in every owned table and shared ledger |
 | A stored tenant ID for another user | A `country_shard` number |
-| A number that two tenants can both create | UUIDv7 |
+| A number that two tenants can both create | A UUID, never an identity column |
 | A secret that only one tenant can read | One key for each `country_shard` |
 | Files that cannot be listed by country | `country_shard_id` in the row of each file |
 | A data country that changes with a profile edit | A separate field |

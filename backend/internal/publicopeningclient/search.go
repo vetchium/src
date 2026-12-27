@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"time"
 
 	"github.com/vetchium/src/typespec/common"
 	directoryspec "github.com/vetchium/src/typespec/directory"
@@ -97,9 +98,13 @@ func validPublicOrg(org openingsspec.PublicOrg) bool {
 		common.IsCountryCode(org.Country) && (org.LogoURL == nil || *org.LogoURL != "")
 }
 
+// maxClockSkew is how far another tenant's clock may run ahead of this one.
+const maxClockSkew = 5 * time.Minute
+
 // validateSearch holds the answer to what the merge relies on: results in the
-// order of the query, after the asked position, and more results only after a
-// full page.
+// order of the query, after the asked position, more results only after a full
+// page, and no publication in the future, which would sort first and could
+// replace another tenant's copy of an Opening.
 func validateSearch(
 	result openingsspec.TenantSearchOpeningsResponse, query openingsspec.OpeningSearchQuery,
 ) error {
@@ -109,12 +114,14 @@ func validateSearch(
 		return ErrInvalidResponse
 	}
 	last := query.After
+	latest := time.Now().Add(maxClockSkew)
 	for _, item := range result.Results {
 		opening := item.Opening
 		position := item.Position()
 		if !validPublicOrg(item.Org) ||
 			(query.OrgDomain != nil && item.Org.Domain != *query.OrgDomain) ||
 			!position.Valid() || opening.Title == "" ||
+			position.FirstPublishedAt.After(latest) ||
 			!common.IsCountryCode(opening.EmployingCountry) ||
 			opening.WorkArrangement == "" || opening.EmploymentType == "" ||
 			opening.Tags == nil || (last != nil && last.Compare(position) >= 0) {
