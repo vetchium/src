@@ -220,10 +220,10 @@ export function unique(): string {
 }
 
 /**
- * Points the directory's route to an Org at `tenant`, so a command about the
- * Org goes there: `gone` never receives it, and a real tenant that does not
- * home the Org refuses it. Naming the current tenant changes nothing: the
- * directory refuses a new route version without a handover.
+ * Gives an Org a `country_shard` of `tenant` in the directory and clears every
+ * tenant's stored copy, so a command about the Org goes there: `gone` never
+ * receives it, and a real tenant that does not home the Org refuses it. Name
+ * the Org's own tenant to restore it.
  */
 export function setOrgHome(orgDID: string, tenant: string): void {
   moveGlobalPrincipal("org", orgDID, tenant);

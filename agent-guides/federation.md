@@ -387,9 +387,10 @@ command-result ledger at the authority; no per-feature reliability protocol.
     `POST /mesh/events/deliver-batch` (at most 100 events, answering one
     result for each, in order). The relay resolves each distinct destination
     principal once, adds its number to the event, and resolves no number
-    destination. It groups the events by the tenant of the destination at
-    this attempt: the directory's answer for a principal, its
-    `country_shards` table for a number. It applies the events its tenant
+    destination. A principal's number is its stored entry, else the
+    directory's answer (CS-CPY-002). It groups the events by the tenant that
+    its `country_shards` table gives the number at this attempt. It applies
+    the events its tenant
     holds in process and sends each other tenant's events in one peer `POST
     /api/mesh/events/deliver-batch`, in parallel, at most 8 calls at a time.
     Events that a destination refused as `federation-destination-misdirected`
@@ -404,7 +405,7 @@ command-result ledger at the authority; no per-feature reliability protocol.
     refuses a peer timeout that is not shorter than the batch timeout, or a
     batch timeout of 60s or more. The deliverer applies local events only
     during the first third of the lease and leaves the rest for a later claim.
-    Never cache a directory answer. A result holds an outcome or a problem:
+    A result holds an outcome or a problem:
     `federation-event-conflict`, `federation-destination-not-found`, and
     `federation-event-origin-mismatch` fail that event, with an error log;
     everything else, including a whole-call failure, retries only the events

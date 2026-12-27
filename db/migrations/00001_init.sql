@@ -5618,7 +5618,9 @@ CREATE TABLE vetchium.hub_post_replies (
     country_shard_id integer NOT NULL
         DEFAULT vetchium.current_country_shard_id()
         CHECK (country_shard_id > 0),
-    FOREIGN KEY (post_id, country_shard_id)
+    -- insertReply reads this name.
+    CONSTRAINT hub_post_replies_post_id_fkey
+        FOREIGN KEY (post_id, country_shard_id)
         REFERENCES vetchium.hub_posts (post_id, country_shard_id)
         ON DELETE CASCADE
 );
