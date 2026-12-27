@@ -6,12 +6,10 @@
 package hubapplications
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -340,32 +338,26 @@ func ReadForApplicant(
 	return detail, nil
 }
 
+// OrgOrigin is the origin of hub-application-changed: the Org whose
+// application changed, which only its home tenant may report on.
+var OrgOrigin = events.PayloadOrigin(directoryspec.PrincipalOrg,
+	func(p *federationspec.HubApplicationChangedPayload) string {
+		return string(p.OrgDID)
+	})
+
 // Register adds the projection receiver to registry.
 func Register(registry *events.Registry) {
 	registry.Register(federationspec.HubApplicationChangedKind, Project,
 		OrgOrigin)
 	registry.Register(federationspec.HubApplicationRemovedKind, ProjectRemoval,
-		OrgOrigin)
+		events.PayloadOrigin(directoryspec.PrincipalOrg,
+			func(p *federationspec.HubApplicationRemovedPayload) string {
+				return string(p.OrgDID)
+			}))
 	// Removal carries a version after every change, so a change delayed past
 	// it is superseded instead of recreating the deleted row.
 	registry.ShareWatermark(federationspec.HubApplicationRemovedKind,
 		federationspec.HubApplicationChangedKind)
-}
-
-// OrgOrigin is the origin of hub-application-changed: the Org whose
-// application changed, which only its home tenant may report on.
-func OrgOrigin(event events.Event) (events.Principal, bool) {
-	var payload struct {
-		OrgDID string `json:"org_did"`
-	}
-	if json.Unmarshal(event.Payload, &payload) != nil {
-		return events.Principal{}, false
-	}
-	did, err := dbvalue.ParseUUID(payload.OrgDID)
-	if err != nil {
-		return events.Principal{}, false
-	}
-	return events.Principal{Type: directoryspec.PrincipalOrg, DID: did}, true
 }
 
 // Project writes the applicant's projection row. The receiver calls it only
@@ -378,11 +370,8 @@ func Project(ctx context.Context, tx pgx.Tx, event events.Event) error {
 			event.Destination.Type, event.AggregateType)
 	}
 	var payload federationspec.HubApplicationChangedPayload
-	decoder := json.NewDecoder(bytes.NewReader(event.Payload))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&payload); err != nil ||
-		decoder.Decode(&struct{}{}) != io.EOF {
-		return fmt.Errorf("decode hub-application-changed payload: %v", err)
+	if err := events.DecodePayload(event, &payload); err != nil {
+		return err
 	}
 	if fields := payload.Validate(); len(fields) > 0 {
 		return fmt.Errorf("invalid hub-application-changed payload: %v", fields)
@@ -472,11 +461,8 @@ func ProjectRemoval(ctx context.Context, tx pgx.Tx, event events.Event) error {
 			event.Destination.Type, event.AggregateType)
 	}
 	var payload federationspec.HubApplicationRemovedPayload
-	decoder := json.NewDecoder(bytes.NewReader(event.Payload))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&payload); err != nil ||
-		decoder.Decode(&struct{}{}) != io.EOF {
-		return fmt.Errorf("decode hub-application-removed payload: %v", err)
+	if err := events.DecodePayload(event, &payload); err != nil {
+		return err
 	}
 	if fields := payload.Validate(); len(fields) > 0 {
 		return fmt.Errorf("invalid hub-application-removed payload: %v", fields)

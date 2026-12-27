@@ -141,16 +141,20 @@ func projectName(calls *atomic.Int32, failures *atomic.Int32) Handler {
 	}
 }
 
+// fixedLocator homes every principal, or none. A homed one has usa1's number.
 type fixedLocator bool
 
 func (l fixedLocator) CountryShard(
 	context.Context, *sqlc.Queries, Principal,
 ) (int32, error) {
 	if l {
-		return shardtest.Sender, nil
+		return remoteNumber, nil
 	}
 	return 0, nil
 }
+
+// remoteNumber is the number of the accounts that a test receives at usa1.
+const remoteNumber int32 = 102
 
 // numberOf is the number of the accounts that a test's directory homes at a
 // tenant; harness.receiver's table gives it that tenant.
@@ -259,11 +263,11 @@ func (r *scriptedRelay) batchOf(eventID pgtype.UUID) int {
 }
 
 // addressed is what mesh-api makes of a relayed event: the same event with its
-// destination number, which for an account of these tests is Sender.
+// destination number, which for a relayed account of these tests is usa1's.
 func addressed(
 	request federationspec.RelayEventRequest,
 ) federationspec.DeliverEventRequest {
-	number := directoryspec.CountryShardID(shardtest.Sender)
+	number := directoryspec.CountryShardID(remoteNumber)
 	if request.DestinationCountryShardID != nil {
 		number = *request.DestinationCountryShardID
 	}
@@ -341,11 +345,23 @@ func newHarness(t *testing.T) *harness {
 	return h
 }
 
+// newRemoteHarness is newHarness for events that usa1 applies: the
+// destination has a number that usa1 holds, and the origin, another user,
+// stays at sgp.
+func newRemoteHarness(t *testing.T) *harness {
+	h := newHarness(t)
+	h.user = seedHubUserIn(t, h.owner, remoteNumber)
+	return h
+}
+
 func (h *harness) receiver(tenant string, locator Locator) *Receiver {
 	return NewReceiver(ReceiverConfig{
 		Pool: h.app, TenantID: tenant, Source: "workers",
 		Registry: h.registry, Locator: locator, Directory: h.directory,
-		Shards: shardtest.Holders{101: "sgp", 102: "usa1", 103: "deu"},
+		// 2 and 3 are further numbers of sgp that tests give accounts.
+		Shards: shardtest.Holders{
+			2: "sgp", 3: "sgp", 101: "sgp", 102: "usa1", 103: "deu",
+		},
 	})
 }
 
@@ -583,7 +599,7 @@ func TestLocalAppliesStopOnceTheBatchSpentItsShareOfTheLease(t *testing.T) {
 }
 
 func TestRemoteEventDeliversThroughTheRelay(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	relay := &scriptedRelay{fallback: peerRelay(t, remote, "sgp")}
 	d := h.deliverer(h.receiver("sgp", fixedLocator(false)), relay, nil)
@@ -604,7 +620,7 @@ func TestRemoteEventDeliversThroughTheRelay(t *testing.T) {
 }
 
 func TestDuplicateAndConflictingEventIDs(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	ctx := context.Background()
 	receiver := h.receiver("usa1", fixedLocator(true))
 	eventID, err := dbvalue.NewUUID()
@@ -613,7 +629,7 @@ func TestDuplicateAndConflictingEventIDs(t *testing.T) {
 	}
 	event := Event{
 		EventID: eventID, SourceTenantID: "sgp", Kind: testKind,
-		SourceCountryShardID: 101, DestinationCountryShardID: 101,
+		SourceCountryShardID: 101, DestinationCountryShardID: remoteNumber,
 		Destination: h.user, AggregateType: "test_aggregate",
 		AggregateID: h.aggregateID(), AggregateVersion: 1,
 		Payload: json.RawMessage(`{"display_name":"First"}`),
@@ -672,7 +688,7 @@ func TestDuplicateAndConflictingEventIDs(t *testing.T) {
 }
 
 func TestOlderVersionsNeverOverwriteNewerState(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	ctx := context.Background()
 	receiver := h.receiver("usa1", fixedLocator(true))
 	receive := func(version int64, name string) federationspec.EventDeliveryOutcome {
@@ -683,7 +699,7 @@ func TestOlderVersionsNeverOverwriteNewerState(t *testing.T) {
 		}
 		outcome, err := receiver.Receive(ctx, Event{
 			EventID: eventID, SourceTenantID: "sgp", Kind: testKind,
-			SourceCountryShardID: 101, DestinationCountryShardID: 101,
+			SourceCountryShardID: 101, DestinationCountryShardID: remoteNumber,
 			Destination: h.user, AggregateType: "test_aggregate",
 			AggregateID: h.aggregateID(), AggregateVersion: version,
 			Payload: json.RawMessage(fmt.Sprintf(`{"display_name":%q}`, name)),
@@ -716,7 +732,7 @@ func TestOlderVersionsNeverOverwriteNewerState(t *testing.T) {
 }
 
 func TestDeliveryRetriesAfterTheDestinationFails(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	relay := &scriptedRelay{
 		responses: []func(federationspec.RelayEventRequest) (Delivery, error){
@@ -745,6 +761,7 @@ func TestDeliveryRetriesAfterTheDestinationFails(t *testing.T) {
 	}
 
 	// A failing local handler rolls back its receipt and watermark too.
+	h.user = h.origin
 	h.failures.Store(1)
 	local := h.deliverer(h.receiver("sgp", nil), failingRelay(t), nil)
 	failing := h.enqueue(2, namePayload{DisplayName: "Recovered", Fail: true})
@@ -754,7 +771,7 @@ func TestDeliveryRetriesAfterTheDestinationFails(t *testing.T) {
 	}
 	if h.failures.Load() == 0 {
 		if state := h.outbox(failing); state.delivered ||
-			h.displayName() != "Eventually" ||
+			h.displayName() != "Before" ||
 			h.count(`SELECT count(*) FROM vetchium.federation_inbox
                 WHERE event_id = $1`, failing) != 0 {
 			t.Fatalf("failed handler committed: %+v", state)
@@ -929,7 +946,7 @@ func TestOriginLookupFailureIsRetried(t *testing.T) {
 	}
 	_, err = remote.Receive(context.Background(), Event{
 		EventID: eventID, SourceTenantID: "sgp", Kind: testKind,
-		SourceCountryShardID: 101, DestinationCountryShardID: 101,
+		SourceCountryShardID: 101, DestinationCountryShardID: remoteNumber,
 		Destination: h.user, AggregateType: "test_aggregate",
 		AggregateID: h.aggregateID(), AggregateVersion: 1,
 		Payload: json.RawMessage(`{"display_name":"Later"}`),
@@ -1005,7 +1022,7 @@ func (h *harness) deliverUntilSettled(d *Deliverer, eventIDs ...pgtype.UUID) {
 
 func TestMixedLocalAndRemoteBatchCompletes(t *testing.T) {
 	h := newHarness(t)
-	remoteUser := seedHubUser(t, h.owner)
+	remoteUser := seedHubUserIn(t, h.owner, remoteNumber)
 	h.directory.home(remoteUser, "usa1")
 	remote := h.receiver("usa1", fixedLocator(true))
 	relay := &scriptedRelay{fallback: peerRelay(t, remote, "sgp")}
@@ -1065,7 +1082,7 @@ func eventIDTexts(ids []pgtype.UUID) []string {
 }
 
 func TestOneRemoteFailureRetriesOnlyThatEvent(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	peer := peerRelay(t, remote, "sgp")
 	var slow pgtype.UUID
@@ -1108,7 +1125,7 @@ func TestOneRemoteFailureRetriesOnlyThatEvent(t *testing.T) {
 }
 
 func TestConflictFailsOnlyThatEvent(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	peer := peerRelay(t, remote, "sgp")
 	var conflicted pgtype.UUID
@@ -1179,7 +1196,7 @@ func TestFailingLocalEventDoesNotBlockTheBatch(t *testing.T) {
 }
 
 func TestEventsOfOneAggregateInOneBatchApplyInOrderOrSupersede(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	relay := &scriptedRelay{fallback: peerRelay(t, remote, "sgp")}
 	d := h.deliverer(h.receiver("sgp", fixedLocator(false)), relay, nil)
@@ -1196,7 +1213,7 @@ func TestEventsOfOneAggregateInOneBatchApplyInOrderOrSupersede(t *testing.T) {
 }
 
 func TestTwoDeliverersNeverDeliverOneEventTwice(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	peer := peerRelay(t, remote, "sgp")
 	relay := &scriptedRelay{fallback: func(
@@ -1277,7 +1294,7 @@ func TestTwoDeliverersNeverDeliverOneEventTwice(t *testing.T) {
 }
 
 func TestReceiveBatchResolvesEachOriginOnce(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	var received []Event
 	for i := range 5 {
@@ -1287,7 +1304,7 @@ func TestReceiveBatchResolvesEachOriginOnce(t *testing.T) {
 		}
 		received = append(received, Event{
 			EventID: eventID, SourceTenantID: "sgp", Kind: testKind,
-			SourceCountryShardID: 101, DestinationCountryShardID: 101,
+			SourceCountryShardID: 101, DestinationCountryShardID: remoteNumber,
 			Destination: h.user, AggregateType: "test_aggregate",
 			AggregateID:      fmt.Sprintf("origins-%d-%s", i, h.aggregateID()),
 			AggregateVersion: 1,
@@ -1382,7 +1399,7 @@ func TestMonthlyPartitionFunctionIsIdempotentAndAllowlisted(t *testing.T) {
 }
 
 func TestARowDeletedMidBatchDoesNotStrandTheRest(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	peer := peerRelay(t, remote, "sgp")
 	var doomed pgtype.UUID

@@ -243,7 +243,13 @@ SET version = EXCLUDED.version, consumer_domain = EXCLUDED.consumer_domain,
     end_note = EXCLUDED.end_note, ended_by = EXCLUDED.ended_by,
     expires_at = EXCLUDED.expires_at, decided_at = EXCLUDED.decided_at,
     ended_at = EXCLUDED.ended_at, updated_at = EXCLUDED.updated_at,
-    received_at = now();
+    received_at = now()
+-- The sender proved that it holds the consumer in the payload, not that the
+-- engagement is that consumer's: only the row's own parties change it.
+WHERE vetchium.org_engagement_projections.consumer_org_did
+        = EXCLUDED.consumer_org_did
+  AND vetchium.org_engagement_projections.provider_org_did
+        = EXCLUDED.provider_org_did;
 
 -- The provider's active `sourcing` engagement with a client, from the
 -- projection this tenant keeps; the client's tenant decides the rest.

@@ -603,8 +603,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
     follow with the same sequence would show `following`, and the late event
     would end it at the authority. The two keep rules above prevent this.
   - Once no such event or operation is open, a restart is safe. The
-    `hub-timeline-post-added` watermark is keyed by post and `country_shard`,
-    not by the copy.
+    `hub-timeline-post-added` watermark is keyed by author, post, and
+    `country_shard`, not by the copy.
   - The job changes at most 1,000 rows of one table in each commit and
     audits each commit.
   - A reaped copy sends `follow_seq` 1 and gets `following` false with the
@@ -725,8 +725,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   (PST-RPT-009). It uses aggregate type `hub_post`, the post ID, and the
   post's `version`. Its destination is a `country_shard`, not a principal:
   the receiver accepts it only when it holds the number, and its watermark is
-  one row for the post and the number (federation.md). Its origin is the
-  author, named in the payload field `author_hub_user_did`.
+  one row for the author, the post, and the number (federation.md). Its origin
+  is the author, named in the payload field `author_hub_user_did`.
 - **PST-TL-005** The receiver applies an event in the transaction of its
   inbox receipt. In one `INSERT ... SELECT` it inserts the entry for every
   reader of the number whose `hub_relationship_copies` row for the author is

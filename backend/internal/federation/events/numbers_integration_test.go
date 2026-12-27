@@ -41,7 +41,7 @@ func (h *harness) numberedEvent(source string) Event {
 	h.t.Helper()
 	return Event{
 		EventID: mustNewUUID(h.t), SourceTenantID: source,
-		SourceCountryShardID: 101, DestinationCountryShardID: 101,
+		SourceCountryShardID: 101, DestinationCountryShardID: remoteNumber,
 		Kind: testKind, Destination: h.user, AggregateType: "test_aggregate",
 		AggregateID: h.aggregateID(), AggregateVersion: 1,
 		Payload: json.RawMessage(`{"display_name":"Numbered"}`),
@@ -54,11 +54,11 @@ func (h *harness) receipts(eventID pgtype.UUID) int {
 }
 
 func TestAnOldTableNeverRefusesASender(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	receiver := h.receiver("usa1", fixedLocator(true))
 	table := &movingTable{
-		old:     shardtest.Holders{101: "deu"},
-		current: shardtest.Holders{101: "sgp"},
+		old:     shardtest.Holders{101: "ind1", 102: "usa1"},
+		current: shardtest.Holders{101: "sgp", 102: "usa1"},
 	}
 	receiver.config.Shards = table
 	outcome, err := receiver.Receive(context.Background(), h.numberedEvent("sgp"))
@@ -80,7 +80,7 @@ func TestAnOldTableNeverRefusesASender(t *testing.T) {
 }
 
 func TestAnEventWaitsForTheDirectory(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	receiver := h.receiver("usa1", fixedLocator(true))
 	event := h.numberedEvent("sgp")
 	h.directory.err = errors.New("directory down")
@@ -98,14 +98,14 @@ func TestAnEventWaitsForTheDirectory(t *testing.T) {
 
 // The tenant that holds a number now may repeat what the former holder sent.
 func TestTheNewHolderOfANumberRepeatsAsADuplicate(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	receiver := h.receiver("usa1", fixedLocator(true))
 	event := h.numberedEvent("sgp")
 	if outcome, err := receiver.Receive(context.Background(), event); err != nil ||
 		outcome != federationspec.EventApplied {
 		t.Fatalf("first = %q, %v", outcome, err)
 	}
-	receiver.config.Shards = shardtest.Holders{101: "deu"}
+	receiver.config.Shards = shardtest.Holders{101: "deu", 102: "usa1"}
 	moved := event
 	moved.SourceTenantID = "deu"
 	if outcome, err := receiver.Receive(context.Background(), moved); err != nil ||

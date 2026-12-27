@@ -396,9 +396,10 @@ SELECT unnest(sqlc.arg(event_ids)::uuid[]),
     unnest(sqlc.arg(payloads)::bytea[]);
 
 -- The numbers with due rows, the longest waiting first, so that a busy number
--- does not hold back the others.
+-- does not hold back the others. A deliverer reads them once for each run, with
+-- listed_at as the run's cutoff.
 -- name: ListDueFederationOutboxShards :many
-SELECT country_shard_id
+SELECT country_shard_id, now()::timestamptz AS listed_at
 FROM vetchium.federation_outbox
 WHERE failed_at IS NULL
   AND next_attempt_at <= now()
@@ -415,7 +416,7 @@ WITH candidate AS MATERIALIZED (
     FROM vetchium.federation_outbox
     WHERE country_shard_id = sqlc.arg(country_shard_id)
       AND failed_at IS NULL
-      AND next_attempt_at <= now()
+      AND next_attempt_at <= sqlc.arg(due_before)::timestamptz
       AND (leased_until IS NULL OR leased_until <= now())
     ORDER BY next_attempt_at, created_at, event_id
     LIMIT sqlc.arg(batch_size)::int
@@ -520,19 +521,19 @@ FROM vetchium.federation_inbox
 WHERE event_id = sqlc.arg(event_id);
 
 -- Returns a row only when the event is newer than every version of its
--- aggregate already applied for this kind and destination.
+-- aggregate already applied for this kind, destination, and origin account.
 -- name: AdvanceFederationEventWatermark :one
 INSERT INTO vetchium.federation_event_watermarks AS watermark (
-    kind, destination_principal_did, aggregate_type, aggregate_id,
-    aggregate_version
+    kind, destination_principal_did, origin_principal_did, aggregate_type,
+    aggregate_id, aggregate_version
 )
 VALUES (
     sqlc.arg(kind), sqlc.arg(destination_principal_did),
-    sqlc.arg(aggregate_type), sqlc.arg(aggregate_id),
-    sqlc.arg(aggregate_version)
+    sqlc.arg(origin_principal_did), sqlc.arg(aggregate_type),
+    sqlc.arg(aggregate_id), sqlc.arg(aggregate_version)
 )
-ON CONFLICT (kind, destination_principal_did, aggregate_type, aggregate_id,
-    country_shard_id)
+ON CONFLICT (kind, destination_principal_did, origin_principal_did,
+    aggregate_type, aggregate_id, country_shard_id)
 DO UPDATE SET aggregate_version = EXCLUDED.aggregate_version,
     updated_at = now()
 WHERE watermark.aggregate_version < EXCLUDED.aggregate_version
@@ -542,13 +543,15 @@ RETURNING aggregate_version;
 -- names.
 -- name: AdvanceFederationShardEventWatermark :one
 INSERT INTO vetchium.federation_shard_event_watermarks AS watermark (
-    kind, aggregate_type, aggregate_id, aggregate_version
+    kind, origin_principal_did, aggregate_type, aggregate_id,
+    aggregate_version
 )
 VALUES (
-    sqlc.arg(kind), sqlc.arg(aggregate_type), sqlc.arg(aggregate_id),
-    sqlc.arg(aggregate_version)
+    sqlc.arg(kind), sqlc.arg(origin_principal_did), sqlc.arg(aggregate_type),
+    sqlc.arg(aggregate_id), sqlc.arg(aggregate_version)
 )
-ON CONFLICT (kind, aggregate_type, aggregate_id, country_shard_id)
+ON CONFLICT (kind, origin_principal_did, aggregate_type, aggregate_id,
+    country_shard_id)
 DO UPDATE SET aggregate_version = EXCLUDED.aggregate_version,
     updated_at = now()
 WHERE watermark.aggregate_version < EXCLUDED.aggregate_version

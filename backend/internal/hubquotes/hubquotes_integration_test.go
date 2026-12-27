@@ -61,6 +61,7 @@ func newFixture(t *testing.T) *fixture {
 	RegisterEvents(registry)
 	f.receiver = events.NewReceiver(events.ReceiverConfig{
 		Pool: app, TenantID: "sgp", Source: "mesh-api", Registry: registry,
+		Shards: shardtest.Receiving("sgp"),
 	})
 	return f
 }

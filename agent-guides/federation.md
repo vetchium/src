@@ -372,11 +372,13 @@ command-result ledger at the authority; no per-feature reliability protocol.
     and the event is redelivered.
   - The workers' `deliver-federation-events` jobs claim up to 100 due events
     (`FOR UPDATE SKIP LOCKED`, one lease for the batch), one statement for
-    each sender country_shard, the longest waiting first. Completion, retry,
-    and failure also use one transaction for each sender number.
+    each sender country_shard. Completion, retry, and failure also use one
+    transaction for each sender number.
     `workers.deliverFederationEventsConcurrency` (1 to 16, 4 in the shipped
-    configs) loops run at once; each repeats without a pause while its batch
-    is full. A local destination is applied in process, each event in a
+    configs) loops run at once. Each run reads the sender numbers once, the
+    longest waiting first, and claims only events due at that time. It repeats
+    without a pause; a number that filled a batch goes to the end of the turns,
+    and the run ends when no number has more. A local destination is applied in process, each event in a
     transaction of its own that names the destination's number, so one failing
     event never blocks another. The delivered rows then move to the history in
     one transaction for each sender number; a stop between the two redelivers
@@ -447,25 +449,39 @@ command-result ledger at the authority; no per-feature reliability protocol.
     one for number destinations with `Registry.RegisterShardDestination`; an
     event of the other form is refused (`validation-failed` on `kind`). A
     tenant accepts a number destination only when it holds the number, and a
-    principal destination only when the account has that number here
-    (`federation-destination-misdirected` otherwise). The handler of a number
+    principal destination only when it holds the number and the account has it
+    here (`federation-destination-misdirected` otherwise). A table that cannot
+    answer is a temporary failure. In-process delivery follows the same rule:
+    a local row of a number that this tenant no longer holds goes to the
+    relay. The handler of a number
     kind reads the principals of the number that it applies to; it gets no
     destination principal.
   - Register each kind with an `Origin`: the principal the event reports on
-    (an Org for `hub-application-changed` and `hub-application-removed`). The
-    handler runs only when the origin has the source number and the sending
-    tenant holds that number (CS-MSG-003). This tenant's database proves an
-    in-process or relay-local origin; `msgcheck` proves a peer's from the
-    stored entry, else the directory, before the transaction. A number that
+    (an Org for `hub-application-changed` and `hub-application-removed`). Build
+    it with `events.PayloadOrigin` over the payload type that the handler
+    decodes with `events.DecodePayload`, which refuses unknown fields: a
+    second reading of the payload could name another account than the handler
+    acts on. The handler runs only when the origin has the source number and
+    the sending tenant holds that number (CS-MSG-003). This tenant's database
+    proves an in-process or relay-local origin; `msgcheck` proves a peer's
+    from the stored entry, else the directory, before the transaction. A kind
+    that reports a deleted account (`hub-account-deleted`) also registers
+    `Registry.AllowLocalOriginGone`: its local notice is proven when the
+    account has no row and this tenant holds the source number. A number that
     the certificate's tenant does not hold, or an origin of another number,
     records nothing and answers `federation-event-origin-mismatch`, which
     fails the event. When the directory does not answer, nothing is recorded
     and the event is retried.
-  - The watermark key is (kind, destination principal, aggregate type, id):
-    one change may feed several projections. A number destination keeps its
-    watermark in `federation_shard_event_watermarks`, keyed (kind, aggregate
-    type, id, number): one row for each change and number, never one for each
-    principal. An event at or below it is
+  - An origin does not prove that the sender owns the row that the event
+    changes. A handler whose row can belong to another account compares the
+    row's owner before it writes.
+  - The watermark key is (kind, destination principal, origin principal,
+    aggregate type, id): one change may feed several projections, and no
+    sender's version supersedes another's. A number destination keeps its
+    watermark in `federation_shard_event_watermarks`, keyed (kind, origin
+    principal, aggregate type, id, number): one row for each change and
+    number, never one for each destination principal. Kinds that share a
+    watermark have the same origin. An event at or below it is
     recorded `superseded` and not applied; a redelivered id is `duplicate`,
     even after its kind is withdrawn; the same id with any other field,
     either number included, or payload digest is `federation-event-conflict`.

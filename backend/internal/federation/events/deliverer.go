@@ -79,23 +79,35 @@ func NewDeliverer(config DelivererConfig) *Deliverer {
 	return &Deliverer{config: config, queries: sqlc.New(config.Pool)}
 }
 
-// Deliver delivers batches of due events, without a pause while they are
-// full, and returns how many events were delivered. A failed attempt is
+// Deliver delivers batches of due events, without a pause while a number has
+// more, and returns how many events were delivered. A failed attempt is
 // scheduled for retry, not returned as an error; errors are database
-// failures.
+// failures. A number that cannot be claimed does not stop the others.
 func (d *Deliverer) Deliver(ctx context.Context) (int, error) {
+	queue, err := d.due(ctx)
+	if err != nil {
+		return 0, err
+	}
 	delivered := 0
-	for {
-		batch, err := d.deliverBatch(ctx)
+	var failures []error
+	for len(queue.numbers) > 0 && ctx.Err() == nil {
+		batch, err := d.deliverBatch(ctx, &queue)
 		delivered += batch.delivered
-		if err != nil || batch.claimed < deliveryBatchSize || ctx.Err() != nil {
-			return delivered, err
+		if batch.claimErr != nil {
+			failures = append(failures, batch.claimErr)
+		}
+		if err != nil {
+			failures = append(failures, err)
+			break
 		}
 	}
+	return delivered, errors.Join(failures...)
 }
 
 type batchResult struct {
 	claimed, delivered, retried, failed int
+	// claimErr is the failure to claim for some number.
+	claimErr error
 }
 
 // disposition is what became of one claimed event.
@@ -120,15 +132,17 @@ type claimedEvent struct {
 // deliverBatch claims one batch and settles every claimed event.
 //
 //vetchium:multiple-commits commits the claim, then each local event with its destination's number, then the outcomes with the senders' numbers
-func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
+func (d *Deliverer) deliverBatch(
+	ctx context.Context, queue *dueQueue,
+) (batchResult, error) {
 	leaseToken, err := dbvalue.NewUUID()
 	if err != nil {
 		return batchResult{}, err
 	}
-	rows, claimErr := d.claim(ctx, leaseToken)
-	result := batchResult{claimed: len(rows)}
+	rows, claimErr := d.claim(ctx, queue, leaseToken)
+	result := batchResult{claimed: len(rows), claimErr: claimErr}
 	if len(rows) == 0 {
-		return result, claimErr
+		return result, nil
 	}
 	metrics.ObserveFederationBatch(len(rows))
 	// Oldest first, so events of one aggregate usually arrive in version
@@ -199,26 +213,46 @@ func (d *Deliverer) deliverBatch(ctx context.Context) (batchResult, error) {
 		"event", "federation_events_delivered", "claimed", result.claimed,
 		"count", result.delivered, "retried", result.retried,
 		"failed", result.failed)
-	return result, claimErr
+	return result, nil
+}
+
+// dueQueue is the sender numbers of one run that still have due events, in the
+// order of their turns. The run reads them once. It claims only events due at
+// cutoff, so what it retries or what is enqueued meanwhile waits for the next
+// run, and the run ends.
+type dueQueue struct {
+	numbers []int32
+	cutoff  pgtype.Timestamptz
+}
+
+func (d *Deliverer) due(ctx context.Context) (dueQueue, error) {
+	rows, err := d.queries.ListDueFederationOutboxShards(ctx)
+	if err != nil {
+		return dueQueue{}, fmt.Errorf("list due federation events: %w", err)
+	}
+	var queue dueQueue
+	for _, row := range rows {
+		queue.numbers = append(queue.numbers, row.CountryShardID)
+		queue.cutoff = row.ListedAt
+	}
+	return queue, nil
 }
 
 // claim leases up to one batch of due events, in one transaction for each
-// sender number. A number that fails does not stop the others.
+// sender number. A number that filled the batch goes to the end of the queue,
+// so a busy number does not hold back the others; one with nothing left, or one
+// that fails, leaves it.
 //
 //vetchium:multiple-commits commits the claim of each sender number
 func (d *Deliverer) claim(
-	ctx context.Context, leaseToken pgtype.UUID,
+	ctx context.Context, queue *dueQueue, leaseToken pgtype.UUID,
 ) ([]sqlc.ClaimFederationOutboxEventsRow, error) {
-	numbers, err := d.queries.ListDueFederationOutboxShards(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list due federation events: %w", err)
-	}
 	var rows []sqlc.ClaimFederationOutboxEventsRow
 	var failures []error
-	for _, number := range numbers {
-		if len(rows) >= deliveryBatchSize {
-			break
-		}
+	for len(queue.numbers) > 0 && len(rows) < deliveryBatchSize {
+		number := queue.numbers[0]
+		queue.numbers = queue.numbers[1:]
+		wanted := deliveryBatchSize - len(rows)
 		claimed, err := shardtx.Statement(ctx, d.config.Pool, number,
 			func(q *sqlc.Queries) ([]sqlc.ClaimFederationOutboxEventsRow, error) {
 				return q.ClaimFederationOutboxEvents(ctx,
@@ -227,7 +261,7 @@ func (d *Deliverer) claim(
 						LeasedUntil: dbvalue.Timestamp(
 							d.config.Now().Add(d.config.LeaseTTL),
 						),
-						BatchSize: int32(deliveryBatchSize - len(rows)),
+						DueBefore: queue.cutoff, BatchSize: int32(wanted),
 					})
 			})
 		if err != nil {
@@ -236,6 +270,9 @@ func (d *Deliverer) claim(
 			continue
 		}
 		rows = append(rows, claimed...)
+		if len(claimed) == wanted {
+			queue.numbers = append(queue.numbers, number)
+		}
 	}
 	return rows, errors.Join(failures...)
 }
@@ -282,8 +319,19 @@ func (d *Deliverer) deliverLocally(
 					settled[i] = disposition{reason: "locate destination: " + err.Error()}
 					continue
 				}
-			} else if d.config.Receiver.HoldsShard(key.number) {
+			} else {
 				number = key.number
+			}
+			// A row of a number that left this tenant goes to its holder.
+			if number != 0 {
+				held, err := d.config.Receiver.HoldsShard(ctx, number)
+				if err != nil {
+					settled[i] = disposition{reason: "locate destination: " + err.Error()}
+					continue
+				}
+				if !held {
+					number = 0
+				}
 			}
 			local[key] = number
 		}
@@ -309,7 +357,7 @@ func (d *Deliverer) deliverLocally(
 func (d *Deliverer) applyLocally(
 	ctx context.Context, event Event,
 ) disposition {
-	outcome, err := d.config.Receiver.receive(ctx, event, nil)
+	outcome, err := d.config.Receiver.Receive(ctx, event)
 	switch {
 	case errors.Is(err, ErrMisdirected):
 		// The principal moved after it was located.

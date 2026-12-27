@@ -67,6 +67,7 @@ func newFixture(t *testing.T) *fixture {
 		owner: owner, app: app,
 		receiver: events.NewReceiver(events.ReceiverConfig{
 			Pool: app, TenantID: "usa1", Source: "test", Registry: registry,
+			Shards: shardtest.Receiving("usa1"),
 		}),
 	}
 }

@@ -23,11 +23,22 @@ import (
 // registry.
 func RegisterEvents(registry *events.Registry) {
 	registry.Register(federationspec.HubFollowEndedKind, applyFollowEnded,
-		hubreplies.PayloadOrigin("follower_hub_user_did"))
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubFollowEndedPayload) string {
+				return string(p.FollowerHubUserDID)
+			}))
 	registry.Register(federationspec.HubRelationshipChangedKind,
-		applyRelationshipChanged, hubreplies.PayloadOrigin("owner_hub_user_did"))
+		applyRelationshipChanged,
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubRelationshipChangedPayload) string {
+				return string(p.OwnerHubUserDID)
+			}))
 	registry.RegisterShardDestination(federationspec.HubTimelinePostAddedKind,
-		applyTimelinePostAdded, hubreplies.PayloadOrigin("author_hub_user_did"))
+		applyTimelinePostAdded,
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubTimelinePostAddedPayload) string {
+				return string(p.AuthorHubUserDID)
+			}))
 }
 
 // TimelinePost names a new live post or quote for the fan-out events.

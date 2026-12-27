@@ -20,7 +20,8 @@ WHERE event_id IN (SELECT event_id FROM doomed)
 
 -- name: DeleteStaleFederationEventWatermarks :execrows
 WITH stale AS MATERIALIZED (
-    SELECT s.kind, s.destination_principal_did, s.aggregate_type, s.aggregate_id
+    SELECT s.kind, s.destination_principal_did, s.origin_principal_did,
+        s.aggregate_type, s.aggregate_id
     FROM vetchium.federation_event_watermarks AS s
     WHERE s.updated_at
         < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8)
@@ -33,13 +34,14 @@ DELETE FROM vetchium.federation_event_watermarks AS w
 USING stale
 WHERE w.kind = stale.kind
   AND w.destination_principal_did = stale.destination_principal_did
+  AND w.origin_principal_did = stale.origin_principal_did
   AND w.aggregate_type = stale.aggregate_type
   AND w.aggregate_id = stale.aggregate_id
   AND w.country_shard_id = sqlc.arg(country_shard_id);
 
 -- name: DeleteStaleFederationShardEventWatermarks :execrows
 WITH stale AS MATERIALIZED (
-    SELECT s.kind, s.aggregate_type, s.aggregate_id
+    SELECT s.kind, s.origin_principal_did, s.aggregate_type, s.aggregate_id
     FROM vetchium.federation_shard_event_watermarks AS s
     WHERE s.updated_at
         < now() - make_interval(secs => sqlc.arg(retention_seconds)::float8)
@@ -51,6 +53,7 @@ WITH stale AS MATERIALIZED (
 DELETE FROM vetchium.federation_shard_event_watermarks AS w
 USING stale
 WHERE w.kind = stale.kind
+  AND w.origin_principal_did = stale.origin_principal_did
   AND w.aggregate_type = stale.aggregate_type
   AND w.aggregate_id = stale.aggregate_id
   AND w.country_shard_id = sqlc.arg(country_shard_id);

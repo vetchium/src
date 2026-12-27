@@ -29,9 +29,15 @@ import (
 // Repeat.
 func RegisterEvents(registry *events.Registry) {
 	registry.Register(federationspec.HubPostRepeatedKind, applyRepeated,
-		hubreplies.PayloadOrigin("repeater_hub_user_did"))
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubPostRepeatedPayload) string {
+				return string(p.RepeaterHubUserDID)
+			}))
 	registry.Register(federationspec.HubPostUnrepeatedKind, applyUnrepeated,
-		hubreplies.PayloadOrigin("repeater_hub_user_did"))
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubPostUnrepeatedPayload) string {
+				return string(p.RepeaterHubUserDID)
+			}))
 	// A repeated event delayed past an unrepeated one must not record the
 	// Repeat again (PST-RPT-007).
 	registry.ShareWatermark(federationspec.HubPostUnrepeatedKind,

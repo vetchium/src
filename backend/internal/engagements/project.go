@@ -1,11 +1,8 @@
 package engagements
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 
 	"github.com/jackc/pgx/v5"
 
@@ -19,21 +16,10 @@ import (
 
 // ConsumerOrigin is the origin of engagement-changed: the consumer Org, the
 // engagement's authority, which only its home tenant may report on.
-func ConsumerOrigin(event events.Event) (events.Principal, bool) {
-	var payload struct {
-		Consumer struct {
-			OrgDID string `json:"org_did"`
-		} `json:"consumer"`
-	}
-	if json.Unmarshal(event.Payload, &payload) != nil {
-		return events.Principal{}, false
-	}
-	did, err := dbvalue.ParseUUID(payload.Consumer.OrgDID)
-	if err != nil {
-		return events.Principal{}, false
-	}
-	return events.Principal{Type: directoryspec.PrincipalOrg, DID: did}, true
-}
+var ConsumerOrigin = events.PayloadOrigin(directoryspec.PrincipalOrg,
+	func(snapshot *federationspec.EngagementSnapshot) string {
+		return string(snapshot.Consumer.OrgDID)
+	})
 
 // Project writes the provider's projection row. The receiver calls it only
 // for an event newer than the watermark, so it always overwrites. A payload
@@ -45,11 +31,8 @@ func Project(ctx context.Context, tx pgx.Tx, event events.Event) error {
 			event.Destination.Type, event.AggregateType)
 	}
 	var snapshot federationspec.EngagementSnapshot
-	decoder := json.NewDecoder(bytes.NewReader(event.Payload))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&snapshot); err != nil ||
-		decoder.Decode(&struct{}{}) != io.EOF {
-		return fmt.Errorf("decode engagement-changed payload: %v", err)
+	if err := events.DecodePayload(event, &snapshot); err != nil {
+		return err
 	}
 	if fields := snapshot.Validate(); len(fields) > 0 {
 		return fmt.Errorf("invalid engagement-changed payload: %v", fields)

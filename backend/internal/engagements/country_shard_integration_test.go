@@ -50,50 +50,67 @@ func TestEngagementWritesTheOwnersNumberIntegration(t *testing.T) {
 	destination, _ := seedOrg(t, owner)
 	projected := newID(t)
 	now := time.Now().UTC()
-	payload, err := json.Marshal(federationspec.EngagementSnapshot{
-		EngagementID: marketplace.EngagementID(dbvalue.FormatUUID(projected)),
-		Version:      1,
-		Consumer: federationspec.EngagementSnapshotOrg{
-			OrgDID: orgs.OrgDID(dbvalue.FormatUUID(newID(t))),
-			Domain: "client.example", DisplayName: "Client",
-		},
-		Provider: federationspec.EngagementSnapshotOrg{
-			OrgDID: orgs.OrgDID(dbvalue.FormatUUID(destination)),
-			Domain: "scouts.example", DisplayName: "Talent Scouts",
-		},
-		Capability: "sourcing", State: marketplace.ProposedEngagement,
-		ProposedAt: now, ExpiresAt: now.Add(time.Hour), UpdatedAt: now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	eventRegistry := events.NewRegistry()
 	RegisterEvents(eventRegistry)
-	outcome, err := events.NewReceiver(events.ReceiverConfig{
+	receiver := events.NewReceiver(events.ReceiverConfig{
 		Pool: app, TenantID: "sgp", Source: "mesh-api", Registry: eventRegistry,
 		Directory: elsewhere{},
 		Shards: shardtest.Holders{
 			101: "usa1", directoryspec.CountryShardID(shardtest.Number): "sgp",
 		},
-	}).Receive(context.Background(), events.Event{
-		EventID: newID(t), SourceTenantID: "usa1",
-		SourceCountryShardID:      101,
-		DestinationCountryShardID: shardtest.Number,
-		Kind:                      federationspec.EngagementChangedKind,
-		Destination: events.Principal{
-			Type: directoryspec.PrincipalOrg, DID: destination,
-		},
-		AggregateType:    federationspec.EngagementAggregate,
-		AggregateID:      dbvalue.FormatUUID(projected),
-		AggregateVersion: 1, Payload: payload,
 	})
-	if err != nil || outcome != federationspec.EventApplied {
-		t.Fatalf("receive = %q, %v", outcome, err)
+	receive := func(consumerDID pgtype.UUID, version int64, domain string) {
+		t.Helper()
+		payload, err := json.Marshal(federationspec.EngagementSnapshot{
+			EngagementID: marketplace.EngagementID(dbvalue.FormatUUID(projected)),
+			Version:      marketplace.EngagementVersion(version),
+			Consumer: federationspec.EngagementSnapshotOrg{
+				OrgDID: orgs.OrgDID(dbvalue.FormatUUID(consumerDID)),
+				Domain: orgs.OrgDomain(domain), DisplayName: "Client",
+			},
+			Provider: federationspec.EngagementSnapshotOrg{
+				OrgDID: orgs.OrgDID(dbvalue.FormatUUID(destination)),
+				Domain: "scouts.example", DisplayName: "Talent Scouts",
+			},
+			Capability: "sourcing", State: marketplace.ProposedEngagement,
+			ProposedAt: now, ExpiresAt: now.Add(time.Hour), UpdatedAt: now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		outcome, err := receiver.Receive(context.Background(), events.Event{
+			EventID: newID(t), SourceTenantID: "usa1",
+			SourceCountryShardID:      101,
+			DestinationCountryShardID: shardtest.Number,
+			Kind:                      federationspec.EngagementChangedKind,
+			Destination: events.Principal{
+				Type: directoryspec.PrincipalOrg, DID: destination,
+			},
+			AggregateType:    federationspec.EngagementAggregate,
+			AggregateID:      dbvalue.FormatUUID(projected),
+			AggregateVersion: version, Payload: payload,
+		})
+		if err != nil || outcome != federationspec.EventApplied {
+			t.Fatalf("receive = %q, %v", outcome, err)
+		}
 	}
+	client := newID(t)
+	receive(client, 1, "client.example")
 	shardtest.RequireWritten(t, owner, shardtest.Number,
 		[]string{"org_engagement_projections", "federation_inbox"},
 		`SELECT xmin::text FROM vetchium.org_engagement_projections
         WHERE engagement_id = $1`, projected)
+
+	// Another consumer that knows the engagement's id changes nothing.
+	receive(newID(t), 2, "intruder.example")
+	var version int32
+	var domain string
+	if err := owner.QueryRow(context.Background(), `SELECT version,
+            consumer_domain FROM vetchium.org_engagement_projections
+        WHERE engagement_id = $1`, projected).Scan(&version, &domain); err != nil ||
+		version != 1 || domain != "client.example" {
+		t.Fatalf("projection = %d %s, %v", version, domain, err)
+	}
 }
 
 // elsewhere is a directory that homes every principal at usa1.

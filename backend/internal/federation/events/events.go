@@ -10,12 +10,16 @@
 package events
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"time"
 
@@ -98,6 +102,38 @@ type Handler func(context.Context, pgx.Tx, Event) error
 // receiver then refuses it as an error, redelivered until fixed.
 type Origin func(Event) (Principal, bool)
 
+// DecodePayload decodes the payload of event into target and refuses unknown
+// fields. A Handler and its Origin both read a payload through it.
+func DecodePayload(event Event, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(event.Payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil ||
+		decoder.Decode(&struct{}{}) != io.EOF {
+		return fmt.Errorf("decode %s payload: %v", event.Kind, err)
+	}
+	return nil
+}
+
+// PayloadOrigin is the Origin that did reads from the payload of type P, which
+// is the type that the kind's Handler decodes. Both therefore see one value:
+// JSON keys match fields without regard to case, so a second reading of the
+// payload by other rules could name another account than the Handler acts on.
+func PayloadOrigin[P any](
+	principalType directoryspec.PrincipalType, did func(*P) string,
+) Origin {
+	return func(event Event) (Principal, bool) {
+		payload := new(P)
+		if DecodePayload(event, payload) != nil {
+			return Principal{}, false
+		}
+		parsed, err := dbvalue.ParseUUID(did(payload))
+		if err != nil {
+			return Principal{}, false
+		}
+		return Principal{Type: principalType, DID: parsed}, true
+	}
+}
+
 type registration struct {
 	handler Handler
 	origin  Origin
@@ -108,6 +144,9 @@ type registration struct {
 	// watermarkKind names the watermark this kind advances; it is the kind
 	// itself unless ShareWatermark joined it to another.
 	watermarkKind federationspec.EventKind
+	// localOriginMayBeGone accepts an event of this tenant whose origin has no
+	// row left, when this tenant holds the source number.
+	localOriginMayBeGone bool
 }
 
 // Registry maps event kinds to their receiver handlers.
@@ -147,6 +186,19 @@ func (r *Registry) RegisterShardDestination(
 	r.kinds[kind] = entry
 }
 
+// AllowLocalOriginGone is for a kind that reports that its origin account is
+// gone. A tenant's own outbox proves its notice when the account's row is
+// deleted and the tenant still holds the source number; an existing row of
+// another number is still refused.
+func (r *Registry) AllowLocalOriginGone(kind federationspec.EventKind) {
+	entry, ok := r.kinds[kind]
+	if !ok {
+		panic(fmt.Sprintf("unregistered federation event kind %q", kind))
+	}
+	entry.localOriginMayBeGone = true
+	r.kinds[kind] = entry
+}
+
 // ShareWatermark makes kind advance and honor the per-aggregate watermark of
 // with, so one older event of either kind is superseded by a newer event of
 // the other. Use it when one kind ends what the other projects: a late change
@@ -159,6 +211,11 @@ func (r *Registry) ShareWatermark(kind, with federationspec.EventKind) {
 	}
 	entry.watermarkKind = target.watermarkKind
 	r.kinds[kind] = entry
+}
+
+// Kinds returns every registered kind, in order.
+func (r *Registry) Kinds() []federationspec.EventKind {
+	return slices.Sorted(maps.Keys(r.kinds))
 }
 
 func (r *Registry) registration(

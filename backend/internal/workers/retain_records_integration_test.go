@@ -49,16 +49,17 @@ func TestPruneFederationHistoryDeletesOldRowsInBoundedCommitsIntegration(t *test
         FROM generate_series(1, 1503) AS g`, retentionTestMarker)
 
 	f.exec(`INSERT INTO vetchium.federation_event_watermarks
-        (kind, destination_principal_did, aggregate_type, aggregate_id,
-         aggregate_version, updated_at)
-        SELECT $1, $2, 'x', g::text, 1,
+        (kind, destination_principal_did, origin_principal_did,
+         aggregate_type, aggregate_id, aggregate_version, updated_at)
+        SELECT $1, $2, $2, 'x', g::text, 1,
             CASE WHEN g <= 1200 THEN now() - interval '400 days' ELSE now() END
         FROM generate_series(1, 1202) AS g`, retentionTestMarker, user)
 	f.exec(`INSERT INTO vetchium.federation_shard_event_watermarks
-        (kind, aggregate_type, aggregate_id, aggregate_version, updated_at)
-        SELECT $1, 'x', g::text, 1,
+        (kind, origin_principal_did, aggregate_type, aggregate_id,
+         aggregate_version, updated_at)
+        SELECT $1, $2, 'x', g::text, 1,
             CASE WHEN g <= 1100 THEN now() - interval '400 days' ELSE now() END
-        FROM generate_series(1, 1101) AS g`, retentionTestMarker)
+        FROM generate_series(1, 1101) AS g`, retentionTestMarker, user)
 
 	// Pending rows are due far in the future so the stack's own deliverer
 	// leaves them alone.

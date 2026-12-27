@@ -6,12 +6,10 @@
 package agencycontacts
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -169,66 +167,43 @@ func enqueuePointer(
 // RegisterEvents adds the pointer and message-deleted events and the two
 // notices the Hub user's tenant sends back.
 func RegisterEvents(registry *events.Registry) {
-	registry.Register(federationspec.AgencyPointerChangedKind,
-		applyPointer, pointerOrigin)
-	registry.Register(federationspec.HubAccountDeletedKind,
-		applyAccountDeleted, accountDeletedOrigin)
+	// The origin of a pointer event is the agency Org, the Contact's
+	// authority; that of the two notices is the Hub user.
+	registry.Register(federationspec.AgencyPointerChangedKind, applyPointer,
+		events.PayloadOrigin(directoryspec.PrincipalOrg,
+			func(p *federationspec.AgencyPointerChangedPayload) string {
+				return string(p.AgencyOrgDID)
+			}))
+	registry.Register(federationspec.HubAccountDeletedKind, applyAccountDeleted,
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubAccountDeletedPayload) string {
+				return string(p.HubUserDID)
+			}))
+	// The account's row may be gone from its home tenant by the time the
+	// notice arrives.
+	registry.AllowLocalOriginGone(federationspec.HubAccountDeletedKind)
 	registry.Register(federationspec.HubAgencyRequestsChangedKind,
-		applyRequestsChanged, requestsChangedOrigin)
+		applyRequestsChanged,
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubAgencyRequestsChangedPayload) string {
+				return string(p.HubUserDID)
+			}))
 	registry.Register(federationspec.AgencyMessageDeletedKind,
-		applyAgencyMessageDeleted, pointerOrigin)
+		applyAgencyMessageDeleted,
+		events.PayloadOrigin(directoryspec.PrincipalOrg,
+			func(p *federationspec.AgencyMessageDeletedPayload) string {
+				return string(p.AgencyOrgDID)
+			}))
 }
 
 func decodePayload(event events.Event, payload interface{ Validate() []string }) error {
-	decoder := json.NewDecoder(bytes.NewReader(event.Payload))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(payload); err != nil ||
-		decoder.Decode(&struct{}{}) != io.EOF {
-		return fmt.Errorf("decode %s payload: %v", event.Kind, err)
+	if err := events.DecodePayload(event, payload); err != nil {
+		return err
 	}
 	if fields := payload.Validate(); len(fields) > 0 {
 		return fmt.Errorf("invalid %s payload: %v", event.Kind, fields)
 	}
 	return nil
-}
-
-func principalFor(kind directoryspec.PrincipalType, did string) (events.Principal, bool) {
-	parsed, err := dbvalue.ParseUUID(did)
-	if err != nil {
-		return events.Principal{}, false
-	}
-	return events.Principal{Type: kind, DID: parsed}, true
-}
-
-func payloadField(event events.Event, field string) string {
-	var payload map[string]any
-	if json.Unmarshal(event.Payload, &payload) != nil {
-		return ""
-	}
-	value, _ := payload[field].(string)
-	return value
-}
-
-// pointerOrigin is the agency Org, the Contact's authority.
-func pointerOrigin(event events.Event) (events.Principal, bool) {
-	return principalFor(directoryspec.PrincipalOrg, payloadField(event, "agency_org_did"))
-}
-
-// requestsChangedOrigin is the Hub user, whose setting it reports.
-func requestsChangedOrigin(event events.Event) (events.Principal, bool) {
-	return principalFor(directoryspec.PrincipalHubUser, payloadField(event, "hub_user_did"))
-}
-
-// accountDeletedOrigin is the Hub user, whose account the notice reports
-// gone. The account row may be gone from its home tenant by the time the
-// event arrives, so a notice this tenant sends itself names the agency Org it
-// is delivered to, which this tenant homes; a tenant's own outbox is the proof
-// that the notice is its own.
-func accountDeletedOrigin(event events.Event) (events.Principal, bool) {
-	if event.SourceTenantID == event.TenantID {
-		return event.Destination, event.Destination.Type == directoryspec.PrincipalOrg
-	}
-	return principalFor(directoryspec.PrincipalHubUser, payloadField(event, "hub_user_did"))
 }
 
 // applyPointer runs at the Hub user's tenant. An account that does not exist

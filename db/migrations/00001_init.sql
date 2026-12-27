@@ -852,7 +852,8 @@ CREATE TABLE vetchium.federation_outbox (
 );
 
 CREATE INDEX federation_outbox_due_idx
-    ON vetchium.federation_outbox (next_attempt_at, created_at, event_id)
+    ON vetchium.federation_outbox
+        (country_shard_id, next_attempt_at, created_at, event_id)
     WHERE failed_at IS NULL;
 
 -- The retention job prunes failed rows by the time they failed, and pending
@@ -1118,18 +1119,21 @@ CREATE TABLE vetchium.federation_inbox (
 CREATE INDEX federation_inbox_received_idx
     ON vetchium.federation_inbox (received_at);
 
--- The newest aggregate version applied per event kind and destination
--- principal, so an older event never overwrites newer state. Kind and
+-- The newest aggregate version applied per event kind, destination principal,
+-- and origin account, so an older event never overwrites newer state. Kind and
 -- destination are part of the key because one aggregate change may feed
--- several projections.
+-- several projections. The origin is part of it so that one account's version
+-- never supersedes another account's later event.
 CREATE TABLE vetchium.federation_event_watermarks (
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
     destination_principal_did uuid NOT NULL,
+    origin_principal_did uuid NOT NULL,
     aggregate_type text NOT NULL CHECK (length(btrim(aggregate_type)) > 0),
     aggregate_id text NOT NULL CHECK (length(btrim(aggregate_id)) > 0),
     aggregate_version bigint NOT NULL CHECK (aggregate_version > 0),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (kind, destination_principal_did, aggregate_type, aggregate_id, country_shard_id),
+    PRIMARY KEY (kind, destination_principal_did, origin_principal_did,
+        aggregate_type, aggregate_id, country_shard_id),
     country_shard_id integer NOT NULL
         DEFAULT vetchium.current_country_shard_id()
         CHECK (country_shard_id > 0)
@@ -1140,15 +1144,17 @@ CREATE INDEX federation_event_watermarks_updated_idx
     ON vetchium.federation_event_watermarks (updated_at);
 
 -- The same watermark for an event addressed to a country_shard, which is the
--- row's own: one row for each kind, aggregate, and number, not for each
--- reader.
+-- row's own: one row for each kind, origin account, aggregate, and number,
+-- not for each reader.
 CREATE TABLE vetchium.federation_shard_event_watermarks (
     kind text NOT NULL CHECK (length(btrim(kind)) BETWEEN 1 AND 100),
+    origin_principal_did uuid NOT NULL,
     aggregate_type text NOT NULL CHECK (length(btrim(aggregate_type)) > 0),
     aggregate_id text NOT NULL CHECK (length(btrim(aggregate_id)) > 0),
     aggregate_version bigint NOT NULL CHECK (aggregate_version > 0),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (kind, aggregate_type, aggregate_id, country_shard_id),
+    PRIMARY KEY (kind, origin_principal_did, aggregate_type, aggregate_id,
+        country_shard_id),
     country_shard_id integer NOT NULL
         DEFAULT vetchium.current_country_shard_id()
         CHECK (country_shard_id > 0)
