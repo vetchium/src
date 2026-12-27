@@ -172,7 +172,7 @@ test("while no tenant can look accounts up, the page asks for the data country a
 
   // Canada has two tenants, so the location is asked too.
   const country = page.getByRole("combobox", {
-    name: "Country your data is kept in",
+    name: "Country you selected at signup",
   });
   const location = page.getByRole("combobox", {
     name: "Location of your data",
@@ -209,7 +209,7 @@ test("forgot password asks for the data country while no tenant can look account
     await expect(emailField(page)).toHaveValue(user.email);
     await searchAndChooseOption(
       page,
-      page.getByRole("combobox", { name: "Country your data is kept in" }),
+      page.getByRole("combobox", { name: "Country you selected at signup" }),
       "United States",
     );
     // A country with one tenant asks for no location.

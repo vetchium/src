@@ -33,8 +33,9 @@ interface RequestOptions {
   headers?: Record<string, string>;
   idempotencyKey?: IdempotencyKey;
   method?: "GET" | "POST";
-  /** The region a signed-out flow talks to: the page's picker or an emailed
-   * link. Such a request carries no session token unless `token` is given. */
+  /** The tenant a signed-out flow talks to: the one that the account lookup
+   * answered, or the one that an emailed link names. Such a request carries no
+   * session token unless `token` is given. */
   tenantId?: string;
   signal?: AbortSignal;
   token?: string | null;

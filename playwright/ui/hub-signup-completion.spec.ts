@@ -169,7 +169,7 @@ test("a signup completed elsewhere sends the user to their home region instead o
   await expect(passwordField(page)).toHaveCount(0);
   await expect(
     notice.getByRole("link", { name: "Go to sign in" }),
-  ).toHaveAttribute("href", `/login?${linkPlace("sgp")}`);
+  ).toHaveAttribute("href", "/login");
   expect(logins).toBe(0);
 });
 

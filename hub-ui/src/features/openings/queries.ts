@@ -71,7 +71,7 @@ export function useOpeningSearchQuery(
    * paused ones too. */
   const tryMissingLocations = () => {
     retryUnavailable.current = true;
-    void query.refetch();
+    return query.refetch();
   };
   return { ...query, tryMissingLocations };
 }

@@ -337,10 +337,10 @@ export const de = {
   },
   homeCountry: {
     notice:
-      "Wir können Ihre Organisation gerade nicht automatisch finden. Wählen Sie das Land, in dem ihre Daten liegen, und senden Sie erneut.",
-    country: "Land, in dem die Daten liegen",
+      "Wir können Ihre Organisation gerade nicht automatisch finden. Wählen Sie das Land, das bei der Registrierung Ihrer Organisation ausgewählt wurde, und senden Sie erneut.",
+    country: "Bei der Registrierung ausgewähltes Land",
     countryPlaceholder: "Land auswählen",
-    countryRequired: "Wählen Sie das Land, in dem die Daten liegen.",
+    countryRequired: "Wählen Sie das bei der Registrierung ausgewählte Land.",
     location: "Standort der Daten",
     locationPlaceholder: "Standort auswählen",
     locationRequired: "Wählen Sie den Standort der Daten.",

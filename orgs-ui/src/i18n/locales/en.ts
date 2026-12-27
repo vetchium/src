@@ -323,10 +323,10 @@ export const en = {
   },
   homeCountry: {
     notice:
-      "We cannot find your organization automatically right now. Choose the country its data is kept in, then submit again.",
-    country: "Country the data is kept in",
+      "We cannot find your organization automatically right now. Choose the country selected when your organization signed up, then submit again.",
+    country: "Country selected at signup",
     countryPlaceholder: "Select a country",
-    countryRequired: "Choose the country the data is kept in.",
+    countryRequired: "Choose the country selected at signup.",
     location: "Location of the data",
     locationPlaceholder: "Select a location",
     locationRequired: "Choose the location of the data.",

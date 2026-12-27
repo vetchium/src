@@ -13,10 +13,9 @@ export function findRegion(
 }
 
 /**
- * Reads the `region` parameter an emailed link carries. The link is
- * attacker-controllable, so only a region in the compiled-in table is
- * accepted; anything else is `null`, which the caller presents as an invalid
- * link rather than guessing a region.
+ * Reads the `region` parameter of a page URL, which Hub user search keeps. The
+ * URL is attacker-controllable, so only a region in the compiled-in table is
+ * accepted; anything else is `null`.
  */
 export function regionFromSearchParams(
   table: RegionTable,
@@ -52,8 +51,8 @@ export function regionFromEmailLink(
 /**
  * The API origin for requests made with the stored session: the region that
  * issued its token. A request without a session must name its region
- * explicitly, so neither the picker nor a link can redirect a token, and a
- * request with no region at all fails instead of guessing one.
+ * explicitly, so neither a lookup answer nor a link can redirect a token, and
+ * a request with no region at all fails instead of guessing one.
  */
 export function createSessionAPIOrigin({
   table,

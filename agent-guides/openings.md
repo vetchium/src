@@ -458,6 +458,9 @@ transition takes or returns one.
   answer, a warning above the results names them (never a tenant id), says that
   Openings of other countries can be missing too, and offers "Try again", which
   reads the same page with `retry_unavailable`; the Org typeahead says so too.
+  A failed read of the same page keeps the results, the warning, and the
+  paging, and shows the error with a retry. When a retry removes the focused
+  button, focus moves to the results heading.
 - **OPN-SRCH-011** The Hub Home page shows a keyword box that opens
   `/openings?q=<keyword>`, or `/openings` when empty.
 - **OPN-SRCH-012** Ship every string in every `hub-ui` locale.

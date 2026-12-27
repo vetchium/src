@@ -1,4 +1,5 @@
 import { text } from "node:stream/consumers";
+import type { SearchListingsResponse } from "typespec/orgs/marketplace/listings";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { seedApplication } from "../lib/hiring-seed.ts";
 import { addOrgMember, orgsIdempotencyKey } from "../lib/orgs-api.ts";
@@ -66,6 +67,36 @@ test("finds a provider, inspects listing, and proposes an engagement", async ({
         page.locator(".ant-tag", { hasText: "Proposed" }),
       ).toBeVisible();
       await expect(page.getByText("PO-INT-2026")).toBeVisible();
+    },
+  );
+});
+
+test("the provider search names the locations that did not answer, and Try again reads again", async ({
+  page,
+  request,
+}) => {
+  await withPair(
+    request,
+    { capabilities: ["interviewing"] },
+    async ({ consumer }) => {
+      await signIn(page, consumer.org);
+      let answers = false;
+      await page.route("**/api/orgs/search-listings", (route) =>
+        route.fulfill({
+          json: {
+            listings: [],
+            unavailable_tenants: answers ? [] : ["deu"],
+          } satisfies SearchListingsResponse,
+        }),
+      );
+      await page.goto(`${ORGS_PORTAL}/providers`);
+      const warning = page.getByRole("alert").filter({
+        hasText: "Results may be incomplete: no answer in time from Germany.",
+      });
+      await expect(warning).toBeVisible();
+      answers = true;
+      await warning.getByRole("button", { name: "Try again" }).click();
+      await expect(warning).toHaveCount(0);
     },
   );
 });

@@ -51,14 +51,7 @@ function HomedElsewhere({ error }: { error: unknown }) {
         })}
         description={t("completeSignup.homedElsewhere.description")}
         action={
-          <Link
-            to={`/login?${new URLSearchParams({
-              country: problem.data_country,
-              location: problem.location,
-            })}`}
-          >
-            {t("completeSignup.homedElsewhere.action")}
-          </Link>
+          <Link to="/login">{t("completeSignup.homedElsewhere.action")}</Link>
         }
       />
     </div>

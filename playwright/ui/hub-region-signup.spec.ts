@@ -217,7 +217,6 @@ test("a completion homed elsewhere links to sign-in there", async ({
 }) => {
   const token = "b".repeat(64);
   const password = `Str0ng!${randomUUID()}`;
-  const signInPath = `/login?${linkPlace("deu")}`;
   await stubSignupDetails(page);
   await page.route("**/api/hub/complete-signup", async (route) => {
     expect(new URL(route.request().url()).host).toBe(
@@ -253,8 +252,8 @@ test("a completion homed elsewhere links to sign-in there", async ({
     ),
   ).toBeVisible();
   const signIn = notice.getByRole("link", { name: "Go to sign in" });
-  await expect(signIn).toHaveAttribute("href", signInPath);
+  await expect(signIn).toHaveAttribute("href", "/login");
   await signIn.click();
-  await expect(page).toHaveURL(`${HUB_PORTAL}${signInPath}`);
+  await expect(page).toHaveURL(`${HUB_PORTAL}/login`);
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
 });

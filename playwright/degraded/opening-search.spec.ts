@@ -38,7 +38,7 @@ test("with one tenant stopped, the search names its location, and Try again find
   await publish(await org("sgp"), `${word} Nearby`);
   await publish(await org("usa1"), `${word} Faraway`);
   const user = await hubUser("sgp");
-  await page.goto(`${HUB_PORTAL}/login?region=sgp`);
+  await page.goto(`${HUB_PORTAL}/login`);
   await page.getByLabel("Email address").fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
   await page.getByRole("button", { name: "Sign in" }).click();

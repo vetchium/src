@@ -128,6 +128,26 @@ export function OpeningSearchPage() {
     request,
     !(myInfo.isPending && filters.sort !== undefined),
   );
+  // A failed read of the same page again keeps what the page already shows. A
+  // saved ideal job that is gone makes a match-sorted page meaningless.
+  const idealJobMissing =
+    result.isError && isProblem(result.error, IdealJobMissingError.type);
+  const results = idealJobMissing ? undefined : result.data;
+  const missing = results?.unavailable_locations ?? [];
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
+  // A retry that succeeds removes its own button. The focus then goes to the
+  // results, unless the user has moved it elsewhere meanwhile.
+  const retry = async (
+    button: HTMLElement,
+    read: () => ReturnType<typeof result.refetch>,
+  ) => {
+    const next = await read();
+    const gone = next.isSuccess && next.data.unavailable_locations.length === 0;
+    const focused = document.activeElement;
+    if (gone && (focused === button || focused === document.body)) {
+      resultsHeading.current?.focus();
+    }
+  };
   const tags = useOpeningTags();
   const countries = countryOptions(locale);
   const locationList = useLocationList();
@@ -423,19 +443,50 @@ export function OpeningSearchPage() {
           {t("openingSearch.matchShared")}
         </Typography.Paragraph>
       )}
-      {result.isSuccess && result.data.unavailable_locations.length > 0 && (
+      {idealJobMissing ? (
+        <Alert
+          type="info"
+          showIcon
+          title={t("openingSearch.idealJobMissing")}
+          description={
+            <Link to="/settings/preferences">
+              {t("openingSearch.addIdealJob")}
+            </Link>
+          }
+        />
+      ) : (
+        result.isError && (
+          <Flex vertical gap="small" align="flex-start">
+            <APIErrorAlert error={result.error} />
+            {/* The warning below has its own retry. */}
+            {results !== undefined && missing.length === 0 && (
+              <Button
+                loading={result.isFetching}
+                onClick={(event) =>
+                  retry(event.currentTarget, () => result.refetch())
+                }
+              >
+                {t("common.retry")}
+              </Button>
+            )}
+          </Flex>
+        )
+      )}
+      {missing.length > 0 && (
         <Alert
           type="warning"
           showIcon
           title={t("openingSearch.missingTitle", {
-            locations: locationList(result.data.unavailable_locations),
+            locations: locationList(missing),
           })}
           description={
             <Flex vertical gap="small" align="flex-start">
               {t("openingSearch.missingDescription")}
               <Button
                 loading={result.isFetching}
-                onClick={result.tryMissingLocations}
+                onClick={(event) =>
+                  retry(event.currentTarget, result.tryMissingLocations)
+                }
               >
                 {t("common.retry")}
               </Button>
@@ -443,74 +494,67 @@ export function OpeningSearchPage() {
           }
         />
       )}
-      {result.isPending ? (
+      {result.isPending && (
         <Flex gap="small" align="center" justify="center">
           <Spin />
           <Typography.Text type="secondary">
             {t("openingSearch.loading")}
           </Typography.Text>
         </Flex>
-      ) : result.isError ? (
-        isProblem(result.error, IdealJobMissingError.type) ? (
-          <Alert
-            type="info"
-            showIcon
-            title={t("openingSearch.idealJobMissing")}
-            description={
-              <Link to="/settings/preferences">
-                {t("openingSearch.addIdealJob")}
-              </Link>
-            }
-          />
-        ) : (
-          <APIErrorAlert error={result.error} />
-        )
-      ) : result.data.openings.length === 0 ? (
-        <Empty description={t("openingSearch.empty")}>
-          {filtered && (
-            <Button
-              onClick={() =>
-                setSearch(
-                  paramsFromFilters(
-                    filters.sort === undefined ? {} : { sort: filters.sort },
-                  ),
-                  { replace: true },
-                )
-              }
-            >
-              {t("openingSearch.clearFilters")}
-            </Button>
-          )}
-        </Empty>
-      ) : (
-        <Flex vertical gap="middle">
-          {result.data.openings.map(({ org, opening }) => (
-            <OpeningCard
-              key={`${org.domain}/${opening.opening_number}`}
-              opening={opening}
-              domain={org.domain}
-              org={org}
-            />
-          ))}
-        </Flex>
       )}
-      {result.isSuccess && (
-        <Space>
-          {pages.length > 1 && (
-            <Button onClick={() => setPages(pages.slice(0, -1))}>
-              {t("openingSearch.previous")}
-            </Button>
+      {results && (
+        <>
+          <Typography.Title level={2} ref={resultsHeading} tabIndex={-1}>
+            {t("openingSearch.results")}
+          </Typography.Title>
+          {results.openings.length === 0 ? (
+            <Empty description={t("openingSearch.empty")}>
+              {filtered && (
+                <Button
+                  onClick={() =>
+                    setSearch(
+                      paramsFromFilters(
+                        filters.sort === undefined
+                          ? {}
+                          : { sort: filters.sort },
+                      ),
+                      { replace: true },
+                    )
+                  }
+                >
+                  {t("openingSearch.clearFilters")}
+                </Button>
+              )}
+            </Empty>
+          ) : (
+            <Flex vertical gap="middle">
+              {results.openings.map(({ org, opening }) => (
+                <OpeningCard
+                  key={`${org.domain}/${opening.opening_number}`}
+                  opening={opening}
+                  domain={org.domain}
+                  org={org}
+                />
+              ))}
+            </Flex>
           )}
-          {result.data.next_pagination_key && (
-            <Button
-              onClick={() =>
-                setPages([...pages, result.data.next_pagination_key])
-              }
-            >
-              {t("openingSearch.next")}
-            </Button>
-          )}
-        </Space>
+          <Space>
+            {pages.length > 1 && (
+              <Button onClick={() => setPages(pages.slice(0, -1))}>
+                {t("openingSearch.previous")}
+              </Button>
+            )}
+            {results.next_pagination_key && (
+              <Button
+                onClick={() =>
+                  setPages([...pages, results.next_pagination_key])
+                }
+              >
+                {t("openingSearch.next")}
+              </Button>
+            )}
+          </Space>
+        </>
       )}
     </Space>
   );

@@ -68,10 +68,10 @@ export const en = {
   },
   homeCountry: {
     notice:
-      "We cannot find your account automatically right now. Choose the country your data is kept in, then submit again.",
-    country: "Country your data is kept in",
+      "We cannot find your account automatically right now. Choose the country you selected at signup, then submit again.",
+    country: "Country you selected at signup",
     countryPlaceholder: "Select a country",
-    countryRequired: "Choose the country your data is kept in.",
+    countryRequired: "Choose the country you selected at signup.",
     location: "Location of your data",
     locationPlaceholder: "Select a location",
     locationRequired: "Choose the location of your data.",
@@ -1075,6 +1075,7 @@ export const en = {
     loading: "Loading openings",
     empty: "No openings match this search.",
     clearFilters: "Clear filters",
+    results: "Results",
     missingTitle: "No answer from {{locations}}",
     missingDescription:
       "Some openings are not shown. Openings in other countries can be missing too.",

@@ -58,6 +58,8 @@ reviewer proved with a throwaway unit test.
 12. FIXED 19b84f92 (confirmed by a test). Unproven: `UpsertOrgEngagementProjection` does not compare `consumer_org_did` on conflict. Check it.
 13. FIXED 043dfcbd. Delete `Table.ForCountry` in `countryshards/table.go`; only a test calls it.
 
+14. FIXED 447bafc6. (read) `handlers/mesh/profile.go` `PeerReadProfile` and `blocks.go` `PeerCheckBlock` resolved the viewer's handle first, so a hanging directory used up the caller's deadline. Both use `peerViewer`; nothing behind them reads the handle.
+
 ### B. Portals and tests
 
 1. `degraded/directory-down.spec.ts:452`: the test sends `alias`, the contract has `profile_alias`, so it cannot fail. Use `hub.setAlias({ profile_alias })`; assert no success while down and success after the start.

@@ -7,7 +7,7 @@ import { HUB_PORTAL } from "../lib/portals.ts";
 import { chooseOption, expect, test } from "../lib/region-ui.ts";
 
 async function signIn(page: Page, user: { email: string; password: string }) {
-  await page.goto(`${HUB_PORTAL}/login?region=sgp`);
+  await page.goto(`${HUB_PORTAL}/login`);
   await page.getByLabel("Email address").fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
   await page.getByRole("button", { name: "Sign in" }).click();

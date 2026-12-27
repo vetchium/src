@@ -185,7 +185,7 @@ test("while no tenant can look domains up, the page asks for the data country an
 
   // Canada has two tenants, so the location is asked too.
   const country = page.getByRole("combobox", {
-    name: "Country the data is kept in",
+    name: "Country selected at signup",
   });
   const location = page.getByRole("combobox", {
     name: "Location of the data",
@@ -198,6 +198,49 @@ test("while no tenant can look domains up, the page asks for the data country an
   await chooseOption(page, location, "US East");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(accountMenu(page)).toBeVisible();
+});
+
+test("forgot password asks for the data country while no tenant can look domains up", async ({
+  org,
+  page,
+}) => {
+  const signedUp = await org("usa1");
+  const keys: string[] = [];
+  const resets: string[] = [];
+  page.on("request", async (request) => {
+    if (
+      request.method() === "POST" &&
+      request.url().endsWith("/api/orgs/request-password-reset")
+    ) {
+      resets.push(new URL(request.url()).host);
+      const key = await request.headerValue("idempotency-key");
+      if (key !== null) keys.push(key);
+    }
+  });
+  await failLookups(page, 503);
+  try {
+    await page.goto(`${ORGS_PORTAL}/forgot-password`);
+    await domainField(page).fill(signedUp.domain);
+    await emailField(page).fill(signedUp.emailAddress);
+    await page.getByRole("button", { name: "Send reset link" }).click();
+    await expect(page.getByText(notice, { exact: false })).toBeVisible();
+    await expect(domainField(page)).toHaveValue(signedUp.domain);
+    await expect(emailField(page)).toHaveValue(signedUp.emailAddress);
+    expect(resets).toEqual([]);
+
+    await searchAndChooseOption(
+      page,
+      page.getByRole("combobox", { name: "Country selected at signup" }),
+      "United States",
+    );
+    // A country with one tenant asks for no location.
+    await expect(formSelects(page)).toHaveCount(1);
+    await page.getByRole("button", { name: "Send reset link" }).click();
+    await expect(page.getByTestId("forgot-password-sent")).toBeVisible();
+    expect(resets).toEqual([apiHost("usa1")]);
+  } finally {
+    cleanupBrowserIdempotency("usa1", "orgs:request-password-reset", keys);
+  }
 });
 
 test("sign-in still works while the default tenant alone cannot look domains up", async ({

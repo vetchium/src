@@ -71,10 +71,11 @@ export const de = {
   },
   homeCountry: {
     notice:
-      "Wir können Ihr Konto gerade nicht automatisch finden. Wählen Sie das Land, in dem Ihre Daten gespeichert sind, und senden Sie erneut.",
-    country: "Land, in dem Ihre Daten gespeichert sind",
+      "Wir können Ihr Konto gerade nicht automatisch finden. Wählen Sie das Land, das Sie bei der Registrierung ausgewählt haben, und senden Sie erneut.",
+    country: "Bei der Registrierung ausgewähltes Land",
     countryPlaceholder: "Land auswählen",
-    countryRequired: "Wählen Sie das Land, in dem Ihre Daten gespeichert sind.",
+    countryRequired:
+      "Wählen Sie das Land, das Sie bei der Registrierung ausgewählt haben.",
     location: "Standort Ihrer Daten",
     locationPlaceholder: "Standort auswählen",
     locationRequired: "Wählen Sie den Standort Ihrer Daten.",
@@ -1128,6 +1129,7 @@ export const de = {
     loading: "Stellen werden geladen",
     empty: "Keine Stellen entsprechen dieser Suche.",
     clearFilters: "Filter zurücksetzen",
+    results: "Ergebnisse",
     missingTitle: "Keine Antwort von {{locations}}",
     missingDescription:
       "Einige Stellen werden nicht angezeigt. Auch Stellen in anderen Ländern können fehlen.",

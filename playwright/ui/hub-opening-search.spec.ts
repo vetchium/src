@@ -15,7 +15,7 @@ import {
 } from "../lib/region-ui.ts";
 
 async function signIn(page: Page, user: { email: string; password: string }) {
-  await page.goto(`${HUB_PORTAL}/login?region=sgp`);
+  await page.goto(`${HUB_PORTAL}/login`);
   await page.getByLabel("Email address").fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -404,9 +404,94 @@ test("locations that did not answer are named, and Try again asks them", async (
   await expect(notice).toContainText(
     "Some openings are not shown. Openings in other countries can be missing too.",
   );
-  await notice.getByRole("button", { name: "Try again" }).click();
+  // The button goes with the warning, so the focus moves to the results.
+  await notice.getByRole("button", { name: "Try again" }).press("Enter");
   await expect(notice).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Results", level: 2 }),
+  ).toBeFocused();
   expect(bodies).toEqual([{}, { retry_unavailable: true }]);
+});
+
+test("the Org typeahead names the locations that did not answer", async ({
+  hubUser,
+  page,
+}) => {
+  await signIn(page, await hubUser("sgp"));
+  await page.route("**/api/hub/suggest-opening-orgs", (route) =>
+    route.fulfill({
+      json: { orgs: [], unavailable_locations: ["germany"] },
+    }),
+  );
+  await page.goto(`${HUB_PORTAL}/openings`);
+  await page.getByRole("button", { name: "More filters" }).click();
+  await page.getByRole("combobox", { name: "Organization" }).fill("acme");
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Some organizations may not be suggested." }),
+  ).toHaveText(
+    "No answer from Germany. Some organizations may not be suggested.",
+  );
+});
+
+test("a failed Try again keeps the results, the warning, and the paging", async ({
+  hubUser,
+  page,
+}) => {
+  await signIn(page, await hubUser("sgp"));
+  let reads = 0;
+  await page.route("**/api/hub/search-openings", (route) => {
+    reads += 1;
+    if (reads === 2) return route.fulfill({ status: 500 });
+    return route.fulfill({
+      json: {
+        openings: [
+          {
+            org: {
+              domain: "kept.example.com",
+              display_name: "Kept Org",
+              country: "SG",
+            },
+            opening: {
+              opening_number: 1,
+              title: "Kept opening",
+              employing_country: "SG",
+              work_arrangement: "hybrid",
+              employment_type: "full_time",
+              first_published_at: "2026-01-01T00:00:00Z",
+              tags: [],
+            },
+          },
+        ],
+        next_pagination_key: "next-page",
+        unavailable_locations: reads === 1 ? ["germany"] : [],
+      },
+    });
+  });
+  await page.goto(`${HUB_PORTAL}/openings`);
+  const warning = page
+    .getByRole("alert")
+    .filter({ hasText: "No answer from Germany" });
+  const retry = warning.getByRole("button", { name: "Try again" });
+  await retry.press("Enter");
+
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Something went wrong" }),
+  ).toBeVisible();
+  await expect(opening(page, "Kept opening")).toBeVisible();
+  await expect(warning).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next" })).toBeVisible();
+  // The button is still there, so the focus stays on it.
+  await expect(retry).toBeFocused();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(1);
+
+  await retry.press("Enter");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(opening(page, "Kept opening")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Results", level: 2 }),
+  ).toBeFocused();
 });
 
 test("the match sort says where the ideal job goes, only to a user who saved one", async ({
