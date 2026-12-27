@@ -45,7 +45,8 @@ model RelayReadCardsRequest {
   handles: Vetchium.Hub.HubHandle[];
 }
 
-/** The receiver verifies the viewer as for `/api/mesh/profile/read`. */
+/** The receiver verifies that the caller tenant homes the viewer's DID; it
+ * does not check the handle (PST-RD-003). */
 model PeerReadCardsRequest {
   viewer_hub_user_did: Vetchium.Hub.HubUserDID;
   viewer_handle: Vetchium.Hub.HubHandle;
