@@ -29,6 +29,9 @@ type Directory interface {
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
 	) (directoryclient.OrgDomainRoute, *problem.Details, error)
+	ResolveOrgSignInDomain(
+		context.Context, directoryspec.ResolveOrgDomainRequest,
+	) (directoryclient.OrgDomainRoute, *problem.Details, error)
 	ResolveProfileSlug(
 		context.Context, directoryspec.ResolveProfileSlugRequest,
 	) (directoryclient.ProfileSlugRoute, *problem.Details, error)
@@ -68,6 +71,12 @@ func ResolveOrgDomain(
 	runtime *apiserver.Runtime, directory Directory, credential string,
 ) http.HandlerFunc {
 	return relayRead(runtime, credential, directory.ResolveOrgDomain)
+}
+
+func ResolveOrgSignInDomain(
+	runtime *apiserver.Runtime, directory Directory, credential string,
+) http.HandlerFunc {
+	return relayRead(runtime, credential, directory.ResolveOrgSignInDomain)
 }
 
 // ResolveProfileSlug relays a local API's lookup of a handle or alias.

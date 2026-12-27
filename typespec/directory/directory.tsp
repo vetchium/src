@@ -499,6 +499,13 @@ interface Operations {
   @post
   resolveOrgDomain(@body request: ResolveOrgDomainRequest): OrgReadResponse;
 
+  /** For sign-in only: a released domain still finds its last Org. */
+  @route("/resolve-org-sign-in-domain")
+  @post
+  resolveOrgSignInDomain(
+    @body request: ResolveOrgDomainRequest,
+  ): OrgReadResponse;
+
   @route("/reserve-org-principal")
   @post
   reserveOrgPrincipal(
@@ -568,7 +575,12 @@ interface MeshOperations {
   @post
   resolveOrgDomain(@body request: ResolveOrgDomainRequest): MeshOrgReadResponse;
 
-  /** The DID and home tenant of a handle or alias, so an API finds a user. */
+  @route("/resolve-org-sign-in-domain")
+  @post
+  resolveOrgSignInDomain(
+    @body request: ResolveOrgDomainRequest,
+  ): MeshOrgReadResponse;
+
   /** The number and tenant of every country_shard. */
   @route("/list-country-shards")
   @post

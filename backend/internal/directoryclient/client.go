@@ -170,8 +170,23 @@ func (c *Client) command(ctx context.Context, operation string, request any) (Ou
 func (c *Client) ResolveOrgDomain(
 	ctx context.Context, request directoryspec.ResolveOrgDomainRequest,
 ) (OrgDomainRoute, *problem.Details, error) {
+	return c.resolveOrgDomain(ctx, "resolve-org-domain", request)
+}
+
+// ResolveOrgSignInDomain also finds the last Org of a released domain
+// (CS-LOG-004). Only a sign-in lookup may use it.
+func (c *Client) ResolveOrgSignInDomain(
+	ctx context.Context, request directoryspec.ResolveOrgDomainRequest,
+) (OrgDomainRoute, *problem.Details, error) {
+	return c.resolveOrgDomain(ctx, "resolve-org-sign-in-domain", request)
+}
+
+func (c *Client) resolveOrgDomain(
+	ctx context.Context, operation string,
+	request directoryspec.ResolveOrgDomainRequest,
+) (OrgDomainRoute, *problem.Details, error) {
 	var result OrgDomainRoute
-	status, body, mediaType, err := c.do(ctx, "resolve-org-domain", request)
+	status, body, mediaType, err := c.do(ctx, operation, request)
 	if err != nil {
 		return result, nil, err
 	}

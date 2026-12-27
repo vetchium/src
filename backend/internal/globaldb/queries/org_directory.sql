@@ -10,7 +10,26 @@ INNER JOIN vetchium.org_principals AS p
 INNER JOIN vetchium.country_shards AS c
     ON c.country_shard_id = p.country_shard_id
 WHERE d.domain = sqlc.arg(domain)
+  AND d.released_at IS NULL
   AND p.state = 'active';
+
+-- Sign-in only: a released domain still finds its last Org while no other
+-- active Org holds it. Every other lookup reads a released domain as free.
+-- name: ResolveOrgSignInDomain :one
+SELECT
+    p.org_did,
+    d.domain,
+    p.country_shard_id,
+    c.version AS country_shard_version
+FROM vetchium.org_domains AS d
+INNER JOIN vetchium.org_principals AS p
+    ON p.org_did = d.org_did
+INNER JOIN vetchium.country_shards AS c
+    ON c.country_shard_id = p.country_shard_id
+WHERE d.domain = sqlc.arg(domain)
+  AND p.state = 'active'
+ORDER BY d.released_at IS NOT NULL
+LIMIT 1;
 
 -- name: ResolveOrgPrincipal :one
 SELECT p.org_did, p.country_shard_id, c.version AS country_shard_version
@@ -50,15 +69,27 @@ INNER JOIN vetchium.country_shards AS shard
     ON shard.country_shard_id = p.country_shard_id
 CROSS JOIN claimed AS c;
 
+-- The activated Org now holds its domain, so the last Org of the domain
+-- loses its released row.
 -- name: ActivateOrgPrincipal :one
-UPDATE vetchium.org_principals
-SET state = 'active', provisioning_expires_at = NULL,
-    activated_at = now(), updated_at = now(),
-    directory_version = directory_version + 1
-WHERE org_did = sqlc.arg(org_did)
-  AND state = 'provisioning'
-  AND provisioning_expires_at > now()
-RETURNING org_did, directory_version;
+WITH activated AS (
+    UPDATE vetchium.org_principals AS principal
+    SET state = 'active', provisioning_expires_at = NULL,
+        activated_at = now(), updated_at = now(),
+        directory_version = principal.directory_version + 1
+    WHERE principal.org_did = sqlc.arg(org_did)
+      AND principal.state = 'provisioning'
+      AND principal.provisioning_expires_at > now()
+    RETURNING principal.org_did, principal.directory_version
+), superseded AS (
+    DELETE FROM vetchium.org_domains AS previous
+    USING activated, vetchium.org_domains AS own
+    WHERE own.org_did = activated.org_did
+      AND previous.domain = own.domain
+      AND previous.org_did <> own.org_did
+      AND previous.released_at IS NOT NULL
+)
+SELECT org_did, directory_version FROM activated;
 
 -- name: LockOrgPrincipal :one
 SELECT
@@ -67,18 +98,31 @@ SELECT
     d.domain
 FROM vetchium.org_principals AS p
 LEFT JOIN vetchium.org_domains AS d
-    ON d.org_did = p.org_did
+    ON d.org_did = p.org_did AND d.released_at IS NULL
 WHERE p.org_did = sqlc.arg(org_did)
 FOR UPDATE OF p;
 
--- name: InsertOrgDomain :exec
+-- An active Org takes a domain: its own released row is used again, and the
+-- released row of another Org goes. A unique violation means that another Org
+-- holds the domain, and then nothing changes.
+-- name: ClaimOrgDomainRow :exec
+WITH superseded AS (
+    DELETE FROM vetchium.org_domains AS previous
+    WHERE previous.domain = sqlc.arg(domain)
+      AND previous.org_did <> sqlc.arg(org_did)
+      AND previous.released_at IS NOT NULL
+)
 INSERT INTO vetchium.org_domains (domain, org_did)
-VALUES (sqlc.arg(domain), sqlc.arg(org_did));
+VALUES (sqlc.arg(domain), sqlc.arg(org_did))
+ON CONFLICT (org_did) DO UPDATE
+SET domain = EXCLUDED.domain, released_at = NULL;
 
--- name: DeleteOrgDomain :execrows
-DELETE FROM vetchium.org_domains
+-- name: MarkOrgDomainReleased :execrows
+UPDATE vetchium.org_domains
+SET released_at = now()
 WHERE org_did = sqlc.arg(org_did)
-  AND domain = sqlc.arg(domain);
+  AND domain = sqlc.arg(domain)
+  AND released_at IS NULL;
 
 -- name: RecordOrgDomainChange :one
 UPDATE vetchium.org_principals
@@ -98,7 +142,7 @@ FROM vetchium.org_principals AS p
 INNER JOIN vetchium.country_shards AS c
     ON c.country_shard_id = p.country_shard_id
 LEFT JOIN vetchium.org_domains AS d
-    ON d.org_did = p.org_did
+    ON d.org_did = p.org_did AND d.released_at IS NULL
 WHERE p.org_did = sqlc.arg(org_did);
 
 -- The coordinator reaps a reservation its home tenant never activated. The

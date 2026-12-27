@@ -251,12 +251,14 @@ CREATE TABLE vetchium.org_principals (
 );
 
 -- Exact domains, so eu.example.com and example.com are independent claims.
--- A row exists only while its Org owns the domain; releasing deletes it and
--- the domain becomes claimable again.
+-- A release sets released_at, so that sign-in still finds the last Org of the
+-- domain. The domain is free for every other purpose, and the row goes when
+-- another Org holds the domain as an active principal.
 CREATE TABLE vetchium.org_domains (
-    domain text PRIMARY KEY,
+    domain text NOT NULL,
     org_did uuid NOT NULL REFERENCES vetchium.org_principals (org_did),
     created_at timestamptz NOT NULL DEFAULT now(),
+    released_at timestamptz,
     CONSTRAINT org_domains_domain_check CHECK (
         domain = lower(btrim(domain)) AND
         char_length(domain) BETWEEN 3 AND 253 AND
@@ -269,6 +271,14 @@ CREATE TABLE vetchium.org_domains (
 -- dropping this constraint and adding a primary-domain marker.
 CREATE UNIQUE INDEX org_domains_one_per_org_idx
     ON vetchium.org_domains (org_did);
+
+CREATE UNIQUE INDEX org_domains_one_owner_idx
+    ON vetchium.org_domains (domain)
+    WHERE released_at IS NULL;
+
+CREATE UNIQUE INDEX org_domains_one_released_idx
+    ON vetchium.org_domains (domain)
+    WHERE released_at IS NOT NULL;
 
 -- +goose StatementBegin
 CREATE FUNCTION vetchium.enforce_org_principal_transition()

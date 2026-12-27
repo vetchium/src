@@ -57,6 +57,10 @@ func RegisterGlobalCoordinatorRoutes(
 		directory.ResolveOrgDomain(s.Runtime, s.Directory),
 	)
 	mux.HandleFunc(
+		"POST /api/global-coordinator/directory/resolve-org-sign-in-domain",
+		directory.ResolveOrgSignInDomain(s.Runtime, s.Directory),
+	)
+	mux.HandleFunc(
 		"POST /api/global-coordinator/directory/reserve-org-principal",
 		directory.ReserveOrgPrincipal(s.Runtime, s.Directory),
 	)

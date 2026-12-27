@@ -50,6 +50,9 @@ type Service interface {
 		context.Context, directoryspec.TenantID,
 		directoryspec.ActivateOrgPrincipalRequest,
 	) (globaldirectory.OrgOutcome, error)
+	ResolveOrgSignInDomain(
+		context.Context, orgs.OrgDomain,
+	) (directoryspec.ResolveOrgDomainResponse, error)
 	ReleaseOrgDomain(
 		context.Context, directoryspec.TenantID,
 		directoryspec.ReleaseOrgDomainRequest,
@@ -279,6 +282,23 @@ func AbandonHubAccountEmailChange(
 func ResolveOrgDomain(
 	runtime *apiserver.Runtime, service Service,
 ) http.HandlerFunc {
+	return readOrgDomain(runtime, service.ResolveOrgDomain)
+}
+
+// ResolveOrgSignInDomain also finds the last Org of a released domain
+// (CS-LOG-004). Only a sign-in lookup may use it.
+func ResolveOrgSignInDomain(
+	runtime *apiserver.Runtime, service Service,
+) http.HandlerFunc {
+	return readOrgDomain(runtime, service.ResolveOrgSignInDomain)
+}
+
+func readOrgDomain(
+	runtime *apiserver.Runtime,
+	read func(context.Context, orgs.OrgDomain) (
+		directoryspec.ResolveOrgDomainResponse, error,
+	),
+) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := authenticate(runtime, w, r); !ok {
 			return
@@ -287,7 +307,7 @@ func ResolveOrgDomain(
 		if !apiserver.Decode(runtime, w, r, &request) {
 			return
 		}
-		response, err := service.ResolveOrgDomain(r.Context(), request.Domain)
+		response, err := read(r.Context(), request.Domain)
 		if errors.Is(err, globaldirectory.ErrNotFound) {
 			runtime.Problem(
 				r.Context(), w,

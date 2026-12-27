@@ -76,6 +76,28 @@ func (s *Service) ResolveOrgDomain(
 	}, nil
 }
 
+// ResolveOrgSignInDomain finds the Org that signs in with a domain, also one
+// that released it and that no other active Org has replaced (CS-LOG-004).
+func (s *Service) ResolveOrgSignInDomain(
+	ctx context.Context, domain orgs.OrgDomain,
+) (directoryspec.ResolveOrgDomainResponse, error) {
+	row, err := s.queries.ResolveOrgSignInDomain(ctx, string(domain))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return directoryspec.ResolveOrgDomainResponse{}, ErrNotFound
+	}
+	if err != nil {
+		return directoryspec.ResolveOrgDomainResponse{}, fmt.Errorf(
+			"resolve Org sign-in domain: %w", err,
+		)
+	}
+	return directoryspec.ResolveOrgDomainResponse{
+		OrgDID:              orgs.OrgDID(dbvalue.FormatUUID(row.OrgDid)),
+		Domain:              orgs.OrgDomain(row.Domain),
+		CountryShardID:      directoryspec.CountryShardID(row.CountryShardID),
+		CountryShardVersion: row.CountryShardVersion,
+	}, nil
+}
+
 func (s *Service) ReserveOrgPrincipal(
 	ctx context.Context, caller directoryspec.TenantID,
 	request directoryspec.ReserveOrgPrincipalRequest,
@@ -175,11 +197,11 @@ func (s *Service) ReleaseOrgDomain(
 				response, err := orgCommandResponse(ctx, q, did)
 				return orgMutation{response: response}, nil, err
 			}
-			if _, err := q.DeleteOrgDomain(ctx, sqlc.DeleteOrgDomainParams{
+			if _, err := q.MarkOrgDomainReleased(ctx, sqlc.MarkOrgDomainReleasedParams{
 				OrgDid: did, Domain: string(request.Domain),
 			}); err != nil {
 				return orgMutation{}, nil, fmt.Errorf(
-					"delete Org domain: %w", err,
+					"release Org domain: %w", err,
 				)
 			}
 			return recordOrgDomainChange(
@@ -211,7 +233,7 @@ func (s *Service) ClaimOrgDomain(
 					coordinatorproblem.DirectoryStateConflictError,
 				), nil
 			}
-			err = q.InsertOrgDomain(ctx, sqlc.InsertOrgDomainParams{
+			err = q.ClaimOrgDomainRow(ctx, sqlc.ClaimOrgDomainRowParams{
 				Domain: string(request.Domain), OrgDid: did,
 			})
 			if isUniqueViolation(err) {
@@ -221,7 +243,7 @@ func (s *Service) ClaimOrgDomain(
 			}
 			if err != nil {
 				return orgMutation{}, nil, fmt.Errorf(
-					"insert Org domain: %w", err,
+					"claim Org domain: %w", err,
 				)
 			}
 			return recordOrgDomainChange(

@@ -6,8 +6,7 @@ INNER JOIN vetchium.hub_principals AS principal
     ON principal.hub_user_did = claim.hub_user_did
 INNER JOIN vetchium.country_shards AS shard
     ON shard.country_shard_id = principal.country_shard_id
-WHERE claim.email_digest = sqlc.arg(email_digest)
-  AND claim.state IN ('provisioning', 'active');
+WHERE claim.email_digest = sqlc.arg(email_digest);
 
 -- name: LockHubAccountEmailChangeReservation :one
 SELECT change_id, hub_user_did, email_digest, state, not_after

@@ -142,7 +142,42 @@ func TestResolveHubAccountEmail(t *testing.T) {
 	if err != nil || problemDetails != nil || response.CountryShardID != directorytest.ShardOf("sgp") {
 		t.Fatalf("response=%+v problem=%+v err=%v", response, problemDetails, err)
 	}
-	_ = did
+
+	// The address of an unfinished change is found like the current one, and
+	// an abandoned change frees it (CS-LOG-003).
+	notAfter := time.Now().UTC().Add(time.Hour)
+	changeID := directoryspec.CommandID(uuidFor("resolve-change"))
+	reserved, err := service.ReserveHubAccountEmailChange(
+		ctx, "sgp", directoryspec.ReserveHubAccountEmailChangeRequest{
+			CommandID:  directoryspec.CommandID(uuidFor("resolve-change-reserve")),
+			ChangeID:   changeID,
+			HubUserDID: did, NewEmailDigest: digestFor("account-next"),
+			NotAfter: notAfter, DigestKeyID: testDigestKeyID,
+		},
+	)
+	if err != nil || reserved.Problem != nil {
+		t.Fatalf("reserve change: outcome=%+v err=%v", reserved, err)
+	}
+	pending := directoryspec.ResolveHubAccountEmailRequest{
+		EmailDigest: digestFor("account-next"), DigestKeyID: testDigestKeyID,
+	}
+	response, problemDetails, err = service.ResolveHubAccountEmail(ctx, pending)
+	if err != nil || problemDetails != nil || response.CountryShardID != directorytest.ShardOf("sgp") {
+		t.Fatalf("pending: response=%+v problem=%+v err=%v", response, problemDetails, err)
+	}
+	abandoned, err := service.AbandonHubAccountEmailChange(
+		ctx, "sgp", directoryspec.AbandonHubAccountEmailChangeRequest{
+			CommandID:  directoryspec.CommandID(uuidFor("resolve-change-abandon")),
+			ChangeID:   changeID,
+			HubUserDID: did, NotAfter: notAfter,
+		},
+	)
+	if err != nil || abandoned.Problem != nil {
+		t.Fatalf("abandon change: outcome=%+v err=%v", abandoned, err)
+	}
+	if _, _, err := service.ResolveHubAccountEmail(ctx, pending); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("abandoned change address resolved: %v", err)
+	}
 
 	_, _, err = service.ResolveHubAccountEmail(
 		ctx, directoryspec.ResolveHubAccountEmailRequest{

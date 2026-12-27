@@ -149,7 +149,16 @@ are in [`hub-signup.md`](hub-signup.md).
 
 - **GU-DIR-001** `resolve-hub-account-email` takes `{email_digest,
   digest_key_id}` and returns only the country_shard number and version for a
-  `provisioning` or `active` claim, else 404. Never return the DID.
+  claim in any state, else 404. The `pending_change` claim of an unfinished
+  email change counts like the current one. Never return the DID.
+- **GU-DIR-011** `org_domains` holds one row for each Org. A release sets
+  `released_at`; a domain has at most one unreleased row and one released row.
+  `resolve-org-domain` ignores a released row. `resolve-org-sign-in-domain`
+  answers with the unreleased active owner, else the released one (CS-LOG-004),
+  and serves only sign-in lookups. The activation of another Org on the domain,
+  and a claim by another active Org, delete the released row in the same
+  statement; a reservation and its expiry leave it. The Org's own reclaim
+  clears `released_at`.
 - **GU-DIR-002** `reserve-hub-principal` carries `account_email_digest` and
   `digest_key_id` and inserts a `provisioning` claim in the same statement as
   the principal and handle. Insert the claim before the handle so an email

@@ -34,3 +34,7 @@ BRIEF "Common rules".
 - No log line of a lookup holds an address.
 
 ## Carried over
+
+From T23: `find-org` uses `directoryclient.ResolveOrgSignInDomain` (relay
+`resolve-org-sign-in-domain`), never `ResolveOrgDomain`; `orgs.Directory` does
+not list it yet.

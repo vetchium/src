@@ -80,6 +80,12 @@ func (f *fakeService) ResolveOrgDomain(
 	return f.orgResolve, f.resolveErr
 }
 
+func (f *fakeService) ResolveOrgSignInDomain(
+	context.Context, orgs.OrgDomain,
+) (directoryspec.ResolveOrgDomainResponse, error) {
+	return f.orgResolve, f.resolveErr
+}
+
 func (f *fakeService) ListCountryShards(
 	context.Context,
 ) (directoryspec.ListCountryShardsResponse, error) {

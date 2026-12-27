@@ -1141,15 +1141,12 @@ test("an email change reserves the new address, finalizes it, and replays each c
       409,
       "idempotency-key-conflict",
     );
-    // A pending address is held but does not resolve until finalized.
-    await expectDirectoryProblem(
-      await resolveHubAccountEmail(context, {
-        email_digest: change.new_email_digest,
-        digest_key_id: DIGEST_KEY_ID,
-      }),
-      404,
-      "directory-entry-not-found",
-    );
+    // A pending address resolves like the current one.
+    const pending = await resolveHubAccountEmail(context, {
+      email_digest: change.new_email_digest,
+      digest_key_id: DIGEST_KEY_ID,
+    });
+    expect(pending.status(), await pending.text()).toBe(200);
 
     const finalize: FinalizeHubAccountEmailChangeRequest = {
       command_id: randomUUID(),

@@ -56,7 +56,8 @@ async function checkDomain(
 function globallyOwned(domain: string): boolean {
   return (
     globalSQLScalar(
-      `SELECT count(*) FROM vetchium.org_domains WHERE domain = '${domain}'`,
+      `SELECT count(*) FROM vetchium.org_domains
+       WHERE domain = '${domain}' AND released_at IS NULL`,
     ) === "1"
   );
 }

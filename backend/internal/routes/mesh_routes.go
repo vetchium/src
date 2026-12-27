@@ -47,6 +47,10 @@ func RegisterMeshRoutes(mux *http.ServeMux, s *meshapi.Server) {
 		mesh.ResolveOrgDomain(s.Runtime, s.Directory, s.Credential),
 	)
 	mux.HandleFunc(
+		"POST /mesh/directory/resolve-org-sign-in-domain",
+		mesh.ResolveOrgSignInDomain(s.Runtime, s.Directory, s.Credential),
+	)
+	mux.HandleFunc(
 		"POST /mesh/directory/resolve-profile-slug",
 		mesh.ResolveProfileSlug(s.Runtime, s.Directory, s.Credential),
 	)
