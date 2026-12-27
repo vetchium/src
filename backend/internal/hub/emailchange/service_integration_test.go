@@ -116,8 +116,7 @@ func newTestPool(t *testing.T) *pgxpool.Pool {
 	return shardtest.OwnerPool(t, databaseURL)
 }
 
-func testCodeKey() [32]byte   { return sha256.Sum256([]byte("emailchange-test-code-key")) }
-func testOutboxKey() [32]byte { return sha256.Sum256([]byte("emailchange-test-outbox-key")) }
+func testKey() [32]byte { return sha256.Sum256([]byte("emailchange-test-key")) }
 
 // seedHubUser inserts an active Hub user and one session for it, returning
 // both DIDs. The email address is unique per call.
@@ -182,13 +181,19 @@ func seedChallenge(
 	if err != nil {
 		t.Fatal(err)
 	}
+	codeHash, err := service.CodeHash(
+		context.Background(), shardtest.Number, challengeID, code,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(context.Background(), `
         INSERT INTO vetchium.hub_email_change_challenges
         (challenge_id, hub_user_did, hub_session_id, new_email_address,
          code_hash, expires_at)
         VALUES ($1, $2, $3, $4, $5, now() + interval '10 minutes')`,
 		challengeID, hubUserDID, sessionID, newAddress,
-		service.CodeHash(challengeID, code),
+		codeHash,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +201,7 @@ func seedChallenge(
 }
 
 func newTestService(pool *pgxpool.Pool, directory Directory) *Service {
-	return New(pool, directory, "sgp", testCodeKey(), testOutboxKey(), fakeDigester{}, slog.New(slog.DiscardHandler), nil)
+	return New(pool, directory, "sgp", shardtest.Keys(testKey()), fakeDigester{}, slog.New(slog.DiscardHandler), nil)
 }
 
 func confirmRequest(challengeID pgtype.UUID, code string) hubauth.ConfirmEmailChangeRequest {
@@ -402,7 +407,7 @@ func TestFinalizeRefusalStaysAppliedAndLogsAnError(t *testing.T) {
 	}
 	var output bytes.Buffer
 	service := New(
-		pool, directory, "sgp", testCodeKey(), testOutboxKey(), fakeDigester{},
+		pool, directory, "sgp", shardtest.Keys(testKey()), fakeDigester{},
 		slog.New(slog.NewJSONHandler(&output, nil)), nil,
 	)
 	challengeID := seedChallenge(

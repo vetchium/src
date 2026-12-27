@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T21
+current: T22
 phase: implement
 
 ## Tasks
@@ -34,7 +34,7 @@ T17 done Workers: Use one transaction for each country_shard
 T18 done Signup: Carry the data country from the first request
 T19 done Signup: Name the country and location in links and emails
 T20 done Playwright: Use two countries in each tenant
-T21 todo Credentials: Encrypt stored secrets with one key for each country_shard
+T21 done Credentials: Encrypt stored secrets with one key for each country_shard
 T22 todo Timeline: Send one event to each country_shard with followers
 
 ### M4 Signup and sign-in without a tenant choice

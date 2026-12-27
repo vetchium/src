@@ -265,10 +265,11 @@ func TestWorkerJobsHandleDueRowsOfTwoNumbersIntegration(t *testing.T) {
 			LeaseTTL: time.Minute, MaxAttempts: 3,
 			PublicBaseURL: "https://hub.example",
 			Location:      "singapore", Shards: anyShard{},
+			Keys: shardtest.Keys{},
 		}, nil, nil)
 	worker.EnableOrgs(appconfig.Workers{}, OrgWork{Email: OrgEmailDelivery{
 		Renderer: orgRenderer, Sender: &emailSenderStub{},
-		LeaseTTL: time.Minute, MaxAttempts: 3,
+		LeaseTTL: time.Minute, MaxAttempts: 3, Keys: shardtest.Keys{},
 	}})
 	worker.EnableOrgAI(appconfig.AI{ReservationTimeout: time.Hour})
 	worker.EnablePictureDeletion(discardBlobs{})

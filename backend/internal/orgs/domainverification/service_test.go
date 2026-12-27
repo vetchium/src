@@ -19,6 +19,7 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/directoryclient"
 	"backend/internal/dnsverify"
+	"backend/internal/shardtest"
 )
 
 type fakeQueries struct {
@@ -141,7 +142,8 @@ func testService(
 	queries *fakeQueries, checker Checker, directory Directory,
 ) *Service {
 	service := New(
-		queries, fakeWriter(queries), directory, checker, testPolicy, "sgp", [32]byte{1},
+		queries, fakeWriter(queries), directory, checker, testPolicy, "sgp",
+		shardtest.Keys{1},
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	service.now = func() time.Time { return testNow }

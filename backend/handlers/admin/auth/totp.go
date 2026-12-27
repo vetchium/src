@@ -101,7 +101,7 @@ func VerifyTFA(s *adminruntime.Server) http.HandlerFunc {
 				return handlerauth.VerifyTOTPLogin(
 					r.Context(), q,
 					adminSecondFactorLogin(s, challengeHash, now),
-					s.CredentialSubkey("totp"), string(request.TOTPCode),
+					adminTOTPKey(s), string(request.TOTPCode),
 					adminChallengeSecret,
 					completeAdminTOTPLogin(s.TenantID, key),
 					adminSession,
@@ -167,7 +167,7 @@ func StartTOTPEnrollment(s *adminruntime.Server) http.HandlerFunc {
 						Subject:        identity.UserID,
 						TenantID:       s.TenantID,
 						IdempotencyKey: key,
-						SecretKey:      s.CredentialSubkey("totp"),
+						SecretKey:      adminTOTPKey(s),
 						Issuer:         "Vetchium " + s.TenantID,
 						ExpiresAt:      now.Add(handlerauth.TOTPEnrollmentTTL),
 						Problems:       adminTOTPProblems,
@@ -214,7 +214,7 @@ func ConfirmTOTPEnrollment(s *adminruntime.Server) http.HandlerFunc {
 						Now:            now,
 						TenantID:       s.TenantID,
 						IdempotencyKey: key,
-						SecretKey:      s.CredentialSubkey("totp"),
+						SecretKey:      adminTOTPKey(s),
 						Problems:       adminTOTPProblems,
 						Lock:           lockAdminUser,
 						Enrollment:     adminTOTPEnrollment,
@@ -379,8 +379,17 @@ func regenerateAdminRecoveryCodes(sessionID pgtype.UUID) func(
 	}
 }
 
-func adminChallengeSecret(challenge sqlc.GetAdminLoginChallengeRow) []byte {
-	return challenge.TotpSecretCiphertext
+// Admin rows have no number, so the key is the tenant's (CS-KEY-002).
+func adminChallengeSecret(
+	challenge sqlc.GetAdminLoginChallengeRow,
+) (int32, []byte) {
+	return 0, challenge.TotpSecretCiphertext
+}
+
+func adminTOTPKey(s *adminruntime.Server) handlerauth.SecretKey {
+	return func(context.Context, int32) ([32]byte, error) {
+		return s.CredentialSubkey("totp"), nil
+	}
 }
 
 func completeAdminTOTPLogin(

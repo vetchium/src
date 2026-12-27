@@ -89,8 +89,18 @@ func RequestEmailChange(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return zero, nil, err
 				}
-				ciphertext, err := credentials.Encrypt(
-					s.CredentialSubkey("outbox"), payload,
+				outboxKey, err := s.Keys.Subkey(
+					r.Context(), identity.CountryShardID, "outbox",
+				)
+				if err != nil {
+					return zero, nil, err
+				}
+				ciphertext, err := credentials.Encrypt(outboxKey, payload)
+				if err != nil {
+					return zero, nil, err
+				}
+				codeHash, err := s.EmailChange.CodeHash(
+					r.Context(), identity.CountryShardID, challengeID, code,
 				)
 				if err != nil {
 					return zero, nil, err
@@ -106,7 +116,7 @@ func RequestEmailChange(s *hubruntime.Server) http.HandlerFunc {
 						HubSessionID:       identity.SessionID,
 						NewEmailAddress:    address,
 						ChallengeID:        challengeID,
-						CodeHash:           s.EmailChange.CodeHash(challengeID, code),
+						CodeHash:           codeHash,
 						PayloadCiphertext:  ciphertext,
 						GloballyRegistered: globallyRegistered,
 						TenantID:           s.TenantID,

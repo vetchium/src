@@ -106,7 +106,7 @@ func VerifyTFA(s *hubruntime.Server) http.HandlerFunc {
 				return handlerauth.VerifyTOTPLogin(
 					r.Context(), q,
 					hubSecondFactorLogin(s, challengeHash, now),
-					s.CredentialSubkey("totp"), string(request.TOTPCode),
+					storedHubTOTPKey(s), string(request.TOTPCode),
 					hubChallengeSecret,
 					completeHubTOTPLogin(s.TenantID, key),
 					hubSession,
@@ -179,7 +179,8 @@ func StartTOTPEnrollment(s *hubruntime.Server) http.HandlerFunc {
 						Subject:        identity.UserDID,
 						TenantID:       s.TenantID,
 						IdempotencyKey: key,
-						SecretKey:      s.CredentialSubkey("totp"),
+						CountryShardID: identity.CountryShardID,
+						SecretKey:      newHubTOTPKey(s),
 						Issuer:         "Vetchium " + s.TenantID,
 						ExpiresAt:      now.Add(handlerauth.TOTPEnrollmentTTL),
 						Problems:       hubTOTPProblems,
@@ -226,7 +227,7 @@ func ConfirmTOTPEnrollment(s *hubruntime.Server) http.HandlerFunc {
 						Now:            now,
 						TenantID:       s.TenantID,
 						IdempotencyKey: key,
-						SecretKey:      s.CredentialSubkey("totp"),
+						SecretKey:      storedHubTOTPKey(s),
 						Problems:       hubTOTPProblems,
 						Lock:           lockHubUser,
 						Enrollment:     hubTOTPEnrollment,
@@ -340,6 +341,7 @@ func hubTOTPEnrollment(
 	return handlerauth.PendingTOTPEnrollment{
 		EnrollmentID:     enrollment.HubTotpEnrollmentID,
 		SecretCiphertext: enrollment.SecretCiphertext,
+		CountryShardID:   enrollment.CountryShardID,
 	}, err
 }
 
@@ -390,8 +392,23 @@ func regenerateHubRecoveryCodes(sessionID pgtype.UUID) func(
 	}
 }
 
-func hubChallengeSecret(challenge sqlc.GetHubLoginChallengeRow) []byte {
-	return challenge.TotpSecretCiphertext
+func hubChallengeSecret(
+	challenge sqlc.GetHubLoginChallengeRow,
+) (int32, []byte) {
+	return challenge.CountryShardID, challenge.TotpSecretCiphertext
+}
+
+// The key of a new TOTP secret, and of one that a row already holds.
+func newHubTOTPKey(s *hubruntime.Server) handlerauth.SecretKey {
+	return func(ctx context.Context, number int32) ([32]byte, error) {
+		return s.Keys.Subkey(ctx, number, "totp")
+	}
+}
+
+func storedHubTOTPKey(s *hubruntime.Server) handlerauth.SecretKey {
+	return func(ctx context.Context, number int32) ([32]byte, error) {
+		return s.Keys.StoredSubkey(ctx, number, "totp")
+	}
 }
 
 func completeHubTOTPLogin(

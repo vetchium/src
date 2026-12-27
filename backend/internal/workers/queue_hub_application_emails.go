@@ -97,7 +97,11 @@ func queueHubApplicationEmail(
 	if err != nil {
 		return false, err
 	}
-	ciphertext, err := credentials.Encrypt(delivery.OutboxKey, payload)
+	key, err := delivery.Keys.Subkey(ctx, number, "outbox")
+	if err != nil {
+		return false, err
+	}
+	ciphertext, err := credentials.Encrypt(key, payload)
 	if err != nil {
 		return false, err
 	}

@@ -14,6 +14,7 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/email"
 	"backend/internal/orgs/orgmail"
+	"backend/internal/shardkeys"
 )
 
 const maxOrgEmailBatchSize = 100
@@ -50,7 +51,7 @@ type OrgDomainVerification interface {
 type OrgEmailDelivery struct {
 	Renderer    *email.Renderer
 	Sender      email.Sender
-	OutboxKey   [32]byte
+	Keys        shardkeys.Source
 	LeaseTTL    time.Duration
 	MaxAttempts int
 	Now         func() time.Time
@@ -205,7 +206,11 @@ func (w *Worker) sendClaimedOrgEmail(
 	ctx context.Context, row sqlc.ClaimOrgEmailRow,
 ) error {
 	delivery := w.orgs.work.Email
-	payload, err := orgmail.Decrypt(delivery.OutboxKey, row.PayloadCiphertext)
+	key, err := delivery.Keys.StoredSubkey(ctx, row.CountryShardID, "outbox")
+	if err != nil {
+		return err
+	}
+	payload, err := orgmail.Decrypt(key, row.PayloadCiphertext)
 	if err != nil {
 		return err
 	}

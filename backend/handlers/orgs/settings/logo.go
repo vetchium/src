@@ -302,7 +302,9 @@ func activateUpload(
 	} else if err != nil {
 		return nil, err
 	}
-	ciphertext, err := s.EncryptIdempotency([]byte("{}"))
+	ciphertext, err := s.EncryptIdempotency(
+		ctx, identity.CountryShardID, []byte("{}"),
+	)
 	if err != nil {
 		return nil, err
 	}

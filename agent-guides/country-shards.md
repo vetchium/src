@@ -114,7 +114,16 @@ when a task names a section. Mesh protocol rules are in
 - **CS-KEY-001** `country_shard_keys` holds one random 32-byte key for each
   number and portal (`hub`, `orgs`), encrypted by that portal's root key of the
   tenant. The subkeys for TOTP secrets, email payloads, idempotent responses,
-  signup payloads, operation results, and code digests derive from it.
+  signup payloads, operation results, and code digests derive from it. A value
+  is encrypted and read with the key of its own row's number.
+  `backend/internal/shardkeys` holds the keys:
+  - the encrypted key is bound to its portal and number;
+  - a process creates the missing key of a held number at start, after each
+    table refresh, and before it first encrypts for that number. Reading a
+    stored value never creates one;
+  - two processes that start together keep the key that was stored first;
+  - a stored key that does not open is an error. Nothing replaces it, and no
+    log holds a key.
 - **CS-KEY-002** Rows with 0 and the secrets of admins use the tenant's key.
   Pagination and object ids keep the tenant's key: neither is read by another
   tenant.

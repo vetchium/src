@@ -48,7 +48,8 @@ SELECT hub_totp_enrollment_id, expires_at FROM enrollment;
 SELECT
     e.hub_totp_enrollment_id,
     e.hub_user_did,
-    e.secret_ciphertext
+    e.secret_ciphertext,
+    e.country_shard_id
 FROM vetchium.hub_totp_enrollments AS e
 JOIN vetchium.hub_users AS u USING (hub_user_did)
 WHERE e.token_hash = sqlc.arg(token_hash)

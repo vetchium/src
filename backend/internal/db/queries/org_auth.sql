@@ -136,6 +136,7 @@ SELECT
     c.org_login_challenge_id,
     c.org_user_id,
     t.secret_ciphertext,
+    t.country_shard_id,
     u.preferred_language
 FROM vetchium.org_login_challenges AS c
 JOIN vetchium.org_users AS u USING (org_user_id)

@@ -1162,6 +1162,19 @@ CREATE TABLE vetchium.account_country_shards (
     country_shard_id integer NOT NULL REFERENCES vetchium.country_shards
 );
 
+-- The random key of each number and portal (CS-KEY-001), sealed by that
+-- portal's root key of this tenant with the portal and number bound to it. A
+-- row is created once and never changed.
+CREATE TABLE vetchium.country_shard_keys (
+    portal text NOT NULL CHECK (portal IN ('hub', 'orgs')),
+    sealed_key bytea NOT NULL CHECK (octet_length(sealed_key) = 61),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (portal, country_shard_id)
+);
+
 CREATE TABLE vetchium.hub_sessions (
     hub_session_id uuid NOT NULL DEFAULT uuidv7(),
     hub_user_did uuid NOT NULL,
@@ -5706,6 +5719,7 @@ DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION vetchium.require_audit();
 
 -- +goose Down
+DROP TABLE IF EXISTS vetchium.country_shard_keys;
 DROP TABLE IF EXISTS vetchium.account_country_shards;
 DROP TABLE IF EXISTS vetchium.country_shards;
 DROP TABLE IF EXISTS vetchium.hub_user_count_deltas;

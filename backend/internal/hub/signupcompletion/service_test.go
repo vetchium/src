@@ -275,7 +275,8 @@ func newTestService(
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return New(pool, directory, "sgp", testPayloadKey(), fakeDigester{}, log, nil)
+	return New(pool, directory, "sgp",
+		shardtest.Keys(testPayloadKey()), fakeDigester{}, log, nil)
 }
 
 // createSignupRequest runs the request-signup statement for email with a

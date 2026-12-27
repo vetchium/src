@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"backend/internal/directoryclient/directorytest"
+	"backend/internal/shardkeys"
 	"backend/internal/shardtest"
 
 	"github.com/jackc/pgx/v5"
@@ -208,8 +209,8 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 		Pool: app, TenantID: "sgp", Source: "orgs-api",
 		Executor: initiatorExecutor,
 		Relay:    commands.NewRelay(relayHTTP.URL, testCredential, time.Second),
-		ResultKeys: map[commands.OwnerType][32]byte{
-			commands.OwnerOrgUser: key,
+		ResultKeys: map[commands.OwnerType]shardkeys.Source{
+			commands.OwnerOrgUser: shardtest.Keys(key),
 		},
 	})
 	digest := sha256.Sum256([]byte("note"))

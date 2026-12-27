@@ -293,7 +293,9 @@ func (u letterUpload) complete(
 	if err != nil {
 		return nil, err
 	}
-	ciphertext, err := s.EncryptIdempotency(body)
+	ciphertext, err := s.EncryptIdempotency(
+		ctx, u.identity.CountryShardID, body,
+	)
 	if err != nil {
 		return nil, err
 	}

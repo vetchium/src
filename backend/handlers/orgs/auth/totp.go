@@ -103,7 +103,7 @@ func VerifyTFA(s *orgsruntime.Server) http.HandlerFunc {
 				return handlerauth.VerifyTOTPLogin(
 					r.Context(), q,
 					orgSecondFactorLogin(s, challengeHash, now),
-					s.CredentialSubkey("totp"), string(request.TOTPCode),
+					storedOrgTOTPKey(s), string(request.TOTPCode),
 					orgChallengeSecret,
 					completeOrgTOTPLogin(s.TenantID, key),
 					orgSession,
@@ -176,7 +176,8 @@ func StartTOTPEnrollment(s *orgsruntime.Server) http.HandlerFunc {
 						Subject:        identity.UserID,
 						TenantID:       s.TenantID,
 						IdempotencyKey: key,
-						SecretKey:      s.CredentialSubkey("totp"),
+						CountryShardID: identity.CountryShardID,
+						SecretKey:      newOrgTOTPKey(s),
 						Issuer:         "Vetchium " + s.TenantID,
 						ExpiresAt:      now.Add(handlerauth.TOTPEnrollmentTTL),
 						Problems:       orgTOTPProblems,
@@ -223,7 +224,7 @@ func ConfirmTOTPEnrollment(s *orgsruntime.Server) http.HandlerFunc {
 						Now:            now,
 						TenantID:       s.TenantID,
 						IdempotencyKey: key,
-						SecretKey:      s.CredentialSubkey("totp"),
+						SecretKey:      storedOrgTOTPKey(s),
 						Problems:       orgTOTPProblems,
 						Lock:           lockOrgUser,
 						Enrollment:     orgTOTPEnrollment,
@@ -335,6 +336,7 @@ func orgTOTPEnrollment(
 	return handlerauth.PendingTOTPEnrollment{
 		EnrollmentID:     enrollment.OrgTotpEnrollmentID,
 		SecretCiphertext: enrollment.SecretCiphertext,
+		CountryShardID:   enrollment.CountryShardID,
 	}, err
 }
 
@@ -385,8 +387,23 @@ func regenerateOrgRecoveryCodes(sessionID pgtype.UUID) func(
 	}
 }
 
-func orgChallengeSecret(challenge sqlc.GetOrgLoginChallengeRow) []byte {
-	return challenge.SecretCiphertext
+func orgChallengeSecret(
+	challenge sqlc.GetOrgLoginChallengeRow,
+) (int32, []byte) {
+	return challenge.CountryShardID, challenge.SecretCiphertext
+}
+
+// The key of a new TOTP secret, and of one that a row already holds.
+func newOrgTOTPKey(s *orgsruntime.Server) handlerauth.SecretKey {
+	return func(ctx context.Context, number int32) ([32]byte, error) {
+		return s.Keys.Subkey(ctx, number, "totp")
+	}
+}
+
+func storedOrgTOTPKey(s *orgsruntime.Server) handlerauth.SecretKey {
+	return func(ctx context.Context, number int32) ([32]byte, error) {
+		return s.Keys.StoredSubkey(ctx, number, "totp")
+	}
 }
 
 func completeOrgTOTPLogin(

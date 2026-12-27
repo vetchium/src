@@ -18,8 +18,8 @@ import (
 
 type IdempotencyServer interface {
 	apiserver.RuntimeServer
-	EncryptIdempotency([]byte) ([]byte, error)
-	DecryptIdempotency([]byte) ([]byte, error)
+	EncryptIdempotency(context.Context, int32, []byte) ([]byte, error)
+	DecryptIdempotency(context.Context, int32, []byte) ([]byte, error)
 }
 
 type Problem = idempotency.APIProblem

@@ -32,6 +32,7 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/directoryclient"
+	"backend/internal/shardkeys"
 	"backend/internal/shardtx"
 )
 
@@ -102,8 +103,7 @@ type Service struct {
 	queries   *sqlc.Queries
 	directory Directory
 	tenantID  string
-	codeKey   [32]byte
-	outboxKey [32]byte
+	keys      shardkeys.Source
 	digestKey AccountEmailDigester
 	log       *slog.Logger
 	now       func() time.Time
@@ -116,7 +116,7 @@ type Result struct {
 
 func New(
 	pool *pgxpool.Pool, directory Directory, tenantID string,
-	codeKey, outboxKey [32]byte, digestKey AccountEmailDigester,
+	keys shardkeys.Source, digestKey AccountEmailDigester,
 	log *slog.Logger, now func() time.Time,
 ) *Service {
 	if now == nil {
@@ -124,17 +124,24 @@ func New(
 	}
 	return &Service{
 		pool: pool, queries: sqlc.New(pool), directory: directory,
-		tenantID: tenantID, codeKey: codeKey, outboxKey: outboxKey,
+		tenantID: tenantID, keys: keys,
 		digestKey: digestKey, log: log, now: now,
 	}
 }
 
 // CodeHash lets the request-email-change handler hash the code with the same
-// key Confirm will verify it against.
-func (s *Service) CodeHash(challengeID pgtype.UUID, code string) []byte {
+// key Confirm will verify it against. The number is that of the account, whose
+// row the challenge is.
+func (s *Service) CodeHash(
+	ctx context.Context, number int32, challengeID pgtype.UUID, code string,
+) ([]byte, error) {
+	key, err := s.keys.Subkey(ctx, number, "email-change-code")
+	if err != nil {
+		return nil, err
+	}
 	return credentials.VerificationCodeHash(
-		s.codeKey, dbvalue.FormatUUID(challengeID), code,
-	)
+		key, dbvalue.FormatUUID(challengeID), code,
+	), nil
 }
 
 // Start accepts a confirm-email-change request, or replays one already
@@ -223,11 +230,13 @@ func (s *Service) Start(
 		return Result{}, err
 	}
 
+	codeHash, err := s.CodeHash(ctx, countryShardID, challengeID, request.Code)
+	if err != nil {
+		return Result{}, err
+	}
 	accept := sqlc.AcceptHubEmailChangeParams{
 		ChallengeID: challengeID, HubUserDid: hubUserDID,
-		HubSessionID: sessionID, CodeHash: s.CodeHash(
-			challengeID, request.Code,
-		),
+		HubSessionID: sessionID, CodeHash: codeHash,
 		OperationID: operationID, CommandID: commandID,
 		IdempotencyKey: string(key), RequestDigest: digest,
 		PayloadBytes:       payloadBytes,
@@ -598,7 +607,11 @@ func (s *Service) cancel(
 // (GU-ECH-004 step 2). A local unique violation on the target address moves
 // the change to 'cancelling' instead of retrying forever (GU-ECH-003 row 5).
 func (s *Service) apply(ctx context.Context, change Change, source string) (Change, error) {
-	notice, err := credentials.Encrypt(s.outboxKey, []byte("{}"))
+	outboxKey, err := s.keys.Subkey(ctx, change.CountryShardID, "outbox")
+	if err != nil {
+		return change, err
+	}
+	notice, err := credentials.Encrypt(outboxKey, []byte("{}"))
 	if err != nil {
 		return change, err
 	}

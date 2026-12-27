@@ -31,6 +31,7 @@ import (
 	"backend/internal/publicopeningclient"
 	"backend/internal/routes"
 	"backend/internal/service"
+	"backend/internal/shardkeys"
 	"backend/internal/workclient"
 )
 
@@ -108,6 +109,17 @@ func run(log *slog.Logger, address string) error {
 	}
 	defer pool.Close()
 	shards := globalDirectory.UseTenantCopy(pool, cfg.TenantID, "orgs-api", log)
+	credentialKey := orgsauthn.DeriveCredentialKey(
+		cfg.TenantID, credentialSecret,
+	)
+	keys := shardkeys.New(shardkeys.Config{
+		Database: pool, Portal: shardkeys.Orgs,
+		TenantSubkey: func(purpose string) [32]byte {
+			return orgsauthn.DeriveCredentialSubkey(credentialKey, purpose)
+		},
+		Shards: shards, TenantID: cfg.TenantID, Process: "orgs-api", Log: log,
+	})
+	shards.AfterUpdate(keys.Ensure)
 	shards.Start(ctx, log, cfg.CountryShards.RefreshTimer, shards.Load)
 
 	accessKey, secretKey, err := cfg.ObjectStorage.Credentials()
@@ -125,9 +137,6 @@ func run(log *slog.Logger, address string) error {
 		return err
 	}
 
-	credentialKey := orgsauthn.DeriveCredentialKey(
-		cfg.TenantID, credentialSecret,
-	)
 	queries := dbsqlc.New(pool)
 	federationCommands := commands.NewSender(commands.SenderConfig{
 		Pool: pool, TenantID: cfg.TenantID, Source: "orgs-api",
@@ -139,10 +148,8 @@ func run(log *slog.Logger, address string) error {
 			cfg.MeshAPIServer.BaseURL, meshCredential,
 			cfg.MeshAPIServer.RequestTimeout,
 		),
-		ResultKeys: map[commands.OwnerType][32]byte{
-			commands.OwnerOrgUser: orgsauthn.DeriveCredentialSubkey(
-				credentialKey, commands.ResultKeyPurpose,
-			),
+		ResultKeys: map[commands.OwnerType]shardkeys.Source{
+			commands.OwnerOrgUser: keys,
 		},
 		Log: log,
 	})
@@ -153,17 +160,13 @@ func run(log *slog.Logger, address string) error {
 		Countries: countries,
 		SignupCompletion: signupcompletion.New(
 			pool, globalDirectory, checker, cfg.TenantID,
-			cfg.OrgsAPIServer.AllowSpecialUseDomains,
-			orgsauthn.DeriveCredentialSubkey(
-				credentialKey, "signup-provisioning",
-			),
+			cfg.OrgsAPIServer.AllowSpecialUseDomains, keys,
 			verification.CheckInterval, nil,
 		),
 		Domains: domainverification.New(
 			queries, domainverification.ShardWriter(pool), globalDirectory, checker,
 			domainverification.PolicyFrom(verification),
-			cfg.TenantID,
-			orgsauthn.DeriveCredentialSubkey(credentialKey, "outbox"), log,
+			cfg.TenantID, keys, log,
 		),
 		Commands: federationCommands,
 		ListingRead: listingread.Reader{
@@ -190,6 +193,7 @@ func run(log *slog.Logger, address string) error {
 		InvitationTTL:          cfg.OrgsAPIServer.InvitationTTL,
 		PublicBaseURL:          cfg.OrgsAPIServer.PublicBaseURL,
 		CredentialKey:          credentialKey,
+		Keys:                   keys,
 		OfferedPlans:           cfg.OrgBilling.OfferedPlans,
 		Logos:                  logos,
 		OfferLetters:           logos,

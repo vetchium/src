@@ -27,6 +27,7 @@ import (
 	"backend/internal/directoryclient"
 	"backend/internal/dnsverify"
 	"backend/internal/orgs/orgmail"
+	"backend/internal/shardkeys"
 	"backend/internal/shardtx"
 )
 
@@ -138,7 +139,7 @@ type Service struct {
 	checker   Checker
 	policy    Policy
 	tenantID  string
-	outboxKey [32]byte
+	keys      shardkeys.Source
 	log       *slog.Logger
 	now       func() time.Time
 	jitter    func(time.Duration) time.Duration
@@ -146,11 +147,11 @@ type Service struct {
 
 func New(
 	queries Queries, write Writer, directory Directory, checker Checker, policy Policy,
-	tenantID string, outboxKey [32]byte, log *slog.Logger,
+	tenantID string, keys shardkeys.Source, log *slog.Logger,
 ) *Service {
 	return &Service{
 		queries: queries, write: write, directory: directory, checker: checker,
-		policy: policy, tenantID: tenantID, outboxKey: outboxKey, log: log,
+		policy: policy, tenantID: tenantID, keys: keys, log: log,
 		now: time.Now, jitter: randomJitter,
 	}
 }
@@ -192,6 +193,17 @@ func (s *Service) CheckNow(
 	return s.check(ctx, fromCheckRow(row), actor)
 }
 
+// notice encrypts an email of an Org with the key of its number.
+func (s *Service) notice(
+	ctx context.Context, number int32, payload orgmail.Payload,
+) ([]byte, error) {
+	key, err := s.keys.Subkey(ctx, number, "outbox")
+	if err != nil {
+		return nil, err
+	}
+	return orgmail.Encrypt(key, payload)
+}
+
 // ReleaseExpired starts the release of every domain that stayed failing past
 // the grace period, then drives the directory commands.
 func (s *Service) ReleaseExpired(ctx context.Context) error {
@@ -204,13 +216,14 @@ func (s *Service) ReleaseExpired(ctx context.Context) error {
 	}
 	var failures []error
 	for _, row := range rows {
-		notice, err := orgmail.Encrypt(s.outboxKey, orgmail.Payload{
+		notice, err := s.notice(ctx, row.CountryShardID, orgmail.Payload{
 			Domain:      row.Domain,
 			RecordName:  dnsverify.RecordName(row.Domain),
 			RecordValue: dnsverify.RecordValue(row.VerificationToken),
 		})
 		if err != nil {
-			return err
+			failures = append(failures, err)
+			continue
 		}
 		commandID, err := dbvalue.NewUUID()
 		if err != nil {
@@ -387,7 +400,7 @@ func (s *Service) apply(
 		})
 		return result, wrap("record present Org domain", err)
 	default:
-		notice, err := orgmail.Encrypt(s.outboxKey, orgmail.Payload{
+		notice, err := s.notice(ctx, d.countryShardID, orgmail.Payload{
 			Domain:       d.name,
 			RecordName:   dnsverify.RecordName(d.name),
 			RecordValue:  dnsverify.RecordValue(d.token),

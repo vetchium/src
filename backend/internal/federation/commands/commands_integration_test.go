@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"backend/internal/directoryclient"
+	"backend/internal/shardkeys"
 	"backend/internal/shardtest"
 
 	"github.com/jackc/pgx/v5"
@@ -231,7 +232,9 @@ func newTestSender(
 	return NewSender(SenderConfig{
 		Pool: app, TenantID: "sgp", Source: "hub-api",
 		Executor: executor, Relay: relay,
-		ResultKeys: map[OwnerType][32]byte{OwnerHubUser: testKey()},
+		ResultKeys: map[OwnerType]shardkeys.Source{
+			OwnerHubUser: shardtest.Keys(testKey()),
+		},
 	})
 }
 

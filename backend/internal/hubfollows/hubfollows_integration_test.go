@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardkeys"
 	"backend/internal/shardtest"
 
 	"github.com/jackc/pgx/v5"
@@ -86,8 +87,10 @@ func newFixture(t *testing.T) *fixture {
 	f.sender = commands.NewSender(commands.SenderConfig{
 		Pool: app, TenantID: "sgp", Source: "hub-api", Executor: f.executor,
 		Relay: refusingRelay{t},
-		ResultKeys: map[commands.OwnerType][32]byte{
-			commands.OwnerHubUser: sha256.Sum256([]byte("hub follows test")),
+		ResultKeys: map[commands.OwnerType]shardkeys.Source{
+			commands.OwnerHubUser: shardtest.Keys(
+				sha256.Sum256([]byte("hub follows test")),
+			),
 		},
 	})
 	eventRegistry := events.NewRegistry()

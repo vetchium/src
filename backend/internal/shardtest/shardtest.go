@@ -77,6 +77,18 @@ func RequireWritten(
 	}
 }
 
+// Keys is a shardkeys.Source that answers every number and purpose with one
+// key, for a test that reads or writes the ciphertext itself.
+type Keys [32]byte
+
+func (k Keys) Subkey(context.Context, int32, string) ([32]byte, error) {
+	return k, nil
+}
+
+func (k Keys) StoredSubkey(context.Context, int32, string) ([32]byte, error) {
+	return k, nil
+}
+
 // Number is the number that tests give their accounts where any number other
 // than the column default's 1 would show a write that names none.
 const Number int32 = 2

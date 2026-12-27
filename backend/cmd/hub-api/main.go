@@ -33,6 +33,7 @@ import (
 	"backend/internal/publicopenings"
 	"backend/internal/routes"
 	"backend/internal/service"
+	"backend/internal/shardkeys"
 )
 
 func main() {
@@ -130,19 +131,22 @@ func run(log *slog.Logger, address string) error {
 	}
 
 	shards := globalDirectory.UseTenantCopy(pool, cfg.TenantID, "hub-api", log)
+	hubCredentialKey := hubauthn.DeriveCredentialKey(cfg.TenantID, credentialSecret)
+	keys := shardkeys.New(shardkeys.Config{
+		Database: pool, Portal: shardkeys.Hub,
+		TenantSubkey: func(purpose string) [32]byte {
+			return hubauthn.DeriveCredentialSubkey(hubCredentialKey, purpose)
+		},
+		Shards: shards, TenantID: cfg.TenantID, Process: "hub-api", Log: log,
+	})
+	shards.AfterUpdate(keys.Ensure)
 	shards.Start(ctx, log, cfg.CountryShards.RefreshTimer, shards.Load)
 
-	hubCredentialKey := hubauthn.DeriveCredentialKey(cfg.TenantID, credentialSecret)
 	signupCompletion := signupcompletion.New(
-		pool, globalDirectory, cfg.TenantID,
-		hubauthn.DeriveCredentialSubkey(hubCredentialKey, "signup-provisioning"),
-		digestKey, log, nil,
+		pool, globalDirectory, cfg.TenantID, keys, digestKey, log, nil,
 	)
 	emailChange := emailchange.New(
-		pool, globalDirectory, cfg.TenantID,
-		hubauthn.DeriveCredentialSubkey(hubCredentialKey, "email-change-code"),
-		hubauthn.DeriveCredentialSubkey(hubCredentialKey, "outbox"),
-		digestKey, log, nil,
+		pool, globalDirectory, cfg.TenantID, keys, digestKey, log, nil,
 	)
 	federationCommands := commands.NewSender(commands.SenderConfig{
 		Pool: pool, TenantID: cfg.TenantID, Source: "hub-api",
@@ -154,10 +158,8 @@ func run(log *slog.Logger, address string) error {
 			cfg.MeshAPIServer.BaseURL, meshCredential,
 			cfg.MeshAPIServer.RequestTimeout,
 		),
-		ResultKeys: map[commands.OwnerType][32]byte{
-			commands.OwnerHubUser: hubauthn.DeriveCredentialSubkey(
-				hubCredentialKey, commands.ResultKeyPurpose,
-			),
+		ResultKeys: map[commands.OwnerType]shardkeys.Source{
+			commands.OwnerHubUser: keys,
 		},
 		Log: log,
 	})
@@ -194,6 +196,7 @@ func run(log *slog.Logger, address string) error {
 		},
 		PublicBaseURL:      cfg.HubAPIServer.PublicBaseURL,
 		CredentialKey:      hubCredentialKey,
+		Keys:               keys,
 		OfferedPlans:       cfg.HubAPIServer.OfferedPlans,
 		ConversationWindow: cfg.Marketplace.ConversationWindow,
 	}

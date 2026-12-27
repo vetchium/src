@@ -23,6 +23,7 @@ import (
 	"backend/internal/orgs/domainverification"
 	orgsignup "backend/internal/orgs/signupcompletion"
 	"backend/internal/service"
+	"backend/internal/shardkeys"
 	"backend/internal/workers"
 )
 
@@ -80,6 +81,29 @@ func run(log *slog.Logger) error {
 		meshCredential, cfg.MeshAPIServer.RequestTimeout,
 	)
 	shards := directory.UseTenantCopy(pool, cfg.TenantID, "workers", log)
+	orgsCredentialSecret, err := appconfig.OrgsCredentialSecret()
+	if err != nil {
+		return err
+	}
+	orgsCredentialKey := orgsauthn.DeriveCredentialKey(
+		cfg.TenantID, orgsCredentialSecret,
+	)
+	hubKeys := shardkeys.New(shardkeys.Config{
+		Database: pool, Portal: shardkeys.Hub,
+		TenantSubkey: func(purpose string) [32]byte {
+			return hubauthn.DeriveCredentialSubkey(hubCredentialKey, purpose)
+		},
+		Shards: shards, TenantID: cfg.TenantID, Process: "workers", Log: log,
+	})
+	orgKeys := shardkeys.New(shardkeys.Config{
+		Database: pool, Portal: shardkeys.Orgs,
+		TenantSubkey: func(purpose string) [32]byte {
+			return orgsauthn.DeriveCredentialSubkey(orgsCredentialKey, purpose)
+		},
+		Shards: shards, TenantID: cfg.TenantID, Process: "workers", Log: log,
+	})
+	shards.AfterUpdate(hubKeys.Ensure)
+	shards.AfterUpdate(orgKeys.Ensure)
 	shards.Start(ctx, log, cfg.CountryShards.RefreshTimer, shards.Refresh)
 	countries, err := countrytable.Load(cfg.CountryTableFile)
 	if err != nil {
@@ -100,27 +124,18 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	signupRecovery := signupcompletion.New(
-		pool, directory, cfg.TenantID,
-		hubauthn.DeriveCredentialSubkey(
-			hubCredentialKey, "signup-provisioning",
-		),
-		digestKey, log, nil,
+		pool, directory, cfg.TenantID, hubKeys, digestKey, log, nil,
 	)
 	emailChangeRecovery := emailchange.New(
-		pool, directory, cfg.TenantID,
-		hubauthn.DeriveCredentialSubkey(hubCredentialKey, "email-change-code"),
-		hubauthn.DeriveCredentialSubkey(hubCredentialKey, "outbox"),
-		digestKey, log, nil,
+		pool, directory, cfg.TenantID, hubKeys, digestKey, log, nil,
 	)
 	worker := workers.New(
 		pool, log, cfg.TenantID, cfg.Workers, cfg.Marketplace, cfg.Retention,
 		&workers.HubEmailDelivery{
-			TenantID: cfg.TenantID,
-			Renderer: renderer,
-			Sender:   sender,
-			OutboxKey: hubauthn.DeriveCredentialSubkey(
-				hubCredentialKey, "outbox",
-			),
+			TenantID:      cfg.TenantID,
+			Renderer:      renderer,
+			Sender:        sender,
+			Keys:          hubKeys,
 			LeaseTTL:      cfg.Workers.HubEmailLeaseTTL,
 			MaxAttempts:   cfg.Workers.HubEmailMaxAttempts,
 			PublicBaseURL: cfg.HubAPIServer.PublicBaseURL,
@@ -129,13 +144,6 @@ func run(log *slog.Logger) error {
 		},
 		signupRecovery,
 		emailChangeRecovery,
-	)
-	orgsCredentialSecret, err := appconfig.OrgsCredentialSecret()
-	if err != nil {
-		return err
-	}
-	orgsCredentialKey := orgsauthn.DeriveCredentialKey(
-		cfg.TenantID, orgsCredentialSecret,
 	)
 	orgRenderer, err := email.NewOrgRenderer()
 	if err != nil {
@@ -148,26 +156,22 @@ func run(log *slog.Logger) error {
 	if verification.TrustReservedDomains {
 		checker.TrustReservedTLDs()
 	}
-	orgOutboxKey := orgsauthn.DeriveCredentialSubkey(orgsCredentialKey, "outbox")
 	worker.EnableOrgs(cfg.Workers, workers.OrgWork{
 		Email: workers.OrgEmailDelivery{
-			Renderer: orgRenderer, Sender: sender, OutboxKey: orgOutboxKey,
+			Renderer: orgRenderer, Sender: sender, Keys: orgKeys,
 			LeaseTTL:    cfg.Workers.OrgEmailLeaseTTL,
 			MaxAttempts: cfg.Workers.OrgEmailMaxAttempts,
 		},
 		Signup: orgsignup.New(
 			pool, directory, checker, cfg.TenantID,
-			cfg.OrgsAPIServer.AllowSpecialUseDomains,
-			orgsauthn.DeriveCredentialSubkey(
-				orgsCredentialKey, "signup-provisioning",
-			),
+			cfg.OrgsAPIServer.AllowSpecialUseDomains, orgKeys,
 			verification.CheckInterval, nil,
 		),
 		Domains: domainverification.New(
 			dbsqlc.New(pool), domainverification.ShardWriter(pool),
 			directory, checker,
 			domainverification.PolicyFrom(verification), cfg.TenantID,
-			orgOutboxKey, log,
+			orgKeys, log,
 		),
 	})
 	worker.EnablePictureDeletion(pictures)
@@ -184,13 +188,9 @@ func run(log *slog.Logger) error {
 			cfg.MeshAPIServer.BaseURL, meshCredential,
 			cfg.MeshAPIServer.RequestTimeout,
 		),
-		ResultKeys: map[commands.OwnerType][32]byte{
-			commands.OwnerHubUser: hubauthn.DeriveCredentialSubkey(
-				hubCredentialKey, commands.ResultKeyPurpose,
-			),
-			commands.OwnerOrgUser: orgsauthn.DeriveCredentialSubkey(
-				orgsCredentialKey, commands.ResultKeyPurpose,
-			),
+		ResultKeys: map[commands.OwnerType]shardkeys.Source{
+			commands.OwnerHubUser: hubKeys,
+			commands.OwnerOrgUser: orgKeys,
 		},
 		Log: log,
 	}))

@@ -110,6 +110,7 @@ func TestHandlersNameTheAccountsNumberIntegration(t *testing.T) {
 			pool, slog.New(slog.NewTextHandler(io.Discard, nil))),
 		Queries:  sqlc.New(pool),
 		TenantID: "sgp",
+		Keys:     shardtest.Keys{},
 	}
 	calls := []struct {
 		handler http.HandlerFunc

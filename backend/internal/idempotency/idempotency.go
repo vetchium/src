@@ -23,9 +23,10 @@ import (
 )
 
 // Cipher protects persisted response bodies, which can contain credentials.
+// The number is that of the ledger row.
 type Cipher struct {
-	Encrypt func([]byte) ([]byte, error)
-	Decrypt func([]byte) ([]byte, error)
+	Encrypt func(context.Context, int32, []byte) ([]byte, error)
+	Decrypt func(context.Context, int32, []byte) ([]byte, error)
 }
 
 // APIProblem describes an expected problem returned by mutation work.
@@ -145,7 +146,9 @@ func run[T any](
 			s.Problem(r.Context(), w, problem.IdempotencyKeyConflictError)
 			return
 		}
-		plaintext, err := cipher.Decrypt(existing.ResponseCiphertext)
+		plaintext, err := cipher.Decrypt(
+			r.Context(), existing.CountryShardID, existing.ResponseCiphertext,
+		)
 		if err != nil {
 			s.InternalError(r.Context(), w, "decrypt idempotent response", err)
 			return
@@ -239,7 +242,9 @@ func run[T any](
 		s.InternalError(r.Context(), w, "encode idempotent response", err)
 		return
 	}
-	ciphertext, err := cipher.Encrypt(responseJSON)
+	ciphertext, err := cipher.Encrypt(
+		r.Context(), request.CountryShardID, responseJSON,
+	)
 	if err != nil {
 		s.InternalError(r.Context(), w, "encrypt idempotent response", err)
 		return

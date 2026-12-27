@@ -71,8 +71,12 @@ func RequestPasswordReset(s *orgsruntime.Server) http.HandlerFunc {
 					return handlerauth.Result[struct{}]{}, nil, err
 				}
 				expiresAt := now.Add(passwordResetTTL)
+				outboxKey, err := s.Keys.Subkey(r.Context(), number, "outbox")
+				if err != nil {
+					return handlerauth.Result[struct{}]{}, nil, err
+				}
 				payload, err := orgmail.Encrypt(
-					s.CredentialSubkey("outbox"), orgmail.Payload{
+					outboxKey, orgmail.Payload{
 						Domain: string(request.Domain),
 						ActionURL: handlerauth.EmailLink(
 							s.PublicBaseURL, "/reset-password", country,

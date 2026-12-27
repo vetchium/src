@@ -61,6 +61,20 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 		domain := emailAddress[strings.LastIndexByte(emailAddress, '@')+1:]
 		now := s.CurrentTime()
 
+		// The number of a country that the tenant does not hold is 0: the
+		// request is refused inside the operation, so a replay keeps its answer.
+		admitted := s.Countries.AllowsHubSignup(s.TenantID, request.DataCountry)
+		var shardID int32
+		if admitted {
+			id, err := s.Directory.CountryShardID(r.Context(),
+				request.DataCountry, directoryspec.TenantID(s.TenantID))
+			if err != nil {
+				s.InternalError(r.Context(), w, "find signup country_shard", err)
+				return
+			}
+			shardID = int32(id)
+		}
+
 		account, err := findRegisteredAccount(s, r, emailAddress)
 		if err != nil {
 			s.InternalError(r.Context(), w, "find registered Hub account", err)
@@ -70,7 +84,7 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 		var registeredElsewhereShard pgtype.Int4
 		if account.shardID != 0 {
 			registeredCiphertext, err = encryptRegisteredPayload(
-				s, r, string(request.DisplayName), account.shardID,
+				s, r, string(request.DisplayName), account.shardID, shardID,
 			)
 			switch {
 			// A failure here takes the normal path (GU-SIG-002): an error
@@ -88,19 +102,6 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 		}
 
 		location := s.Countries.Location(s.TenantID)
-		// The number of a country that the tenant does not hold is 0: the
-		// request is refused inside the operation, so a replay keeps its answer.
-		admitted := s.Countries.AllowsHubSignup(s.TenantID, request.DataCountry)
-		var shardID int32
-		if admitted {
-			id, err := s.Directory.CountryShardID(r.Context(),
-				request.DataCountry, directoryspec.TenantID(s.TenantID))
-			if err != nil {
-				s.InternalError(r.Context(), w, "find signup country_shard", err)
-				return
-			}
-			shardID = int32(id)
-		}
 		restarted := false
 
 		handlerauth.RunIdempotent(
@@ -135,9 +136,11 @@ func RequestSignup(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[struct{}]{}, nil, err
 				}
-				ciphertext, err := credentials.Encrypt(
-					s.CredentialSubkey("outbox"), payload,
-				)
+				outboxKey, err := s.Keys.Subkey(r.Context(), shardID, "outbox")
+				if err != nil {
+					return handlerauth.Result[struct{}]{}, nil, err
+				}
+				ciphertext, err := credentials.Encrypt(outboxKey, payload)
 				if err != nil {
 					return handlerauth.Result[struct{}]{}, nil, err
 				}
@@ -254,9 +257,9 @@ func findRegisteredAccount(
 
 func encryptRegisteredPayload(
 	s *hubruntime.Server, r *http.Request, displayName string,
-	shardID directoryspec.CountryShardID,
+	accountShardID directoryspec.CountryShardID, rowShardID int32,
 ) ([]byte, error) {
-	shard, err := s.Directory.CountryShard(r.Context(), shardID)
+	shard, err := s.Directory.CountryShard(r.Context(), accountShardID)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +277,12 @@ func encryptRegisteredPayload(
 	if err != nil {
 		return nil, err
 	}
-	return credentials.Encrypt(s.CredentialSubkey("outbox"), payload)
+	// The notice is a row of the request's number, not of the account's.
+	key, err := s.Keys.Subkey(r.Context(), rowShardID, "outbox")
+	if err != nil {
+		return nil, err
+	}
+	return credentials.Encrypt(key, payload)
 }
 
 func GetSignupDetails(s *hubruntime.Server) http.HandlerFunc {

@@ -46,10 +46,14 @@ func userLimitReached(limit int32) *handlerauth.Problem {
 }
 
 func invitationPayload(
-	s *orgsruntime.Server, country common.CountryCode, domain, token string,
-	expiresAt time.Time,
+	ctx context.Context, s *orgsruntime.Server, number int32,
+	country common.CountryCode, domain, token string, expiresAt time.Time,
 ) ([]byte, error) {
-	return orgmail.Encrypt(s.CredentialSubkey("outbox"), orgmail.Payload{
+	key, err := s.Keys.Subkey(ctx, number, "outbox")
+	if err != nil {
+		return nil, err
+	}
+	return orgmail.Encrypt(key, orgmail.Payload{
 		Domain: domain,
 		ActionURL: handlerauth.EmailLink(
 			s.PublicBaseURL, "/accept-invitation", country,
@@ -129,7 +133,8 @@ func InviteUsers(s *orgsruntime.Server) http.HandlerFunc {
 						return result{}, nil, err
 					}
 					payload, err := invitationPayload(
-						s, shard.DataCountry, policy.Domain, token, expiresAt,
+						r.Context(), s, identity.CountryShardID,
+						shard.DataCountry, policy.Domain, token, expiresAt,
 					)
 					if err != nil {
 						return result{}, nil, err
@@ -305,7 +310,8 @@ func ResendInvitation(s *orgsruntime.Server) http.HandlerFunc {
 					return result{}, nil, err
 				}
 				payload, err := invitationPayload(
-					s, shard.DataCountry, policy.Domain, token, expiresAt,
+					r.Context(), s, identity.CountryShardID,
+					shard.DataCountry, policy.Domain, token, expiresAt,
 				)
 				if err != nil {
 					return result{}, nil, err

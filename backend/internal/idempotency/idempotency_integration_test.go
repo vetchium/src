@@ -47,7 +47,17 @@ func TestRunKeysTheLedgerByNumberIntegration(t *testing.T) {
 	runtime := apiserver.New(
 		pool, slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
-	plain := func(value []byte) ([]byte, error) { return value, nil }
+	var encryptedFor, decryptedFor []int32
+	cipher := Cipher{
+		Encrypt: func(_ context.Context, number int32, value []byte) ([]byte, error) {
+			encryptedFor = append(encryptedFor, number)
+			return value, nil
+		},
+		Decrypt: func(_ context.Context, number int32, value []byte) ([]byte, error) {
+			decryptedFor = append(decryptedFor, number)
+			return value, nil
+		},
+	}
 	works := 0
 	call := func(number int32) (int, string) {
 		response := httptest.NewRecorder()
@@ -58,7 +68,7 @@ func TestRunKeysTheLedgerByNumberIntegration(t *testing.T) {
 				Payload: "payload", CountryShardID: number,
 				ExpiresAt: time.Now().Add(time.Hour),
 			},
-			Cipher{Encrypt: plain, Decrypt: plain},
+			cipher,
 			func(*sqlc.Queries) (Result[int], *APIProblem, error) {
 				works++
 				return Result[int]{Status: http.StatusOK, Body: works}, nil, nil
@@ -107,5 +117,11 @@ func TestRunKeysTheLedgerByNumberIntegration(t *testing.T) {
 			t.Fatalf("replay with %d = %d %q after %d runs",
 				number, status, body, works)
 		}
+	}
+	// The response is read with the key of the stored row's number.
+	if !slices.Equal(encryptedFor, []int32{0}) ||
+		!slices.Equal(decryptedFor, []int32{0, 0}) {
+		t.Fatalf("encrypted for %v, decrypted for %v",
+			encryptedFor, decryptedFor)
 	}
 }

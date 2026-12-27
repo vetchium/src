@@ -21,6 +21,7 @@ import (
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardkeys"
 	"backend/internal/shardtx"
 )
 
@@ -116,7 +117,7 @@ type SenderConfig struct {
 	Relay    Relay
 	// ResultKeys encrypt stored outcomes, one per owner type this process
 	// sends or recovers for.
-	ResultKeys map[OwnerType][32]byte
+	ResultKeys map[OwnerType]shardkeys.Source
 	Log        *slog.Logger
 	// FirstRecoveryDelay keeps recovery off an operation while its sender
 	// still makes the first attempt; zero means 30 seconds.
@@ -391,7 +392,7 @@ func (s *Sender) replay(
 		return Outcome{}, ErrIdempotencyConflict
 	}
 	if operation.State != sqlc.VetchiumFederationOperationStatePending {
-		return s.stored(operation)
+		return s.stored(ctx, operation)
 	}
 	actor := auditActor{
 		actorType: string(request.Owner.Type), actorID: request.Owner.ID,
@@ -408,7 +409,7 @@ func (s *Sender) replay(
 		if err != nil {
 			return Outcome{}, fmt.Errorf("reload federation operation: %w", err)
 		}
-		return s.stored(current)
+		return s.stored(ctx, current)
 	}
 	return s.drive(ctx, operation, actor)
 }
@@ -544,11 +545,15 @@ func (s *Sender) resolve(
 		return Outcome{}, err
 	}
 	q := sqlc.New(tx)
-	key, ok := s.config.ResultKeys[OwnerType(operation.OwnerPrincipalType)]
+	keys, ok := s.config.ResultKeys[OwnerType(operation.OwnerPrincipalType)]
 	if !ok {
 		return Outcome{}, fmt.Errorf(
 			"no federation result key for %s owners", operation.OwnerPrincipalType,
 		)
+	}
+	key, err := keys.Subkey(ctx, operation.CountryShardID, ResultKeyPurpose)
+	if err != nil {
+		return Outcome{}, err
 	}
 	ciphertext, err := credentials.Encrypt(key, response.Body)
 	if err != nil {
@@ -575,7 +580,7 @@ func (s *Sender) resolve(
 		if err != nil {
 			return Outcome{}, fmt.Errorf("reload federation operation: %w", err)
 		}
-		return s.stored(current)
+		return s.stored(ctx, current)
 	}
 	if err != nil {
 		return Outcome{}, fmt.Errorf("resolve federation operation: %w", err)
@@ -611,15 +616,23 @@ func (s *Sender) resolveStandalone(
 	return outcome, nil
 }
 
-func (s *Sender) stored(operation sqlc.VetchiumFederationOperation) (Outcome, error) {
+func (s *Sender) stored(
+	ctx context.Context, operation sqlc.VetchiumFederationOperation,
+) (Outcome, error) {
 	if operation.State == sqlc.VetchiumFederationOperationStatePending {
 		return Outcome{OperationID: operation.OperationID, State: StatePending}, nil
 	}
-	key, ok := s.config.ResultKeys[OwnerType(operation.OwnerPrincipalType)]
+	keys, ok := s.config.ResultKeys[OwnerType(operation.OwnerPrincipalType)]
 	if !ok {
 		return Outcome{}, fmt.Errorf(
 			"no federation result key for %s owners", operation.OwnerPrincipalType,
 		)
+	}
+	key, err := keys.StoredSubkey(
+		ctx, operation.CountryShardID, ResultKeyPurpose,
+	)
+	if err != nil {
+		return Outcome{}, err
 	}
 	body, err := credentials.Decrypt(key, operation.ResponseCiphertext)
 	if err != nil {

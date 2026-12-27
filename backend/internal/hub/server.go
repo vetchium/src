@@ -28,6 +28,7 @@ import (
 	"backend/internal/profilepicture"
 	"backend/internal/publicopeningclient"
 	"backend/internal/publicopenings"
+	"backend/internal/shardkeys"
 )
 
 type PictureStorage interface {
@@ -82,8 +83,11 @@ type Server struct {
 	TenantID         string
 	SessionDurations apiserver.SessionDurations
 	PublicBaseURL    string
-	CredentialKey    [32]byte
-	OfferedPlans     []subscriptionspec.Plan
+	// CredentialKey is the tenant's key, for what no other tenant reads:
+	// pagination and object ids. Keys holds the key of each number.
+	CredentialKey [32]byte
+	Keys          shardkeys.Source
+	OfferedPlans  []subscriptionspec.Plan
 	// ConversationWindow is how long each side's activity lets the other
 	// write; Hub commands carry it to the agency (MKT-REQ-004).
 	ConversationWindow time.Duration
@@ -113,12 +117,24 @@ func (s *Server) HandlerQueries() sqlc.Querier {
 	return s.Queries
 }
 
-func (s *Server) EncryptIdempotency(plaintext []byte) ([]byte, error) {
-	return credentials.Encrypt(s.CredentialSubkey("idempotency"), plaintext)
+func (s *Server) EncryptIdempotency(
+	ctx context.Context, number int32, plaintext []byte,
+) ([]byte, error) {
+	key, err := s.Keys.Subkey(ctx, number, "idempotency")
+	if err != nil {
+		return nil, err
+	}
+	return credentials.Encrypt(key, plaintext)
 }
 
-func (s *Server) DecryptIdempotency(ciphertext []byte) ([]byte, error) {
-	return credentials.Decrypt(s.CredentialSubkey("idempotency"), ciphertext)
+func (s *Server) DecryptIdempotency(
+	ctx context.Context, number int32, ciphertext []byte,
+) ([]byte, error) {
+	key, err := s.Keys.StoredSubkey(ctx, number, "idempotency")
+	if err != nil {
+		return nil, err
+	}
+	return credentials.Decrypt(key, ciphertext)
 }
 
 func (s *Server) SessionDuration(remembered bool) time.Duration {

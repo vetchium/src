@@ -63,12 +63,17 @@ type TOTPEnrollmentRequest struct {
 	IdempotencyKey   pgtype.Text
 }
 
+// SecretKey answers the key of the TOTP secret in a row of number.
+type SecretKey func(ctx context.Context, number int32) ([32]byte, error)
+
 // StartTOTPEnrollmentFlow issues an enrollment secret for one principal.
 type StartTOTPEnrollmentFlow struct {
 	Subject        pgtype.UUID
 	TenantID       string
 	IdempotencyKey common.IdempotencyKey
-	SecretKey      [32]byte
+	// CountryShardID is the number of the principal, and of the new row.
+	CountryShardID int32
+	SecretKey      SecretKey
 	Issuer         string
 	ExpiresAt      time.Time
 	Problems       TOTPProblems
@@ -100,7 +105,11 @@ func StartTOTPEnrollment[Body any](
 	if err != nil {
 		return Result[Body]{}, nil, err
 	}
-	ciphertext, err := credentials.Encrypt(flow.SecretKey, []byte(secret))
+	key, err := flow.SecretKey(ctx, flow.CountryShardID)
+	if err != nil {
+		return Result[Body]{}, nil, err
+	}
+	ciphertext, err := credentials.Encrypt(key, []byte(secret))
 	if err != nil {
 		return Result[Body]{}, nil, err
 	}
@@ -144,6 +153,8 @@ func StartTOTPEnrollment[Body any](
 type PendingTOTPEnrollment struct {
 	EnrollmentID     pgtype.UUID
 	SecretCiphertext []byte
+	// CountryShardID is the number of the stored row.
+	CountryShardID int32
 }
 
 // ConfirmedTOTPEnrollment is what a portal stores when enrollment succeeds.
@@ -166,7 +177,7 @@ type ConfirmTOTPEnrollmentFlow struct {
 	Now            time.Time
 	TenantID       string
 	IdempotencyKey common.IdempotencyKey
-	SecretKey      [32]byte
+	SecretKey      SecretKey
 	Problems       TOTPProblems
 
 	Lock SubjectLock
@@ -196,9 +207,11 @@ func ConfirmTOTPEnrollment[Body any](
 	if err != nil {
 		return Result[Body]{}, nil, err
 	}
-	secret, err := credentials.Decrypt(
-		flow.SecretKey, enrollment.SecretCiphertext,
-	)
+	key, err := flow.SecretKey(ctx, enrollment.CountryShardID)
+	if err != nil {
+		return Result[Body]{}, nil, err
+	}
+	secret, err := credentials.Decrypt(key, enrollment.SecretCiphertext)
 	if err != nil {
 		return Result[Body]{}, nil, err
 	}

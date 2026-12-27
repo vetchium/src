@@ -13,7 +13,7 @@ import (
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
-	hubauthn "backend/internal/hub/auth"
+	"backend/internal/shardtest"
 )
 
 // subscriptionExpiryQueryStub plays subscriptionExpiryQueries. It emulates
@@ -84,15 +84,16 @@ func warnWorker(
 	stub *subscriptionExpiryQueryStub, now time.Time,
 ) (*Worker, [32]byte, *bytes.Buffer) {
 	var logs bytes.Buffer
-	rootKey := hubauthn.DeriveCredentialKey("test", "secret")
-	outboxKey := hubauthn.DeriveCredentialSubkey(rootKey, "outbox")
+	outboxKey := testEmailOutboxKey()
 	w := &Worker{
 		log:                       slog.New(slog.NewTextHandler(&logs, nil)),
 		tenantID:                  "sgp",
 		subscriptionExpiryQueries: stub,
 		subscriptionExpiryWrite:   directWrite[subscriptionExpiryQueries](stub),
 		hubSubscriptionExpiryNow:  func() time.Time { return now },
-		hubEmailDelivery:          &HubEmailDelivery{OutboxKey: outboxKey},
+		hubEmailDelivery: &HubEmailDelivery{
+			Keys: shardtest.Keys(outboxKey),
+		},
 	}
 	return w, outboxKey, &logs
 }

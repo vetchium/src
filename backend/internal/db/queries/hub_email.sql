@@ -19,7 +19,8 @@ WITH candidate AS (
         SELECT hub_email_outbox_id FROM candidate
     )
     RETURNING hub_email_outbox_id, kind, recipient_email_address,
-        preferred_language, payload_ciphertext, attempt_count
+        preferred_language, payload_ciphertext, attempt_count,
+        country_shard_id
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
@@ -42,7 +43,8 @@ SELECT
     recipient_email_address,
     preferred_language,
     payload_ciphertext,
-    attempt_count
+    attempt_count,
+    country_shard_id
 FROM claimed;
 
 -- name: MarkHubEmailSent :one

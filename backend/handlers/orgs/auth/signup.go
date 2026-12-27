@@ -112,7 +112,7 @@ func RequestSignup(s *orgsruntime.Server) http.HandlerFunc {
 					)
 				}
 				result, stored, err := createSignupRequest(
-					s, r, q, request, string(key), now,
+					s, r, q, request, shardID, string(key), now,
 				)
 				if err != nil {
 					return handlerauth.Result[struct{}]{}, nil, err
@@ -137,7 +137,8 @@ func RequestSignup(s *orgsruntime.Server) http.HandlerFunc {
 
 func createSignupRequest(
 	s *orgsruntime.Server, r *http.Request, q *sqlc.Queries,
-	request orgsauth.RequestSignupRequest, key string, now time.Time,
+	request orgsauth.RequestSignupRequest, shardID int32, key string,
+	now time.Time,
 ) (signupOutcome, bool, error) {
 	emailAddress := string(request.EmailAddress)
 	domain := string(request.Domain())
@@ -154,7 +155,10 @@ func createSignupRequest(
 		return "", false, err
 	}
 	expiresAt := now.Add(s.SignupTTL)
-	outboxKey := s.CredentialSubkey("outbox")
+	outboxKey, err := s.Keys.Subkey(r.Context(), shardID, "outbox")
+	if err != nil {
+		return "", false, err
+	}
 	dnsPayload, err := orgmail.Encrypt(outboxKey, orgmail.Payload{
 		Domain:      domain,
 		RecordName:  dnsverify.RecordName(domain),

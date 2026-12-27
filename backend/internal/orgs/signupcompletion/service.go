@@ -31,6 +31,7 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/directoryclient"
 	"backend/internal/dnsverify"
+	"backend/internal/shardkeys"
 	"backend/internal/shardtx"
 )
 
@@ -76,10 +77,13 @@ type Service struct {
 	checker         Checker
 	tenantID        string
 	allowSpecialUse bool
-	payloadKey      [32]byte
+	keys            shardkeys.Source
 	checkInterval   time.Duration
 	now             func() time.Time
 }
+
+// payloadPurpose names the key that encrypts a completion's payload.
+const payloadPurpose = "signup-provisioning"
 
 type payload struct {
 	DisplayName       string `json:"display_name"`
@@ -101,7 +105,7 @@ type Result struct {
 // orgsAPIServer.allowSpecialUseDomains.
 func New(
 	pool *pgxpool.Pool, directory Directory, checker Checker, tenantID string,
-	allowSpecialUse bool, payloadKey [32]byte, checkInterval time.Duration,
+	allowSpecialUse bool, keys shardkeys.Source, checkInterval time.Duration,
 	now func() time.Time,
 ) *Service {
 	if now == nil {
@@ -110,7 +114,7 @@ func New(
 	return &Service{
 		pool: pool, queries: sqlc.New(pool), directory: directory,
 		checker: checker, tenantID: tenantID,
-		allowSpecialUse: allowSpecialUse, payloadKey: payloadKey,
+		allowSpecialUse: allowSpecialUse, keys: keys,
 		checkInterval: checkInterval, now: now,
 	}
 }
@@ -181,7 +185,11 @@ func (s *Service) Start(
 	if err != nil {
 		return Result{}, err
 	}
-	ciphertext, err := credentials.Encrypt(s.payloadKey, plaintext)
+	payloadKey, err := s.keys.Subkey(ctx, signup.CountryShardID, payloadPurpose)
+	if err != nil {
+		return Result{}, err
+	}
+	ciphertext, err := credentials.Encrypt(payloadKey, plaintext)
 	if err != nil {
 		return Result{}, err
 	}
@@ -513,10 +521,17 @@ func (s *Service) abandon(
 	return nil
 }
 
+// openPayload reads a payload with the key of its row's number.
 func (s *Service) openPayload(
-	operation sqlc.VetchiumOrgSignupCompletion,
+	ctx context.Context, operation sqlc.VetchiumOrgSignupCompletion,
 ) (payload, error) {
-	plaintext, err := credentials.Decrypt(s.payloadKey, operation.PayloadCiphertext)
+	key, err := s.keys.StoredSubkey(
+		ctx, operation.CountryShardID, payloadPurpose,
+	)
+	if err != nil {
+		return payload{}, err
+	}
+	plaintext, err := credentials.Decrypt(key, operation.PayloadCiphertext)
 	if err != nil {
 		return payload{}, err
 	}
@@ -533,7 +548,7 @@ func (s *Service) createLocal(
 	ctx context.Context, operation sqlc.VetchiumOrgSignupCompletion,
 	source string,
 ) (sqlc.CreateProvisioningOrgRow, error) {
-	data, err := s.openPayload(operation)
+	data, err := s.openPayload(ctx, operation)
 	if err != nil {
 		return sqlc.CreateProvisioningOrgRow{}, err
 	}

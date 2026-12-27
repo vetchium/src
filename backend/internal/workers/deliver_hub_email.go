@@ -19,6 +19,7 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/email"
+	"backend/internal/shardkeys"
 )
 
 const maxHubEmailBatchSize = 100
@@ -43,7 +44,7 @@ type HubEmailDelivery struct {
 	TenantID    string
 	Renderer    *email.Renderer
 	Sender      email.Sender
-	OutboxKey   [32]byte
+	Keys        shardkeys.Source
 	LeaseTTL    time.Duration
 	MaxAttempts int
 	Now         func() time.Time
@@ -168,7 +169,11 @@ func (w *Worker) sendClaimedHubEmail(
 	ctx context.Context, row sqlc.ClaimHubEmailRow,
 ) error {
 	delivery := w.hubEmailDelivery
-	plaintext, err := credentials.Decrypt(delivery.OutboxKey, row.PayloadCiphertext)
+	key, err := delivery.Keys.StoredSubkey(ctx, row.CountryShardID, "outbox")
+	if err != nil {
+		return err
+	}
+	plaintext, err := credentials.Decrypt(key, row.PayloadCiphertext)
 	if err != nil {
 		return fmt.Errorf("decrypt email payload: %w", err)
 	}

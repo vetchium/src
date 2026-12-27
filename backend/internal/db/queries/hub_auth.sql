@@ -165,6 +165,7 @@ SELECT
     c.hub_user_did,
     c.remembered,
     u.totp_secret_ciphertext,
+    u.country_shard_id,
     u.preferred_language,
     u.resident_country,
     u.handle

@@ -63,6 +63,12 @@ func TokenHash(token string) []byte {
 }
 
 func Encrypt(key [32]byte, plaintext []byte) ([]byte, error) {
+	return EncryptBound(key, plaintext, nil)
+}
+
+// EncryptBound also authenticates binding, which DecryptBound must be given
+// unchanged. It is not part of the ciphertext.
+func EncryptBound(key [32]byte, plaintext, binding []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
 		return nil, fmt.Errorf("create encryption cipher: %w", err)
@@ -77,10 +83,14 @@ func Encrypt(key [32]byte, plaintext []byte) ([]byte, error) {
 	}
 	ciphertext := []byte{cipherVersion}
 	ciphertext = append(ciphertext, nonce...)
-	return aead.Seal(ciphertext, nonce, plaintext, nil), nil
+	return aead.Seal(ciphertext, nonce, plaintext, binding), nil
 }
 
 func Decrypt(key [32]byte, ciphertext []byte) ([]byte, error) {
+	return DecryptBound(key, ciphertext, nil)
+}
+
+func DecryptBound(key [32]byte, ciphertext, binding []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
 		return nil, fmt.Errorf("create decryption cipher: %w", err)
@@ -99,7 +109,7 @@ func Decrypt(key [32]byte, ciphertext []byte) ([]byte, error) {
 	}
 	nonce := ciphertext[1 : 1+aead.NonceSize()]
 	plaintext, err := aead.Open(
-		nil, nonce, ciphertext[1+aead.NonceSize():], nil,
+		nil, nonce, ciphertext[1+aead.NonceSize():], binding,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt ciphertext: %w", err)

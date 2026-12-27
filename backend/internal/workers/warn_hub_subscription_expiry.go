@@ -132,9 +132,13 @@ func (w *Worker) warnOneHubSubscription(
 	if err != nil {
 		return err
 	}
-	ciphertext, err := credentials.Encrypt(
-		w.hubEmailDelivery.OutboxKey, payload,
+	key, err := w.hubEmailDelivery.Keys.Subkey(
+		ctx, row.CountryShardID, "outbox",
 	)
+	if err != nil {
+		return err
+	}
+	ciphertext, err := credentials.Encrypt(key, payload)
 	if err != nil {
 		return err
 	}

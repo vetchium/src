@@ -47,6 +47,20 @@ type Table struct {
 	mu     sync.RWMutex
 	rows   map[ID]directoryspec.CountryShard
 	flight singleflight.Group
+
+	afterUpdate []func(context.Context)
+}
+
+// AfterUpdate runs work after each load and refresh of the table. Call it
+// before the table is used.
+func (t *Table) AfterUpdate(work func(context.Context)) {
+	t.afterUpdate = append(t.afterUpdate, work)
+}
+
+func (t *Table) updated(ctx context.Context) {
+	for _, work := range t.afterUpdate {
+		work(ctx)
+	}
 }
 
 // NewTable makes an empty table. Without a store the copy lasts as long as the
@@ -174,12 +188,12 @@ func (t *Table) refresh(ctx context.Context) error {
 		return fmt.Errorf("load country_shards: %s", details.Type)
 	}
 	t.merge(response.CountryShards)
-	if t.store == nil {
-		return nil
+	if t.store != nil {
+		if err := t.store.Save(ctx, t.all()); err != nil {
+			return fmt.Errorf("store country_shards: %w", err)
+		}
 	}
-	if err := t.store.Save(ctx, t.all()); err != nil {
-		return fmt.Errorf("store country_shards: %w", err)
-	}
+	t.updated(ctx)
 	return nil
 }
 
@@ -193,6 +207,7 @@ func (t *Table) Load(ctx context.Context) error {
 		return fmt.Errorf("load stored country_shards: %w", err)
 	}
 	t.merge(shards)
+	t.updated(ctx)
 	return nil
 }
 

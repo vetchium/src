@@ -30,6 +30,7 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/directoryclient"
 	hubusers "backend/internal/hub/users"
+	"backend/internal/shardkeys"
 	"backend/internal/shardtx"
 )
 
@@ -84,15 +85,18 @@ type AccountEmailDigester interface {
 }
 
 type Service struct {
-	pool       *pgxpool.Pool
-	queries    *sqlc.Queries
-	directory  Directory
-	tenantID   string
-	payloadKey [32]byte
-	digestKey  AccountEmailDigester
-	log        *slog.Logger
-	now        func() time.Time
+	pool      *pgxpool.Pool
+	queries   *sqlc.Queries
+	directory Directory
+	tenantID  string
+	keys      shardkeys.Source
+	digestKey AccountEmailDigester
+	log       *slog.Logger
+	now       func() time.Time
 }
+
+// payloadPurpose names the key that encrypts a completion's payload.
+const payloadPurpose = "signup-provisioning"
 
 type payload struct {
 	EmailAddress      string `json:"email_address"`
@@ -110,7 +114,7 @@ type Result struct {
 
 func New(
 	pool *pgxpool.Pool, directory Directory, tenantID string,
-	payloadKey [32]byte, digestKey AccountEmailDigester, log *slog.Logger,
+	keys shardkeys.Source, digestKey AccountEmailDigester, log *slog.Logger,
 	now func() time.Time,
 ) *Service {
 	if now == nil {
@@ -118,7 +122,7 @@ func New(
 	}
 	return &Service{
 		pool: pool, queries: sqlc.New(pool), directory: directory,
-		tenantID: tenantID, payloadKey: payloadKey, digestKey: digestKey,
+		tenantID: tenantID, keys: keys, digestKey: digestKey,
 		log: log, now: now,
 	}
 }
@@ -188,7 +192,11 @@ func (s *Service) Start(
 	if err != nil {
 		return Result{}, err
 	}
-	ciphertext, err := credentials.Encrypt(s.payloadKey, plaintext)
+	payloadKey, err := s.keys.Subkey(ctx, signup.CountryShardID, payloadPurpose)
+	if err != nil {
+		return Result{}, err
+	}
+	ciphertext, err := credentials.Encrypt(payloadKey, plaintext)
 	if err != nil {
 		return Result{}, err
 	}
@@ -526,10 +534,23 @@ func (s *Service) abandon(
 	return nil
 }
 
+// decryptPayload reads a payload with the key of its row's number.
+func (s *Service) decryptPayload(
+	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
+) ([]byte, error) {
+	key, err := s.keys.StoredSubkey(
+		ctx, operation.CountryShardID, payloadPurpose,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return credentials.Decrypt(key, operation.PayloadCiphertext)
+}
+
 func (s *Service) openPayload(
-	operation sqlc.VetchiumHubSignupCompletion,
+	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
 ) (payload, error) {
-	plaintext, err := credentials.Decrypt(s.payloadKey, operation.PayloadCiphertext)
+	plaintext, err := s.decryptPayload(ctx, operation)
 	if err != nil {
 		return payload{}, err
 	}
@@ -546,7 +567,7 @@ func (s *Service) createLocal(
 	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
 	source string,
 ) (sqlc.CreateProvisioningHubUserRow, error) {
-	data, err := s.openPayload(operation)
+	data, err := s.openPayload(ctx, operation)
 	if err != nil {
 		return sqlc.CreateProvisioningHubUserRow{}, err
 	}
@@ -570,7 +591,7 @@ func (s *Service) rotateHandle(
 	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
 	source string,
 ) (sqlc.VetchiumHubSignupCompletion, error) {
-	plaintext, err := credentials.Decrypt(s.payloadKey, operation.PayloadCiphertext)
+	plaintext, err := s.decryptPayload(ctx, operation)
 	if err != nil {
 		return operation, err
 	}

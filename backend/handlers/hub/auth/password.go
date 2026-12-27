@@ -83,9 +83,11 @@ func RequestPasswordReset(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[struct{}]{}, nil, err
 				}
-				ciphertext, err := credentials.Encrypt(
-					s.CredentialSubkey("outbox"), payload,
-				)
+				outboxKey, err := s.Keys.Subkey(r.Context(), number, "outbox")
+				if err != nil {
+					return handlerauth.Result[struct{}]{}, nil, err
+				}
+				ciphertext, err := credentials.Encrypt(outboxKey, payload)
 				if err != nil {
 					return handlerauth.Result[struct{}]{}, nil, err
 				}

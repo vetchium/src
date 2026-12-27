@@ -185,7 +185,7 @@ func reserveDraft(
 			return reservation{}, nil, problem.IdempotencyKeyConflictError, nil
 		}
 		if stored.ResponseStatus.Valid {
-			replay, err := decodeReplay(s, stored)
+			replay, err := decodeReplay(ctx, s, stored)
 			if err != nil {
 				return reservation{}, nil, nil, err
 			}
@@ -292,14 +292,16 @@ func reserveDraft(
 }
 
 func decodeReplay(
-	s *orgsruntime.Server, stored sqlc.GetIdempotencyRow,
+	ctx context.Context, s *orgsruntime.Server, stored sqlc.GetIdempotencyRow,
 ) (aispec.DraftOpeningResponse, error) {
 	if stored.ResponseStatus.Int32 != http.StatusOK {
 		return aispec.DraftOpeningResponse{}, fmt.Errorf(
 			"unexpected AI draft replay status %d", stored.ResponseStatus.Int32,
 		)
 	}
-	plaintext, err := s.DecryptIdempotency(stored.ResponseCiphertext)
+	plaintext, err := s.DecryptIdempotency(
+		ctx, stored.CountryShardID, stored.ResponseCiphertext,
+	)
 	if err != nil {
 		return aispec.DraftOpeningResponse{}, err
 	}
@@ -440,7 +442,9 @@ func settleDraft(
 	if err != nil {
 		return aispec.DraftOpeningResponse{}, nil, err
 	}
-	ciphertext, err := s.EncryptIdempotency(encoded)
+	ciphertext, err := s.EncryptIdempotency(
+		ctx, identity.CountryShardID, encoded,
+	)
 	if err != nil {
 		return aispec.DraftOpeningResponse{}, nil, err
 	}

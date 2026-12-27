@@ -51,7 +51,8 @@ SELECT org_totp_enrollment_id, expires_at FROM enrollment;
 SELECT
     e.org_totp_enrollment_id,
     e.org_user_id,
-    e.secret_ciphertext
+    e.secret_ciphertext,
+    e.country_shard_id
 FROM vetchium.org_totp_enrollments AS e
 JOIN vetchium.org_users AS u USING (org_user_id)
 WHERE e.token_hash = sqlc.arg(token_hash)
