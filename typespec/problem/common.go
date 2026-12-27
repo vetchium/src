@@ -20,7 +20,7 @@ var SignupCountryNotAvailableError = Details{
 	Type:   "vetchium-problem-details/signup-country-not-available",
 	Title:  "Signup country not available",
 	Status: 403,
-	Detail: "This location does not accept signup for that country. Choose another location.",
+	Detail: "This location does not accept signup for that country. Try again later.",
 }
 
 var InvalidPaginationKeyError = Details{

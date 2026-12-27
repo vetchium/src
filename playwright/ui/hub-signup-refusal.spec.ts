@@ -28,7 +28,7 @@ test("a signup completion policy refusal offers to start signup again", async ({
     .click();
   await expect(
     page.getByText(
-      "This location is not accepting signup for your country. Choose another location or try again later.",
+      "This location is not accepting signup for your country. Try again later.",
     ),
   ).toBeVisible();
   await page.getByRole("link", { name: "Start signup again" }).click();

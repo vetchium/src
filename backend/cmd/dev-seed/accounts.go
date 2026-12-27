@@ -88,7 +88,6 @@ func runAccountSummary() error {
 	}
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "\nSeeded accounts. Every password is %s\n", devSeedHubUserPassword)
-	fmt.Fprintln(&out, "Choose the region shown when you sign in to the Hub or Orgs portal.")
 
 	fmt.Fprintln(&out, "\nADMIN PORTAL")
 	for _, tenant := range marketplaceSeedTenants {

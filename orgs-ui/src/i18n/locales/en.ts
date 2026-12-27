@@ -126,7 +126,7 @@ export const en = {
     idempotencyConflict:
       "This action was already submitted with different details. Reload the page and try again.",
     signupCountryNotAvailable:
-      "This location does not accept signup for that country. Choose another location or try again later.",
+      "This location does not accept signup for that country. Try again later.",
     signupUnavailable:
       "This location is not accepting organization signups right now.",
     domainUnknown: "No organization uses this domain.",

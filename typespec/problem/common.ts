@@ -21,7 +21,7 @@ export const SignupCountryNotAvailableError: Readonly<Details> = {
   title: "Signup country not available",
   status: 403,
   detail:
-    "This location does not accept signup for that country. Choose another location.",
+    "This location does not accept signup for that country. Try again later.",
 };
 
 export const InvalidPaginationKeyError: Readonly<Details> = {

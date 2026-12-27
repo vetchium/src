@@ -133,7 +133,7 @@ export const de = {
     idempotencyConflict:
       "Diese Aktion wurde bereits mit anderen Angaben gesendet. Laden Sie die Seite neu und versuchen Sie es erneut.",
     signupCountryNotAvailable:
-      "Dieser Standort nimmt für dieses Land keine Registrierungen an. Wählen Sie einen anderen Standort oder versuchen Sie es später erneut.",
+      "Dieser Standort nimmt für dieses Land keine Registrierungen an. Versuchen Sie es später erneut.",
     signupUnavailable:
       "Dieser Standort nimmt derzeit keine Registrierungen von Organisationen an.",
     domainUnknown: "Keine Organisation verwendet diese Domain.",

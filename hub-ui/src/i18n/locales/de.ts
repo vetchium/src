@@ -242,9 +242,9 @@ export const de = {
     openingNotFound:
       "Diese Stelle wurde nicht gefunden. Sie wurde möglicherweise geschlossen oder entfernt.",
     signupCountryNotAvailable:
-      "Dieser Standort nimmt für dieses Land keine Registrierungen an. Wählen Sie einen anderen Standort oder versuchen Sie es später erneut.",
+      "Dieser Standort nimmt für dieses Land keine Registrierungen an. Versuchen Sie es später erneut.",
     signupUnavailable:
-      "Dieser Standort nimmt derzeit keine Registrierungen aus Ihrem Land an. Wählen Sie einen anderen Standort oder versuchen Sie es später erneut.",
+      "Dieser Standort nimmt derzeit keine Registrierungen aus Ihrem Land an. Versuchen Sie es später erneut.",
     generic: "Ein Fehler ist aufgetreten. Versuchen Sie es erneut.",
     invalidCredentials: "Die E-Mail-Adresse oder das Passwort ist falsch.",
     userDisabled:

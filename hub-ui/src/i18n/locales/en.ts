@@ -230,9 +230,9 @@ export const en = {
     openingNotFound:
       "This Opening was not found. It may have been closed or removed.",
     signupCountryNotAvailable:
-      "This location does not accept signup for that country. Choose another location or try again later.",
+      "This location does not accept signup for that country. Try again later.",
     signupUnavailable:
-      "This location is not accepting signup for your country. Choose another location or try again later.",
+      "This location is not accepting signup for your country. Try again later.",
     generic: "Something went wrong. Please try again.",
     invalidCredentials: "The email address or password is incorrect.",
     userDisabled:

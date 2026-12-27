@@ -46,7 +46,7 @@ const SignupCountryNotAvailableError = #{
   type: "vetchium-problem-details/signup-country-not-available",
   title: "Signup country not available",
   status: 403,
-  detail: "This location does not accept signup for that country. Choose another location.",
+  detail: "This location does not accept signup for that country. Try again later.",
 };
 
 alias SignupCountryNotAvailableErrorResponse = Response<

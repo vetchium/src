@@ -21,7 +21,7 @@ export const SignupUnavailableError: Readonly<Details> = {
   title: "Hub signup unavailable",
   status: 403,
   detail:
-    "This location is not accepting signup for your country. Choose another location or try again later.",
+    "This location is not accepting signup for your country. Try again later.",
 };
 
 export const HubAccountHomedElsewhereErrorType =

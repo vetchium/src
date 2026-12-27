@@ -23,7 +23,7 @@ var SignupUnavailableError = problem.Details{
 	Type:   "vetchium-problem-details/hub-signup-unavailable",
 	Title:  "Hub signup unavailable",
 	Status: 403,
-	Detail: "This location is not accepting signup for your country. Choose another location or try again later.",
+	Detail: "This location is not accepting signup for your country. Try again later.",
 }
 
 // HubAccountHomedElsewhereDetails.

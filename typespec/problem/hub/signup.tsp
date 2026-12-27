@@ -29,7 +29,7 @@ const HubSignupUnavailableError = #{
   type: "vetchium-problem-details/hub-signup-unavailable",
   title: "Hub signup unavailable",
   status: 403,
-  detail: "This location is not accepting signup for your country. Choose another location or try again later.",
+  detail: "This location is not accepting signup for your country. Try again later.",
 };
 alias HubSignupUnavailableErrorResponse = Response<
   403,

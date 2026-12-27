@@ -300,7 +300,7 @@ test("after a location refuses signup, another can be chosen", async ({
   await fillForm(page, "person@example.com", "Canada");
   await send(page);
   await expect(page.getByRole("alert")).toContainText(
-    "This location is not accepting signup for your country. Choose another location or try again later.",
+    "This location is not accepting signup for your country. Try again later.",
   );
   await chooseOption(page, location(page), "Singapore");
   await send(page);
