@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	directoryspec "github.com/vetchium/src/typespec/directory"
 	"github.com/vetchium/src/typespec/problem"
 	federationproblem "github.com/vetchium/src/typespec/problem/federation"
 
@@ -21,14 +22,14 @@ import (
 	"backend/internal/shardtx"
 )
 
-// Locator decides whether this tenant homes a principal. CountryShard is the
-// principal's number here, or 0 for a principal that another tenant homes.
+// Locator finds a principal in this tenant's database. CountryShard is the
+// number of its row, or 0 when there is no row. A row does not prove that the
+// number is still here: the executor also asks the table.
 type Locator interface {
 	CountryShard(context.Context, *sqlc.Queries, Principal) (int32, error)
 }
 
-// DatabaseLocator treats a principal row in this tenant's database as proof
-// that this tenant is its home.
+// DatabaseLocator reads the number of a principal's own row.
 type DatabaseLocator struct{}
 
 func (DatabaseLocator) CountryShard(
@@ -47,10 +48,12 @@ type ExecutorConfig struct {
 	Registry *Registry
 	// Locator defaults to DatabaseLocator.
 	Locator Locator
-	// Directory and Shards check the numbers of a command from another tenant.
-	// Only mesh-api, which receives such commands, needs them.
+	// Shards tells which tenant holds a number. Every process needs it: an
+	// executor without it takes no number as held.
+	Shards msgcheck.Table
+	// Directory proves the number of the sending account of a command from
+	// another tenant. Only mesh-api, which receives such commands, needs it.
 	Directory msgcheck.Directory
-	Shards    msgcheck.Table
 }
 
 // Executor runs commands at their authority and keeps the command-result
@@ -76,7 +79,31 @@ func NewExecutor(config ExecutorConfig) *Executor {
 	}
 }
 
-// initiatorCheck is what checkRemote learned about the sending account.
+// holds reports whether this tenant's copy of the table gives it number. It
+// never loads the table: the sender asks before it runs a command in process,
+// and that must not depend on the directory.
+func (e *Executor) holds(number int32) bool {
+	if e.shards == nil {
+		return false
+	}
+	tenant, known := e.shards.Tenant(directoryspec.CountryShardID(number))
+	return known && string(tenant) == e.tenantID
+}
+
+// localShard is principal's number when this tenant has its row and its copy
+// of the table gives it that number, else 0. A row of a number that left this
+// tenant is dead (CS-MSG-001).
+func (e *Executor) localShard(
+	ctx context.Context, q *sqlc.Queries, principal Principal,
+) (int32, error) {
+	number, err := e.locator.CountryShard(ctx, q, principal)
+	if err != nil || !e.holds(number) {
+		return 0, err
+	}
+	return number, nil
+}
+
+// initiatorCheck is what checkNumbers learned about the sending account.
 type initiatorCheck int
 
 const (
@@ -93,17 +120,17 @@ const (
 )
 
 // Execute runs command in its own transaction, which names the authority's
-// number. The numbers of a command from another tenant are checked first, so
-// no transaction is held across a directory call. An error that wraps
-// ErrNotSent means that nothing ran.
+// number. The numbers of the command are checked first, so no transaction is
+// held across a directory call. An error that wraps ErrNotSent means that
+// nothing ran.
 func (e *Executor) Execute(ctx context.Context, command Command) (Response, error) {
-	check, err := e.checkRemote(ctx, command)
+	check, err := e.checkNumbers(ctx, command)
 	if err != nil {
 		return Response{}, err
 	}
 	// An authority that is not homed here has the number 0; such a command
 	// writes nothing.
-	number, err := e.locator.CountryShard(ctx, sqlc.New(e.pool), command.Authority)
+	number, err := e.localShard(ctx, sqlc.New(e.pool), command.Authority)
 	if err != nil {
 		return Response{}, fmt.Errorf(
 			"locate federation command authority: %w: %w", ErrNotSent, err)
@@ -124,17 +151,27 @@ func (e *Executor) Execute(ctx context.Context, command Command) (Response, erro
 	return response, nil
 }
 
-// checkRemote checks the numbers of a command from another tenant
-// (CS-MSG-002 and CS-MSG-003). It returns ErrMisdirected for a destination
-// number that this tenant does not hold. A command from this tenant is checked
-// against the local database in its transaction instead.
-func (e *Executor) checkRemote(
+// checkNumbers checks the numbers of a command (CS-MSG-002 and CS-MSG-003).
+// It returns ErrMisdirected for a destination number of a command from another
+// tenant that this tenant does not hold. For a command of this tenant it
+// checks only that the sending number is still here; the transaction checks
+// the rest against the local database.
+func (e *Executor) checkNumbers(
 	ctx context.Context, command Command,
 ) (initiatorCheck, error) {
+	checker := msgcheck.New(e.shards, e.directory)
 	if command.SourceTenantID == e.tenantID {
+		held, err := checker.Holds(
+			ctx, command.InitiatorCountryShardID, e.tenantID,
+		)
+		if err != nil {
+			return 0, err
+		}
+		if !held {
+			return initiatorNotHeld, nil
+		}
 		return initiatorVerified, nil
 	}
-	checker := msgcheck.New(e.shards, e.directory)
 	held, err := checker.Holds(
 		ctx, command.AuthorityCountryShardID, e.tenantID,
 	)
@@ -175,8 +212,8 @@ func (e *Executor) checkRemote(
 
 // executeInTx writes only rows of the authority's number, which tx must name.
 // It returns ErrMisdirected before writing anything, so a sender may keep tx
-// and route the command elsewhere. check is checkRemote's answer, always
-// initiatorVerified for a command from this tenant.
+// and route the command elsewhere. check is checkNumbers' answer; a sender that
+// runs its own command passes initiatorVerified after it saw both numbers held.
 func (e *Executor) executeInTx(
 	ctx context.Context, tx pgx.Tx, command Command, check initiatorCheck,
 ) (Response, error) {
@@ -187,7 +224,7 @@ func (e *Executor) executeInTx(
 	q := sqlc.New(tx)
 	remote := command.SourceTenantID != e.tenantID
 	if !remote && command.AuthorityCountryShardID == 0 {
-		number, err := e.locator.CountryShard(ctx, q, command.Authority)
+		number, err := e.localShard(ctx, q, command.Authority)
 		if err != nil {
 			return Response{}, fmt.Errorf("locate federation command authority: %w", err)
 		}
@@ -209,7 +246,7 @@ func (e *Executor) executeInTx(
 	stored, err := q.GetFederationCommandResult(ctx, command.CommandID)
 	if err == nil {
 		// A stored result is only for the tenant that holds the source number.
-		if remote && check != initiatorVerified {
+		if check != initiatorVerified {
 			return rejection(federationproblem.InitiatorMismatchError)
 		}
 		if stored.SourceCountryShardID != command.InitiatorCountryShardID ||
@@ -225,7 +262,7 @@ func (e *Executor) executeInTx(
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return Response{}, fmt.Errorf("read federation command result: %w", err)
 	}
-	number, err := e.locator.CountryShard(ctx, q, command.Authority)
+	number, err := e.localShard(ctx, q, command.Authority)
 	if err != nil {
 		return Response{}, fmt.Errorf("locate federation command authority: %w", err)
 	}
@@ -239,9 +276,9 @@ func (e *Executor) executeInTx(
 	var response Response
 	initiator, ok := entry.initiator(command)
 	switch {
-	case remote && check == initiatorNotHeld:
+	case check == initiatorNotHeld:
 		return rejection(federationproblem.InitiatorMismatchError)
-	case remote && check == initiatorWithoutNumber:
+	case check == initiatorWithoutNumber:
 		response, err = rejection(federationproblem.InitiatorMismatchError)
 	case !ok || !initiator.valid():
 		details := problem.ValidationFailedError

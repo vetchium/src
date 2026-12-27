@@ -182,7 +182,7 @@ func run(log *slog.Logger) error {
 		Pool: pool, TenantID: cfg.TenantID, Source: "workers",
 		Executor: commands.NewExecutor(commands.ExecutorConfig{
 			Pool: pool, TenantID: cfg.TenantID,
-			Registry: commandkinds.Registry(),
+			Registry: commandkinds.Registry(), Shards: shards,
 		}),
 		Relay: commands.NewRelay(
 			cfg.MeshAPIServer.BaseURL, meshCredential,

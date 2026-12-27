@@ -268,6 +268,13 @@ command-result ledger at the authority; no per-feature reliability protocol.
   - `Request.AggregateID`, kind, and idempotency key identify the operation;
     `RequestDigest` covers the caller's request, not ids minted into the
     payload.
+  - A principal is local when this tenant has its row and its copy of the table
+    gives it the row's number. A sender runs a command in process only when the
+    authority is local and the copy gives it the initiator's number. It never
+    loads the table to decide. Every other command goes to the relay. The
+    executor checks both numbers of a command of its own tenant too, and loads
+    the table before it refuses the initiator. Every process that has an
+    executor gives it the table (`ExecutorConfig.Shards`).
   - A local authority with the initiator's number runs in the transaction that
     creates and resolves the operation. For every other authority the sender
     commits the pending operation first and records the outcome after the

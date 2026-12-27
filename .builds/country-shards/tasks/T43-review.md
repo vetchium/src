@@ -38,7 +38,7 @@ section E. Next: fix E and run the full suite.
 
 ### E. Round 3, all minor
 
-1. Six peer reads in `handlers/mesh/` (`agency_profile.go`, `conversations.go`, `hub_applications.go`, `listings.go`, two in `provider_work.go`) refuse on `HomeTenantID != caller` from a possibly old copy of `country_shards`. CS-MSG-003 and design section 8: a final refusal needs a current table. Use one helper with `peerViewer`.
+1. FIXED 7786c45c. Six peer reads in `handlers/mesh/` (`agency_profile.go`, `conversations.go`, `hub_applications.go`, `listings.go`, two in `provider_work.go`) refuse on `HomeTenantID != caller` from a possibly old copy of `country_shards`. CS-MSG-003 and design section 8: a final refusal needs a current table. Use one helper with `peerViewer`.
 2. `federation/commands` (`Send`, `drive`, `deliver`, and the executor for a command of its own tenant) runs a command in process only because a row of the destination account exists locally. After a number moved away, the command is applied to dead rows and recorded as succeeded (CS-MSG-001, CS-MSG-002). A number that the table copy does not give this tenant is not local, as in `events.Deliverer.deliverLocally`.
 3. `docs/query-locking.md`: the inventory names commit `1f7c74d5` and 772 tenant queries; the queries changed since. Correct the counts, classes and tables. Name no commit.
 4. Stale sentences in `federation.md`, `mesh-topology.md`, `playwright.md` and three test comments, and the constraint name `hub_post_replies_post_id_fkey` that `insertReply` reads. Add a test for the constraint name.

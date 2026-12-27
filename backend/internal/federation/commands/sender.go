@@ -263,9 +263,9 @@ func (s *Sender) Send(ctx context.Context, request Request) (Outcome, error) {
 			return Outcome{State: StateFailed, Response: response}, nil
 		}
 	}
-	number, err := s.config.Executor.locator.CountryShard(ctx, q, command.Authority)
+	number, err := s.inProcess(ctx, q, operation, command.Authority)
 	if err != nil {
-		return Outcome{}, fmt.Errorf("locate federation command authority: %w", err)
+		return Outcome{}, err
 	}
 	// An authority with the initiator's number executes in this transaction,
 	// so the operation is created and resolved together and never left
@@ -448,6 +448,25 @@ func (s *Sender) replay(
 	return s.drive(ctx, operation, actor)
 }
 
+// inProcess is the authority's number when the command runs in this process:
+// this tenant's copy of the table gives it the number of the sending account
+// and that of the authority. Else it is 0, and the relay routes the command
+// (CS-MSG-001). The sender never loads the table for this: a command inside one
+// tenant must not depend on the directory.
+func (s *Sender) inProcess(
+	ctx context.Context, q *sqlc.Queries,
+	operation sqlc.VetchiumFederationOperation, authority Principal,
+) (int32, error) {
+	number, err := s.config.Executor.localShard(ctx, q, authority)
+	if err != nil {
+		return 0, fmt.Errorf("locate federation command authority: %w", err)
+	}
+	if !s.config.Executor.holds(operation.CountryShardID) {
+		return 0, nil
+	}
+	return number, nil
+}
+
 // drive attempts a pending operation where the authority now is: in one
 // transaction when it has the operation's number, else as deliver does.
 //
@@ -460,11 +479,9 @@ func (s *Sender) drive(
 	if err != nil {
 		return Outcome{}, err
 	}
-	number, err := s.config.Executor.locator.CountryShard(
-		ctx, s.queries, command.Authority,
-	)
+	number, err := s.inProcess(ctx, s.queries, operation, command.Authority)
 	if err != nil {
-		return Outcome{}, fmt.Errorf("locate federation command authority: %w", err)
+		return Outcome{}, err
 	}
 	if number != operation.CountryShardID {
 		return s.deliver(ctx, operation, command, number, actor, false)

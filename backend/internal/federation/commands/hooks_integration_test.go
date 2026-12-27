@@ -115,7 +115,10 @@ func hookExecutor(
 	var calls atomic.Int32
 	registry.Register(testKind, renameHandler(&calls), authorityInitiator)
 	registry.RegisterSettle(testKind, hooks.settle)
-	config := ExecutorConfig{Pool: app, TenantID: "sgp", Registry: registry}
+	config := ExecutorConfig{
+		Pool: app, TenantID: "sgp", Registry: registry,
+		Shards: shardtest.All("sgp"),
+	}
 	if !local {
 		config.Locator = fixedLocator(false)
 	}

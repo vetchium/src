@@ -128,6 +128,7 @@ func (r runner) sender(t *testing.T) *commands.Sender {
 		Pool: r.family.App, TenantID: tenantID, Source: "hub-api",
 		Executor: commands.NewExecutor(commands.ExecutorConfig{
 			Pool: r.family.App, TenantID: tenantID, Registry: r.family.Registry,
+			Shards: shardtest.All(tenantID),
 		}),
 		Relay: noRelay{t},
 		ResultKeys: map[commands.OwnerType]shardkeys.Source{

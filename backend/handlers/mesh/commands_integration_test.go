@@ -176,7 +176,7 @@ func TestDurableCommandAcrossTenantsIntegration(t *testing.T) {
 	}
 	initiatorExecutor := commands.NewExecutor(commands.ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry,
-		Locator: fixedLocator(0),
+		Locator: fixedLocator(0), Shards: holders,
 	})
 	coordinator := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {

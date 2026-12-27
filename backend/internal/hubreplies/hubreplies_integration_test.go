@@ -86,6 +86,7 @@ func newFixture(t *testing.T) *fixture {
 	Register(registry)
 	f.executor = commands.NewExecutor(commands.ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry,
+		Shards: shardtest.All("sgp"),
 	})
 	f.sender = commands.NewSender(commands.SenderConfig{
 		Pool: app, TenantID: "sgp", Source: "hub-api", Executor: f.executor,

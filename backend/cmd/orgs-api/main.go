@@ -142,7 +142,7 @@ func run(log *slog.Logger, address string) error {
 		Pool: pool, TenantID: cfg.TenantID, Source: "orgs-api",
 		Executor: commands.NewExecutor(commands.ExecutorConfig{
 			Pool: pool, TenantID: cfg.TenantID,
-			Registry: commandkinds.Registry(),
+			Registry: commandkinds.Registry(), Shards: shards,
 		}),
 		Relay: commands.NewRelay(
 			cfg.MeshAPIServer.BaseURL, meshCredential,

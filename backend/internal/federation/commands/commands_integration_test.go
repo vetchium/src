@@ -300,6 +300,7 @@ func TestLocalCommandExecutesInProcessAndReplays(t *testing.T) {
 	relay := &scriptedRelay{}
 	sender := newTestSender(app, NewExecutor(ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry,
+		Shards: shardtest.All("sgp"),
 	}), relay)
 	ctx := context.Background()
 	request := renameRequest(principal, "After", "local-command-idempotency-key-1")
@@ -439,7 +440,7 @@ func TestRemoteCommandOutcomesAndRecovery(t *testing.T) {
 	registry.Register(testKind, renameHandler(&calls), authorityInitiator)
 	executor := NewExecutor(ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry,
-		Locator: fixedLocator(false),
+		Locator: fixedLocator(false), Shards: shardtest.All("sgp"),
 	})
 	ctx := context.Background()
 	recoverDue := func(sender *Sender, operationID pgtype.UUID) {
@@ -817,6 +818,7 @@ func TestExecutorRefusesInitiatorsNotHomedAtTheSource(t *testing.T) {
 	t.Run("a local initiator must be in this tenant", func(t *testing.T) {
 		executor := NewExecutor(ExecutorConfig{
 			Pool: app, TenantID: "sgp", Registry: registry,
+			Shards: shardtest.All("sgp"),
 		})
 		expectMismatch(t, executor, command("test-rename-for-stranger", "sgp"))
 		// The initiator is here, with number 1, not 101.
@@ -825,6 +827,7 @@ func TestExecutorRefusesInitiatorsNotHomedAtTheSource(t *testing.T) {
 	t.Run("a command naming no initiator is invalid", func(t *testing.T) {
 		executor := NewExecutor(ExecutorConfig{
 			Pool: app, TenantID: "sgp", Registry: registry,
+			Shards: shardtest.All("sgp"),
 		})
 		response, err := executor.Execute(ctx,
 			command("test-rename-without-initiator", "sgp"))
@@ -864,6 +867,7 @@ func TestLocalCommandBetweenTwoNumbers(t *testing.T) {
 		func(Command) (Principal, bool) { return initiator, true })
 	sender := newTestSender(app, NewExecutor(ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry,
+		Shards: shardtest.All("sgp"),
 	}), &scriptedRelay{})
 	request := renameRequest(authority, "After", "local-command-two-numbers-key-1")
 	request.Owner = Owner{
