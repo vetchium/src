@@ -31,4 +31,63 @@ BRIEF "Common rules", and all of `make test`.
 - The last round of reviewers has no finding.
 - The build directory is gone.
 
+## Notes
+
+Round 1 is finished: all five reviewers reported. NO finding below is fixed yet.
+Next: fix A, then B and C (Sonnet agents, one after another), run the full
+suite, then start round 2 with new Opus reviewers.
+
+"Read" means that the main session also confirmed the code path by reading.
+Nothing was reproduced in a running stack, except A8's JSON decoding, which a
+reviewer proved with a throwaway unit test.
+
+### A. Backend
+
+1. (read) `workers/trim_hub_timelines.go` `trimOverLimitTimelines`: 100 pages a run, the cursor restarts, so readers after the first 10,000 are never trimmed. Drain to the end as `main` did. Use one ordered pass that returns `(reader, country_shard_id)`; this also removes `ListOverLimitHubTimelineShards`, which reads the whole table (minor finding).
+2. (read) `maxDrainBatches` in `retain_records.go`, `purge_hub_posts.go`, `reap_hub_relationships.go`, `trim_hub_timelines.go`: 100,000 rows per step and run. `main` had no cap. Drain until no number returns a full batch; keep the rotation between numbers.
+3. (read) `workers/fan_out_hub_posts.go`: one transaction for up to 100 posts can deadlock with `settle` in `hubfollows.go` and holds share locks on copies until commit. Commit after each post; keep the oldest/newest choice.
+4. (read) `db/global-migrations/00001_init.sql` `org_domains`: `ResolveOrgSignInDomain` filters on `domain` only and both indexes are partial. Add a plain index on `(domain)`.
+5. (read) `federation/events/deliverer.go` `claim`: `ListDueFederationOutboxShards` groups the whole due backlog for every 100 events. List the numbers once per run and rotate; put `country_shard_id` first in `federation_outbox_due_idx`.
+6. (read) `agencycontacts.go` `accountDeletedOrigin`: between two numbers of one tenant the notice is refused for good. Name the Hub user as origin; when that row is gone, accept a notice of the own outbox if the tenant holds the source number. Test with two numbers.
+7. (read) `handlers/hub/auth/signup.go` `findRegisteredAccount`: a local account skips the directory call, so timing shows that the account exists. Skip the lookup when the country is not admitted; otherwise always make the directory call. Correct GU-SIG-002.
+8. (read; also on `main`, but it defeats CS-MSG-003) `hubreplies.PayloadOrigin` and `agencycontacts.payloadField` read a map with exact keys, the handler reads a struct that ignores key case. A tenant can pass the origin check as its own user and act as another. Read the origin from the same decoded struct. Test each kind.
+9. (read; also on `main`, same reason) The watermark keys have no origin, so a tenant can supersede another user's later events with a high version. Add the origin account to the key of both watermark tables; correct `federation.md` and `posts.md`.
+10. `federation/events/receiver.go`: an event to an account does not check that the tenant holds the destination number (`destinationHeld`, `destinationErr`). Check it for both forms, and in `deliverLocally`.
+11. (read) `handlers/mesh/posts.go` `peerViewer`: with a hanging directory the 5 s timeout exceeds the caller's 1.8 s. Use the stored entry first, after confirming that no read uses the handle.
+12. Unproven: `UpsertOrgEngagementProjection` does not compare `consumer_org_did` on conflict. Check it.
+13. Delete `Table.ForCountry` in `countryshards/table.go`; only a test calls it.
+
+### B. Portals and tests
+
+1. `degraded/directory-down.spec.ts:452`: the test sends `alias`, the contract has `profile_alias`, so it cannot fail. Use `hub.setAlias({ profile_alias })`; assert no success while down and success after the start.
+2. `api/global-directory.spec.ts:1415`: races with the `gone` row that `countryShardID("gone")` in `lib/admin-db.ts` inserts. Ignore tenants outside the CI table.
+3. `hub-ui/src/pages/OpeningSearchPage.tsx:426`: a failed "Try again" removes the results. Keep them, show the error above with a retry. Move the focus when the alert goes away.
+4. CS-LOG-006 question in hub-ui and orgs-ui (en, de, ta): ask for the country chosen at signup.
+5. `CompleteSignupPage.tsx:55`: link to `/login` without the unused parameters; correct its spec.
+6. Picker leftovers: comments in both `api/client.ts:36,39` and `portal-ui/src/region-selection.ts:55`; `/login?region=` in six specs.
+7. Missing browser tests: the Org typeahead note (OPN-SRCH-010), Orgs forgot password without a directory, the Orgs provider search warning.
+8. `api/hub-subscriptions.spec.ts:165`: a worker may take a step, so the count of `hub-api` audit events differs. Count distinct actions from either source.
+9. `degraded/country-copy.spec.ts`: rename `mexico` and `states`; they hold `MY` and `SG`.
+
+### C. Documents and deployment
+
+1. (read) Old model in `glossary.md:11,21`, `federation.md:31,59-67,532`, `hub-signup.md:198-211`: a number moves, not an account.
+2. (read) `deploy/production/README.md`: state the order coordinator, apply, check, regions, portals, because `HealthGate` keeps the APIs unhealthy without the table. Add the steps to add a country. Line 40 is false for a first deploy. Lines 10-11 miss `workers` and the coordinator.
+3. `hub-signup.md:55`: name the accepted weakness of the lookup (design section 6).
+4. `docs/shard-design/README.md:387,392`: the same bullet twice.
+5. `profiling.md:70` misses the `contention` command. `profiling.md:185`, `README.md:119`, `profiling-seed/config.go:26`: only the seeded accounts use two numbers.
+6. `playwright.md:62` and `ui.md:129` describe the removed picker.
+7. Stale region text in `typespec/orgs/auth/login.tsp:68` and `typespec/problem/{hub,orgs}/signup.*`.
+8. `docs/todo.md:111`: one event for each `country_shard`, not tenant.
+9. `Tiltfile`: add `global-country-shards-apply` and `-check`.
+10. `docs/query-locking.md:195`: apply and chat include repeats that end early, and the sign-in row mixes two requests. Say so. It cites commit `69ee4328`, which a squash merge loses.
+11. `deploy/staging/README.md`: an existing staging database needs `make staging-clean` once.
+12. Add to `docs/todo.md` (on `main`, not fixed here): a second `CreateOrgSignupRequest` replaces the id that a completion in progress needs, so that signup gets stuck.
+
+### Judged, no change
+
+The pause of 30 s, pending local commands, the `pending_change` claim, the email
+that names country and location, retries for a deleted account, and the lookup
+rate limits follow the design.
+
 ## Carried over
