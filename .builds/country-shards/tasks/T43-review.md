@@ -53,7 +53,7 @@ reviewer proved with a throwaway unit test.
 8. FIXED 19b84f92. (read; also on `main`, but it defeats CS-MSG-003) `hubreplies.PayloadOrigin` and `agencycontacts.payloadField` read a map with exact keys, the handler reads a struct that ignores key case. A tenant can pass the origin check as its own user and act as another. Read the origin from the same decoded struct. Test each kind.
 9. FIXED 19b84f92. (read; also on `main`, same reason) The watermark keys have no origin, so a tenant can supersede another user's later events with a high version. Add the origin account to the key of both watermark tables; correct `federation.md` and `posts.md`.
 10. FIXED 19b84f92. `federation/events/receiver.go`: an event to an account does not check that the tenant holds the destination number (`destinationHeld`, `destinationErr`). Check it for both forms, and in `deliverLocally`.
-11. (read) `handlers/mesh/posts.go` `peerViewer`: with a hanging directory the 5 s timeout exceeds the caller's 1.8 s. Use the stored entry first, after confirming that no read uses the handle.
+11. FIXED 3ce20269. (read) `handlers/mesh/posts.go` `peerViewer`: with a hanging directory the 5 s timeout exceeds the caller's 1.8 s. Use the stored entry first, after confirming that no read uses the handle.
 12. FIXED 19b84f92 (confirmed by a test). Unproven: `UpsertOrgEngagementProjection` does not compare `consumer_org_did` on conflict. Check it.
 13. FIXED 043dfcbd. Delete `Table.ForCountry` in `countryshards/table.go`; only a test calls it.
 
