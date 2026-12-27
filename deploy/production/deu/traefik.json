@@ -13,6 +13,20 @@
         "middlewares": ["cors-orgs"],
         "entryPoints": ["websecure"]
       },
+      "api-hub-account-lookup": {
+        "rule": "Host(`deu.api.vetchium.com`) && Path(`/api/hub/find-hub-account`)",
+        "service": "hub-api",
+        "middlewares": ["cors-hub", "account-lookup-limit"],
+        "priority": 200,
+        "entryPoints": ["websecure"]
+      },
+      "api-orgs-account-lookup": {
+        "rule": "Host(`deu.api.vetchium.com`) && Path(`/api/orgs/find-org`)",
+        "service": "orgs-api",
+        "middlewares": ["cors-orgs", "account-lookup-limit"],
+        "priority": 200,
+        "entryPoints": ["websecure"]
+      },
       "media": {
         "rule": "Host(`media.deu.vetchium.com`) && (Method(`GET`) || Method(`HEAD`)) && PathRegexp(`^/(hub-profile-pictures|org-logos|org-offer-letters)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)",
         "service": "media",
@@ -38,6 +52,18 @@
       }
     },
     "middlewares": {
+      "account-lookup-limit": {
+        "rateLimit": {
+          "average": 30,
+          "period": "1m",
+          "burst": 20,
+          "sourceCriterion": {
+            "ipStrategy": {
+              "ipv6Subnet": 64
+            }
+          }
+        }
+      },
       "hsts": {
         "headers": {
           "stsSeconds": 31536000,

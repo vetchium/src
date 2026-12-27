@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T24
+current: T25
 phase: implement
 
 ## Tasks
@@ -40,7 +40,7 @@ T22 done Timeline: Send one event to each country_shard with followers
 ### M4 Signup and sign-in without a tenant choice
 
 T23 done Directory: Find released domains and unfinished email changes at sign-in
-T24 todo API: Find the tenant of an account before sign-in
+T24 done API: Find the tenant of an account before sign-in
 T25 todo Hub portal: Sign in without a region
 T26 todo Hub portal: Sign up by country
 T27 todo Orgs portal: Sign up by country and sign in by domain

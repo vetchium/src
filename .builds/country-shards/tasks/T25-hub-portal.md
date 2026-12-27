@@ -33,3 +33,5 @@ BRIEF "Common rules".
 
 ## Carried over
 From T04: portal tables now hold `tenants` and `countries` (`countryTenants` in `portal-ui/src/regions.ts`); TS names `RegionTable`/`PortalRegion` were kept. `location.*` strings exist in hub-ui and orgs-ui locales, `email.LocationName` in the backend; nothing renders them yet.
+
+From T24: `POST /api/hub/find-hub-account` `{email_address}` and `POST /api/orgs/find-org` `{domain}` answer `{tenant_id}` (`typespec/{hub,orgs}/auth/account_lookup.ts`). `503` `account-lookup-unavailable` means that tenant cannot reach the directory (ind1 always, in CI); `429` has no body. The dev and staging limit is 30 a minute, burst 20, for each address, so the portal looks up once on each submit, never on typing.

@@ -31,6 +31,7 @@ import "../problem/orgs/logo.tsp";
 import "../problem/orgs/suspension.tsp";
 import "./auth/types.tsp";
 import "./auth/signup.tsp";
+import "./auth/account_lookup.tsp";
 import "./auth/login.tsp";
 import "./auth/password.tsp";
 import "./auth/totp.tsp";

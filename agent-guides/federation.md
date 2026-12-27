@@ -87,6 +87,9 @@ are in [`hub-signup.md`](hub-signup.md).
   digest is `HMAC-SHA256(root, "vetchium/identity-digest/v1/" + namespace + "\x00" + Normalize(address))`;
   the only namespace is `hub-account-email`. Give any future purpose its own
   namespace so its digests never correlate with account emails.
+  The made-up tenant of `find-hub-account` (CS-LOG-003) is another purpose:
+  `HMAC-SHA256(root, "vetchium/identity-digest/made-up-hub-tenant/v1\x00" + account digest)`,
+  its first 8 bytes modulo the number of tenants in the country table.
 - `Normalize` is `lower(btrim(address))` exactly as the database `CHECK`s
   enforce it: trim only ASCII space, no Gmail dot or plus folding. Keep Go
   byte-identical to the database.

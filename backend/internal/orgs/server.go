@@ -43,6 +43,9 @@ type Directory interface {
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
 	) (directoryclient.OrgDomainRoute, *problem.Details, error)
+	ResolveOrgSignInDomain(
+		context.Context, directoryspec.ResolveOrgDomainRequest,
+	) (directoryclient.OrgDomainRoute, *problem.Details, error)
 }
 
 type Server struct {

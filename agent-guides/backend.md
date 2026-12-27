@@ -57,6 +57,16 @@ Applies to API servers and workers under `backend/`.
 
 - Rate limits, request-size limits, and proxy trust belong in Traefik, never
   in process-local maps.
+- `find-hub-account` and `find-org` (CS-LOG-005) each have an exact-path router
+  with `[cors-hub, account-lookup-limit]` or `cors-orgs` and priority 200. CORS
+  comes first, so a browser reads the 429 and a preflight does not count. The
+  limit is for each client address, IPv6 by /64, in each tenant and for each of
+  the two paths: 30 a minute, burst 20. CI has 1200 a minute, burst 300, which
+  the suite does not reach (`traefik/account-lookup-limit{,.ci}.json`).
+- Production Traefik trusts no forwarding header; the source is the connection.
+  Development, CI, and staging set `forwardedHeaders.trustedIPs` to the subnet
+  of the edge or tunnel network only, and the limit uses
+  `ipStrategy.depth: 1`. The edge trusts nobody.
 - Hub and Orgs APIs are served from each region's own host,
   `<region>.api.<domain>` (`/api/hub/` to `hub-api`, `/api/orgs/` to
   `orgs-api`), never same-origin with the portals or behind a shared proxy or

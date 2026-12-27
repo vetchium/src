@@ -7,6 +7,7 @@
         "--providers.file.filename=/etc/traefik/dynamic.json",
         "--providers.file.watch=true",
         "--entrypoints.web.address=:80",
+        "--entrypoints.web.forwardedHeaders.trustedIPs=10.${VETCHIUM_STAGING_NETWORK_OCTET:-232}.2.0/24",
         "--ping=true",
         "--log.level=INFO",
         "--accesslog=true"

@@ -44,6 +44,7 @@ type PictureStorage interface {
 type AccountEmailDigester interface {
 	HubAccountEmail(address string) []byte
 	ID() string
+	MadeUpHubTenant(accountDigest []byte, tenants int) int
 }
 
 // OfferLetterSigner signs a short-lived read URL for an offer letter.

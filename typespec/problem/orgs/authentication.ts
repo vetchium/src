@@ -1,5 +1,12 @@
 import type { Details } from "../details.ts";
 
+export const DomainUnknownError: Readonly<Details> = {
+  type: "vetchium-problem-details/org-domain-unknown",
+  title: "Unknown Org domain",
+  status: 404,
+  detail: "No Org signs in with this domain",
+};
+
 export const InvalidCredentialsError: Readonly<Details> = {
   type: "vetchium-problem-details/org-invalid-credentials",
   title: "Invalid Org credentials",

@@ -34,3 +34,5 @@ BRIEF "Common rules".
 ## Carried over
 
 From T18: the signup request form of orgs-ui already has a required data country Select (`SignupRequestForm.tsx`, filtered by the region's countries); the completion form asks no country.
+
+From T24: `find-org` answers `404` `vetchium-problem-details/org-domain-unknown`, else `{tenant_id}` (see T25, "From T24").

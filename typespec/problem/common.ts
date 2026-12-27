@@ -9,6 +9,13 @@ export const RateLimitExceededError: Readonly<Details> = {
   detail: "Too many requests have been made",
 };
 
+export const AccountLookupUnavailableError: Readonly<Details> = {
+  type: "vetchium-problem-details/account-lookup-unavailable",
+  title: "Account lookup unavailable",
+  status: 503,
+  detail: "Accounts cannot be looked up now. Try again later.",
+};
+
 export const SignupCountryNotAvailableError: Readonly<Details> = {
   type: "vetchium-problem-details/signup-country-not-available",
   title: "Signup country not available",

@@ -54,6 +54,9 @@ which owns the directory commands, digest key, and claim protocol.
   registration anywhere. Only mailbox-proven flows (the emailed notice, the
   completion) may reveal the home region. There is no unauthenticated
   homed-elsewhere answer at login — it would be an account-enumeration oracle.
+  `find-hub-account` names a tenant for every address, made up for an unknown
+  one, so it tests nothing either
+  ([`country-shards.md`](country-shards.md), CS-LOG-003).
 - **GU-SIG-002** Find the account of the address before the idempotent
   transaction opens: a local user that is not `provisioning`, else
   `resolve-hub-account-email` naming another tenant. For an account, create no

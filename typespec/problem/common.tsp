@@ -24,6 +24,24 @@ alias RateLimitExceededErrorResponse = {
   @body body: typeof RateLimitExceededError;
 };
 
+/** The ingress limit answers, so the body is not a problem document. */
+model IngressRateLimitedResponse {
+  @statusCode status_code: 429;
+  @header("Retry-After") retry_after: RetryAfterSeconds;
+}
+
+const AccountLookupUnavailableError = #{
+  type: "vetchium-problem-details/account-lookup-unavailable",
+  title: "Account lookup unavailable",
+  status: 503,
+  detail: "Accounts cannot be looked up now. Try again later.",
+};
+
+alias AccountLookupUnavailableErrorResponse = Response<
+  503,
+  typeof AccountLookupUnavailableError
+>;
+
 const SignupCountryNotAvailableError = #{
   type: "vetchium-problem-details/signup-country-not-available",
   title: "Signup country not available",

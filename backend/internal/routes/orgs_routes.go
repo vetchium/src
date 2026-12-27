@@ -44,6 +44,7 @@ func RegisterOrgsRoutes(mux *http.ServeMux, s *orgsruntime.Server) {
 	mux.HandleFunc(
 		"POST /api/orgs/complete-signup", orgsauth.CompleteSignup(s),
 	)
+	mux.HandleFunc("POST /api/orgs/find-org", orgsauth.FindOrg(s))
 	mux.HandleFunc("POST /api/orgs/login", orgsauth.Login(s))
 	mux.HandleFunc("POST /api/orgs/login/tfa", orgsauth.VerifyTFA(s))
 	mux.HandleFunc(

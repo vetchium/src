@@ -3198,7 +3198,8 @@
     },
     "traefik-deu": {
       "command": [
-        "--providers.file.filename=/etc/traefik/dynamic.json",
+        "--providers.file.directory=/etc/traefik/dynamic",
+        "--entrypoints.web.forwardedHeaders.trustedIPs=10.${VETCHIUM_DOCKER_NETWORK_OCTET:-231}.4.0/24",
         "--providers.file.watch=true",
         "--entrypoints.web.address=:80",
         "--metrics.prometheus=true",
@@ -3232,14 +3233,24 @@
           },
           "read_only": true,
           "source": "./traefik/deu.json",
-          "target": "/etc/traefik/dynamic.json",
+          "target": "/etc/traefik/dynamic/routes.yml",
+          "type": "bind"
+        },
+        {
+          "bind": {
+            "create_host_path": true
+          },
+          "read_only": true,
+          "source": "./traefik/account-lookup-limit.json",
+          "target": "/etc/traefik/dynamic/limits.yml",
           "type": "bind"
         }
       ]
     },
     "traefik-ind1": {
       "command": [
-        "--providers.file.filename=/etc/traefik/dynamic.json",
+        "--providers.file.directory=/etc/traefik/dynamic",
+        "--entrypoints.web.forwardedHeaders.trustedIPs=10.${VETCHIUM_DOCKER_NETWORK_OCTET:-231}.11.0/24",
         "--providers.file.watch=true",
         "--entrypoints.web.address=:80",
         "--metrics.prometheus=true",
@@ -3273,14 +3284,24 @@
           },
           "read_only": true,
           "source": "./traefik/ind1.json",
-          "target": "/etc/traefik/dynamic.json",
+          "target": "/etc/traefik/dynamic/routes.yml",
+          "type": "bind"
+        },
+        {
+          "bind": {
+            "create_host_path": true
+          },
+          "read_only": true,
+          "source": "./traefik/account-lookup-limit.json",
+          "target": "/etc/traefik/dynamic/limits.yml",
           "type": "bind"
         }
       ]
     },
     "traefik-sgp": {
       "command": [
-        "--providers.file.filename=/etc/traefik/dynamic.json",
+        "--providers.file.directory=/etc/traefik/dynamic",
+        "--entrypoints.web.forwardedHeaders.trustedIPs=10.${VETCHIUM_DOCKER_NETWORK_OCTET:-231}.22.0/24",
         "--providers.file.watch=true",
         "--entrypoints.web.address=:80",
         "--metrics.prometheus=true",
@@ -3314,14 +3335,24 @@
           },
           "read_only": true,
           "source": "./traefik/sgp.json",
-          "target": "/etc/traefik/dynamic.json",
+          "target": "/etc/traefik/dynamic/routes.yml",
+          "type": "bind"
+        },
+        {
+          "bind": {
+            "create_host_path": true
+          },
+          "read_only": true,
+          "source": "./traefik/account-lookup-limit.json",
+          "target": "/etc/traefik/dynamic/limits.yml",
           "type": "bind"
         }
       ]
     },
     "traefik-usa1": {
       "command": [
-        "--providers.file.filename=/etc/traefik/dynamic.json",
+        "--providers.file.directory=/etc/traefik/dynamic",
+        "--entrypoints.web.forwardedHeaders.trustedIPs=10.${VETCHIUM_DOCKER_NETWORK_OCTET:-231}.29.0/24",
         "--providers.file.watch=true",
         "--entrypoints.web.address=:80",
         "--metrics.prometheus=true",
@@ -3355,7 +3386,16 @@
           },
           "read_only": true,
           "source": "./traefik/usa1.json",
-          "target": "/etc/traefik/dynamic.json",
+          "target": "/etc/traefik/dynamic/routes.yml",
+          "type": "bind"
+        },
+        {
+          "bind": {
+            "create_host_path": true
+          },
+          "read_only": true,
+          "source": "./traefik/account-lookup-limit.json",
+          "target": "/etc/traefik/dynamic/limits.yml",
           "type": "bind"
         }
       ]

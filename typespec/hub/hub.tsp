@@ -1,5 +1,6 @@
 import "./types.tsp";
 import "./auth/signup.tsp";
+import "./auth/account_lookup.tsp";
 import "./auth/login.tsp";
 import "./auth/password.tsp";
 import "./auth/email_change.tsp";

@@ -154,6 +154,12 @@ func (d directoryStub) ResolvePrincipal(
 	}, d.details, d.err
 }
 
+func (d directoryStub) ResolveOrgSignInDomain(
+	ctx context.Context, request directoryspec.ResolveOrgDomainRequest,
+) (directoryclient.OrgDomainRoute, *problem.Details, error) {
+	return d.ResolveOrgDomain(ctx, request)
+}
+
 func (d directoryStub) ResolveOrgDomain(
 	_ context.Context, request directoryspec.ResolveOrgDomainRequest,
 ) (directoryclient.OrgDomainRoute, *problem.Details, error) {

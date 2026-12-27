@@ -181,7 +181,7 @@ Each item: what is not done, and what must be decided first.
 - Production DNS verification uses `1.1.1.1:53`. Confirm it, or run a
   validating resolver per tenant, before launch.
 - Org check-now is meant to be rate-limited at ingress, but no Traefik rate
-  limit exists for it (or anything else).
+  limit exists for it. Only the two account lookups have one.
 - Org password, TOTP, and login contracts declare no
   `x-vetchium-security-effects`, unlike their admin and Hub counterparts.
   Decide whether every credential operation must declare them.

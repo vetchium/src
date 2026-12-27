@@ -197,8 +197,10 @@ by the `workers` schedule and check-now.
 ## Sign-in and account security
 
 - Sign-in takes the domain, email address, and password.
-- Authenticate only in the selected region; never resolve the domain globally
-  to locate or hint at a different sign-in region.
+- Authenticate only in the region that receives the request: `login` never
+  resolves the domain globally or hints at another region. Before sign-in,
+  `find-org` names the tenant of a domain
+  ([`country-shards.md`](country-shards.md), CS-LOG-004).
 - An unknown domain, unknown user, wrong region, and wrong password produce
   the same `org-invalid-credentials`.
 - Refuse a disabled Org user with `org-user-disabled`.
