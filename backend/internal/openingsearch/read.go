@@ -3,6 +3,7 @@
 package openingsearch
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -13,7 +14,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -64,11 +64,31 @@ type cursor struct {
 	Filters        filters                        `json:"filters"`
 	Sort           openingsspec.OpeningSearchSort `json:"sort"`
 	IdealJobDigest string                         `json:"ideal_job_digest,omitempty"`
-	Rank           float32                        `json:"rank"`
-	MatchedTags    int32                          `json:"matched_tags"`
-	At             time.Time                      `json:"at"`
-	Domain         string                         `json:"domain"`
-	Number         int32                          `json:"number"`
+	// After is nil on the first page.
+	After *openingsspec.OpeningSearchPosition `json:"after,omitempty"`
+}
+
+// PositionOf is the place of one result: the search continues after it.
+func PositionOf(
+	result openingsspec.TenantOpeningSearchResult,
+) openingsspec.OpeningSearchPosition {
+	return openingsspec.OpeningSearchPosition{
+		Rank: result.Rank, MatchedTags: result.MatchedTags,
+		FirstPublishedAt: result.Opening.FirstPublishedAt,
+		Domain:           result.Org.Domain, OpeningNumber: result.Opening.OpeningNumber,
+	}
+}
+
+// Compare orders positions as SearchOpenings does (OPN-SRCH-005): negative
+// when a comes first. Domains compare by bytes, as COLLATE "C" does.
+func Compare(a, b openingsspec.OpeningSearchPosition) int {
+	return cmp.Or(
+		cmp.Compare(b.Rank, a.Rank),
+		cmp.Compare(b.MatchedTags, a.MatchedTags),
+		b.FirstPublishedAt.Compare(a.FirstPublishedAt),
+		cmp.Compare(a.Domain, b.Domain),
+		cmp.Compare(b.OpeningNumber, a.OpeningNumber),
+	)
 }
 
 func sortedStrings[T ~string](items []T) []string {
@@ -136,9 +156,9 @@ func (r Reader) parseCursor(query openingsspec.OpeningSearchQuery) (cursor, erro
 		return cursor{}, ErrInvalidPaginationKey
 	}
 	var actual cursor
-	if err := json.Unmarshal(data, &actual); err != nil || actual.At.IsZero() ||
-		actual.Number < 1 || actual.Domain == "" || actual.MatchedTags < 0 ||
-		actual.Rank < 0 || actual.TenantID != expected.TenantID ||
+	if err := json.Unmarshal(data, &actual); err != nil ||
+		actual.After == nil || !actual.After.Valid() ||
+		actual.TenantID != expected.TenantID ||
 		actual.Sort != expected.Sort || actual.IdealJobDigest != expected.IdealJobDigest ||
 		!reflect.DeepEqual(actual.Filters, expected.Filters) {
 		return cursor{}, ErrInvalidPaginationKey
@@ -207,7 +227,38 @@ func (r Reader) Search(
 	if err != nil {
 		return openingsspec.SearchOpeningsResponse{}, err
 	}
-	f := c.Filters
+	results, more, err := r.Page(ctx, query, c.After)
+	if err != nil {
+		return openingsspec.SearchOpeningsResponse{}, err
+	}
+	response := openingsspec.SearchOpeningsResponse{
+		Openings: make([]openingsspec.OpeningSearchResult, 0, len(results)),
+	}
+	for _, result := range results {
+		response.Openings = append(response.Openings, result.OpeningSearchResult)
+	}
+	if more {
+		position := PositionOf(results[len(results)-1])
+		c.After = &position
+		data, err := json.Marshal(c)
+		if err != nil {
+			return openingsspec.SearchOpeningsResponse{}, err
+		}
+		key := common.PaginationKey(base64.RawURLEncoding.EncodeToString(data))
+		response.NextPaginationKey = &key
+	}
+	return response, nil
+}
+
+// Page answers the results of query that follow after, from the local
+// database, and reports whether more follow. A nil after starts at the first
+// result. It ignores the query's pagination key and never logs the query or
+// the ideal-job text (OPN-SRCH-008).
+func (r Reader) Page(
+	ctx context.Context, query openingsspec.OpeningSearchQuery,
+	after *openingsspec.OpeningSearchPosition,
+) ([]openingsspec.TenantOpeningSearchResult, bool, error) {
+	f := filtersFor(query)
 	params := sqlc.SearchOpeningsParams{
 		TagOids:          f.TagOIDs,
 		Keyword:          keywordParam(query.Keyword),
@@ -224,49 +275,38 @@ func (r Reader) Search(
 	if text := idealJobText(query); text != nil {
 		params.IdealJobText = pgtype.Text{String: *text, Valid: true}
 	}
-	if !c.At.IsZero() {
-		params.CursorAt = pgtype.Timestamptz{Time: c.At, Valid: true}
-		params.CursorRank = pgtype.Float4{Float32: c.Rank, Valid: true}
-		params.CursorMatchedTags = pgtype.Int4{Int32: c.MatchedTags, Valid: true}
-		params.CursorDomain = pgtype.Text{String: c.Domain, Valid: true}
-		params.CursorNumber = pgtype.Int4{Int32: c.Number, Valid: true}
+	if after != nil {
+		params.CursorAt = pgtype.Timestamptz{Time: after.FirstPublishedAt, Valid: true}
+		params.CursorRank = pgtype.Float4{Float32: after.Rank, Valid: true}
+		params.CursorMatchedTags = pgtype.Int4{Int32: after.MatchedTags, Valid: true}
+		params.CursorDomain = pgtype.Text{String: string(after.Domain), Valid: true}
+		params.CursorNumber = pgtype.Int4{Int32: int32(after.OpeningNumber), Valid: true}
 	}
 	rows, err := r.Queries.SearchOpenings(ctx, params)
 	if err != nil {
-		return openingsspec.SearchOpeningsResponse{}, err
+		return nil, false, err
 	}
 	more := len(rows) > int(query.EffectiveLimit())
 	if more {
 		rows = rows[:query.EffectiveLimit()]
 	}
 	logos := logoURLs{signer: r.Logos, signed: map[[16]byte]string{}}
-	response := openingsspec.SearchOpeningsResponse{
-		Openings: make([]openingsspec.OpeningSearchResult, 0, len(rows)),
-	}
+	results := make([]openingsspec.TenantOpeningSearchResult, 0, len(rows))
 	for _, row := range rows {
 		org, err := logos.publicOrg(ctx, row.Domain, row.DisplayName, row.Country, row.LogoObjectID)
 		if err != nil {
-			return openingsspec.SearchOpeningsResponse{}, err
+			return nil, false, err
 		}
-		result := openingsspec.OpeningSearchResult{Org: org}
+		result := openingsspec.TenantOpeningSearchResult{
+			OpeningSearchResult: openingsspec.OpeningSearchResult{Org: org},
+			Rank:                row.Rank, MatchedTags: row.MatchedTags,
+		}
 		if err := json.Unmarshal(row.Summary, &result.Opening); err != nil {
-			return openingsspec.SearchOpeningsResponse{}, fmt.Errorf("decode Opening search summary: %w", err)
+			return nil, false, fmt.Errorf("decode Opening search summary: %w", err)
 		}
-		response.Openings = append(response.Openings, result)
+		results = append(results, result)
 	}
-	if more {
-		last := rows[len(rows)-1]
-		lastOpening := response.Openings[len(response.Openings)-1].Opening
-		c.Rank, c.MatchedTags, c.Domain = last.Rank, last.MatchedTags, last.Domain
-		c.At, c.Number = lastOpening.FirstPublishedAt, int32(lastOpening.OpeningNumber)
-		data, err := json.Marshal(c)
-		if err != nil {
-			return openingsspec.SearchOpeningsResponse{}, err
-		}
-		key := common.PaginationKey(base64.RawURLEncoding.EncodeToString(data))
-		response.NextPaginationKey = &key
-	}
-	return response, nil
+	return results, more, nil
 }
 
 // SuggestOrgs lists the local Orgs an Opening search could return whose name
@@ -274,22 +314,39 @@ func (r Reader) Search(
 func (r Reader) SuggestOrgs(
 	ctx context.Context, query openingsspec.SuggestOpeningOrgsQuery,
 ) (openingsspec.SuggestOpeningOrgsResponse, error) {
+	suggestions, err := r.Suggestions(ctx, query)
+	if err != nil {
+		return openingsspec.SuggestOpeningOrgsResponse{}, err
+	}
+	response := openingsspec.SuggestOpeningOrgsResponse{
+		Orgs: make([]openingsspec.PublicOrg, 0, len(suggestions)),
+	}
+	for _, suggestion := range suggestions {
+		response.Orgs = append(response.Orgs, suggestion.Org)
+	}
+	return response, nil
+}
+
+// Suggestions is SuggestOrgs with the order keys between tenants.
+func (r Reader) Suggestions(
+	ctx context.Context, query openingsspec.SuggestOpeningOrgsQuery,
+) ([]openingsspec.TenantSuggestedOrg, error) {
 	rows, err := r.Queries.SuggestOpeningOrgs(ctx, sqlc.SuggestOpeningOrgsParams{
 		Query: string(query.Query), MaxOrgs: openingsspec.MaxOpeningOrgSuggestions,
 	})
 	if err != nil {
-		return openingsspec.SuggestOpeningOrgsResponse{}, err
+		return nil, err
 	}
 	logos := logoURLs{signer: r.Logos, signed: map[[16]byte]string{}}
-	response := openingsspec.SuggestOpeningOrgsResponse{
-		Orgs: make([]openingsspec.PublicOrg, 0, len(rows)),
-	}
+	suggestions := make([]openingsspec.TenantSuggestedOrg, 0, len(rows))
 	for _, row := range rows {
 		org, err := logos.publicOrg(ctx, row.Domain, row.DisplayName, row.Country, row.LogoObjectID)
 		if err != nil {
-			return openingsspec.SuggestOpeningOrgsResponse{}, err
+			return nil, err
 		}
-		response.Orgs = append(response.Orgs, org)
+		suggestions = append(suggestions, openingsspec.TenantSuggestedOrg{
+			Org: org, SortName: row.SortName,
+		})
 	}
-	return response, nil
+	return suggestions, nil
 }

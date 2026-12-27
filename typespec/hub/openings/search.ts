@@ -89,6 +89,26 @@ export interface SearchOpeningsResponse {
   next_pagination_key?: PaginationKey;
 }
 
+/** A place in the order of OPN-SRCH-005, made from one result. */
+export interface OpeningSearchPosition {
+  rank: number;
+  matched_tags: number;
+  first_published_at: string;
+  domain: OrgDomain;
+  opening_number: number;
+}
+
+/** A result between tenants; the browser never gets the sort values. */
+export interface TenantOpeningSearchResult extends OpeningSearchResult {
+  rank: number;
+  matched_tags: number;
+}
+
+export interface TenantSuggestedOrg {
+  org: PublicOrg;
+  sort_name: string;
+}
+
 export interface SuggestOpeningOrgsQuery {
   query: OrgSuggestionQuery;
 }

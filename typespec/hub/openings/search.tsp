@@ -143,6 +143,48 @@ model SuggestOpeningOrgsResponse {
   orgs: PublicOrg[];
 }
 
+/**
+ * A place in the order of OPN-SRCH-005, made from the sort values of one
+ * result. A search continues with the results after it.
+ */
+model OpeningSearchPosition {
+  /** The match rank, exactly as PostgreSQL computed it; 0 under `newest`. */
+  @minValue(0)
+  rank: float32;
+
+  @minValue(0)
+  @maxValue(5)
+  matched_tags: int32;
+
+  first_published_at: utcDateTime;
+  domain: Vetchium.Orgs.OrgDomain;
+
+  @minValue(1)
+  opening_number: int32;
+}
+
+/**
+ * A result between tenants, with the sort values that the browser never gets.
+ * The publication time is `opening.first_published_at`.
+ */
+model TenantOpeningSearchResult {
+  ...OpeningSearchResult;
+  @minValue(0)
+  rank: float32;
+
+  @minValue(0)
+  @maxValue(5)
+  matched_tags: int32;
+}
+
+/** A suggestion between tenants. */
+model TenantSuggestedOrg {
+  org: PublicOrg;
+
+  /** The lower-cased display name, compared by bytes and then the domain. */
+  sort_name: string;
+}
+
 alias OpeningSearchErrors =
   | Vetchium.Problem.InvalidJSONErrorResponse
   | Vetchium.Problem.ValidationFailedErrorResponse

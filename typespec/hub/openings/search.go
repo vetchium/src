@@ -3,7 +3,9 @@ package openings
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/vetchium/src/typespec/common"
@@ -28,6 +30,7 @@ const (
 	DefaultOpeningSearchLimit = 20
 	MaxOpeningSearchLimit     = 50
 	MaxOpeningOrgSuggestions  = 10
+	MaxOpeningSearchTags      = 5
 )
 
 type OpeningSearchSort string
@@ -100,7 +103,7 @@ func (q OpeningSearchFilters) Validate() []string {
 	if q.OrgDomain != nil && !orgs.IsOrgDomain(*q.OrgDomain) {
 		fields = append(fields, "org_domain")
 	}
-	fields = append(fields, validateList("tag_oids", q.TagOIDs, 5, common.IsOpeningTagOID)...)
+	fields = append(fields, validateList("tag_oids", q.TagOIDs, MaxOpeningSearchTags, common.IsOpeningTagOID)...)
 	fields = append(fields, validateList("work_countries", q.WorkCountries, 10, common.IsCountryCode)...)
 	fields = append(fields, validateList("work_arrangements", q.WorkArrangements, 3, isWorkArrangement)...)
 	fields = append(fields, validateList("employment_types", q.EmploymentTypes, 4, isEmploymentType)...)
@@ -241,6 +244,42 @@ func (r SearchOpeningsResponse) MarshalJSON() ([]byte, error) {
 		r.Openings = []OpeningSearchResult{}
 	}
 	return json.Marshal(plain(r))
+}
+
+// OpeningSearchPosition is a place in the order of OPN-SRCH-005, made from the
+// sort values of one result. Rank is the float4 of PostgreSQL; JSON keeps it
+// exactly, as it does the microseconds of the publication time.
+type OpeningSearchPosition struct {
+	Rank             float32        `json:"rank"`
+	MatchedTags      int32          `json:"matched_tags"`
+	FirstPublishedAt time.Time      `json:"first_published_at"`
+	Domain           orgs.OrgDomain `json:"domain"`
+	OpeningNumber    OpeningNumber  `json:"opening_number"`
+}
+
+// Valid reports a position that PostgreSQL can compare. It does not check that
+// a result holds these values: a position between two results is good too.
+func (p OpeningSearchPosition) Valid() bool {
+	year := p.FirstPublishedAt.UTC().Year()
+	return p.Rank >= 0 && !math.IsInf(float64(p.Rank), 1) &&
+		p.MatchedTags >= 0 && p.MatchedTags <= MaxOpeningSearchTags &&
+		!p.FirstPublishedAt.IsZero() && year >= 1970 && year <= 9999 &&
+		orgs.IsOrgDomain(p.Domain) && p.OpeningNumber >= 1
+}
+
+// TenantOpeningSearchResult is a result between tenants, with the sort values
+// that the browser never gets.
+type TenantOpeningSearchResult struct {
+	OpeningSearchResult
+	Rank        float32 `json:"rank"`
+	MatchedTags int32   `json:"matched_tags"`
+}
+
+// TenantSuggestedOrg is a suggestion between tenants. SortName is the
+// lower-cased display name, compared by bytes and then the domain.
+type TenantSuggestedOrg struct {
+	Org      PublicOrg `json:"org"`
+	SortName string    `json:"sort_name"`
 }
 
 type SuggestOpeningOrgsQuery struct {

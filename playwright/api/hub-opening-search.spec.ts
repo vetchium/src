@@ -14,7 +14,10 @@ import {
   type TestTenant,
 } from "../lib/admin-db.ts";
 import { test } from "../lib/admin-fixtures.ts";
-import { deleteOrgVerificationRecord } from "../lib/dev-dns.ts";
+import {
+  deleteOrgVerificationRecord,
+  uniqueOrgDomain,
+} from "../lib/dev-dns.ts";
 import { HubAPI } from "../lib/hub-api.ts";
 import {
   type MeshResponse,
@@ -65,9 +68,10 @@ async function createOrg(
   request: APIRequestContext,
   tenant: TestTenant,
   created: TestOrg[],
+  domain?: string,
 ): Promise<TestOrg> {
   const api = new OrgsAPI(request, tenant);
-  const org = await signupOrg(api);
+  const org = await signupOrg(api, domain);
   const entry: TestOrg = { api, org, owner: "" };
   created.push(entry);
   entry.owner = await loginOrg(api, org);
@@ -389,8 +393,21 @@ test("search-openings orders by publication, domain, and number and binds its pa
   try {
     const { sessionToken } = seedActiveHubUser("sgp", email, "Pager");
     const word = token();
-    const first = await createOrg(request, "sgp", created);
-    const second = await createOrg(request, "sgp", created);
+    // Bytes put "x-f" before "xa"; a language collation, which skips the
+    // hyphen at first, would not (OPN-SRCH-005).
+    const [stem] = uniqueOrgDomain().split(".");
+    const first = await createOrg(
+      request,
+      "sgp",
+      created,
+      `${stem}a.example.com`,
+    );
+    const second = await createOrg(
+      request,
+      "sgp",
+      created,
+      `${stem}-f.example.com`,
+    );
     const opened: { org: TestOrg; number: number }[] = [];
     for (const org of [first, second]) {
       for (const title of ["One", "Two"]) {
@@ -605,6 +622,25 @@ test("suggest-opening-orgs matches names and domain prefixes, caps at ten, and s
       }))
       .reverse();
     expect(byName.orgs).toEqual(expected.slice(0, 10));
+
+    // Lower-cased names compare by code point in every database locale: a
+    // hyphen before a letter, and an accented letter after "z".
+    const marked = token();
+    const names = [`${marked} a-c`, `${marked} Ab`, `${marked} z`];
+    names.push(`${marked} Éa`);
+    for (const [index, name] of names.entries()) {
+      const org = orgs[index];
+      if (org === undefined) throw new Error("missing Org");
+      setDisplayName(org, name);
+    }
+    expect(
+      (await suggest(hub, sessionToken, { query: marked })).orgs.map(
+        ({ display_name }) => display_name,
+      ),
+    ).toEqual(names);
+    for (const [index, org] of orgs.slice(0, names.length).entries()) {
+      setDisplayName(org, `${String.fromCharCode(75 - index)} ${word} Co`);
+    }
 
     const target = orgs[3];
     if (target === undefined) throw new Error("missing Org");

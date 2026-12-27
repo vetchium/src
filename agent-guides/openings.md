@@ -389,7 +389,9 @@ transition takes or returns one.
   | `salary_disclosed` | `true` limits to Openings with a salary; `false` or absent does not filter |
 
 - **OPN-SRCH-005** Order results by first publication, newest first, then Org
-  domain ascending, then opening number descending. With `tag_oids`, order
+  domain ascending, then opening number descending. Every search query compares
+  text by bytes (`COLLATE "C"`), as Go does, so all tenants order alike
+  whatever their database locale. With `tag_oids`, order
   first by how many requested tags the Opening holds, descending. With `sort`
   `ideal_job_match`, order first by match rank (OPN-SRCH-015). Keyset
   pagination, `limit` 1–50, default 20. The key is opaque and binds every
@@ -404,7 +406,8 @@ transition takes or returns one.
   `PublicOrg`s: Orgs that qualify (OPN-SRCH-003) and hold an Opening search
   could return, whose display name contains the query case-insensitively or
   whose domain starts with it, ordered by lower-cased display name, then
-  domain. Region routing
+  domain, both by bytes; lower-case the name with the `pg_c_utf8` collation.
+  Region routing
   and failures follow OPN-SRCH-002, through `/mesh/opening-search/suggest-orgs`
   and `/api/mesh/opening-search/suggest-orgs`.
 - **OPN-SRCH-008** Neither operation stores, logs, or audits the query, the
@@ -446,8 +449,9 @@ transition takes or returns one.
   configuration for both sides. The document weights the live title `A`, the
   tag OIDs with hyphens as spaces `B`, and the description `C`. The query is
   the OR of the text's lexemes, each quoted and escaped. Text with no lexeme
-  matches nothing. Keep the document as a stored generated column with a GIN
-  index.
+  matches nothing. The rank depends only on the one Opening and the text, never
+  on other rows, so ranks of different tenants compare. Keep the document as a
+  stored generated column with a GIN index.
 - **OPN-SRCH-016** `/openings` offers a sort control, "Newest" or "Best match
   for my ideal job" (URL `sort=match`; absent means newest). Without a saved
   ideal job the match option is disabled with a link to
