@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T32
+current: T33
 phase: implement
 
 ## Tasks
@@ -51,7 +51,7 @@ T28 done Playwright: Cover signup and sign-in across tenants
 T29 done Federation: Address commands by country_shard
 T30 done Federation: Address events by country_shard
 T31 done Database: Store the country_shard of other accounts, not their tenant
-T32 todo Federation: Use one transaction for each number in local commands
+T32 done Federation: Use one transaction for each number in local commands
 T33 todo Federation: Use one transaction for each number in local events
 T34 todo Playwright: Cover messages between numbers, tenants, and moved numbers
 

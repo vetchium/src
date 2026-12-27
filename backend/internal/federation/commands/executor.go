@@ -76,11 +76,28 @@ func NewExecutor(config ExecutorConfig) *Executor {
 	}
 }
 
+// initiatorCheck is what checkRemote learned about the sending account.
+type initiatorCheck int
+
+const (
+	// initiatorVerified: the calling tenant holds the source number, and the
+	// account has it.
+	initiatorVerified initiatorCheck = iota + 1
+	// initiatorNotHeld: the calling tenant does not hold the source number.
+	// The refusal is not recorded, so the tenant that holds the number can
+	// still run the same command.
+	initiatorNotHeld
+	// initiatorWithoutNumber: the account does not have the number, which no
+	// later attempt changes, so the refusal is recorded.
+	initiatorWithoutNumber
+)
+
 // Execute runs command in its own transaction, which names the authority's
 // number. The numbers of a command from another tenant are checked first, so
-// no transaction is held across a directory call.
+// no transaction is held across a directory call. An error that wraps
+// ErrNotSent means that nothing ran.
 func (e *Executor) Execute(ctx context.Context, command Command) (Response, error) {
-	verified, err := e.checkRemote(ctx, command)
+	check, err := e.checkRemote(ctx, command)
 	if err != nil {
 		return Response{}, err
 	}
@@ -88,14 +105,16 @@ func (e *Executor) Execute(ctx context.Context, command Command) (Response, erro
 	// writes nothing.
 	number, err := e.locator.CountryShard(ctx, sqlc.New(e.pool), command.Authority)
 	if err != nil {
-		return Response{}, fmt.Errorf("locate federation command authority: %w", err)
+		return Response{}, fmt.Errorf(
+			"locate federation command authority: %w: %w", ErrNotSent, err)
 	}
 	tx, err := shardtx.Begin(ctx, e.pool, number)
 	if err != nil {
-		return Response{}, fmt.Errorf("begin federation command: %w", err)
+		return Response{}, fmt.Errorf(
+			"begin federation command: %w: %w", ErrNotSent, err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	response, err := e.executeInTx(ctx, tx, command, verified)
+	response, err := e.executeInTx(ctx, tx, command, check)
 	if err != nil {
 		return Response{}, err
 	}
@@ -107,50 +126,59 @@ func (e *Executor) Execute(ctx context.Context, command Command) (Response, erro
 
 // checkRemote checks the numbers of a command from another tenant
 // (CS-MSG-002 and CS-MSG-003). It returns ErrMisdirected for a destination
-// number that this tenant does not hold, and false when the sending account is
-// not one of the calling tenant. A command from this tenant is checked against
-// the local database in its transaction instead.
+// number that this tenant does not hold. A command from this tenant is checked
+// against the local database in its transaction instead.
 func (e *Executor) checkRemote(
 	ctx context.Context, command Command,
-) (bool, error) {
+) (initiatorCheck, error) {
 	if command.SourceTenantID == e.tenantID {
-		return true, nil
+		return initiatorVerified, nil
 	}
 	checker := msgcheck.New(e.shards, e.directory)
 	held, err := checker.Holds(
 		ctx, command.AuthorityCountryShardID, e.tenantID,
 	)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	if !held {
-		return false, ErrMisdirected
+		return 0, ErrMisdirected
 	}
 	held, err = checker.Holds(
 		ctx, command.InitiatorCountryShardID, command.SourceTenantID,
 	)
-	if err != nil || !held {
-		return false, err
+	if err != nil {
+		return 0, err
+	}
+	if !held {
+		return initiatorNotHeld, nil
 	}
 	entry, ok := e.registry.registration(command.Kind)
 	if !ok {
-		return true, nil
+		return initiatorVerified, nil
 	}
 	initiator, ok := entry.initiator(command)
 	if !ok || !initiator.valid() {
-		return true, nil
+		return initiatorVerified, nil
 	}
-	return checker.HasNumber(
+	numbered, err := checker.HasNumber(
 		ctx, initiator.Type, initiator.DID, command.InitiatorCountryShardID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	if !numbered {
+		return initiatorWithoutNumber, nil
+	}
+	return initiatorVerified, nil
 }
 
-// executeInTx returns ErrMisdirected before writing anything, so a sender
-// may keep tx and route the command elsewhere. verified is checkRemote's
-// answer and has no meaning for a command from this tenant. It leaves tx naming
-// the authority's number.
+// executeInTx writes only rows of the authority's number, which tx must name.
+// It returns ErrMisdirected before writing anything, so a sender may keep tx
+// and route the command elsewhere. check is checkRemote's answer, always
+// initiatorVerified for a command from this tenant.
 func (e *Executor) executeInTx(
-	ctx context.Context, tx pgx.Tx, command Command, verified bool,
+	ctx context.Context, tx pgx.Tx, command Command, check initiatorCheck,
 ) (Response, error) {
 	command.TenantID = e.tenantID
 	if !command.Authority.valid() {
@@ -181,7 +209,7 @@ func (e *Executor) executeInTx(
 	stored, err := q.GetFederationCommandResult(ctx, command.CommandID)
 	if err == nil {
 		// A stored result is only for the tenant that holds the source number.
-		if remote && !verified {
+		if remote && check != initiatorVerified {
 			return rejection(federationproblem.InitiatorMismatchError)
 		}
 		if stored.SourceCountryShardID != command.InitiatorCountryShardID ||
@@ -211,7 +239,9 @@ func (e *Executor) executeInTx(
 	var response Response
 	initiator, ok := entry.initiator(command)
 	switch {
-	case remote && !verified:
+	case remote && check == initiatorNotHeld:
+		return rejection(federationproblem.InitiatorMismatchError)
+	case remote && check == initiatorWithoutNumber:
 		response, err = rejection(federationproblem.InitiatorMismatchError)
 	case !ok || !initiator.valid():
 		details := problem.ValidationFailedError
@@ -232,19 +262,9 @@ func (e *Executor) executeInTx(
 			response, err = rejection(federationproblem.InitiatorMismatchError)
 			break
 		}
-		// TEMPORARY(T32): a sender's transaction named the initiator's
-		// number until here.
-		if err := shardtx.Use(ctx, tx, number); err != nil {
-			return Response{}, err
-		}
 		response, err = runHandler(ctx, tx, entry.handler, command)
 	}
 	if err != nil {
-		return Response{}, err
-	}
-	// TEMPORARY(T32): a handler that wrote a second local account's rows left
-	// its number named.
-	if err := shardtx.Use(ctx, tx, number); err != nil {
 		return Response{}, err
 	}
 	if _, err := q.RecordFederationCommandResult(ctx,

@@ -50,12 +50,27 @@ func newID(t *testing.T) pgtype.UUID {
 // Commands come from sgp, which the directory says homes every Hub user.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newFixtureIn(t, shardtest.Number)
+}
+
+// newFixtureIn is newFixture for an agency of the country_shard number.
+func newFixtureIn(t *testing.T, number int32) *fixture {
+	t.Helper()
 	databaseURL := os.Getenv("TENANT_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner := shardtest.OwnerPool(t, databaseURL)
+	ownerConfig, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shardtest.Name(ownerConfig, number)
+	owner, err := pgxpool.NewWithConfig(ctx, ownerConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(owner.Close)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)

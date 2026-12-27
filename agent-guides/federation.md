@@ -269,22 +269,29 @@ command-result ledger at the authority; no per-feature reliability protocol.
   - `Request.AggregateID`, kind, and idempotency key identify the operation;
     `RequestDigest` covers the caller's request, not ids minted into the
     payload.
-  - A local authority runs in process, in the transaction that creates and
-    resolves the operation. Otherwise the sender commits the pending operation
-    and posts to the relay `POST /mesh/commands/execute`, which resolves the
-    authority principal to `destination_country_shard_id` and its tenant, and
-    executes in mesh-api for its own tenant or forwards to that tenant's peer
+  - A local authority with the initiator's number runs in the transaction that
+    creates and resolves the operation. For every other authority the sender
+    commits the pending operation first and records the outcome after the
+    execution, both with the initiator's number: a local authority with another
+    number runs in process (CS-MSG-005); else the sender posts to the relay
+    `POST /mesh/commands/execute`, which resolves the authority principal to
+    `destination_country_shard_id` and its tenant, and executes in mesh-api for
+    its own tenant or forwards to that tenant's peer
     `POST /api/mesh/commands/execute`. On `421` the relay loads the table again
-    and repeats once; after that the normal retry applies.
-  - A `Handler` gets the transaction; its writes, audit, and outbox events
-    commit with the command result. `Rejected` rolls back its writes and stores
-    the problem as the deterministic outcome.
+    and repeats once; after that the normal retry applies. In-process and relay
+    execution share the states, recovery, and abandon rules.
+  - A `Handler` gets the transaction, which names the authority's number; its
+    writes, audit, and outbox events commit with the command result. It writes
+    no row of another account. `Rejected` rolls back its writes and stores the
+    problem as the deterministic outcome.
   - Register each kind with an `Initiator`: the acting Hub user, or the acting
     Org user's Org. The handler runs only when it has the source number — for
     an in-process or relay-local command by this tenant's database, for a
     peer's by the CS-MSG-003 checks, before the transaction — else the stored
     outcome is `403 federation-initiator-mismatch`. A check that cannot be made
-    is a temporary error and stores nothing. A stored outcome is not replayed
+    is a temporary error and stores nothing. A refusal of a tenant that does
+    not hold the source number is answered and not stored, so the holder of the
+    number can still run the command. A stored outcome is not replayed
     to a tenant that fails the checks.
   - `Request.Prepare` runs in the transaction that inserts a new pending
     operation, never on a replay. A problem it returns rolls back and answers

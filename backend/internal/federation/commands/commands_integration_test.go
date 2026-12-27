@@ -852,8 +852,8 @@ func rowNumbers(t *testing.T, owner *pgxpool.Pool, query string, args ...any) st
 	return numbers
 }
 
-// A local command writes the rows of both accounts in one transaction, each
-// with the number of the account that owns it.
+// A local command between two numbers writes the rows of each account in
+// transactions of its own, with that account's number.
 func TestLocalCommandBetweenTwoNumbers(t *testing.T) {
 	owner, app := integrationPools(t)
 	initiator := seedHubUserIn(t, owner, 2)

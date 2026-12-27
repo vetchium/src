@@ -80,8 +80,24 @@ type fixture struct {
 // Org, its audit events, and the command results afterwards.
 func newFixture(t testing.TB) *fixture {
 	t.Helper()
-	owner, app := integrationPools(t)
+	return newFixtureIn(t, shardtest.Number)
+}
+
+// newFixtureIn is newFixture for an Org of the country_shard number.
+func newFixtureIn(t testing.TB, number int32) *fixture {
+	t.Helper()
+	_, app := integrationPools(t)
+	config, err := pgxpool.ParseConfig(os.Getenv("TENANT_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shardtest.Name(config, number)
 	ctx := context.Background()
+	owner, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(owner.Close)
 	orgDID := newDID(t)
 	userID := newDID(t)
 	openingID := newDID(t)

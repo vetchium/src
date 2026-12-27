@@ -14,6 +14,7 @@ import (
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
 	"github.com/vetchium/src/typespec/orgs"
+	"github.com/vetchium/src/typespec/orgs/applications"
 	"github.com/vetchium/src/typespec/orgs/marketplace"
 	workspec "github.com/vetchium/src/typespec/orgs/marketplace/work"
 	"github.com/vetchium/src/typespec/problem"
@@ -30,9 +31,43 @@ func TestProviderWorkWritesTheClientsNumberIntegration(t *testing.T) {
 	client, _ := seedOrg(t, owner)
 	provider := newID(t)
 	engagement := seedEngagement(t, owner, client, provider)
+	_, work, interview := seedInterview(t, owner, client, provider, engagement)
+
+	registry := commands.NewRegistry()
+	Register(registry)
+	text := dbvalue.FormatUUID(work)
+	runCommand(t, app, registry, client, federationspec.WorkCancelInterviewKind, text,
+		cancelInterview(engagement, work, provider, 1))
+	shardtest.RequireWritten(t, owner, shardtest.Number,
+		[]string{"org_applications", "org_interviews", "org_application_history",
+			"audit_events", "federation_outbox"},
+		`SELECT xmin::text FROM vetchium.org_interviews
+        WHERE org_interview_id = $1`, interview)
+}
+
+func cancelInterview(
+	engagement, work, provider pgtype.UUID, number int32,
+) federationspec.WorkInterviewReferencePayload {
+	return federationspec.WorkInterviewReferencePayload{
+		WorkActor: federationspec.WorkActor{
+			EngagementID:   marketplace.EngagementID(dbvalue.FormatUUID(engagement)),
+			WorkID:         workspec.WorkID(dbvalue.FormatUUID(work)),
+			ProviderOrgDID: orgs.OrgDID(dbvalue.FormatUUID(provider)),
+			ActorEmail:     "panel@scouts.example",
+		},
+		InterviewNumber: applications.InterviewNumber(number),
+	}
+}
+
+// seedInterview seeds a scheduled interview of one of client's applications
+// that the engagement's provider performs, and returns the applicant, the id
+// of the routed work, and the interview.
+func seedInterview(
+	t *testing.T, owner *pgxpool.Pool, client, provider, engagement pgtype.UUID,
+) (pgtype.UUID, pgtype.UUID, pgtype.UUID) {
+	t.Helper()
 	user, opening, stage, applicant := newID(t), newID(t), newID(t), newID(t)
 	application, assignment, work, interview := newID(t), newID(t), newID(t), newID(t)
-	const actor = "panel@scouts.example"
 	hubUser := newID(t)
 	exec(t, owner, `INSERT INTO vetchium.org_users (org_user_id, org_did,
             email_address, org_user_state, preferred_language)
@@ -75,25 +110,7 @@ func TestProviderWorkWritesTheClientsNumberIntegration(t *testing.T) {
             performer_engagement_id)
         VALUES ($1, $2, 1, $3, now() + interval '1 day', 60, 'in_person',
             'Berlin', $4)`, interview, application, stage, engagement)
-
-	registry := commands.NewRegistry()
-	Register(registry)
-	text := dbvalue.FormatUUID(work)
-	runCommand(t, app, registry, client, federationspec.WorkCancelInterviewKind, text,
-		federationspec.WorkInterviewReferencePayload{
-			WorkActor: federationspec.WorkActor{
-				EngagementID:   marketplace.EngagementID(dbvalue.FormatUUID(engagement)),
-				WorkID:         workspec.WorkID(text),
-				ProviderOrgDID: orgs.OrgDID(dbvalue.FormatUUID(provider)),
-				ActorEmail:     actor,
-			},
-			InterviewNumber: 1,
-		})
-	shardtest.RequireWritten(t, owner, shardtest.Number,
-		[]string{"org_applications", "org_interviews", "org_application_history",
-			"audit_events", "federation_outbox"},
-		`SELECT xmin::text FROM vetchium.org_interviews
-        WHERE org_interview_id = $1`, interview)
+	return hubUser, work, interview
 }
 
 // elsewhere is a directory that homes every principal at usa1.

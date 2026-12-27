@@ -10,6 +10,8 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/shardtest"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	directoryspec "github.com/vetchium/src/typespec/directory"
 )
 
@@ -118,6 +120,9 @@ func TestExecutorChecksTheNumbersOfARemoteCommand(t *testing.T) {
 			t.Fatal("a misdirected command was recorded")
 		}
 	})
+	// A refusal that a tenant gets for a number it does not hold is not
+	// recorded: a late retry from the old tenant of a moved number must not
+	// answer the new holder's retry of the same command.
 	t.Run("a number of another tenant is refused", func(t *testing.T) {
 		before := calls.Load()
 		table := &staleTable{old: current, fresh: current}
@@ -126,9 +131,15 @@ func TestExecutorChecksTheNumbersOfARemoteCommand(t *testing.T) {
 		if err != nil || response.Status != 403 || calls.Load() != before {
 			t.Fatalf("response = %+v, err = %v", response, err)
 		}
-		if table.loads.Load() != 1 || ledgerRows(command) != 1 {
+		if table.loads.Load() != 1 || ledgerRows(command) != 0 {
 			t.Fatalf("loads = %d, rows = %d",
 				table.loads.Load(), ledgerRows(command))
+		}
+		command.SourceTenantID = "sgp"
+		response, err = execute(table, command)
+		if err != nil || response.Status != 201 ||
+			calls.Load() != before+1 || ledgerRows(command) != 1 {
+			t.Fatalf("right holder = %+v, err = %v", response, err)
 		}
 	})
 	t.Run("nothing is refused while the table cannot be loaded", func(t *testing.T) {
@@ -161,4 +172,38 @@ func TestExecutorChecksTheNumbersOfARemoteCommand(t *testing.T) {
 			t.Fatalf("old holder = %+v, err = %v", refused, err)
 		}
 	})
+}
+
+// An authority of another number whose transaction cannot begin has run
+// nothing, so the first attempt abandons the operation as an unsent one.
+func TestLocalCommandThatNeverStartedIsAbandoned(t *testing.T) {
+	owner, app := integrationPools(t)
+	initiator := seedHubUserIn(t, owner, 2)
+	authority := seedHubUserIn(t, owner, 3)
+	var calls atomic.Int32
+	registry := NewRegistry()
+	registry.Register(testKind, renameHandler(&calls),
+		func(Command) (Principal, bool) { return initiator, true })
+	closed, err := pgxpool.NewWithConfig(context.Background(), app.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	sender := newTestSender(app, NewExecutor(ExecutorConfig{
+		Pool: closed, TenantID: "sgp", Registry: registry,
+	}), &scriptedRelay{})
+	request := renameRequest(authority, "After", "local-command-never-started-1")
+	request.Owner = Owner{
+		Type: OwnerHubUser, ID: dbvalue.FormatUUID(initiator.DID),
+		CountryShardID: 2,
+	}
+	outcome, err := sender.Send(context.Background(), request)
+	if err != nil || outcome.State != StateUnavailable || calls.Load() != 0 {
+		t.Fatalf("outcome = %+v, err = %v", outcome, err)
+	}
+	if count := countRows(t, owner, `SELECT count(*)
+        FROM vetchium.federation_operations WHERE aggregate_id = $1`,
+		request.AggregateID); count != 0 {
+		t.Fatalf("operations = %d", count)
+	}
 }
