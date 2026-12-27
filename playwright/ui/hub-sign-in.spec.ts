@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { TestTenant } from "../lib/admin-db.ts";
-import { HUB_PORTAL } from "../lib/portals.ts";
+import { apiOrigin, HUB_PORTAL } from "../lib/portals.ts";
 import {
   chooseOption,
   cleanupBrowserIdempotency,
@@ -224,6 +224,25 @@ test("forgot password asks for the data country while no tenant can look account
   } finally {
     cleanupBrowserIdempotency("usa1", "hub:request-password-reset", keys);
   }
+});
+
+test("sign-in still works while the default tenant alone cannot look accounts up", async ({
+  hubUser,
+  page,
+}) => {
+  const user = await hubUser("usa1", { residentCountry: "US" });
+  await page.route(`${apiOrigin("sgp")}/api/hub/find-hub-account`, (route) =>
+    route.fulfill({
+      status: 503,
+      headers: { "Access-Control-Allow-Origin": HUB_PORTAL },
+    }),
+  );
+  const hosts = recordRegionalAPIHosts(page);
+  await page.goto(`${HUB_PORTAL}/login`);
+  await signIn(page, user);
+  expect(hosts.slice(0, 3)).toEqual(
+    (["sgp", "usa1", "usa1"] as const).map(apiHost),
+  );
 });
 
 test("a rate-limited lookup is shown, and no other tenant is asked", async ({

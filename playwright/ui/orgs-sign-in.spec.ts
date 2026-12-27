@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { TestTenant } from "../lib/admin-db.ts";
 import type { SignedUpOrg } from "../lib/orgs-api.ts";
 import { accountMenu, signOut } from "../lib/orgs-ui.ts";
-import { ORGS_PORTAL } from "../lib/portals.ts";
+import { apiOrigin, ORGS_PORTAL } from "../lib/portals.ts";
 import {
   chooseOption,
   cleanupBrowserIdempotency,
@@ -198,6 +198,25 @@ test("while no tenant can look domains up, the page asks for the data country an
   await chooseOption(page, location, "US East");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(accountMenu(page)).toBeVisible();
+});
+
+test("sign-in still works while the default tenant alone cannot look domains up", async ({
+  org,
+  page,
+}) => {
+  const signedUp = await org("usa1");
+  await page.route(`${apiOrigin("sgp")}/api/orgs/find-org`, (route) =>
+    route.fulfill({
+      status: 503,
+      headers: { "Access-Control-Allow-Origin": ORGS_PORTAL },
+    }),
+  );
+  const hosts = recordRegionalAPIHosts(page);
+  await page.goto(`${ORGS_PORTAL}/login`);
+  await signIn(page, signedUp);
+  expect(hosts.slice(0, 3)).toEqual(
+    (["sgp", "usa1", "usa1"] as const).map(apiHost),
+  );
 });
 
 test("a rate-limited lookup is shown, and no other tenant is asked", async ({

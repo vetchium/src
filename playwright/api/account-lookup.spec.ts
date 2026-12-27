@@ -16,7 +16,7 @@ import {
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { ciContainer } from "../lib/ci-stack.ts";
-import { signup } from "../lib/hub-signup.ts";
+import { login, signup } from "../lib/hub-signup.ts";
 import { cleanupOrg, OrgsAPI, signupOrg } from "../lib/orgs-api.ts";
 import { apiOrigin, HUB_PORTAL, ORGS_PORTAL } from "../lib/portals.ts";
 
@@ -239,6 +239,60 @@ test("a Hub lookup names the account's tenant, also while the address is pending
       `);
     }
     cleanupHubUser(email);
+    cleanupHubIdempotency(keys);
+    cleanupHubSignupDomain(domain);
+  }
+});
+
+test("during an email change both addresses find the account, and the current one signs in", async ({
+  request,
+}) => {
+  const domain = `e2e-${randomUUID()}.example.test`;
+  const current = `e2e+${randomUUID()}@${domain}`;
+  const next = `e2e+${randomUUID()}@${domain}`;
+  const keys: string[] = [];
+  let did = "";
+  let donorDID = "";
+  try {
+    seedHubSignupDomain(domain, "sgp");
+    const user = await signup(request, "sgp", current, keys);
+    did = user.hubUserDID;
+    // A second account lends its claim, so that the directory holds for the
+    // first one what an unfinished change holds: the current address and,
+    // as a pending claim, the new one.
+    donorDID = (await signup(request, "sgp", next, keys)).hubUserDID;
+    globalSQLScalar(`
+      SET session_replication_role = replica;
+      UPDATE vetchium.hub_account_email_claims
+      SET hub_user_did = ${sqlLiteral(did)}::uuid,
+          state = 'pending_change', change_id = gen_random_uuid()
+      WHERE hub_user_did = ${sqlLiteral(donorDID)}::uuid;
+      SET session_replication_role = DEFAULT;
+    `);
+
+    moveGlobalPrincipal("hub", did, "deu");
+    for (const address of [current, next]) {
+      expect(await tenantOfAddress(request, "sgp", address)).toBe("deu");
+    }
+    moveGlobalPrincipal("hub", did, "sgp");
+    for (const address of [current, next]) {
+      expect(await tenantOfAddress(request, "sgp", address)).toBe("sgp");
+    }
+    await login(request, "sgp", current, user.password);
+  } finally {
+    if (donorDID !== "") {
+      globalSQLScalar(`
+        SET session_replication_role = replica;
+        UPDATE vetchium.hub_account_email_claims
+        SET hub_user_did = ${sqlLiteral(donorDID)}::uuid,
+            state = 'active', change_id = NULL
+        WHERE hub_user_did = ${sqlLiteral(did)}::uuid
+          AND state = 'pending_change';
+        SET session_replication_role = DEFAULT;
+      `);
+    }
+    cleanupHubUser(current);
+    cleanupHubUser(next);
     cleanupHubIdempotency(keys);
     cleanupHubSignupDomain(domain);
   }

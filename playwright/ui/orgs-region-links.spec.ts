@@ -23,6 +23,10 @@ const invalidLinks = [
     query: `country=SG&location=nowhere&token=${token}`,
   },
   {
+    name: "an unknown country",
+    query: `country=XX&location=singapore&token=${token}`,
+  },
+  {
     name: "a location that does not hold the country",
     query: `country=DE&location=singapore&token=${token}`,
   },

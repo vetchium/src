@@ -1,7 +1,7 @@
 # Country shards build progress
 
 branch: country-shards
-current: T28
+current: T29
 phase: implement
 
 ## Tasks
@@ -44,7 +44,7 @@ T24 done API: Find the tenant of an account before sign-in
 T25 done Hub portal: Sign in without a region
 T26 done Hub portal: Sign up by country
 T27 done Orgs portal: Sign up by country and sign in by domain
-T28 todo Playwright: Cover signup and sign-in across tenants
+T28 done Playwright: Cover signup and sign-in across tenants
 
 ### M5 Messages between accounts
 

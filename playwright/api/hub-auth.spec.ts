@@ -808,6 +808,27 @@ test("Hub signup, sessions, profile, passwords, and TFA work together", async ({
   }
 });
 
+test("a session of one tenant is refused by every other tenant", async ({
+  request,
+}) => {
+  const email = `e2e+${randomUUID()}@test.test`;
+  try {
+    const user = seedActiveHubUser("sgp", email, "One Tenant");
+    for (const tenant of ["usa1", "deu", "ind1"] as const) {
+      await expectProblem(
+        await new HubAPI(request, tenant).myInfo(user.sessionToken),
+        401,
+        "vetchium-problem-details/hub-authentication-required",
+      );
+    }
+    expect(
+      (await new HubAPI(request, "sgp").myInfo(user.sessionToken)).status(),
+    ).toBe(200);
+  } finally {
+    cleanupHubUser(email, "sgp");
+  }
+});
+
 test("Hub authentication endpoints reject malformed and unauthenticated requests", async ({
   request,
 }) => {
