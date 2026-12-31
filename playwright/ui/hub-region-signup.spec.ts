@@ -48,6 +48,11 @@ function dataLocation(page: Page) {
   return page.getByRole("combobox", { name: "Location of your data" });
 }
 
+/** The value the location field shows; its options render outside `main`. */
+function chosenLocation(page: Page, label: string) {
+  return page.getByRole("main").getByTitle(label, { exact: true });
+}
+
 async function expectOfferedLocations(page: Page, labels: string[]) {
   await dataLocation(page).click();
   await expect(
@@ -74,10 +79,11 @@ test("signup states where the chosen country's data is stored, and asks only whe
 
   // Two tenants hold Canada in CI; the table lists the preferred one first.
   await chooseResidentCountry(page, "Canada");
-  await expect(storage(page)).toHaveText(storedIn("US East"));
+  await expect(chosenLocation(page, "US East")).toBeVisible();
+  await expect(storage(page)).toHaveCount(0);
   await expectOfferedLocations(page, ["US East", "Singapore"]);
   await chooseOption(page, dataLocation(page), "Singapore");
-  await expect(storage(page)).toHaveText(storedIn("Singapore"));
+  await expect(chosenLocation(page, "Singapore")).toBeVisible();
 
   // A country with one tenant states its location and asks nothing.
   await chooseResidentCountry(page, "India");
@@ -141,12 +147,6 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
     await expect(
       page.getByRole("heading", { name: "Check your email" }),
     ).toBeFocused();
-    // The form stays mounted, hidden, with the same sentence.
-    await expect(
-      page
-        .getByText(storedIn("Singapore"), { exact: true })
-        .filter({ visible: true }),
-    ).toBeVisible();
     expect(new Set(hosts)).toEqual(new Set(["sgp.api.vetchium.localhost"]));
 
     const mailbox = `${MAILPIT_ORIGIN}/view/latest.txt?query=${encodeURIComponent(
@@ -179,9 +179,6 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
       }
     });
     await link.goto(`${HUB_PORTAL}/complete-signup?${place}&token=${token}`);
-    await expect(
-      link.getByText(storedIn("Singapore"), { exact: true }),
-    ).toBeVisible();
     await expect(
       link.getByText(`Creating account for ${email}`, { exact: true }),
     ).toBeVisible();

@@ -211,15 +211,6 @@ export function CompleteSignupPage() {
                 column={1}
                 items={[
                   {
-                    key: "domain",
-                    label: t("fields.domain"),
-                    children: (
-                      <Typography.Text strong data-testid="signup-domain">
-                        {details.data.domain}
-                      </Typography.Text>
-                    ),
-                  },
-                  {
                     key: "expires",
                     label: t("completeSignup.expires"),
                     children: (
@@ -294,6 +285,7 @@ export function CompleteSignupPage() {
                 <Form.Item
                   name="password"
                   label={t("fields.newPassword")}
+                  extra={t("completeSignup.passwordRule")}
                   rules={[
                     {
                       required: true,

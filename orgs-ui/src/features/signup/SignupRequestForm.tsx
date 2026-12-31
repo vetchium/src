@@ -1,11 +1,11 @@
 import { useMutation } from "@tanstack/react-query";
+import { CheckEmail } from "@vetchium/portal-ui/check-email";
 import { DataLocation } from "@vetchium/portal-ui/data-location";
 import { useIdempotencyKey } from "@vetchium/portal-ui/idempotency";
 import { localized } from "@vetchium/portal-ui/localized";
 import { findRegion } from "@vetchium/portal-ui/region-selection";
 import { countryTenants } from "@vetchium/portal-ui/regions";
 import {
-  Alert,
   Button,
   Flex,
   Form,
@@ -47,8 +47,15 @@ const localPartID = "signup-local-part";
 const locationTranslations = {
   location: "signup.location",
   stored: "signup.stored",
-  staysPut: "signup.staysPut",
   locationNames: "location",
+} as const;
+
+const checkEmailTranslations = {
+  title: "signup.sent.title",
+  sent: "signup.sent.description",
+  help: "signup.sent.help",
+  wrongAddress: "signup.sent.wrongAddress",
+  correct: "signup.sent.correct",
 } as const;
 
 /** The tenants that hold `country` and accept Org signup, the preferred one
@@ -63,12 +70,18 @@ function eligibleRegions(country: string | undefined) {
 /** Asks the tenant for the data country for the DNS instructions and the
  * private signup link. The domain fixes the address's domain, because the
  * signup claims exactly the address's domain. */
-export function SignupRequestForm({ onSent }: { onSent: () => void }) {
+export function SignupRequestForm({
+  onSentChange,
+}: {
+  onSentChange: (sent: boolean) => void;
+}) {
   const { t } = useTranslation();
   const { language } = usePreferences();
   const [form] = Form.useForm<RequestValues>();
   const country = Form.useWatch("data_country", form);
   const [chosen, setChosen] = useState<string>();
+  // The form store keeps what was typed while the sent page replaces the form.
+  const [correcting, setCorrecting] = useState(false);
   const options = eligibleRegions(country);
   const selected =
     options.find((region) => region.tenantId === chosen) ?? options[0];
@@ -108,7 +121,7 @@ export function SignupRequestForm({ onSent }: { onSent: () => void }) {
     onSuccess: () => {
       key.rotate();
       lastPayload.current = null;
-      onSent();
+      onSentChange(true);
     },
     onError: (error) => {
       if (isDefiniteRefusal(error)) key.rotate();
@@ -125,33 +138,49 @@ export function SignupRequestForm({ onSent }: { onSent: () => void }) {
   if (signup.isSuccess && signup.variables !== undefined) {
     const sent = signup.variables.request;
     return (
-      <Flex orientation="vertical" gap="middle" data-testid="signup-sent">
-        <Alert
-          type="success"
-          showIcon
-          title={t("signup.sent.title")}
-          description={t("signup.sent.description", {
-            email: sent.email_address,
-          })}
-        />
-        <Typography.Paragraph>
-          <Typography.Text strong>{t("signup.sent.dnsTitle")}</Typography.Text>{" "}
-          {t("signup.sent.dnsBody", {
-            domain: signupDomain(sent.email_address),
-          })}
-        </Typography.Paragraph>
-        <Typography.Paragraph>
-          <Typography.Text strong>{t("signup.sent.linkTitle")}</Typography.Text>{" "}
-          {t("signup.sent.linkBody")}
-        </Typography.Paragraph>
-        <Typography.Paragraph type="secondary">
-          {t("signup.sent.next")}
-        </Typography.Paragraph>
-      </Flex>
+      <div data-testid="signup-sent">
+        <CheckEmail
+          email={sent.email_address}
+          onCorrect={() => {
+            signup.reset();
+            setCorrecting(true);
+            onSentChange(false);
+          }}
+          translations={checkEmailTranslations}
+        >
+          <Steps
+            orientation="vertical"
+            size="small"
+            items={[
+              // Both are instructions to read now, so neither is dimmed.
+              {
+                status: "process",
+                title: t("signup.sent.record.title"),
+                content: (
+                  <Typography.Text>
+                    {t("signup.sent.record.content", {
+                      domain: signupDomain(sent.email_address),
+                    })}
+                  </Typography.Text>
+                ),
+              },
+              {
+                status: "process",
+                title: t("signup.sent.complete.title"),
+                content: (
+                  <Typography.Text>
+                    {t("signup.sent.complete.content")}
+                  </Typography.Text>
+                ),
+              },
+            ]}
+          />
+        </CheckEmail>
+      </div>
     );
   }
 
-  const shownDomain = domain ?? t("signup.steps.yourDomain");
+  const shownDomain = domain ?? t("signup.yourDomain");
   return (
     <Flex orientation="vertical" gap="middle">
       <APIErrorAlert error={signup.error} />
@@ -178,7 +207,7 @@ export function SignupRequestForm({ onSent }: { onSent: () => void }) {
           ]}
         >
           <Select
-            autoFocus
+            autoFocus={!correcting}
             showSearch={{ optionFilterProp: "label" }}
             placeholder={t("signup.countryPlaceholder")}
             options={countryOptions(language)}
@@ -221,7 +250,7 @@ export function SignupRequestForm({ onSent }: { onSent: () => void }) {
             },
           ]}
         >
-          <Input autoComplete="off" inputMode="url" />
+          <Input autoComplete="off" inputMode="url" autoFocus={correcting} />
         </Form.Item>
         <Form.Item
           label={t("signup.emailLabel")}
@@ -265,47 +294,13 @@ export function SignupRequestForm({ onSent }: { onSent: () => void }) {
                 }),
               ]}
             >
-              <Input
-                id={localPartID}
-                autoComplete="off"
-                disabled={domain === null}
-              />
+              <Input id={localPartID} autoComplete="off" />
             </Form.Item>
             <Space.Addon data-testid="signup-email-domain">
               @{shownDomain}
             </Space.Addon>
           </Space.Compact>
         </Form.Item>
-        <Typography.Paragraph strong>
-          {t("signup.steps.title")}
-        </Typography.Paragraph>
-        <div data-testid="signup-steps">
-          <Steps
-            orientation="vertical"
-            size="small"
-            items={[
-              {
-                status: "wait",
-                title: t("signup.steps.emails.title"),
-                content: t("signup.steps.emails.content", {
-                  domain: shownDomain,
-                }),
-              },
-              {
-                status: "wait",
-                title: t("signup.steps.record.title"),
-                content: t("signup.steps.record.content", {
-                  domain: shownDomain,
-                }),
-              },
-              {
-                status: "wait",
-                title: t("signup.steps.complete.title"),
-                content: t("signup.steps.complete.content"),
-              },
-            ]}
-          />
-        </div>
         <Button
           type="primary"
           htmlType="submit"

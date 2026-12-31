@@ -192,9 +192,6 @@ test("completion shows the link's address and asks only for a password, twice", 
   await expect(
     page.getByText(`Creating account for ${address}`, { exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByText("Your data will be stored in US East.", { exact: true }),
-  ).toBeVisible();
   await expect(page.locator("form input:visible")).toHaveCount(2);
   await expect(passwordField(page)).toBeFocused();
   for (const field of [passwordField(page), confirmation(page)]) {

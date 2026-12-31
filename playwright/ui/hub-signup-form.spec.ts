@@ -61,9 +61,6 @@ const location = (page: Page) =>
   page.getByRole("combobox", { name: "Location of your data" });
 const storage = (page: Page) => page.getByTestId("signup-location");
 const storedIn = (place: string) => `Your data will be stored in ${place}.`;
-// The form stays mounted, hidden, behind the page that says a link was sent.
-const sentStorage = (page: Page, place: string) =>
-  page.getByText(storedIn(place), { exact: true }).filter({ visible: true });
 const send = (page: Page) =>
   page.getByRole("button", { name: "Email me a link" }).click();
 
@@ -178,7 +175,7 @@ test("each signup field explains itself to the keyboard and the pointer", async 
   // What the country decides is stated before one is chosen.
   await expect(
     page.getByText(
-      "Choose the country where you live. It decides where we store your account and profile.",
+      "The country where you live decides where we store your account and profile.",
     ),
   ).toBeVisible();
   await expect(storage(page)).toHaveCount(0);
@@ -197,14 +194,13 @@ test("a changed country moves the second request to its tenant", async ({
   await expect(
     page.getByRole("heading", { name: "Check your email" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Use a different email" }).click();
+  await page.getByRole("button", { name: "Correct it" }).click();
   await searchAndChooseOption(page, country(page), "India");
   await expect(storage(page)).toHaveText(storedIn("India"));
   await send(page);
   await expect(
     page.getByRole("heading", { name: "Check your email" }),
   ).toBeVisible();
-  await expect(sentStorage(page, "India")).toBeVisible();
 
   expect(requests.map((request) => new URL(request.url()).host)).toEqual([
     "sgp.api.vetchium.localhost",
@@ -239,7 +235,7 @@ test("the header's language when sent is the email's language, with no second la
   });
 });
 
-test("a sent link offers no second send, only the filled form again", async ({
+test("a sent link offers no second send, only a correction of the address", async ({
   page,
 }) => {
   const requests = await stubSignup(
@@ -251,7 +247,7 @@ test("a sent link offers no second send, only the filled form again", async ({
   await send(page);
   await expect(
     page.getByText(
-      "If typo@example.com can be used, a link to finish signup is on its way.",
+      "We are emailing a link to typo@example.com. Open it to continue.",
     ),
   ).toBeVisible();
   await expect(email(page)).toHaveCount(0);
@@ -262,10 +258,10 @@ test("a sent link offers no second send, only the filled form again", async ({
     ),
   ).toBeVisible();
   await expect(page.getByRole("main").getByRole("button")).toHaveText([
-    "Use a different email",
+    "Correct it",
   ]);
 
-  await page.getByRole("button", { name: "Use a different email" }).click();
+  await page.getByRole("button", { name: "Correct it" }).click();
   await expect(email(page)).toBeFocused();
   await expect(email(page)).toHaveValue("typo@example.com");
   await expect(name(page)).toHaveValue(" Example Person ");
@@ -318,7 +314,6 @@ test("after a location refuses signup, another can be chosen", async ({
   await expect(
     page.getByRole("heading", { name: "Check your email" }),
   ).toBeVisible();
-  await expect(sentStorage(page, "Singapore")).toBeVisible();
   expect(new URL(requests[1]?.url() ?? "").host).toBe(
     "sgp.api.vetchium.localhost",
   );

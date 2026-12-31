@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
+import { CheckEmail } from "@vetchium/portal-ui/check-email";
 import { DataLocation } from "@vetchium/portal-ui/data-location";
 import { fieldErrors, localized } from "@vetchium/portal-ui/localized";
-import { findRegion } from "@vetchium/portal-ui/region-selection";
 import {
   Button,
   Card,
@@ -27,12 +27,18 @@ import { isProblem } from "../api/client";
 import { hubAPI } from "../api/hub";
 import { useIdempotencyKey } from "../api/idempotency";
 import { usePreferences } from "../app/PreferencesContext";
-import { regionTable } from "../app/regions";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { FieldLabel } from "../components/common/FieldLabel";
-import { CheckEmail } from "../features/signup/CheckEmail";
 import { eligibleRegions } from "../features/signup/regions";
 import { countryOptions } from "../i18n/countries";
+
+const checkEmailTranslations = {
+  title: "signup.sentTitle",
+  sent: "signup.sentBody",
+  help: "signup.sentHelp",
+  wrongAddress: "signup.wrongAddress",
+  correct: "signup.correctAddress",
+} as const;
 
 const locationTranslations = {
   location: "signup.location",
@@ -117,14 +123,14 @@ export function SignupPage() {
       {sent === undefined ? null : (
         <CheckEmail
           email={sent.values.email_address.trim()}
-          location={findRegion(regionTable, sent.tenantId)?.location ?? ""}
-          onDifferentEmail={() => {
+          onCorrect={() => {
             setSent(undefined);
             setEditingEmail(true);
           }}
+          translations={checkEmailTranslations}
         />
       )}
-      {/* Kept mounted so "Use a different email" finds what was typed. */}
+      {/* Kept mounted so correcting the address finds what was typed. */}
       <div hidden={sent !== undefined}>
         <Flex vertical gap="middle">
           <div>

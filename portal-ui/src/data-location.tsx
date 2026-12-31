@@ -8,16 +8,14 @@ export interface DataLocationTranslations {
   location: string;
   /** Where the data is stored, interpolating `location`. */
   stored: string;
-  /** That a later edit of the profile does not move the data. */
-  staysPut?: string;
   /** The key prefix of location names, before `.<location>`. */
   locationNames: string;
 }
 
 /**
- * Where signup stores the data of the chosen country (CS-SGN-001). The
- * location is a choice only when `regions`, the tenants that can take this
- * signup, has several.
+ * Where signup stores the data of the chosen country (CS-SGN-001): a choice
+ * when `regions`, the tenants that can take this signup, has several, else a
+ * statement.
  */
 export function DataLocation({
   regions,
@@ -36,32 +34,33 @@ export function DataLocation({
   const id = useId();
   const name = (region: PortalRegion) =>
     t(`${translations.locationNames}.${region.location}`);
-  return (
-    <div>
-      {regions.length > 1 ? (
-        <Form.Item label={t(translations.location)} htmlFor={id}>
-          <Select
-            id={id}
-            disabled={disabled}
-            value={selected.tenantId}
-            onChange={onSelect}
-            options={regions.map((region) => ({
-              value: region.tenantId,
-              label: name(region),
-            }))}
-          />
-        </Form.Item>
-      ) : null}
-      <Typography.Paragraph
-        type="secondary"
-        data-testid="signup-location"
+  if (regions.length > 1) {
+    return (
+      <Form.Item
+        label={t(translations.location)}
+        htmlFor={id}
         style={{ marginBottom: 0 }}
       >
-        {t(translations.stored, { location: name(selected) })}
-        {translations.staysPut === undefined
-          ? null
-          : ` ${t(translations.staysPut)}`}
-      </Typography.Paragraph>
-    </div>
+        <Select
+          id={id}
+          disabled={disabled}
+          value={selected.tenantId}
+          onChange={onSelect}
+          options={regions.map((region) => ({
+            value: region.tenantId,
+            label: name(region),
+          }))}
+        />
+      </Form.Item>
+    );
+  }
+  return (
+    <Typography.Paragraph
+      type="secondary"
+      data-testid="signup-location"
+      style={{ marginBottom: 0 }}
+    >
+      {t(translations.stored, { location: name(selected) })}
+    </Typography.Paragraph>
   );
 }

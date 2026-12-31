@@ -199,60 +199,45 @@ export const de = {
   },
   signup: {
     countryHelp:
-      "Wo die Organisation ihren Sitz hat. Neue Stellenanzeigen übernehmen es als Land der Beschäftigung.",
+      "Das Land, in dem die Organisation ihren Sitz hat, bestimmt, wo wir ihre Daten speichern.",
     countryPlaceholder: "Land auswählen",
     countryNotOpen:
       "In diesem Land können sich noch keine Organisationen registrieren.",
     location: "Standort Ihrer Daten",
     stored:
       "Die Daten Ihrer Organisation werden hier gespeichert: {{location}}.",
-    staysPut:
-      "Ändern Sie später das Land der Organisation, bleiben ihre Daten dort.",
     noRegions: "Derzeit können sich keine Organisationen registrieren.",
     documentTitle: "Registrieren | Vetchium für Organisationen",
     title: "Organisation registrieren",
     description:
-      "Ihre Organisation wird über ihre Domain erkannt. Um zu belegen, dass sie die Domain verwaltet, veröffentlichen Sie einen DNS-Eintrag, den wir Ihnen senden.",
+      "Ihre Organisation wird über ihre Domain erkannt. Um zu belegen, dass sie die Domain verwaltet, veröffentlichen Sie einen DNS-Eintrag, den wir Ihnen per E-Mail senden.",
     requester:
-      "Das sollte die Person übernehmen, die die Domain für die Organisation verwaltet, meist die IT. Wer die Registrierung abschließt, wird der erste Superadmin der Organisation.",
+      "Wer die Registrierung abschließt, wird der erste Superadmin der Organisation.",
     domainHelp:
       "Die Domain in den E-Mail-Adressen Ihrer Organisation, etwa example.com, ohne www oder https.",
     emailLabel: "Ihre E-Mail-Adresse",
     emailHelp:
-      "Sie müssen E-Mails an diese Adresse lesen können. Sie werden der erste Superadmin der Organisation.",
-    steps: {
-      title: "So geht es weiter",
-      yourDomain: "Ihre Domain",
-      emails: {
-        title: "Wir senden Ihnen zwei E-Mails",
-        content:
-          "Eine enthält einen DNS-TXT-Eintrag für {{domain}}; Sie können sie an die Person weiterleiten, die das DNS der Domain verwaltet. Die andere enthält Ihren privaten Registrierungslink; leiten Sie sie nicht weiter.",
-      },
-      record: {
-        title: "TXT-Eintrag veröffentlichen",
-        content:
-          "Fügen Sie den Eintrag dem DNS von {{domain}} hinzu. Damit belegen Sie, dass Ihre Organisation die Domain verwaltet. DNS-Änderungen können einige Stunden brauchen, bis sie sichtbar sind.",
-      },
-      complete: {
-        title: "Privaten Link öffnen und Passwort festlegen",
-        content:
-          "Sobald der Eintrag sichtbar ist, öffnen Sie den Link, benennen die Organisation und legen Ihr Passwort fest. Beim Absenden wird der Eintrag erneut geprüft.",
-      },
-    },
+      "An diese Adresse senden wir den DNS-Eintrag und Ihren privaten Registrierungslink.",
+    yourDomain: "Ihre Domain",
     action: "Registrierungs-E-Mails senden",
     haveAccount: "Bereits registriert?",
     signIn: "Anmelden",
     sent: {
-      title: "Prüfen Sie Ihren Posteingang",
-      description:
-        "Falls sich {{email}} für die Registrierung eignet, sind zwei E-Mails an diese Adresse unterwegs.",
-      dnsTitle: "DNS-Anleitung.",
-      dnsBody:
-        "Diese E-Mail enthält den TXT-Eintrag, der für {{domain}} veröffentlicht werden muss. Sie können sie an die Person weiterleiten, die das DNS der Domain verwaltet.",
-      linkTitle: "Privater Registrierungslink.",
-      linkBody:
-        "Leiten Sie diese E-Mail nicht weiter. Jeder, der den Link hat, kann die Registrierung abschließen.",
-      next: "Öffnen Sie den privaten Link, sobald der Eintrag veröffentlicht ist, um die Organisation zu benennen und Ihr Passwort festzulegen.",
+      title: "E-Mails prüfen",
+      description: "Wir senden zwei E-Mails an <strong>{{email}}</strong>.",
+      record: {
+        title: "DNS-Eintrag veröffentlichen",
+        content:
+          "Eine E-Mail enthält einen TXT-Eintrag. Fügen Sie ihn dem DNS von {{domain}} hinzu, oder leiten Sie diese E-Mail an die Person weiter, die das DNS verwaltet. Es kann einige Stunden dauern, bis der Eintrag sichtbar ist.",
+      },
+      complete: {
+        title: "Privaten Registrierungslink öffnen",
+        content:
+          "Die andere E-Mail enthält den Link. Öffnen Sie ihn, wenn der Eintrag veröffentlicht ist. Benennen Sie dann die Organisation und legen Sie Ihr Passwort fest. Leiten Sie diese E-Mail nicht weiter: Jeder, der den Link hat, kann die Registrierung abschließen.",
+      },
+      help: "Die E-Mails können einige Minuten brauchen. Wenn sie nicht ankommen, sehen Sie im Spam-Ordner nach.",
+      wrongAddress: "Falsche Adresse?",
+      correct: "Korrigieren",
     },
   },
   terms: {
@@ -287,7 +272,9 @@ export const de = {
       "Dieser Registrierungslink ist unvollständig. Öffnen Sie den vollständigen Link aus der E-Mail.",
     startOver: "Neuen Registrierungslink anfordern",
     instructions:
-      "Veröffentlichen Sie diesen TXT-Eintrag im DNS von {{domain}}, benennen Sie dann die Organisation und legen Sie Ihr Passwort fest. Der Eintrag wird beim Absenden geprüft.",
+      "Veröffentlichen Sie diesen TXT-Eintrag im DNS von {{domain}}. Er belegt, dass Ihre Organisation die Domain verwaltet. Wir prüfen ihn beim Absenden.",
+    passwordRule:
+      "Mindestens 15 Zeichen. Ein paar zufällige Wörter eignen sich gut.",
     expires: "Link läuft ab",
     displayNameHelp:
       "Wird auf Vetchium angezeigt. Der Name muss nicht eindeutig sein.",
@@ -312,7 +299,7 @@ export const de = {
       absent: {
         title: "Der Eintrag ist noch nicht sichtbar.",
         description:
-          "DNS-Änderungen können einige Stunden brauchen, bis sie sichtbar sind. Wir empfehlen, zu warten und vor dem Absenden erneut zu prüfen. Sie können trotzdem jetzt absenden, aber die Registrierung gelingt erst, wenn der Eintrag sichtbar ist.",
+          "DNS-Änderungen können einige Stunden brauchen, bis sie sichtbar sind. Die Registrierung gelingt erst, wenn der Eintrag sichtbar ist.",
       },
       inconclusive: {
         title: "Der Eintrag konnte in Ihrem Browser nicht geprüft werden.",

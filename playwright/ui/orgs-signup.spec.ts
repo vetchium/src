@@ -1,5 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
-import { currentTermsVersion } from "typespec/orgs/auth/signup";
+import {
+  currentTermsVersion,
+  type RequestSignupRequest,
+} from "typespec/orgs/auth/signup";
 import {
   deleteOrgVerificationRecord,
   setOrgVerificationRecord,
@@ -51,7 +54,7 @@ const countryField = (page: Page) =>
   page.getByRole("combobox", { name: "Country" });
 
 const storedIn = (location: string) =>
-  `Your organization's data will be stored in ${location}. Changing the organization's country later does not move its data.`;
+  `Your organization's data will be stored in ${location}.`;
 
 async function signIn(
   page: Page,
@@ -89,15 +92,69 @@ test("signup states where the data is stored, and asks only when the country has
 
   // Two tenants hold Canada in CI; the table lists the preferred one first.
   await searchAndChooseOption(page, countryField(page), "Canada");
-  await expect(storage).toHaveText(storedIn("US East"));
+  const main = page.getByRole("main");
+  await expect(main.getByTitle("US East", { exact: true })).toBeVisible();
+  await expect(storage).toHaveCount(0);
   await chooseOption(page, location, "Singapore");
-  await expect(storage).toHaveText(storedIn("Singapore"));
+  await expect(main.getByTitle("Singapore", { exact: true })).toBeVisible();
 
   await page.getByLabel("Organization domain").fill("example.com");
   await page.getByLabel("Your email address").fill("it");
   await page.getByRole("button", { name: "Send signup emails" }).click();
   await expect(page.getByTestId("signup-sent")).toBeVisible();
   expect(requests).toEqual(["sgp.api.vetchium.localhost"]);
+});
+
+test("the page after signup says what to do, and lets a wrong address be corrected", async ({
+  page,
+}) => {
+  const requests: RequestSignupRequest[] = [];
+  await page.route("**/api/orgs/request-signup", async (route) => {
+    if (route.request().method() === "POST") {
+      requests.push(route.request().postDataJSON() as RequestSignupRequest);
+    }
+    await route.fulfill({
+      status: 202,
+      headers: { "Access-Control-Allow-Origin": ORGS_PORTAL },
+    });
+  });
+  await page.goto(`${ORGS_PORTAL}/signup`);
+  await searchAndChooseOption(page, countryField(page), "Singapore");
+  const domain = page.getByLabel("Organization domain");
+  const localPart = page.getByLabel("Your email address");
+  await domain.fill("example.com");
+  await localPart.fill("typo");
+  await page.getByRole("button", { name: "Send signup emails" }).click();
+
+  const sent = page.getByTestId("signup-sent");
+  await expect(
+    page.getByRole("heading", { name: "Check your email" }),
+  ).toBeFocused();
+  // The form's title and its sign-in link are gone with the form.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  await expect(page.getByText("Already signed up?")).toHaveCount(0);
+  await expect(
+    sent.getByText("We are sending two emails to typo@example.com."),
+  ).toBeVisible();
+  await expect(sent).toContainText("Publish the DNS record");
+  await expect(sent).toContainText("Add it to the DNS for example.com");
+  await expect(sent).toContainText("Open the private signup link");
+  await expect(sent.getByRole("button")).toHaveText(["Correct it"]);
+
+  await sent.getByRole("button", { name: "Correct it" }).click();
+  await expect(domain).toBeFocused();
+  await expect(domain).toHaveValue("example.com");
+  await expect(localPart).toHaveValue("typo");
+  await expect(page.getByTestId("signup-location")).toHaveText(
+    storedIn("Singapore"),
+  );
+  await localPart.fill("right");
+  await page.getByRole("button", { name: "Send signup emails" }).click();
+  await expect(sent).toContainText("right@example.com");
+  expect(requests.map((request) => request.email_address)).toEqual([
+    "typo@example.com",
+    "right@example.com",
+  ]);
 });
 
 // Both data countries of one tenant.
@@ -114,12 +171,13 @@ for (const [code, countryName] of [
     try {
       await page.goto(`${ORGS_PORTAL}/signup`);
 
-      // The steps explain the DNS proof before anything is sent.
-      await expect(page.getByTestId("signup-steps")).toContainText(
-        "Publish the TXT record",
-      );
+      // The page explains the DNS proof before anything is sent.
+      await expect(
+        page.getByText("you publish a DNS record that we email to you", {
+          exact: false,
+        }),
+      ).toBeVisible();
       const localPart = page.getByLabel("Your email address");
-      await expect(localPart).toBeDisabled();
       const domainField = page.getByLabel("Organization domain");
       await domainField.fill(domain.toUpperCase());
       // The country is required, so nothing is sent until it is chosen.
@@ -140,12 +198,10 @@ for (const [code, countryName] of [
       await expect(page.getByTestId("signup-email-domain")).toHaveText(
         `@${domain}`,
       );
-      await expect(page.getByTestId("signup-steps")).toContainText(domain);
       await localPart.fill("it");
       await page.getByRole("button", { name: "Send signup emails" }).click();
       const sent = page.getByTestId("signup-sent");
       await expect(sent).toContainText(emailAddress);
-      await expect(sent.getByRole("button")).toHaveCount(0);
       await expect(countryField(page)).toHaveCount(0);
 
       const value = recordValue(
@@ -228,10 +284,13 @@ test("the signup form validates the domain and the address's local part", async 
   await expect(
     page.getByText("Enter a domain such as example.com", { exact: false }),
   ).toBeVisible();
-  await expect(localPart).toBeDisabled();
+  // The address can be typed before the domain is right.
+  await localPart.fill("it");
+  await expect(page.getByTestId("signup-email-domain")).toHaveText(
+    "@your domain",
+  );
 
   await domain.fill(uniqueOrgDomain());
-  await expect(localPart).toBeEnabled();
   await localPart.fill("it@elsewhere.example");
   await expect(
     page.getByText("Enter only the part before the @."),

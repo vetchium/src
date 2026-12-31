@@ -190,58 +190,43 @@ export const en = {
   },
   signup: {
     countryHelp:
-      "Where the organization is based. New Openings start with it as the employing country.",
+      "The country where the organization is based decides where we store its data.",
     countryPlaceholder: "Select a country",
     countryNotOpen: "Organization signup isn't open in this country yet.",
     location: "Location of your data",
     stored: "Your organization's data will be stored in {{location}}.",
-    staysPut:
-      "Changing the organization's country later does not move its data.",
     noRegions: "Organization signup isn't open right now.",
     documentTitle: "Sign up | Vetchium for organizations",
     title: "Sign up your organization",
     description:
-      "Your organization is identified by its domain. To prove that it controls the domain, you publish a DNS record we send you.",
+      "Your organization is identified by its domain. To prove that it controls the domain, you publish a DNS record that we email to you.",
     requester:
-      "Whoever manages the domain for the organization, usually IT staff, should do this. The person who completes signup becomes the organization's first superadmin.",
+      "The person who completes signup becomes the organization's first superadmin.",
     domainHelp:
       "The domain in your organization's email addresses, such as example.com, without www or https.",
     emailLabel: "Your email address",
     emailHelp:
-      "You must be able to read mail at this address. You become the organization's first superadmin.",
-    steps: {
-      title: "What happens next",
-      yourDomain: "your domain",
-      emails: {
-        title: "We send you two emails",
-        content:
-          "One holds a DNS TXT record for {{domain}}; you can forward it to whoever manages the domain's DNS. The other holds your private signup link; do not forward it.",
-      },
-      record: {
-        title: "Publish the TXT record",
-        content:
-          "Add the record to the DNS for {{domain}}. This proves that your organization controls the domain. DNS changes can take a few hours to appear.",
-      },
-      complete: {
-        title: "Open the private link and set your password",
-        content:
-          "Once the record is visible, open the link, name the organization, and choose your password. The record is checked again when you submit.",
-      },
-    },
+      "We send the DNS record and your private signup link to this address.",
+    yourDomain: "your domain",
     action: "Send signup emails",
     haveAccount: "Already signed up?",
     signIn: "Sign in",
     sent: {
-      title: "Check your inbox",
-      description:
-        "If {{email}} can be used to sign up, two emails are on their way to it.",
-      dnsTitle: "DNS instructions.",
-      dnsBody:
-        "This email holds the TXT record to publish for {{domain}}. You can forward it to whoever manages the domain's DNS.",
-      linkTitle: "Private signup link.",
-      linkBody:
-        "Do not forward this email. Anyone with the link can complete the signup.",
-      next: "After the record is published, open the private link to name the organization and choose your password.",
+      title: "Check your email",
+      description: "We are sending two emails to <strong>{{email}}</strong>.",
+      record: {
+        title: "Publish the DNS record",
+        content:
+          "One email holds a TXT record. Add it to the DNS for {{domain}}, or forward that email to the person who manages the DNS. The record can take a few hours to appear.",
+      },
+      complete: {
+        title: "Open the private signup link",
+        content:
+          "The other email holds the link. Open it when the record is published, then name the organization and choose your password. Do not forward this email: anyone with the link can complete the signup.",
+      },
+      help: "The emails can take a few minutes. If they do not arrive, check your spam folder.",
+      wrongAddress: "Wrong address?",
+      correct: "Correct it",
     },
   },
   terms: {
@@ -276,7 +261,8 @@ export const en = {
       "This signup link is incomplete. Open the full link from the email.",
     startOver: "Request a new signup link",
     instructions:
-      "Publish this TXT record in the DNS for {{domain}}, then name the organization and choose your password. The record is checked when you submit.",
+      "Publish this TXT record in the DNS for {{domain}}. It proves that your organization controls the domain. We check it when you submit.",
+    passwordRule: "At least 15 characters. A few random words work well.",
     expires: "Link expires",
     displayNameHelp:
       "Shown to people on Vetchium. It does not have to be unique.",
@@ -300,7 +286,7 @@ export const en = {
       absent: {
         title: "The record is not visible yet.",
         description:
-          "DNS changes can take a few hours to appear. We recommend waiting and checking again before you submit. You can still submit now, but the signup only succeeds once the record is visible.",
+          "DNS changes can take a few hours to appear. Signup succeeds only when the record is visible.",
       },
       inconclusive: {
         title: "The record could not be checked from your browser.",

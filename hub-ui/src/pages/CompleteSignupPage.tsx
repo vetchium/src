@@ -174,30 +174,20 @@ export function CompleteSignupPage() {
             )}
           </Typography.Title>
           {!linkComplete ||
-          region === null ||
           emailAddress === undefined ||
           spent ||
           homedElsewhere ? null : (
-            <Flex vertical gap={4}>
-              <Typography.Text style={{ overflowWrap: "anywhere" }}>
-                {created ? (
-                  <strong>{emailAddress}</strong>
-                ) : (
-                  <Trans
-                    i18nKey="completeSignup.creatingFor"
-                    values={{ email: emailAddress }}
-                    components={{ strong: <strong /> }}
-                  />
-                )}
-              </Typography.Text>
-              {created ? null : (
-                <Typography.Text type="secondary">
-                  {t("signup.stored", {
-                    location: t(`location.${region.location}`),
-                  })}
-                </Typography.Text>
+            <Typography.Text style={{ overflowWrap: "anywhere" }}>
+              {created ? (
+                <strong>{emailAddress}</strong>
+              ) : (
+                <Trans
+                  i18nKey="completeSignup.creatingFor"
+                  values={{ email: emailAddress }}
+                  components={{ strong: <strong /> }}
+                />
               )}
-            </Flex>
+            </Typography.Text>
           )}
         </div>
         {!linkComplete ? (

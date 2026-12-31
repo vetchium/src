@@ -229,7 +229,6 @@ measurement shows that distance makes pages too slow. The costs are:
   the tenant.
 - The page shows the country where the tenant is. For example, data of France is
   stored in Germany today.
-- The page tells the user that a later profile edit does not move the data.
 - The signup request carries the data country. A tenant refuses a signup for a
   country that it does not hold.
 - A person can repeat the signup request with another country, for example to

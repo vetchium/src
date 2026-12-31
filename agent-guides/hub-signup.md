@@ -11,8 +11,9 @@ which owns the directory commands, digest key, and claim protocol.
   location field starts on the first one the country table lists. The preferred
   language is the header's language at submit; never ask for it again.
 - The page after submit offers no second send: a new request replaces the
-  token, so it ends the link whose email is still on its way. "Use a different
-  email" reopens the filled form.
+  token, so it ends the link whose email is still on its way. Its one action is
+  a small "Wrong address? Correct it", which reopens the filled form. Hub and
+  Orgs share this page (`@vetchium/portal-ui/check-email`).
 - Nothing typed leaves the browser, or enters a URL, before submit.
 - Send email, display name, and every later signup request only to the chosen
   region; it issues and redeems the verification link, which names the data

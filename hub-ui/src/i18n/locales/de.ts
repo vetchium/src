@@ -123,7 +123,7 @@ export const de = {
     countryHelp:
       "In Ihrem Profil sichtbar. Sie können sich trotzdem weltweit bewerben.",
     countryStorage:
-      "Wählen Sie das Land, in dem Sie wohnen. Es bestimmt, wo wir Ihr Konto und Ihr Profil speichern.",
+      "Das Land, in dem Sie wohnen, bestimmt, wo wir Ihr Konto und Ihr Profil speichern.",
     countryPlaceholder: "Land auswählen",
     location: "Standort Ihrer Daten",
     stored: "Ihre Daten werden hier gespeichert: {{location}}.",
@@ -131,10 +131,11 @@ export const de = {
     action: "Link per E-Mail senden",
     sentTitle: "E-Mails prüfen",
     sentBody:
-      "Wenn <strong>{{email}}</strong> verwendet werden kann, ist ein Link zum Abschluss der Registrierung unterwegs.",
+      "Wir senden einen Link an <strong>{{email}}</strong>. Öffnen Sie ihn, um fortzufahren.",
     sentHelp:
       "Die E-Mail kann einige Minuten brauchen. Wenn sie nicht ankommt, sehen Sie im Spam-Ordner nach.",
-    differentEmail: "Andere E-Mail verwenden",
+    wrongAddress: "Falsche Adresse?",
+    correctAddress: "Korrigieren",
     haveAccount: "Sie haben bereits ein Konto?",
     signin: "Anmelden",
     terms: "Allgemeine Geschäftsbedingungen",

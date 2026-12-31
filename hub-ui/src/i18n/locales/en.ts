@@ -116,7 +116,7 @@ export const en = {
     countryHelp:
       "Shown on your profile. You can still apply to jobs worldwide.",
     countryStorage:
-      "Choose the country where you live. It decides where we store your account and profile.",
+      "The country where you live decides where we store your account and profile.",
     countryPlaceholder: "Select a country",
     location: "Location of your data",
     stored: "Your data will be stored in {{location}}.",
@@ -124,10 +124,11 @@ export const en = {
     action: "Email me a link",
     sentTitle: "Check your email",
     sentBody:
-      "If <strong>{{email}}</strong> can be used, a link to finish signup is on its way.",
+      "We are emailing a link to <strong>{{email}}</strong>. Open it to continue.",
     sentHelp:
       "The email can take a few minutes. If it does not arrive, check your spam folder.",
-    differentEmail: "Use a different email",
+    wrongAddress: "Wrong address?",
+    correctAddress: "Correct it",
     haveAccount: "Already have an account?",
     signin: "Sign in",
     terms: "Terms and Conditions",

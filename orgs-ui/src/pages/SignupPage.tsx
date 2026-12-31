@@ -25,28 +25,27 @@ function SignupFlow() {
     <Card className="setup-card">
       <title>{t("signup.documentTitle")}</title>
       <Flex orientation="vertical" gap="large">
-        <div>
-          <Typography.Title level={1}>{t("signup.title")}</Typography.Title>
-          {!sent && (
-            <>
-              <Typography.Paragraph type="secondary">
-                {t("signup.description")}
-              </Typography.Paragraph>
-              <Typography.Paragraph type="secondary">
-                {t("signup.requester")}
-              </Typography.Paragraph>
-            </>
-          )}
-        </div>
+        {sent ? null : (
+          <div>
+            <Typography.Title level={1} style={{ marginTop: 0 }}>
+              {t("signup.title")}
+            </Typography.Title>
+            <Typography.Text type="secondary">
+              {t("signup.description")} {t("signup.requester")}
+            </Typography.Text>
+          </div>
+        )}
         {signupOpen ? (
-          <SignupRequestForm onSent={() => setSent(true)} />
+          <SignupRequestForm onSentChange={setSent} />
         ) : (
           <Alert type="info" showIcon title={t("signup.noRegions")} />
         )}
-        <Typography.Text>
-          {t("signup.haveAccount")}{" "}
-          <Link to={paths.login}>{t("signup.signIn")}</Link>
-        </Typography.Text>
+        {sent ? null : (
+          <Typography.Text>
+            {t("signup.haveAccount")}{" "}
+            <Link to={paths.login}>{t("signup.signIn")}</Link>
+          </Typography.Text>
+        )}
       </Flex>
     </Card>
   );

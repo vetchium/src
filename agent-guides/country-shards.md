@@ -136,11 +136,11 @@ when a task names a section. Mesh protocol rules are in
 ## Signup
 
 - **CS-SGN-001** Hub signup and the first step of Org signup ask for the primary
-  country. With one tenant the page shows the country where data is stored. With
-  several it also asks for the location. Hub signup says that the country where
-  the person lives decides where the data is stored, and nothing about later
-  edits of the profile. Org signup says that a later edit does not move the
-  data.
+  country. With one tenant the form states the location where data is stored.
+  With several it asks for the location instead. The form says that the country
+  where the person lives, or where the Org is based, decides where the data is
+  stored, and nothing about later edits. The pages after the form do not repeat
+  the location.
 - **CS-SGN-002** A signup request carries `data_country`. A tenant refuses one
   that it does not hold (`signup-country-not-available`).
 - **CS-SGN-003** A repeated request with another country ends the old request in
