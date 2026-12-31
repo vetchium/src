@@ -24,7 +24,21 @@ MESH_CLIENT_KEY_SECRET_NAME ?= $(REGION)_mesh_client_key
 MESH_SERVER_CERTIFICATE_SECRET_NAME ?= $(REGION)_mesh_server_certificate
 MESH_SERVER_KEY_SECRET_NAME ?= $(REGION)_mesh_server_key
 
-.PHONY: deploy deploy-global-coordinator
+.PHONY: deploy deploy-global-coordinator country-shards-apply country-shards-check
+
+# The coordinator's own container already holds its database password and the
+# country table, so the operator commands run inside it.
+country_shards = cid=$$(docker ps -q --filter \
+	"label=com.docker.swarm.service.name=global-coordinator_global-coordinator" | head -1); \
+	test -n "$$cid" || { echo "no running global coordinator task"; exit 1; }; \
+	docker exec "$$cid" /service country-shards $(1) \
+		-table /etc/vetchium/country-table.json
+
+country-shards-apply:
+	@$(call country_shards,apply)
+
+country-shards-check:
+	@$(call country_shards,check)
 
 deploy-global-coordinator:
 	@test -n "$(TAG)" || { echo "TAG is required, e.g. TAG=v1.2.3"; exit 1; }
@@ -64,8 +78,9 @@ deploy-global-coordinator:
 		printf '%s' "$$app_pw" | docker secret create "$$app_secret" - >/dev/null; \
 	fi
 	@config_hash=$$(sha256sum global-coordinator/config.json | cut -c1-12); \
+	table_hash=$$(sha256sum country-table.json | cut -c1-12); \
 	deploy_stack() { \
-		GLOBAL_COORDINATOR_CONFIG_HASH=$$config_hash REGISTRY=$(REGISTRY) TAG=$(TAG) \
+		GLOBAL_COORDINATOR_CONFIG_HASH=$$config_hash COUNTRY_TABLE_HASH=$$table_hash REGISTRY=$(REGISTRY) TAG=$(TAG) \
 			GLOBAL_COORDINATOR_PORT=$(GLOBAL_COORDINATOR_PORT) \
 			GLOBAL_POSTGRES_USER=$(GLOBAL_POSTGRES_USER) \
 			GLOBAL_POSTGRES_DB=$(GLOBAL_POSTGRES_DB) PGSSLMODE=$(PGSSLMODE) \
@@ -117,6 +132,8 @@ deploy-global-coordinator:
 		deploy_stack; \
 	fi
 	@echo "global-coordinator is running $(TAG)"
+	@$(call country_shards,check) || \
+		{ echo "review the differences above, then run: make country-shards-apply"; exit 1; }
 
 deploy:
 	@test -n "$(REGION)" || { echo "REGION is required, e.g. REGION=sgp"; exit 1; }
@@ -204,11 +221,11 @@ deploy:
 	@set -e; \
 	traefik_hash=$$(sha256sum $(REGION)/traefik.json | cut -c1-12); \
 	app_config_hash=$$(sha256sum $(REGION)/config.json | cut -c1-12); \
-	signup_regions_hash=$$(sha256sum signup-regions.json | cut -c1-12); \
+	country_table_hash=$$(sha256sum country-table.json | cut -c1-12); \
 	seaweedfs_entrypoint_hash=$$(sha256sum ../../dev/seaweedfs-entrypoint.sh | cut -c1-12); \
 	deploy_stack() { \
 		TRAEFIK_HASH=$$traefik_hash APP_CONFIG_HASH=$$app_config_hash \
-		SIGNUP_REGIONS_HASH=$$signup_regions_hash \
+		COUNTRY_TABLE_HASH=$$country_table_hash \
 		SEAWEEDFS_ENTRYPOINT_HASH=$$seaweedfs_entrypoint_hash \
 		REGISTRY=$(REGISTRY) TAG=$(TAG) PGSSLMODE=$(PGSSLMODE) \
 		POSTGRES_USER=$(POSTGRES_USER) POSTGRES_DB=$(POSTGRES_DB) \

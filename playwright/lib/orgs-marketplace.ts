@@ -20,7 +20,11 @@ import type {
   Listing,
   SearchListingsResponse,
 } from "typespec/orgs/marketplace/listings";
-import { globalSQLScalar, sqlLiteral, type TestTenant } from "./admin-db.ts";
+import {
+  moveGlobalPrincipal,
+  sqlLiteral,
+  type TestTenant,
+} from "./admin-db.ts";
 import { deleteOrgVerificationRecord } from "./dev-dns.ts";
 import type { Applicant } from "./hub-applicant.ts";
 import {
@@ -107,11 +111,16 @@ export interface Provider {
 export async function withProvider(
   request: ConstructorParameters<typeof OrgsAPI>[0],
   body: (provider: Provider) => Promise<void>,
-  options: { tenant?: TestTenant; silver?: boolean; name?: string } = {},
+  options: {
+    tenant?: TestTenant;
+    dataCountry?: string;
+    silver?: boolean;
+    name?: string;
+  } = {},
 ): Promise<void> {
   const tenant = options.tenant ?? "sgp";
   const api = new OrgsAPI(request, tenant);
-  const org = await signupOrg(api);
+  const org = await signupOrg(api, undefined, options.dataCountry);
   try {
     const owner = await loginOrg(api, org);
     if (options.silver !== false) await onSilver(api, owner);
@@ -211,19 +220,13 @@ export function unique(): string {
 }
 
 /**
- * Points the directory's route to an Org at `tenant`, so a command about the
- * Org goes there: `gone` never receives it, and a real tenant that does not
- * home the Org refuses it. Naming the current tenant changes nothing: the
- * directory refuses a new route version without a handover.
+ * Gives an Org a `country_shard` of `tenant` in the directory and clears every
+ * tenant's stored copy, so a command about the Org goes there: `gone` never
+ * receives it, and a real tenant that does not home the Org refuses it. Name
+ * the Org's own tenant to restore it.
  */
 export function setOrgHome(orgDID: string, tenant: string): void {
-  globalSQLScalar(
-    `UPDATE vetchium.org_principals
-     SET home_tenant_id = ${sqlLiteral(tenant)},
-       routing_version = routing_version + 1
-     WHERE org_did = ${sqlLiteral(orgDID)}::uuid
-       AND home_tenant_id <> ${sqlLiteral(tenant)}`,
-  );
+  moveGlobalPrincipal("org", orgDID, tenant);
 }
 
 export interface Pair {
@@ -241,6 +244,7 @@ export async function withPair(
     consumer?: TestTenant;
     provider?: TestTenant;
     capabilities?: Capability[];
+    providerCountry?: string;
   },
   body: (pair: Pair) => Promise<void>,
 ): Promise<void> {
@@ -261,7 +265,12 @@ export async function withPair(
           }
           await body({ consumer, provider });
         },
-        { tenant: options.provider ?? "deu" },
+        {
+          tenant: options.provider ?? "deu",
+          ...(options.providerCountry === undefined
+            ? {}
+            : { dataCountry: options.providerCountry }),
+        },
       );
     },
     { tenant: options.consumer ?? "sgp" },

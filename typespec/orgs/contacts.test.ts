@@ -177,8 +177,9 @@ test("agency event payloads name their fields", () => {
       agency_org_did: "y",
       hub_user_did: "z",
       present: false,
+      agency_message_count: -1,
     }),
-    ["agency_org_did", "hub_user_did"],
+    ["agency_org_did", "hub_user_did", "agency_message_count"],
   );
   assert.deepEqual(validateHubAccountDeletedPayload({ hub_user_did }), []);
   assert.deepEqual(validateHubAccountDeletedPayload({ hub_user_did: "z" }), [

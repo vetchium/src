@@ -28,7 +28,10 @@ import {
   hubAuditEventsByIdempotencyKey,
   hubAuditEventsForActor,
   hubUserDIDForHandle,
+  seedActiveHubUser,
   setHubUserState,
+  sqlLiteral,
+  sqlScalarForTenant,
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { HubAPI, hubIdempotencyKey, MAILPIT_ORIGIN } from "../lib/hub-api.ts";
@@ -84,7 +87,7 @@ test("Hub signup, sessions, profile, passwords, and TFA work together", async ({
       email_address: emailAddress,
       display_name: "Ada Lovelace",
       preferred_language: "de-DE" as const,
-      resident_country: "DE",
+      data_country: "SG",
     };
     const requested = await hub.post("/request-signup", signupRequest, {
       idempotencyKey: signupKey,
@@ -265,7 +268,7 @@ test("Hub signup, sessions, profile, passwords, and TFA work together", async ({
       handle: completed.handle,
       email_address: emailAddress,
       preferred_language: "de-DE",
-      resident_country: "DE",
+      resident_country: "SG",
       totp_enabled: false,
     });
     await expectProblem(
@@ -308,7 +311,7 @@ test("Hub signup, sessions, profile, passwords, and TFA work together", async ({
     ).toBe(204);
 
     const jobPath = "/set-preferred-job-countries";
-    expect(info.preferred_job_countries).toEqual(["DE"]);
+    expect(info.preferred_job_countries).toEqual(["SG"]);
     for (const countries of [
       ["ZZ"],
       ["IN", "IN"],
@@ -583,6 +586,15 @@ test("Hub signup, sessions, profile, passwords, and TFA work together", async ({
     expect(Number.isNaN(Date.parse(tfaAuditEvents[0]?.created_at ?? ""))).toBe(
       false,
     );
+    const tfaReplay = await hub.post(
+      "/login/tfa",
+      {
+        login_challenge_token: challenge.login_challenge_token,
+        totp_code: tfaCode,
+      },
+      { idempotencyKey: tfaKey },
+    );
+    expect(await responseJSON(tfaReplay)).toEqual(tfaSession);
     await expectProblem(
       await hub.post(
         "/login/tfa",
@@ -683,6 +695,15 @@ test("Hub signup, sessions, profile, passwords, and TFA work together", async ({
     ]) {
       expect(signInAuditText).not.toContain(sensitiveValue);
     }
+    const recoveryReplay = await hub.post(
+      "/login/recovery-code",
+      {
+        login_challenge_token: recoveryChallenge.login_challenge_token,
+        recovery_code: confirmation.recovery_codes[0],
+      },
+      { idempotencyKey: recoveryKey },
+    );
+    expect(await responseJSON(recoveryReplay)).toEqual(recovery);
     await expectProblem(
       await hub.post(
         "/login/recovery-code",
@@ -753,6 +774,17 @@ test("Hub signup, sessions, profile, passwords, and TFA work together", async ({
         )
       ).status(),
     ).toBe(204);
+    // The token is spent and the number is looked up again: the replay still
+    // returns the stored response.
+    expect(
+      (
+        await hub.post(
+          "/complete-password-reset",
+          { reset_token: resetToken, new_password: resetPassword },
+          { idempotencyKey: completeResetKey },
+        )
+      ).status(),
+    ).toBe(204);
     await expectProblem(
       await hub.post(
         "/complete-password-reset",
@@ -773,6 +805,27 @@ test("Hub signup, sessions, profile, passwords, and TFA work together", async ({
   } finally {
     cleanupHubUser(emailAddress);
     cleanupHubIdempotency(hub.idempotencyKeys);
+  }
+});
+
+test("a session of one tenant is refused by every other tenant", async ({
+  request,
+}) => {
+  const email = `e2e+${randomUUID()}@test.test`;
+  try {
+    const user = seedActiveHubUser("sgp", email, "One Tenant");
+    for (const tenant of ["usa1", "deu", "ind1"] as const) {
+      await expectProblem(
+        await new HubAPI(request, tenant).myInfo(user.sessionToken),
+        401,
+        "vetchium-problem-details/hub-authentication-required",
+      );
+    }
+    expect(
+      (await new HubAPI(request, "sgp").myInfo(user.sessionToken)).status(),
+    ).toBe(200);
+  } finally {
+    cleanupHubUser(email, "sgp");
   }
 });
 
@@ -909,7 +962,7 @@ test("Hub signup enforces the tenant domain and validates locale and country", a
           email_address: emailAddress,
           display_name: "Not Allowed",
           preferred_language: "en-US",
-          resident_country: "US",
+          data_country: "SG",
         },
         { idempotencyKey: hubIdempotencyKey() },
       ),
@@ -923,13 +976,13 @@ test("Hub signup enforces the tenant domain and validates locale and country", a
           email_address: emailAddress,
           display_name: " ",
           preferred_language: "fr-FR",
-          resident_country: "ZZ",
+          data_country: "ZZ",
         },
         { idempotencyKey: hubIdempotencyKey() },
       ),
       400,
       "vetchium-problem-details/validation-failed",
-      ["display_name", "preferred_language", "resident_country"],
+      ["display_name", "preferred_language", "data_country"],
     );
   } finally {
     cleanupHubUser(emailAddress);
@@ -962,7 +1015,7 @@ test("signup completion rechecks a revoked email domain", async ({
             email_address: email,
             display_name: "Pending User",
             preferred_language: "en-US",
-            resident_country: "SG",
+            data_country: "SG",
           },
           { idempotencyKey: hubIdempotencyKey() },
         )
@@ -997,6 +1050,48 @@ test("signup completion rechecks a revoked email domain", async ({
     );
   } finally {
     cleanupHubUser(email);
+    cleanupHubIdempotency(hub.idempotencyKeys);
+  }
+});
+
+test("password reset answers known and unknown addresses alike", async ({
+  request,
+}) => {
+  const hub = new HubAPI(request);
+  const known = `e2e+${randomUUID()}@test.test`;
+  const unknown = `e2e+${randomUUID()}@test.test`;
+  const { hubUserDID } = seedActiveHubUser("sgp", known, "Reset Known");
+  try {
+    const answers = [];
+    for (const emailAddress of [known, unknown]) {
+      const response = await hub.post(
+        "/request-password-reset",
+        { email_address: emailAddress },
+        { idempotencyKey: hubIdempotencyKey() },
+      );
+      answers.push([response.status(), await response.text()]);
+    }
+    expect(answers[0]).toEqual([202, ""]);
+    expect(answers[1]).toEqual(answers[0]);
+
+    // The ledger row names the account's number, and 0 without an account.
+    const ledgerNumber = (emailAddress: string) =>
+      sqlScalarForTenant(
+        "sgp",
+        `SELECT country_shard_id FROM vetchium.idempotency_ledger
+         WHERE operation = 'hub:request-password-reset'
+           AND binding_id = ${sqlLiteral(emailAddress)}`,
+      );
+    expect(ledgerNumber(known)).toBe(
+      sqlScalarForTenant(
+        "sgp",
+        `SELECT country_shard_id FROM vetchium.hub_users
+         WHERE hub_user_did = ${sqlLiteral(hubUserDID)}::uuid`,
+      ),
+    );
+    expect(ledgerNumber(unknown)).toBe("0");
+  } finally {
+    cleanupHubUser(known);
     cleanupHubIdempotency(hub.idempotencyKeys);
   }
 });

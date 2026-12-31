@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -49,11 +50,18 @@ type Command struct {
 	// in process, this tenant.
 	SourceTenantID string
 	// TenantID is the executing (authority) tenant.
-	TenantID    string
-	Kind        federationspec.CommandKind
-	Authority   Principal
-	AggregateID string
-	Payload     json.RawMessage
+	TenantID string
+	// InitiatorCountryShardID is the number of the sending account. It is a
+	// claim until the executor has checked it, which it does before it runs a
+	// handler.
+	InitiatorCountryShardID int32
+	// AuthorityCountryShardID is the destination number. It is 0 only for a
+	// command that runs in process, until the executor reads it.
+	AuthorityCountryShardID int32
+	Kind                    federationspec.CommandKind
+	Authority               Principal
+	AggregateID             string
+	Payload                 json.RawMessage
 }
 
 // Result is a Handler's typed outcome. Build it with Succeeded or Rejected.
@@ -186,21 +194,27 @@ func digest(command Command) ([]byte, error) {
 	}
 	sum := sha256.New()
 	sum.Write([]byte(string(command.Authority.Type) + "\x00" +
-		dbvalue.FormatUUID(command.Authority.DID) + "\x00"))
+		dbvalue.FormatUUID(command.Authority.DID) + "\x00" +
+		strconv.Itoa(int(command.InitiatorCountryShardID)) + "\x00" +
+		strconv.Itoa(int(command.AuthorityCountryShardID)) + "\x00"))
 	sum.Write(canonical)
 	return sum.Sum(nil), nil
 }
 
-// wireRequest is the mesh representation of command.
-func wireRequest(command Command) federationspec.ExecuteCommandRequest {
-	return federationspec.ExecuteCommandRequest{
+// wireRequest is what the sender hands to the relay, which adds the
+// destination number.
+func wireRequest(command Command) federationspec.RelayCommandRequest {
+	return federationspec.RelayCommandRequest{
 		CommandID: directoryspec.CommandID(
 			dbvalue.FormatUUID(command.CommandID),
 		),
 		CorrelationID: directoryspec.CommandID(
 			dbvalue.FormatUUID(command.CorrelationID),
 		),
-		Kind:                   command.Kind,
+		Kind: command.Kind,
+		SourceCountryShardID: directoryspec.CountryShardID(
+			command.InitiatorCountryShardID,
+		),
 		AuthorityPrincipalType: command.Authority.Type,
 		AuthorityPrincipalDID: directoryspec.PrincipalDID(
 			dbvalue.FormatUUID(command.Authority.DID),
@@ -230,6 +244,8 @@ func FromWire(
 	return Command{
 		CommandID: commandID, CorrelationID: correlationID,
 		SourceTenantID: sourceTenantID, Kind: request.Kind,
+		InitiatorCountryShardID: int32(request.SourceCountryShardID),
+		AuthorityCountryShardID: int32(request.DestinationCountryShardID),
 		Authority: Principal{
 			Type: request.AuthorityPrincipalType, DID: did,
 		},

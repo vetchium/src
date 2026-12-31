@@ -13,7 +13,7 @@ import (
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
-	hubauthn "backend/internal/hub/auth"
+	"backend/internal/shardtest"
 )
 
 // subscriptionExpiryQueryStub plays subscriptionExpiryQueries. It emulates
@@ -21,19 +21,23 @@ import (
 // (hub user, period end, lead) keys it has already recorded, so a test can
 // assert idempotent behavior across repeated ticks without a real database.
 type subscriptionExpiryQueryStub struct {
-	batches       [][]sqlc.ListHubUsersWithEndingSubscriptionsRow
-	listCalls     int
-	skippedInArgs [][]pgtype.UUID
+	batches   [][]sqlc.ListHubUsersWithEndingSubscriptionsRow
+	listCalls int
 
 	recorded map[string]bool
 	calls    []sqlc.RecordHubSubscriptionExpiryNoticeParams
 	results  []bool
 }
 
+func (s *subscriptionExpiryQueryStub) ListEndingHubSubscriptionShards(
+	context.Context, pgtype.Timestamptz,
+) ([]int32, error) {
+	return []int32{testShard}, nil
+}
+
 func (s *subscriptionExpiryQueryStub) ListHubUsersWithEndingSubscriptions(
-	_ context.Context, arg sqlc.ListHubUsersWithEndingSubscriptionsParams,
+	context.Context, sqlc.ListHubUsersWithEndingSubscriptionsParams,
 ) ([]sqlc.ListHubUsersWithEndingSubscriptionsRow, error) {
-	s.skippedInArgs = append(s.skippedInArgs, arg.SkippedHubUserDids)
 	if s.listCalls >= len(s.batches) {
 		return nil, nil
 	}
@@ -78,14 +82,16 @@ func warnWorker(
 	stub *subscriptionExpiryQueryStub, now time.Time,
 ) (*Worker, [32]byte, *bytes.Buffer) {
 	var logs bytes.Buffer
-	rootKey := hubauthn.DeriveCredentialKey("test", "secret")
-	outboxKey := hubauthn.DeriveCredentialSubkey(rootKey, "outbox")
+	outboxKey := testEmailOutboxKey()
 	w := &Worker{
 		log:                       slog.New(slog.NewTextHandler(&logs, nil)),
 		tenantID:                  "sgp",
 		subscriptionExpiryQueries: stub,
+		subscriptionExpiryWrite:   directWrite[subscriptionExpiryQueries](stub),
 		hubSubscriptionExpiryNow:  func() time.Time { return now },
-		hubEmailDelivery:          &HubEmailDelivery{OutboxKey: outboxKey},
+		hubEmailDelivery: &HubEmailDelivery{
+			Keys: shardtest.Keys(outboxKey),
+		},
 	}
 	return w, outboxKey, &logs
 }

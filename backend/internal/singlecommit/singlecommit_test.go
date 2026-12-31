@@ -34,3 +34,12 @@ func TestWritesData(t *testing.T) {
 		}
 	}
 }
+
+func TestNamedShard(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(),
+		singlecommit.NamedShard(func(path string) bool {
+			return path == "backend/internal/unconverted" ||
+				path == "backend/internal/shardtx"
+		}),
+		"backend/internal/named", "backend/internal/unconverted")
+}

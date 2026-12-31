@@ -8,10 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"backend/internal/shardkeys"
+	"backend/internal/shardtest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -28,6 +32,7 @@ import (
 	"backend/internal/federation/commands"
 	"backend/internal/federation/events"
 	"backend/internal/postid"
+	"backend/internal/shardtx"
 )
 
 type fixture struct {
@@ -45,7 +50,7 @@ type fixture struct {
 type refusingRelay struct{ t *testing.T }
 
 func (r refusingRelay) Execute(
-	context.Context, federationspec.ExecuteCommandRequest,
+	context.Context, federationspec.RelayCommandRequest,
 ) (commands.Response, error) {
 	r.t.Error("a local authority must not use the relay")
 	return commands.Response{}, errors.New("relay used")
@@ -58,11 +63,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -82,18 +83,25 @@ func newFixture(t *testing.T) *fixture {
 	Register(registry)
 	f.executor = commands.NewExecutor(commands.ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry,
+		Shards: shardtest.All("sgp"),
 	})
 	f.sender = commands.NewSender(commands.SenderConfig{
 		Pool: app, TenantID: "sgp", Source: "hub-api", Executor: f.executor,
 		Relay: refusingRelay{t},
-		ResultKeys: map[commands.OwnerType][32]byte{
-			commands.OwnerHubUser: sha256.Sum256([]byte("hub follows test")),
+		ResultKeys: map[commands.OwnerType]shardkeys.Source{
+			commands.OwnerHubUser: shardtest.Keys(
+				sha256.Sum256([]byte("hub follows test")),
+			),
 		},
 	})
 	eventRegistry := events.NewRegistry()
 	RegisterEvents(eventRegistry)
 	f.receiver = events.NewReceiver(events.ReceiverConfig{
 		Pool: app, TenantID: "sgp", Source: "mesh-api", Registry: eventRegistry,
+		Shards: shardtest.Holders{
+			directoryspec.CountryShardID(shardtest.Number): "sgp",
+			104: "sgp", 105: "sgp",
+		},
 	})
 	return f
 }
@@ -151,11 +159,23 @@ func (f *fixture) applyCounts() {
 	q := sqlc.New(f.owner)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if _, err := q.ApplyHubPostCountDeltas(f.ctx, 1000); err != nil {
+		numbers, err := q.ListHubCountDeltaShards(f.ctx)
+		if err != nil {
 			f.t.Fatal(err)
 		}
-		if _, err := q.ApplyHubUserCountDeltas(f.ctx, 1000); err != nil {
-			f.t.Fatal(err)
+		for _, number := range numbers {
+			if _, err := q.ApplyHubPostCountDeltas(f.ctx,
+				sqlc.ApplyHubPostCountDeltasParams{
+					CountryShardID: number, Batch: 1000,
+				}); err != nil {
+				f.t.Fatal(err)
+			}
+			if _, err := q.ApplyHubUserCountDeltas(f.ctx,
+				sqlc.ApplyHubUserCountDeltasParams{
+					CountryShardID: number, Batch: 1000,
+				}); err != nil {
+				f.t.Fatal(err)
+			}
 		}
 		if f.scalar(`SELECT ((SELECT count(*) FROM vetchium.hub_post_count_deltas
             WHERE post_id = ANY($1)) + (SELECT count(*)
@@ -172,6 +192,12 @@ func (f *fixture) applyCounts() {
 
 func (f *fixture) newUser() User {
 	f.t.Helper()
+	return f.newUserIn(shardtest.Number)
+}
+
+// newUserIn is newUser for a user of the country_shard number.
+func (f *fixture) newUserIn(number int32) User {
+	f.t.Helper()
 	did, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
 		f.t.Fatal(err)
@@ -180,12 +206,12 @@ func (f *fixture) newUser() User {
 	handle := raw[:8] + "-" + raw[:11]
 	f.exec(`INSERT INTO vetchium.hub_users
         (hub_user_did, handle, email_address, email_digest, display_name,
-         password_hash, resident_country, hub_plan_oid)
+         password_hash, resident_country, hub_plan_oid, country_shard_id)
         VALUES ($1, $2, $3, sha256(convert_to($3, 'UTF8')), 'Follower',
-                'test-hash', 'SG', 'hub-free-tier')`,
-		did, handle, "follows-"+dbvalue.FormatUUID(did)+"@example.com")
+                'test-hash', 'SG', 'hub-free-tier', $4)`,
+		did, handle, "follows-"+dbvalue.FormatUUID(did)+"@example.com", number)
 	f.users = append(f.users, did)
-	return User{DID: did, Handle: handle, TenantID: "sgp"}
+	return User{DID: did, Handle: handle, CountryShardID: number}
 }
 
 func mustUUID(t *testing.T) pgtype.UUID {
@@ -201,12 +227,23 @@ func (f *fixture) key() string {
 	return "hub-follows-idempotency-" + dbvalue.FormatUUID(mustUUID(f.t))
 }
 
+func (f *fixture) numberOf(user User) int32 {
+	f.t.Helper()
+	number, err := strconv.Atoi(f.scalar(`SELECT country_shard_id::text
+        FROM vetchium.hub_users WHERE hub_user_did = $1`, user.DID))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return int32(number)
+}
+
 // send follows with the browser API's request shape.
 func (f *fixture) send(
 	follower, followee User, seq int64, now time.Time,
 ) (commands.Outcome, error) {
 	f.t.Helper()
 	digest := sha256.Sum256([]byte(dbvalue.FormatUUID(followee.DID)))
+	number := f.numberOf(follower)
 	return f.sender.Send(f.ctx, commands.Request{
 		Kind: federationspec.HubFollowSetKind,
 		Authority: commands.Principal{
@@ -214,7 +251,8 @@ func (f *fixture) send(
 		},
 		AggregateID: dbvalue.FormatUUID(follower.DID),
 		Owner: commands.Owner{
-			Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(follower.DID),
+			CountryShardID: number,
+			Type:           commands.OwnerHubUser, ID: dbvalue.FormatUUID(follower.DID),
 		},
 		IdempotencyKey: common.IdempotencyKey(f.key()), RequestDigest: digest[:],
 		Payload: Payload(follower, followee, seq),
@@ -287,7 +325,7 @@ func (f *fixture) auditCount(action string, entityID string) string {
 
 func (f *fixture) inTx(run func(q *sqlc.Queries) error) {
 	f.t.Helper()
-	tx, err := f.app.Begin(f.ctx)
+	tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -349,6 +387,8 @@ func (f *fixture) deliverID(
 	}
 	outcome, err := f.receiver.Receive(f.ctx, events.Event{
 		EventID: id, SourceTenantID: "sgp", Kind: kind,
+		SourceCountryShardID:      shardtest.Number,
+		DestinationCountryShardID: shardtest.Number,
 		Destination: events.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: destination,
 		},
@@ -361,8 +401,8 @@ func (f *fixture) deliverID(
 	return outcome
 }
 
-// deliverToTenant delivers an event addressed to this tenant.
-func (f *fixture) deliverToTenant(
+// deliverToShard delivers an event addressed to shardtest.Number.
+func (f *fixture) deliverToShard(
 	kind federationspec.EventKind, aggregate federationspec.AggregateType,
 	aggregateID string, version int64, payload any,
 ) federationspec.EventDeliveryOutcome {
@@ -373,8 +413,9 @@ func (f *fixture) deliverToTenant(
 	}
 	outcome, err := f.receiver.Receive(f.ctx, events.Event{
 		EventID: mustUUID(f.t), SourceTenantID: "sgp", Kind: kind,
-		DestinationTenantID: "sgp",
-		AggregateType:       aggregate, AggregateID: aggregateID,
+		SourceCountryShardID:      shardtest.Number,
+		DestinationCountryShardID: shardtest.Number,
+		AggregateType:             aggregate, AggregateID: aggregateID,
 		AggregateVersion: version, Payload: body,
 	})
 	if err != nil {
@@ -405,7 +446,8 @@ func (f *fixture) changed(
 		federationspec.AggregateHubRelationship, dbvalue.FormatUUID(owner.DID),
 		version, federationspec.HubRelationshipChangedPayload{
 			OwnerHubUserDID: didOf(owner), OwnerHandle: hub.HubHandle(owner.Handle),
-			OwnerTenantID: "sgp", RemoteHubUserDID: didOf(remote), Blocked: blocked,
+			OwnerCountryShardID: directoryspec.CountryShardID(owner.CountryShardID),
+			RemoteHubUserDID:    didOf(remote), Blocked: blocked,
 			FollowerSeq: followerSeq,
 		})
 }
@@ -452,6 +494,8 @@ func (f *fixture) deliverStored(
 	f.t.Helper()
 	outcome, err := f.receiver.Receive(f.ctx, events.Event{
 		EventID: event.id, SourceTenantID: "sgp", Kind: kind,
+		SourceCountryShardID:      shardtest.Number,
+		DestinationCountryShardID: shardtest.Number,
 		Destination: events.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: destination.DID,
 		},
@@ -475,7 +519,8 @@ func (f *fixture) execute(follower, followee User, seq int64) commands.Response 
 	id := mustUUID(f.t)
 	response, err := f.executor.Execute(f.ctx, commands.Command{
 		CommandID: id, CorrelationID: id, SourceTenantID: "sgp",
-		Kind: federationspec.HubFollowSetKind,
+		InitiatorCountryShardID: f.numberOf(follower),
+		Kind:                    federationspec.HubFollowSetKind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: followee.DID,
 		},
@@ -489,10 +534,10 @@ func (f *fixture) execute(follower, followee User, seq int64) commands.Response 
 
 func (f *fixture) pendingCopy(follower, followee User, seq int64) {
 	f.exec(`INSERT INTO vetchium.hub_relationship_copies
-        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
-         follow_state, follow_seq, followed_at)
-        VALUES ($1, $2, $3, 'sgp', 'pending', $4, now())`,
-		follower.DID, followee.DID, followee.Handle, seq)
+        (local_hub_user_did, remote_hub_user_did, remote_handle,
+         remote_country_shard_id, follow_state, follow_seq, followed_at)
+        VALUES ($1, $2, $3, $5, 'pending', $4, now())`,
+		follower.DID, followee.DID, followee.Handle, seq, followee.CountryShardID)
 }
 
 func (f *fixture) block(owner, other User) {
@@ -576,7 +621,8 @@ func TestLowerOrEqualSequenceIsANoOpAndABlockedFollowerIsRefusedIntegration(t *t
 		id := mustUUID(t)
 		response, err := f.executor.Execute(f.ctx, commands.Command{
 			CommandID: id, CorrelationID: id, SourceTenantID: "sgp",
-			Kind: federationspec.HubFollowSetKind,
+			InitiatorCountryShardID: f.numberOf(follower),
+			Kind:                    federationspec.HubFollowSetKind,
 			Authority: commands.Principal{
 				Type: directoryspec.PrincipalHubUser, DID: followee.DID,
 			},
@@ -643,9 +689,9 @@ func TestRefusalSettleAfterANewerUnblockEventLeavesBlockedByRemoteFalseIntegrati
 	f := newFixture(t)
 	follower, followee := f.newUser(), f.newUser()
 	f.exec(`INSERT INTO vetchium.hub_relationship_copies
-        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
-         follow_state, follow_seq, followed_at)
-        VALUES ($1, $2, $3, 'sgp', 'pending', 1, now())`,
+        (local_hub_user_did, remote_hub_user_did, remote_handle,
+         remote_country_shard_id, follow_state, follow_seq, followed_at)
+        VALUES ($1, $2, $3, 103, 'pending', 1, now())`,
 		follower.DID, followee.DID, followee.Handle)
 	// The unblock event overtakes the stored refusal of the earlier block.
 	if got := f.changed(followee, follower, 3, false, 0); got != federationspec.EventApplied {
@@ -704,9 +750,9 @@ func TestPrepareRefusalsFollowTheDocumentedOrderIntegration(t *testing.T) {
 
 	// 5,000 follows block a new one.
 	f.exec(`INSERT INTO vetchium.hub_relationship_copies
-        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
-         follow_state, follow_seq, followed_at)
-        SELECT $1, gen_random_uuid(), 'other', 'sgp', 'following', 1, now()
+        (local_hub_user_did, remote_hub_user_did, remote_handle,
+         remote_country_shard_id, follow_state, follow_seq, followed_at)
+        SELECT $1, gen_random_uuid(), 'other', 103, 'following', 1, now()
         FROM generate_series(1, $2)`, follower.DID, MaxFollowing)
 	if got := refusal(1); got != "hub-follow-limit-reached" {
 		t.Fatalf("5,000 follows = %s", got)
@@ -744,9 +790,9 @@ func TestFollowThenBlockEndsRejectedWhicheverArrivesFirstIntegration(t *testing.
 	// finds no pending copy and changes nothing.
 	follower, followee := f.newUser(), f.newUser()
 	f.exec(`INSERT INTO vetchium.hub_relationship_copies
-        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
-         follow_state, follow_seq, followed_at)
-        VALUES ($1, $2, $3, 'sgp', 'pending', 1, now())`,
+        (local_hub_user_did, remote_hub_user_did, remote_handle,
+         remote_country_shard_id, follow_state, follow_seq, followed_at)
+        VALUES ($1, $2, $3, 103, 'pending', 1, now())`,
 		follower.DID, followee.DID, followee.Handle)
 	if got := f.changed(followee, follower, 2, true, 1); got != federationspec.EventApplied {
 		t.Fatalf("block event = %s", got)
@@ -835,7 +881,8 @@ func TestFollowEndedBeforeItsFollowCommandLeavesTheCommandANoOpIntegration(t *te
 	id := mustUUID(t)
 	response, err := f.executor.Execute(f.ctx, commands.Command{
 		CommandID: id, CorrelationID: id, SourceTenantID: "sgp",
-		Kind: federationspec.HubFollowSetKind,
+		InitiatorCountryShardID: f.numberOf(follower),
+		Kind:                    federationspec.HubFollowSetKind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: followee.DID,
 		},
@@ -856,15 +903,16 @@ func TestScrubClearsTheRowAnEndedEventCreatedBeforeItsCommandIntegration(t *test
 		t.Fatalf("unfollow event = %s", got)
 	}
 	f.age("hub_relationships", followee.DID, follower.DID)
-	if _, err := sqlc.New(f.owner).ScrubIdleHubRelationships(f.ctx, 1000); err != nil {
+	if _, err := sqlc.New(f.owner).ScrubIdleHubRelationships(f.ctx,
+		sqlc.ScrubIdleHubRelationshipsParams{CountryShardID: shardtest.Number, Batch: 1000}); err != nil {
 		t.Fatal(err)
 	}
-	got := f.scalar(`SELECT remote_handle || '|' || remote_tenant_id
+	got := f.scalar(`SELECT remote_handle || '|' || remote_country_shard_id
         FROM vetchium.hub_relationships
         WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
 		followee.DID, follower.DID)
-	if got != "|" {
-		t.Fatalf("handle and tenant after the scrub = %q, want both empty", got)
+	if got != "|0" {
+		t.Fatalf("handle and number after the scrub = %q, want empty and 0", got)
 	}
 }
 
@@ -1022,11 +1070,12 @@ func (f *fixture) timelineCount(reader, author User) int {
 func (f *fixture) postAdded(
 	author User, postID string, at time.Time, version int64,
 ) federationspec.EventDeliveryOutcome {
-	return f.deliverToTenant(federationspec.HubTimelinePostAddedKind,
+	return f.deliverToShard(federationspec.HubTimelinePostAddedKind,
 		federationspec.AggregateHubPost, postID, version,
 		federationspec.HubTimelinePostAddedPayload{
 			AuthorHubUserDID: didOf(author), AuthorHandle: hub.HubHandle(author.Handle),
-			AuthorTenantID: "sgp", PostID: hubposts.PostID(postID), PostCreatedAt: at,
+			AuthorCountryShardID: directoryspec.CountryShardID(author.CountryShardID),
+			PostID:               hubposts.PostID(postID), PostCreatedAt: at,
 		})
 }
 
@@ -1043,9 +1092,9 @@ func TestFollowBackfillUnfollowAndBlockEventManageTimelineEntriesIntegration(t *
 	if got := f.timelineCount(reader, author); got != 20 {
 		t.Fatalf("backfilled entries = %d, want 20", got)
 	}
-	if got := f.scalar(`SELECT DISTINCT author_handle || ':' || author_tenant_id
+	if got := f.scalar(`SELECT DISTINCT author_handle || ':' || author_country_shard_id
         FROM vetchium.hub_timeline_entries WHERE reader_hub_user_did = $1`,
-		reader.DID); got != author.Handle+":sgp" {
+		reader.DID); got != author.Handle+":103" {
 		t.Fatalf("entry author = %s", got)
 	}
 
@@ -1118,8 +1167,8 @@ func TestTimelinePostAddedInsertsOnlyForAFollowingCopyIntegration(t *testing.T) 
 	}
 }
 
-// One event addressed to the tenant reaches every local reader whose copy of
-// the author is following or pending, and nobody else (PST-TL-005).
+// One event addressed to a number reaches every reader of the number whose
+// copy of the author is following or pending, and nobody else (PST-TL-005).
 func TestTimelinePostAddedReachesEveryFollowingAndPendingReaderIntegration(t *testing.T) {
 	f := newFixture(t)
 	author := f.newUser()
@@ -1145,16 +1194,19 @@ func TestTimelinePostAddedReachesEveryFollowingAndPendingReaderIntegration(t *te
 
 	body, err := json.Marshal(federationspec.HubTimelinePostAddedPayload{
 		AuthorHubUserDID: didOf(author), AuthorHandle: hub.HubHandle(author.Handle),
-		AuthorTenantID: "sgp", PostID: hubposts.PostID(postID), PostCreatedAt: at,
+		AuthorCountryShardID: directoryspec.CountryShardID(author.CountryShardID),
+		PostID:               hubposts.PostID(postID), PostCreatedAt: at,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	event := events.Event{
 		EventID: mustUUID(t), SourceTenantID: "sgp",
-		Kind:                federationspec.HubTimelinePostAddedKind,
-		DestinationTenantID: "sgp", AggregateType: federationspec.AggregateHubPost,
-		AggregateID: postID, AggregateVersion: 1, Payload: body,
+		SourceCountryShardID:      shardtest.Number,
+		Kind:                      federationspec.HubTimelinePostAddedKind,
+		DestinationCountryShardID: shardtest.Number,
+		AggregateType:             federationspec.AggregateHubPost,
+		AggregateID:               postID, AggregateVersion: 1, Payload: body,
 	}
 	outcome, err := f.receiver.Receive(f.ctx, event)
 	if err != nil || outcome != federationspec.EventApplied {
@@ -1186,16 +1238,88 @@ func TestTimelinePostAddedReachesEveryFollowingAndPendingReaderIntegration(t *te
         WHERE author_hub_user_did = $1`, author.DID); got != "2" {
 		t.Fatalf("entries = %s, want 2", got)
 	}
-	// One watermark for the post and the tenant, not one for each reader.
-	if got := f.scalar(`SELECT count(*)::text
-        FROM vetchium.federation_tenant_event_watermarks
-        WHERE kind = 'hub-timeline-post-added' AND destination_tenant_id = 'sgp'
-          AND aggregate_id = $1`, postID); got != "1" {
+	// One watermark for the post and the number, not one for each reader.
+	if got := f.scalar(`SELECT string_agg(country_shard_id::text, ',')
+        FROM vetchium.federation_shard_event_watermarks
+        WHERE kind = 'hub-timeline-post-added' AND aggregate_id = $1`,
+		postID); got != strconv.Itoa(int(shardtest.Number)) {
 		t.Fatalf("watermarks = %s, want 1", got)
 	}
 	if got := f.scalar(`SELECT count(*)::text FROM vetchium.federation_event_watermarks
         WHERE kind = 'hub-timeline-post-added' AND aggregate_id = $1`, postID); got != "0" {
 		t.Fatalf("principal watermarks = %s, want 0", got)
+	}
+}
+
+// Each number gets its own event of one post: each reaches its own readers
+// only, once, and a redelivery changes nothing.
+func TestTimelinePostAddedReachesTheReadersOfItsNumberOnlyIntegration(t *testing.T) {
+	f := newFixture(t)
+	author := f.newUser()
+	postID := f.newPost(author, time.Now().UTC(), "live")
+	readers := map[int32]User{104: f.newUserIn(104), 105: f.newUserIn(105)}
+	for number, reader := range readers {
+		f.exec(`INSERT INTO vetchium.hub_relationship_copies
+            (local_hub_user_did, remote_hub_user_did, remote_handle,
+             remote_country_shard_id, follow_state, follow_seq, followed_at,
+             country_shard_id)
+            VALUES ($1, $2, $3, 103, 'following', 1, now(), $4)`,
+			reader.DID, author.DID, author.Handle, number)
+	}
+	body, err := json.Marshal(federationspec.HubTimelinePostAddedPayload{
+		AuthorHubUserDID: didOf(author), AuthorHandle: hub.HubHandle(author.Handle),
+		AuthorCountryShardID: directoryspec.CountryShardID(author.CountryShardID),
+		PostID:               hubposts.PostID(postID),
+		PostCreatedAt:        time.Now().UTC().Truncate(time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := func(reader User) string {
+		return f.scalar(`SELECT COALESCE(
+                string_agg(country_shard_id::text, ','), '')
+            FROM vetchium.hub_timeline_entries WHERE reader_hub_user_did = $1`,
+			reader.DID)
+	}
+	for _, number := range []int32{104, 105} {
+		event := events.Event{
+			EventID: mustUUID(t), SourceTenantID: "sgp",
+			SourceCountryShardID:      shardtest.Number,
+			Kind:                      federationspec.HubTimelinePostAddedKind,
+			DestinationCountryShardID: number,
+			AggregateType:             federationspec.AggregateHubPost,
+			AggregateID:               postID, AggregateVersion: 1, Payload: body,
+		}
+		outcome, err := f.receiver.Receive(f.ctx, event)
+		if err != nil || outcome != federationspec.EventApplied {
+			t.Fatalf("number %d: outcome = %s, %v", number, outcome, err)
+		}
+		if number == 104 && entries(readers[105]) != "" {
+			t.Fatal("an event reached a reader of another number")
+		}
+		outcome, err = f.receiver.Receive(f.ctx, event)
+		if err != nil || outcome != federationspec.EventDuplicate {
+			t.Fatalf("number %d: redelivery = %s, %v", number, outcome, err)
+		}
+	}
+	for number, reader := range readers {
+		if got := entries(reader); got != strconv.Itoa(int(number)) {
+			t.Errorf("reader of number %d has entries of %q", number, got)
+		}
+	}
+}
+
+// A follower's relationship holds the follower's number, where the fan-out
+// sends the author's posts.
+func TestFollowStoresTheFollowersNumberIntegration(t *testing.T) {
+	f := newFixture(t)
+	reader, author := f.newUserIn(104), f.newUser()
+	f.follow(reader, author)
+	if got := f.scalar(`SELECT remote_country_shard_id::text
+        FROM vetchium.hub_relationships
+        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
+		author.DID, reader.DID); got != "104" {
+		t.Fatalf("follower number = %s, want 104", got)
 	}
 }
 
@@ -1224,7 +1348,7 @@ func (f *fixture) settleOutcome(follower, followee User, outcome commands.Outcom
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	tx, err := f.app.Begin(f.ctx)
+	tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -1245,8 +1369,8 @@ func TestTimelinePostAddedWhilePendingIsKeptOnSettleAndDeletedWhenTheFollowEndsI
 	pending := func(reader, author User) {
 		f.exec(`INSERT INTO vetchium.hub_relationship_copies
             (local_hub_user_did, remote_hub_user_did, remote_handle,
-             remote_tenant_id, follow_state, follow_seq, followed_at)
-            VALUES ($1, $2, $3, 'sgp', 'pending', 1, now())`,
+             remote_country_shard_id, follow_state, follow_seq, followed_at)
+            VALUES ($1, $2, $3, 103, 'pending', 1, now())`,
 			reader.DID, author.DID, author.Handle)
 	}
 	succeeded := func(posts ...federationspec.HubFollowBackfillPost) commands.Outcome {
@@ -1303,29 +1427,15 @@ func TestTimelinePostAddedWhilePendingIsKeptOnSettleAndDeletedWhenTheFollowEndsI
 	}
 }
 
-func TestPrepareRefreshesTheRoutingHintOfAnExistingCopyIntegration(t *testing.T) {
-	f := newFixture(t)
-	follower, followee := f.newUser(), f.newUser()
-	f.exec(`INSERT INTO vetchium.hub_relationship_copies
-        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id)
-        VALUES ($1, $2, $3, 'old-region')`, follower.DID, followee.DID, followee.Handle)
-	f.follow(follower, followee)
-	if got := f.scalar(`SELECT remote_tenant_id FROM vetchium.hub_relationship_copies
-        WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
-		follower.DID, followee.DID); got != "sgp" {
-		t.Fatalf("remote_tenant_id = %s", got)
-	}
-}
-
 func TestTimelinePostAddedDoesNotTrimIntegration(t *testing.T) {
 	f := newFixture(t)
 	reader, author := f.newUser(), f.newUser()
 	f.follow(reader, author)
 	base := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
 	f.exec(`INSERT INTO vetchium.hub_timeline_entries
-        (reader_hub_user_did, author_hub_user_did, author_handle, author_tenant_id,
-         post_id, entry_at)
-        SELECT $1, $2, 'author', 'sgp',
+        (reader_hub_user_did, author_hub_user_did, author_handle,
+         author_country_shard_id, post_id, entry_at)
+        SELECT $1, $2, 'author', 103,
             substr(md5(g::text) || md5('x' || g::text), 1, 40),
             $3::timestamptz + g * interval '1 second'
         FROM generate_series(1, $4::int) AS g`,
@@ -1666,7 +1776,7 @@ func TestBlockAfterAScrubbedRowKeepsTheEventVersionsRisingIntegration(t *testing
 	owner, other := f.newUser(), f.newUser()
 	f.block(owner, other)
 	f.unblock(owner, other)
-	f.exec(`UPDATE vetchium.hub_relationships SET remote_handle = '', remote_tenant_id = ''
+	f.exec(`UPDATE vetchium.hub_relationships SET remote_handle = '', remote_country_shard_id = 0
         WHERE local_hub_user_did = $1 AND remote_hub_user_did = $2`,
 		owner.DID, other.DID)
 	f.block(owner, other)
@@ -1705,10 +1815,12 @@ func (f *fixture) reap(follower, followee User) {
 	f.age("hub_relationship_copies", follower.DID, followee.DID)
 	// The owner role is exempt from the audit trigger; the worker audits.
 	q := sqlc.New(f.owner)
-	if _, err := q.ScrubIdleHubRelationships(f.ctx, 1000); err != nil {
+	if _, err := q.ScrubIdleHubRelationships(f.ctx,
+		sqlc.ScrubIdleHubRelationshipsParams{CountryShardID: shardtest.Number, Batch: 1000}); err != nil {
 		f.t.Fatal(err)
 	}
-	if _, err := q.DeleteIdleHubRelationshipCopies(f.ctx, 1000); err != nil {
+	if _, err := q.DeleteIdleHubRelationshipCopies(f.ctx,
+		sqlc.DeleteIdleHubRelationshipCopiesParams{CountryShardID: shardtest.Number, Batch: 1000}); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -1881,7 +1993,7 @@ func TestSameTenantFollowsThatCrossOrCycleDoNotDeadlockIntegration(t *testing.T)
 // errTx runs run in one transaction, as a handler does, and returns its
 // error; the task helpers of the concurrent tests cannot call t.Fatal.
 func (f *fixture) errTx(run func(q *sqlc.Queries) error) error {
-	tx, err := f.app.Begin(f.ctx)
+	tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		return err
 	}
@@ -2015,9 +2127,9 @@ func TestReaperKeepsACopyWhileAFollowOperationIsPendingIntegration(t *testing.T)
 	f := newFixture(t)
 	follower, followee := f.newUser(), f.newUser()
 	f.exec(`INSERT INTO vetchium.hub_relationship_copies
-        (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
-         follow_seq)
-        VALUES ($1, $2, $3, 'sgp', 2)`, follower.DID, followee.DID, followee.Handle)
+        (local_hub_user_did, remote_hub_user_did, remote_handle,
+         remote_country_shard_id, follow_seq)
+        VALUES ($1, $2, $3, 103, 2)`, follower.DID, followee.DID, followee.Handle)
 	operation := func(expiresIn string) {
 		f.exec(`INSERT INTO vetchium.federation_operations
             (operation_id, command_id, kind, target_authority, aggregate_id,
@@ -2061,16 +2173,18 @@ func (f *fixture) repeatAdded(
 ) federationspec.EventDeliveryOutcome {
 	f.t.Helper()
 	repeatID := f.newPost(repeater, at, "live")
-	return f.deliverToTenant(federationspec.HubTimelinePostAddedKind,
+	return f.deliverToShard(federationspec.HubTimelinePostAddedKind,
 		federationspec.AggregateHubPost, repeatID, 1,
 		federationspec.HubTimelinePostAddedPayload{
-			AuthorHubUserDID: didOf(repeater),
-			AuthorHandle:     hub.HubHandle(repeater.Handle),
-			AuthorTenantID:   "sgp", PostID: hubposts.PostID(repeatID),
-			PostCreatedAt: at,
+			AuthorHubUserDID:     didOf(repeater),
+			AuthorHandle:         hub.HubHandle(repeater.Handle),
+			AuthorCountryShardID: directoryspec.CountryShardID(repeater.CountryShardID),
+			PostID:               hubposts.PostID(repeatID),
+			PostCreatedAt:        at,
 			RepeatOf: &federationspec.HubTimelineRepeatOf{
 				OwnerHubUserDID: didOf(owner), OwnerHandle: hub.HubHandle(owner.Handle),
-				OwnerTenantID: "sgp", PostID: hubposts.PostID(original),
+				OwnerCountryShardID: directoryspec.CountryShardID(owner.CountryShardID),
+				PostID:              hubposts.PostID(original),
 			},
 		})
 }
@@ -2142,8 +2256,9 @@ func TestTimelineRepeatEntriesFollowTheSeenAndSkipRulesIntegration(t *testing.T)
 	f.follow(muter, repeater)
 	f.follow(blocker, repeater)
 	f.exec(`INSERT INTO vetchium.hub_user_mutes
-        (muter_hub_user_did, muted_hub_user_did, muted_handle, muted_tenant_id)
-        VALUES ($1, $2, $3, 'sgp')`, muter.DID, owner.DID, owner.Handle)
+        (muter_hub_user_did, muted_hub_user_did, muted_handle,
+         muted_country_shard_id)
+        VALUES ($1, $2, $3, 103)`, muter.DID, owner.DID, owner.Handle)
 	f.block(blocker, owner)
 	f.repeatAdded(repeater, owner, original, repeatAt)
 	f.repeatAdded(repeater, owner, original, repeatAt)

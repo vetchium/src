@@ -2,6 +2,17 @@ import "../details.tsp";
 
 namespace Vetchium.Problem;
 
+const OrgDomainUnknownError = #{
+  type: "vetchium-problem-details/org-domain-unknown",
+  title: "Unknown Org domain",
+  status: 404,
+  detail: "No Org signs in with this domain",
+};
+alias OrgDomainUnknownErrorResponse = Response<
+  404,
+  typeof OrgDomainUnknownError
+>;
+
 const InvalidOrgCredentialsError = #{
   type: "vetchium-problem-details/org-invalid-credentials",
   title: "Invalid Org credentials",

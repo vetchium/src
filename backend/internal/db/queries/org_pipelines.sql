@@ -4,7 +4,7 @@
 SELECT o.org_did
 FROM vetchium.orgs AS o
 WHERE o.org_did = sqlc.arg(org_did) AND o.org_state = 'active'
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: ListOrgPipelineTemplates :many
 SELECT t.org_pipeline_template_id, t.name, lower(t.name)::text AS sort_name,
@@ -128,7 +128,7 @@ WITH existing AS (
     FROM updated
     CROSS JOIN jsonb_array_elements(sqlc.arg(stages)::jsonb)
         WITH ORDINALITY AS input(stage, position)
-    ON CONFLICT (org_pipeline_template_id, position) DO UPDATE
+    ON CONFLICT (org_pipeline_template_id, position, country_shard_id) DO UPDATE
     SET name = EXCLUDED.name, stage_kind = EXCLUDED.stage_kind,
         feedback_form = EXCLUDED.feedback_form
     RETURNING position
@@ -275,7 +275,7 @@ WITH input AS (
     SELECT input.id, updated.org_opening_id, input.position, input.name,
         input.kind::vetchium.pipeline_stage_kind, input.feedback_form
     FROM updated CROSS JOIN input
-    ON CONFLICT (org_opening_stage_id) DO UPDATE
+    ON CONFLICT (org_opening_stage_id, country_shard_id) DO UPDATE
     SET position = EXCLUDED.position, name = EXCLUDED.name,
         stage_kind = EXCLUDED.stage_kind, feedback_form = EXCLUDED.feedback_form
     WHERE org_opening_stages.org_opening_id = EXCLUDED.org_opening_id

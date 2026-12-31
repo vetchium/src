@@ -97,7 +97,7 @@ func BuyAICreditPack(s *orgsruntime.Server) http.HandlerFunc {
 		now := s.CurrentTime()
 		type body = aispec.AICreditsResponse
 		type result = handlerauth.Result[body]
-		handlerauth.RunIdempotent(s, w, r, "orgs:buy-ai-credit-pack",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:buy-ai-credit-pack",
 			dbvalue.FormatUUID(identity.UserID), key, request,
 			now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {

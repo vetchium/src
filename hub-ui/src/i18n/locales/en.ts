@@ -60,9 +60,23 @@ export const en = {
     twoFactor: "Two-factor authentication",
     recoveryCodes: "Recovery codes remaining",
   },
+  location: {
+    germany: "Germany",
+    india: "India",
+    singapore: "Singapore",
+    "us-east": "US East",
+  },
+  homeCountry: {
+    notice:
+      "We cannot find your account automatically right now. Choose the country you selected at signup, then submit again.",
+    country: "Country you selected at signup",
+    countryPlaceholder: "Select a country",
+    countryRequired: "Choose the country you selected at signup.",
+    location: "Location of your data",
+    locationPlaceholder: "Select a location",
+    locationRequired: "Choose the location of your data.",
+  },
   region: {
-    label: "Region",
-    help: "The region you signed up in.",
     option: "{{country}}",
     sharedOption: "{{country}} ({{tenantId}})",
   },
@@ -101,22 +115,18 @@ export const en = {
     country: "Country you live in",
     countryHelp:
       "Shown on your profile. You can still apply to jobs worldwide.",
+    countryStorage:
+      "The country where you live decides where we store your account and profile.",
     countryPlaceholder: "Select a country",
-    regionLabel: "Account region",
-    regionHelp:
-      "Where your account is stored. You pick it when you sign in, and can't change it later.",
-    change: "Change",
-    changeRegionLabel: "Change account region",
-    recommendedRegion: "{{region}} (recommended)",
+    location: "Location of your data",
+    stored: "Your data will be stored in {{location}}.",
     noRegions: "Signup isn't open in this country yet.",
     action: "Email me a link",
     sentTitle: "Check your email",
     sentBody:
-      "If <strong>{{email}}</strong> can be used, a link to finish signup is on its way.",
-    accountRegion: "Account region: {{region}}",
-    resend: "Send again",
-    resent: "Sent again. Only the newest link works.",
-    differentEmail: "Use a different email",
+      "We are emailing a link to <strong>{{email}}</strong>. Open it to continue.",
+    sentHelp:
+      "The email can take a few minutes. If it does not arrive, check your spam folder.",
     haveAccount: "Already have an account?",
     signin: "Sign in",
     terms: "Terms and Conditions",
@@ -125,7 +135,6 @@ export const en = {
     documentTitle: "Complete signup | Vetchium",
     title: "Set your password",
     deadLinkTitle: "This link doesn't work",
-    description: "Account region: {{region}}. You'll be signed in right away.",
     missingToken: "This signup link is incomplete.",
     creatingFor: "Creating account for <strong>{{email}}</strong>",
     loading: "Loading signup link",
@@ -137,9 +146,10 @@ export const en = {
       "Account creation already started with another password. Enter that password to continue.",
     startAgain: "Start signup again",
     homedElsewhere: {
-      title: "You already have a Vetchium account in {{region}}",
+      title:
+        "You already have a Vetchium account for {{country}}, stored in {{location}}",
       description:
-        "This email address is registered at another Vetchium region. Sign in there instead.",
+        "This email address already belongs to that account. Sign in with it instead.",
       action: "Go to sign in",
     },
   },
@@ -216,11 +226,12 @@ export const en = {
     orgNotFound: "This organization no longer exists on Vetchium.",
     openingNotFound:
       "This Opening was not found. It may have been closed or removed.",
+    signupCountryNotAvailable:
+      "This location does not accept signup for that country. Try again later.",
     signupUnavailable:
-      "This region is not accepting signup for your country. Choose another region.",
+      "This location is not accepting signup for your country. Try again later.",
     generic: "Something went wrong. Please try again.",
-    invalidCredentials:
-      "The email address or password is incorrect, or the selected region is wrong.",
+    invalidCredentials: "The email address or password is incorrect.",
     userDisabled:
       "This account has been disabled. Contact your Vetchium administrator.",
     signupDomainNotAllowed:
@@ -1027,12 +1038,11 @@ export const en = {
     documentTitle: "Openings | Vetchium",
     title: "Openings",
     description:
-      "Find openings at organizations in one region at a time, starting with your own region.",
+      "Find openings at organizations in every country Vetchium serves.",
     keyword: "Keyword",
     keywordPlaceholder: "Job title or company",
     keywordLength: "Enter 2 to 200 characters.",
     search: "Search",
-    region: "Region",
     moreFilters: "More filters",
     any: "Any",
     anyTime: "Any time",
@@ -1062,8 +1072,14 @@ export const en = {
     loading: "Loading openings",
     empty: "No openings match this search.",
     clearFilters: "Clear filters",
-    regionUnavailable:
-      "The {{region}} region is not answering. Try again later or choose another region.",
+    results: "Results",
+    missingTitle: "No answer from {{locations}}",
+    missingDescription:
+      "Some openings are not shown. Openings in other countries can be missing too.",
+    orgsMissing:
+      "No answer from {{locations}}. Some organizations may not be suggested.",
+    matchShared:
+      "Best match sends your ideal job text to every Vetchium location, without your name or account.",
     sortBy: "Sort by",
     sortNewest: "Newest",
     sortMatch: "Best match for my ideal job",
@@ -1082,7 +1098,7 @@ export const en = {
     loading: "Loading applications",
     back: "All applications",
     otherRegion:
-      "This link is for an account in another region. Sign out and sign in to that region to see its applications.",
+      "This link belongs to another account. Sign out and sign in with that account's email address to see its applications.",
     stillPending:
       "This is taking longer than usual. Your request was kept; open this page again in a moment to see the result.",
     tabs: {

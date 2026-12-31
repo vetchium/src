@@ -76,7 +76,11 @@ Compose with [`hiring-pipeline.md`](hiring-pipeline.md),
   suggestions (consumer domain, opening number, sent at). It never holds
   message, note, or request-note text. The agency's outbox creates, updates,
   and deletes it; the new-message, new-request, and request-accepted events
-  also trigger the notification email (MKT-CNV-008). A pointer with neither
+  also trigger the notification email (MKT-CNV-008). Events of a pair can
+  arrive out of order, and a superseded one never applies: each carries the
+  Contact's count of agency messages, and the Hub user's tenant adds the
+  increase to its unread count. Only a read by the Hub user, or the end of
+  the conversation, lowers that count. A pointer with neither
   a conversation nor a request exists only so the requests setting and
   deletion notices reach the agency (MKT-DAT-006, MKT-DAT-012); no Hub API,
   page, or email reveals it (MKT-CON-006).
@@ -110,7 +114,8 @@ Compose with [`hiring-pipeline.md`](hiring-pipeline.md),
   tenant's read is the attestation; the agency's tenant checks only that it
   has an active `sourcing` engagement with that consumer and the refusals of
   MKT-REQ-003, then creates the Contact if none exists (not counted by
-  MKT-CON-005) and the request.
+  MKT-CON-005) and the request. It takes no Org lock: it creates with
+  `ON CONFLICT DO NOTHING` and locks the Contact.
 - **MKT-DAT-007** Opening suggestion: the agency's tenant confirms the
   assignment and the `published` state with the consumer's tenant, then
   stores the message. It stores only the consumer domain and opening number;
@@ -152,6 +157,8 @@ Compose with [`hiring-pipeline.md`](hiring-pipeline.md),
   transaction, whose outbox creates the pointer. When the Hub user's tenant
   finds no such account on creating the pointer, it answers with the
   deletion notice of MKT-DAT-012, closing the race with account deletion.
+  A note locks the Contact first and takes the Org lock only when none
+  exists. No transaction takes the Org lock while it holds a Contact lock.
 
 ## Capabilities
 
@@ -200,7 +207,7 @@ Seeded Capability OIDs, identical in every tenant:
   cursor (at most 50). A tenant that does not answer is omitted and the
   response names it as unavailable, so the portal can say results are
   incomplete. Never cache another tenant's Listings. Every tenant on the
-  mesh is a tenant in the region catalog (`signupRegionsFile`) that each
+  mesh is a tenant in the country table (`countryTableFile`) that each
   tenant program already loads, whether or not it accepts signups.
 - **MKT-DIR-003** Listing detail shows the provider's display name, domain,
   logo (when its plan allows one), country, and the Listing fields.
@@ -280,7 +287,7 @@ An engagement links a consumer Org to a provider's Listing.
   item, jobs, job) only to a caller that homes the provider Org the request
   names, and executes the `work-*` commands as the consumer Org's authority
   with the provider Org as initiator. The provider's orgs-api merges the lists
-  from every catalog tenant under one deadline and names the tenants that did
+  from every tenant of the country table under one deadline and names the tenants that did
   not answer (`unavailable_tenants`); a get or write goes to the tenant that
   homes the client Org.
 - **MKT-ACC-006** Provider work is stored beside the Org's own: interviews with

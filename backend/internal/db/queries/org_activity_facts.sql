@@ -74,6 +74,7 @@ WITH due AS (
     WHERE e.engagement_state IN ('declined', 'withdrawn', 'expired', 'ended')
       AND COALESCE(e.ended_at, e.decided_at, e.updated_at)
           <= now() - interval '3 years'
+      AND f.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY f.fact_id
     LIMIT sqlc.arg(batch_size)
 ), pruned AS (
@@ -99,3 +100,11 @@ WITH due AS (
     WHERE summary.facts_pruned > 0
 )
 SELECT facts_pruned FROM summary;
+
+-- name: ListPrunableActivityFactShards :many
+SELECT DISTINCT f.country_shard_id
+FROM vetchium.org_activity_facts AS f
+JOIN vetchium.org_engagements AS e ON e.engagement_id = f.engagement_id
+WHERE e.engagement_state IN ('declined', 'withdrawn', 'expired', 'ended')
+  AND COALESCE(e.ended_at, e.decided_at, e.updated_at)
+      <= now() - interval '3 years';

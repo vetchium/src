@@ -203,8 +203,8 @@ For each selected sizing, smallest first:
 1. Records each container's status and restart count on the three hosts.
 2. Seeds accounts up to the sizing's totals. The seeder adds only the accounts
    the databases lack, so a sizing starts from the previous one's data. It
-   rewrites `.state/accounts.json`, which holds a session token for every
-   account.
+   rewrites `.state/accounts.json`, which holds the users' shared password and
+   a session token for every account.
 3. Creates content for the new accounts only, in three k6 runs: `seed-orgs`
    (Orgs create and publish Openings), `seed-hub` (Hub users follow, post,
    reply, and apply), and `seed-pipeline` (Org users move candidacies,
@@ -251,6 +251,18 @@ A sizing fails for any of these reasons:
 - k6 dropped iterations above the limit: the servers answered too slowly for
   k6 to keep the rate.
 - The content failed.
+
+## Contention run
+
+```bash
+make -C deploy/profiling contention GLOBAL_IP=<ip> SGP_IP=<ip> DEU_IP=<ip>
+```
+
+After the last sizing of a deploy, this runs the requests that could wait for
+each other (`docs/query-locking.md` section 5), the sign-in lookup, and Opening
+search, for 5 minutes. `HOLD` changes the time and `CONTENTION_REGION` the
+region. It runs once on a deploy: it ends the sessions of 20 Hub users and
+accepts the seeded invitations. It gives no verdict; read the k6 report.
 
 ## Load hosts
 

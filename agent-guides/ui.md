@@ -101,37 +101,38 @@ design (layout, saving, states, copy) is in [`ux.md`](ux.md).
   indexing, if ever, renders in the home region.
 - Portals call `<region>.api` hosts cross-origin ([`backend.md`](backend.md)).
 - Region tables are compiled in: `portal-ui/src/regions/<env>.json` (API
-  origin, signup flags, allowed countries, recommendations, default) and
+  origin, location, signup flags, countries, default) and
   `hub-ui/src/app/regions/<env>.json` (media origin, offered plans).
   `VITE_VETCHIUM_ENVIRONMENT` (`dev`, `ci`, `staging`, `production`) selects
   them; the build fails without it. Staging and production require HTTPS
   (`servesHTTPS`). `TestPortalRegionTablesMatchCheckedInConfiguration`
-  ties them to tenant configs, `signup-regions.json`, and Traefik hosts and
-  CORS. Adding a region means rebuilding both portals.
+  ties them to tenant configs, `country-table.json`, and Traefik hosts and
+  CORS. Each location has a display name in every portal and email locale.
+  Adding a region means rebuilding both portals.
 - Hub and Orgs read no runtime config; the fallback locale is build-time
   `en-US`.
-- No personal data leaves the browser before submit, and then only to the
-  chosen region: sign-in and forgot-password show `RegionPicker` first; Hub
-  signup fills the region from the chosen country and lets it be changed
-  ([`hub-signup.md`](hub-signup.md)), and Orgs signup lists eligible regions
-  directly. Sign-in starts empty, ignores remembered and link regions, and
-  requires an explicit choice before submission; the one exception is the
-  sign-in that ends Hub signup, at the emailed link's region. Hub shows a
-  region by its hosting country, adding the tenant id only when two regions
-  share one. Forgot-password preselects the remembered region, else the
-  browser-country recommendation, else the table default.
-- Sign-in failures name invalid credentials or a possibly wrong region together;
-  never identify or suggest the account's home region.
+- No personal data leaves the browser before submit. Sign-in and
+  forgot-password then send the Hub email address, or the Org domain, to a
+  lookup (`homeTenant` from `@vetchium/portal-ui/account-lookup`, CS-LOG-002)
+  and the request only to the tenant it names; they show `HomeCountryFields`
+  only when no tenant can look accounts up. No screen asks for a region or
+  shows a tenant id. Hub and Orgs signup take the region from the chosen data
+  country and show `DataLocation`. The sign-in that ends Hub signup uses the
+  emailed link's region, without a lookup.
+- A failed sign-in names invalid credentials, or on Orgs a domain that no
+  Organization uses; never identify or suggest the account's home region.
 - A session token belongs to the region that issued it; the stored and
   in-memory session carry that region, and session requests go only there
   (`createSessionAPIOrigin`, `createRegionalSessionStorage`).
 - Signed-out flows (sign-in, TOTP, forgot and reset password, signup, emailed
   links) pass their region explicitly, which sends no token. A sign-in carries
-  its region through the challenge to the session. The picker, a link, or
-  another tab never decides where a token goes.
-- Emailed links carry `region=<tenantId>`; read it only with
-  `regionFromSearchParams`. Missing or unknown shows the invalid-link state;
-  never fall back to another region.
+  its region through the challenge to the session. A link or another tab never
+  decides where a token goes.
+- Emailed links carry `country` and `location`
+  ([`country-shards.md`](country-shards.md), CS-SGN-004); read them only with
+  `regionFromEmailLink`. A missing or unknown pair shows the invalid-link state;
+  never fall back to another region. The Applications page, which the session's
+  region already serves, ignores such a pair, and sign-in ignores every pair.
 - Security headers come from `@vetchium/portal-ui/portal-build` (static-host
   `_headers` and `_redirects`, nginx include for dev and CI). Never hand-write a
   CSP or noindex rule; change the policy in the portal's `vite.config.ts`. Vite

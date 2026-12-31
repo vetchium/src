@@ -8,11 +8,13 @@ SELECT
 FROM vetchium.hub_users
 WHERE starts_with(handle, sqlc.arg(handle_prefix)::text);
 
--- The seeded Orgs of a tenant by domain, with their user counts.
+-- The seeded Orgs of a tenant by domain, with their seeded user counts. A
+-- user who accepted an invitation during a load run is not counted.
 -- name: ListSeededOrgs :many
 SELECT d.domain, count(u.org_user_id) AS users
 FROM vetchium.org_domains AS d
-LEFT JOIN vetchium.org_users AS u USING (org_did)
+LEFT JOIN vetchium.org_users AS u
+    ON u.org_did = d.org_did AND starts_with(u.email_address, 'user')
 WHERE right(d.domain, length(sqlc.arg(domain_suffix)::text))
     = sqlc.arg(domain_suffix)::text
 GROUP BY d.domain;
@@ -232,3 +234,46 @@ SELECT
     org_session_id::text, 'org_user', org_user_id::text, 'profiling-seed',
     '{}'::jsonb
 FROM sessions;
+
+-- Pending invitations of one Org, sent by its first user, with no permission
+-- and no email.
+-- name: InsertOrgInvitations :exec
+WITH org AS (
+    SELECT u.org_did, u.org_user_id
+    FROM vetchium.org_domains AS d
+    JOIN vetchium.org_users AS u ON u.org_did = d.org_did
+    WHERE d.domain = sqlc.arg(domain)::text
+      AND u.email_address = 'user1@' || d.domain
+), inserted AS (
+    INSERT INTO vetchium.org_user_invitations (
+        org_did, email_address, token_hash, invited_by, expires_at
+    )
+    SELECT org.org_did, seed.email_address, seed.token_hash, org.org_user_id,
+        now() + interval '365 days'
+    FROM org
+    CROSS JOIN (
+        SELECT
+            unnest(sqlc.arg(email_addresses)::text[]) AS email_address,
+            unnest(sqlc.arg(token_hashes)::bytea[]) AS token_hash
+    ) AS seed
+    ON CONFLICT DO NOTHING
+    RETURNING org_invitation_id, org_did
+)
+INSERT INTO vetchium.audit_events (
+    tenant_id, action, entity_type, entity_id, actor_type, source, payload
+)
+SELECT
+    sqlc.arg(tenant_id)::text, 'org_user.invited', 'org_user_invitation',
+    org_invitation_id::text, 'anonymous', 'profiling-seed',
+    jsonb_build_object('org_did', org_did)
+FROM inserted;
+
+-- name: InsertAccountCountryShards :exec
+INSERT INTO vetchium.account_country_shards (
+    account_did, principal_type, country_shard_id
+)
+SELECT
+    unnest(sqlc.arg(account_dids)::uuid[]),
+    unnest(sqlc.arg(principal_types)::text[]),
+    unnest(sqlc.arg(country_shard_ids)::integer[])
+ON CONFLICT (account_did) DO NOTHING;

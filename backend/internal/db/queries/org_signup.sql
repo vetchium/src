@@ -15,6 +15,7 @@ WITH blocked AS (
         email_address,
         domain,
         preferred_language,
+        data_country,
         verification_token,
         token_hash,
         expires_at
@@ -24,6 +25,7 @@ WITH blocked AS (
         sqlc.arg(email_address),
         sqlc.arg(domain),
         sqlc.arg(preferred_language),
+        sqlc.arg(data_country),
         sqlc.arg(verification_token),
         sqlc.arg(token_hash),
         sqlc.arg(expires_at)
@@ -33,12 +35,16 @@ WITH blocked AS (
     SET org_signup_request_id = EXCLUDED.org_signup_request_id,
         domain = EXCLUDED.domain,
         preferred_language = EXCLUDED.preferred_language,
+        data_country = EXCLUDED.data_country,
         verification_token = EXCLUDED.verification_token,
         token_hash = EXCLUDED.token_hash,
         created_at = now(),
         expires_at = EXCLUDED.expires_at,
         consumed_at = NULL,
         active = true
+    -- A row of another number stays. The caller ends it in a transaction
+    -- with that number and repeats (CS-SGN-003).
+    WHERE org_signup_requests.country_shard_id = EXCLUDED.country_shard_id
     RETURNING org_signup_request_id
 ), outbox AS (
     INSERT INTO vetchium.org_email_outbox (
@@ -78,6 +84,7 @@ WITH blocked AS (
         jsonb_build_object(
             'domain', sqlc.arg(domain)::text,
             'preferred_language', sqlc.arg(preferred_language)::text,
+            'data_country', sqlc.arg(data_country)::text,
             'emails_queued', (SELECT count(*) FROM outbox)
         )
     FROM upserted
@@ -85,8 +92,37 @@ WITH blocked AS (
 SELECT CASE
     WHEN EXISTS (SELECT 1 FROM blocked) THEN 'blocked'
     WHEN EXISTS (SELECT 1 FROM owned) THEN 'owned'
+    WHEN NOT EXISTS (SELECT 1 FROM upserted) THEN 'not_stored'
     ELSE 'accepted'
 END::text AS result;
+
+-- name: FindOrgSignupRequestShard :one
+-- The number of the request that a new one for the address would replace.
+SELECT country_shard_id
+FROM vetchium.org_signup_requests
+WHERE email_address = sqlc.arg(email_address)
+  AND active;
+
+-- name: SupersedeOrgSignupRequest :exec
+-- Ends a request of another data country (CS-SGN-003).
+WITH ended AS (
+    UPDATE vetchium.org_signup_requests AS request
+    SET active = false
+    WHERE request.email_address = sqlc.arg(email_address)
+      AND request.country_shard_id = sqlc.arg(country_shard_id)
+      AND active
+    RETURNING org_signup_request_id, data_country
+)
+INSERT INTO vetchium.audit_events (
+    tenant_id, action, entity_type, entity_id, actor_type, source,
+    idempotency_key, payload
+)
+SELECT
+    sqlc.arg(tenant_id), 'org.signup.superseded', 'org_signup_request',
+    org_signup_request_id::text, 'anonymous', 'orgs-api',
+    sqlc.arg(idempotency_key),
+    jsonb_build_object('data_country', data_country)
+FROM ended;
 
 -- name: GetOrgSignupDetails :one
 SELECT domain, verification_token, expires_at
@@ -102,7 +138,9 @@ SELECT
     email_address,
     domain,
     preferred_language,
-    verification_token
+    data_country,
+    verification_token,
+    country_shard_id
 FROM vetchium.org_signup_requests
 WHERE token_hash = sqlc.arg(token_hash)
   AND active
@@ -145,7 +183,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM vetchium.org_signup_completions
 WHERE token_hash = sqlc.arg(token_hash)
   AND expires_at > now();
@@ -171,7 +210,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM vetchium.org_signup_completions
 WHERE operation_id = sqlc.arg(operation_id)
   AND expires_at > now();
@@ -261,7 +301,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM inserted;
 
 -- name: MarkOrgSignupCompletionReserved :one
@@ -312,7 +353,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- A definite claim conflict means the signup can never succeed, so the
@@ -372,7 +414,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: RecordOrgSignupCompletionRetry :exec
@@ -537,7 +580,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: CompleteProvisioningOrg :one
@@ -631,7 +675,8 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
 
 -- name: AbandonExpiredOrgSignupCompletion :one
@@ -699,8 +744,15 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM updated;
+
+-- name: ListRecoverableOrgSignupCompletionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_signup_completions
+WHERE state NOT IN ('completed', 'failed')
+  AND next_attempt_at <= now();
 
 -- name: ListRecoverableOrgSignupCompletions :many
 SELECT
@@ -723,18 +775,27 @@ SELECT
     created_at,
     updated_at,
     completed_at,
-    expires_at
+    expires_at,
+    country_shard_id
 FROM vetchium.org_signup_completions
 WHERE state NOT IN ('completed', 'failed')
   AND next_attempt_at <= now()
+  AND country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY next_attempt_at, created_at
 LIMIT 25;
 
+-- name: ListExpiredOrgSignupCompletionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_signup_completions
+WHERE state IN ('completed', 'failed')
+  AND expires_at <= now();
+
 -- name: PruneExpiredOrgSignupCompletions :one
 WITH deleted AS (
-    DELETE FROM vetchium.org_signup_completions
+    DELETE FROM vetchium.org_signup_completions AS completion
     WHERE state IN ('completed', 'failed')
       AND expires_at <= now()
+      AND completion.country_shard_id = sqlc.arg(country_shard_id)
     RETURNING operation_id
 ), summary AS (
     SELECT count(*)::bigint AS deleted_count FROM deleted

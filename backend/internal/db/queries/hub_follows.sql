@@ -8,13 +8,14 @@
 
 -- name: EnsureHubRelationship :exec
 INSERT INTO vetchium.hub_relationships (
-    local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id
+    local_hub_user_did, remote_hub_user_did, remote_handle,
+    remote_country_shard_id
 )
 VALUES (
     sqlc.arg(local_hub_user_did), sqlc.arg(remote_hub_user_did),
-    sqlc.arg(remote_handle), sqlc.arg(remote_tenant_id)
+    sqlc.arg(remote_handle), sqlc.arg(remote_country_shard_id)
 )
-ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO NOTHING;
+ON CONFLICT (local_hub_user_did, remote_hub_user_did, country_shard_id) DO NOTHING;
 
 -- Reads, without a lock, whether the user is active. A follow takes the
 -- per-user advisory lock instead of the user's row, so two users who follow
@@ -30,7 +31,7 @@ SELECT EXISTS (
 -- Locks the pair's relationship row (PST-REL-002); no row when none exists.
 -- name: LockHubRelationship :one
 SELECT r.local_hub_user_did, r.remote_hub_user_did, r.remote_handle,
-    r.remote_tenant_id, r.is_follower, r.followed_at, r.follower_seq,
+    r.remote_country_shard_id, r.is_follower, r.followed_at, r.follower_seq,
     r.is_blocked, r.blocked_at, r.version
 FROM vetchium.hub_relationships AS r
 WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
@@ -53,7 +54,7 @@ WITH prev AS (
         followed_at = CASE WHEN r.is_follower THEN r.followed_at ELSE now() END,
         follower_seq = sqlc.arg(follower_seq),
         remote_handle = sqlc.arg(remote_handle),
-        remote_tenant_id = sqlc.arg(remote_tenant_id)
+        remote_country_shard_id = sqlc.arg(remote_country_shard_id)
     WHERE r.local_hub_user_did = sqlc.arg(local_hub_user_did)
       AND r.remote_hub_user_did = sqlc.arg(remote_hub_user_did)
       AND NOT r.is_blocked
@@ -98,26 +99,23 @@ FROM vetchium.hub_users AS u
 LEFT JOIN vetchium.hub_user_counters AS c ON c.hub_user_did = u.hub_user_did
 WHERE u.hub_user_did = sqlc.arg(hub_user_did);
 
--- Creates the copy, or refreshes the routing hint of an existing one when the
--- caller knows a different current tenant (the followed user moved), so a
--- backfilled Timeline entry never carries a stale hint.
+-- Creates the copy. An account's number never changes, so an existing copy
+-- keeps its routing hint.
 -- name: EnsureHubRelationshipCopy :exec
-INSERT INTO vetchium.hub_relationship_copies AS c (
-    local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id
+INSERT INTO vetchium.hub_relationship_copies (
+    local_hub_user_did, remote_hub_user_did, remote_handle,
+    remote_country_shard_id
 )
 VALUES (
     sqlc.arg(local_hub_user_did), sqlc.arg(remote_hub_user_did),
-    sqlc.arg(remote_handle), sqlc.arg(remote_tenant_id)
+    sqlc.arg(remote_handle), sqlc.arg(remote_country_shard_id)
 )
-ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO UPDATE
-SET remote_tenant_id = excluded.remote_tenant_id
-WHERE excluded.remote_tenant_id <> ''
-  AND c.remote_tenant_id IS DISTINCT FROM excluded.remote_tenant_id;
+ON CONFLICT (local_hub_user_did, remote_hub_user_did, country_shard_id) DO NOTHING;
 
 -- Locks the local user's copy; no row when none exists.
 -- name: LockHubRelationshipCopy :one
 SELECT c.local_hub_user_did, c.remote_hub_user_did, c.remote_handle,
-    c.remote_tenant_id, c.follow_state, c.follow_seq, c.followed_at,
+    c.remote_country_shard_id, c.follow_state, c.follow_seq, c.followed_at,
     c.blocked_by_remote
 FROM vetchium.hub_relationship_copies AS c
 WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
@@ -156,10 +154,11 @@ WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
 -- Pending copies past the 30-day operation life, oldest first, for the
 -- reap-hub-pending-follows job (PST-FOL-014). The job rechecks each one.
 -- name: ListExpiredPendingHubFollows :many
-SELECT c.local_hub_user_did, c.remote_hub_user_did
+SELECT c.local_hub_user_did, c.remote_hub_user_did, c.country_shard_id
 FROM vetchium.hub_relationship_copies AS c
 WHERE c.follow_state = 'pending'
   AND c.followed_at < now() - interval '30 days'
+  AND c.country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY c.followed_at, c.local_hub_user_did, c.remote_hub_user_did
 LIMIT sqlc.arg(page_limit);
 
@@ -180,12 +179,13 @@ RETURNING c.follow_seq;
 -- unless the state is pending or following (the table check).
 -- name: ApplyHubRelationshipChanged :exec
 INSERT INTO vetchium.hub_relationship_copies AS c (
-    local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id,
-    blocked_by_remote, follow_state, follow_seq, followed_at
+    local_hub_user_did, remote_hub_user_did, remote_handle,
+    remote_country_shard_id, blocked_by_remote, follow_state, follow_seq,
+    followed_at
 )
 VALUES (
     sqlc.arg(local_hub_user_did), sqlc.arg(remote_hub_user_did),
-    sqlc.arg(remote_handle), sqlc.arg(remote_tenant_id),
+    sqlc.arg(remote_handle), sqlc.arg(remote_country_shard_id),
     sqlc.arg(blocked)::boolean,
     sqlc.arg(follow_state)::vetchium.hub_follow_state, sqlc.arg(follow_seq),
     CASE
@@ -193,9 +193,9 @@ VALUES (
             IN ('pending', 'following') THEN now()
     END
 )
-ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO UPDATE
+ON CONFLICT (local_hub_user_did, remote_hub_user_did, country_shard_id) DO UPDATE
 SET remote_handle = excluded.remote_handle,
-    remote_tenant_id = excluded.remote_tenant_id,
+    remote_country_shard_id = excluded.remote_country_shard_id,
     blocked_by_remote = excluded.blocked_by_remote,
     follow_state = excluded.follow_state,
     follow_seq = excluded.follow_seq,
@@ -206,7 +206,7 @@ SET remote_handle = excluded.remote_handle,
 
 -- name: GetHubRelationshipCopy :one
 SELECT c.local_hub_user_did, c.remote_hub_user_did, c.remote_handle,
-    c.remote_tenant_id, c.follow_state, c.follow_seq, c.followed_at,
+    c.remote_country_shard_id, c.follow_state, c.follow_seq, c.followed_at,
     c.blocked_by_remote
 FROM vetchium.hub_relationship_copies AS c
 WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
@@ -256,7 +256,7 @@ VALUES (sqlc.arg(hub_user_did));
 
 -- The local user's follows, newest first (PST-FOL-012).
 -- name: ListHubFollowing :many
-SELECT c.remote_hub_user_did, c.remote_handle, c.remote_tenant_id,
+SELECT c.remote_hub_user_did, c.remote_handle, c.remote_country_shard_id,
     c.follow_state, c.followed_at
 FROM vetchium.hub_relationship_copies AS c
 WHERE c.local_hub_user_did = sqlc.arg(local_hub_user_did)
@@ -294,15 +294,17 @@ WITH doomed AS (
     WHERE NOT r.is_follower AND NOT r.is_blocked
       AND r.remote_handle <> ''
       AND r.updated_at < now() - interval '30 days'
+      AND r.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY r.updated_at
     LIMIT sqlc.arg(batch)::int
     FOR UPDATE SKIP LOCKED
 )
 UPDATE vetchium.hub_relationships AS r
-SET remote_handle = '', remote_tenant_id = ''
+SET remote_handle = '', remote_country_shard_id = 0
 FROM doomed
 WHERE r.local_hub_user_did = doomed.local_hub_user_did
-  AND r.remote_hub_user_did = doomed.remote_hub_user_did;
+  AND r.remote_hub_user_did = doomed.remote_hub_user_did
+  AND r.country_shard_id = sqlc.arg(country_shard_id);
 
 -- Deletes idle copies (PST-REL-015). A copy that is gone restarts follow_seq
 -- at 0, so a new follow can reuse a sequence that a late hub-follow-ended
@@ -317,6 +319,7 @@ WITH doomed AS (
     FROM vetchium.hub_relationship_copies AS c
     WHERE c.follow_state IN ('none', 'rejected') AND NOT c.blocked_by_remote
       AND c.updated_at < now() - interval '30 days'
+      AND c.country_shard_id = sqlc.arg(country_shard_id)
       AND NOT EXISTS (
           SELECT 1
           FROM vetchium.federation_outbox AS o
@@ -341,4 +344,24 @@ WITH doomed AS (
 DELETE FROM vetchium.hub_relationship_copies AS c
 USING doomed
 WHERE c.local_hub_user_did = doomed.local_hub_user_did
-  AND c.remote_hub_user_did = doomed.remote_hub_user_did;
+  AND c.remote_hub_user_did = doomed.remote_hub_user_did
+  AND c.country_shard_id = sqlc.arg(country_shard_id);
+
+-- name: ListIdleHubRelationshipCopyShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_relationship_copies
+WHERE follow_state IN ('none', 'rejected') AND NOT blocked_by_remote
+  AND updated_at < now() - interval '30 days';
+
+-- name: ListIdleHubRelationshipShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_relationships
+WHERE NOT is_follower AND NOT is_blocked
+  AND remote_handle <> ''
+  AND updated_at < now() - interval '30 days';
+
+-- name: ListExpiredPendingHubFollowShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_relationship_copies
+WHERE follow_state = 'pending'
+  AND followed_at < now() - interval '30 days';

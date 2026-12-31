@@ -6,13 +6,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/vetchium/src/typespec/common"
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	subscriptionspec "github.com/vetchium/src/typespec/orgs/subscriptions"
 	"github.com/vetchium/src/typespec/problem"
 
 	"backend/internal/apiserver"
+	"backend/internal/countrytable"
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
+	"backend/internal/directoryclient"
 	"backend/internal/federation/commands"
 	"backend/internal/imagesanitize"
 	orgai "backend/internal/orgs/ai"
@@ -24,23 +27,32 @@ import (
 	"backend/internal/orgs/workfanout"
 	"backend/internal/profileclient"
 	"backend/internal/publicopeningclient"
-	"backend/internal/regions"
+	"backend/internal/shardkeys"
 	"backend/internal/workclient"
 )
 
 // Directory is the part of the global directory orgs-api reads directly;
 // commands go through the signup and domain-verification services.
 type Directory interface {
+	CountryShardID(
+		context.Context, common.CountryCode, directoryspec.TenantID,
+	) (directoryspec.CountryShardID, error)
+	CountryShard(
+		context.Context, directoryspec.CountryShardID,
+	) (directoryspec.CountryShard, error)
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
-	) (directoryspec.ResolveOrgDomainResponse, *problem.Details, error)
+	) (directoryclient.OrgDomainRoute, *problem.Details, error)
+	ResolveOrgSignInDomain(
+		context.Context, directoryspec.ResolveOrgDomainRequest,
+	) (directoryclient.OrgDomainRoute, *problem.Details, error)
 }
 
 type Server struct {
 	*apiserver.Runtime
 	Queries          sqlc.Querier
 	Directory        Directory
-	Regions          *regions.Catalog
+	Countries        *countrytable.Table
 	SignupCompletion *signupcompletion.Service
 	Domains          *domainverification.Service
 	// Commands sends durable commands to other tenants' aggregates.
@@ -59,7 +71,7 @@ type Server struct {
 	Profiles *profileclient.Client
 	// Openings reads public Openings across tenants (MKT-SRC-004).
 	Openings *publicopeningclient.Client
-	Signup   regions.Admission
+	Signup   countrytable.Admission
 	// AllowSpecialUseDomains admits signups for names such as acme.test.
 	AllowSpecialUseDomains bool
 
@@ -69,7 +81,10 @@ type Server struct {
 	SignupTTL     time.Duration
 	InvitationTTL time.Duration
 	PublicBaseURL string
+	// CredentialKey is the tenant's key, for what no other tenant reads:
+	// pagination and object ids. Keys holds the key of each number.
 	CredentialKey [32]byte
+	Keys          shardkeys.Source
 	Now           func() time.Time
 
 	// OfferedPlans are the plans available in this tenant.
@@ -127,10 +142,22 @@ func (s *Server) HandlerQueries() sqlc.Querier {
 	return s.Queries
 }
 
-func (s *Server) EncryptIdempotency(plaintext []byte) ([]byte, error) {
-	return credentials.Encrypt(s.CredentialSubkey("idempotency"), plaintext)
+func (s *Server) EncryptIdempotency(
+	ctx context.Context, number int32, plaintext []byte,
+) ([]byte, error) {
+	key, err := s.Keys.Subkey(ctx, number, "idempotency")
+	if err != nil {
+		return nil, err
+	}
+	return credentials.Encrypt(key, plaintext)
 }
 
-func (s *Server) DecryptIdempotency(ciphertext []byte) ([]byte, error) {
-	return credentials.Decrypt(s.CredentialSubkey("idempotency"), ciphertext)
+func (s *Server) DecryptIdempotency(
+	ctx context.Context, number int32, ciphertext []byte,
+) ([]byte, error) {
+	key, err := s.Keys.StoredSubkey(ctx, number, "idempotency")
+	if err != nil {
+		return nil, err
+	}
+	return credentials.Decrypt(key, ciphertext)
 }

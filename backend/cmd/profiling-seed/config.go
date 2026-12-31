@@ -22,18 +22,22 @@ const (
 	maxCount        = 1_000_000
 )
 
-// regionTable lists the profiling tenants and the country of their users.
-// The country must be one that Hub signup offers the tenant.
-var regionTable = []struct{ id, country string }{
-	{"sgp", "SG"},
-	{"deu", "DE"},
+// regionTable lists the profiling tenants and the countries of their users,
+// two each, so that the seeded accounts of every tenant use two country shard
+// numbers. Each country must be one that Hub signup offers the tenant.
+var regionTable = []struct {
+	id        string
+	countries []string
+}{
+	{"sgp", []string{"SG", "MY"}},
+	{"deu", []string{"DE", "AT"}},
 }
 
 type regionConfig struct {
-	id      string
-	country string
-	dsn     string
-	baseURL string
+	id        string
+	countries []string
+	dsn       string
+	baseURL   string
 	// hubPlan and orgPlan are the highest plans the tenant offers
 	// (PRF-SEED-006).
 	hubPlan hubsubscriptions.Plan
@@ -104,7 +108,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	cfg.sessionKey = []byte(sessionSecret)
 	for _, entry := range regionTable {
 		upper := strings.ToUpper(entry.id)
-		region := regionConfig{id: entry.id, country: entry.country}
+		region := regionConfig{id: entry.id, countries: entry.countries}
 		if region.dsn, err = requiredEnv(getenv, "PROFILING_"+upper+"_DSN"); err != nil {
 			return cfg, err
 		}

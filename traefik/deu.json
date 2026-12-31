@@ -13,6 +13,20 @@
         "middlewares": ["cors-orgs"],
         "entryPoints": ["web"]
       },
+      "api-hub-account-lookup": {
+        "rule": "Host(`deu.api.vetchium.localhost`) && Path(`/api/hub/find-hub-account`)",
+        "service": "hub-api",
+        "middlewares": ["cors-hub", "account-lookup-limit"],
+        "priority": 200,
+        "entryPoints": ["web"]
+      },
+      "api-orgs-account-lookup": {
+        "rule": "Host(`deu.api.vetchium.localhost`) && Path(`/api/orgs/find-org`)",
+        "service": "orgs-api",
+        "middlewares": ["cors-orgs", "account-lookup-limit"],
+        "priority": 200,
+        "entryPoints": ["web"]
+      },
       "media": {
         "rule": "Host(`media.deu.localhost`) && (Method(`GET`) || Method(`HEAD`)) && PathRegexp(`^/(hub-profile-pictures|org-logos|org-offer-letters)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)",
         "service": "media",

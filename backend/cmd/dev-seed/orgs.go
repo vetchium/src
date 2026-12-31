@@ -27,10 +27,10 @@ import (
 
 var (
 	orgSignupTokenPattern = regexp.MustCompile(
-		`complete-signup\?region=[a-z0-9-]+&token=([0-9a-f]{64})`,
+		`complete-signup\?country=[A-Z]{2}&location=[a-z0-9-]+&token=([0-9a-f]{64})`,
 	)
 	orgInvitationTokenPattern = regexp.MustCompile(
-		`accept-invitation\?region=[a-z0-9-]+&token=([A-Za-z0-9_-]+)`,
+		`accept-invitation\?country=[A-Z]{2}&location=[a-z0-9-]+&token=([A-Za-z0-9_-]+)`,
 	)
 )
 
@@ -54,10 +54,11 @@ func loadOrgSeedSettings() (orgSeedSettings, error) {
 	return s, nil
 }
 
-// seededOrgCountries gives each tenant's fixtures a plausible base country;
-// a real Org's country is unrelated to its tenant.
-var seededOrgCountries = map[string]common.CountryCode{
-	"sgp": "SG", "usa1": "US", "deu": "DE", "ind1": "IN",
+// seededOrgCountries gives each tenant's fixture Orgs two of the data
+// countries that it holds. Most start with the first one.
+var seededOrgCountries = map[string][2]common.CountryCode{
+	"sgp": {"SG", "MY"}, "usa1": {"US", "MX"},
+	"deu": {"DE", "AT"}, "ind1": {"IN", "NP"},
 }
 
 // seededOrgDomain names a fixture Org by its kind and number in a tenant, such
@@ -117,14 +118,17 @@ func runOrgSeed() error {
 		settings: settings,
 		client:   &http.Client{Timeout: hubProfileRequestTimeout},
 	}
-	country, ok := seededOrgCountries[settings.tenantID]
+	countries, ok := seededOrgCountries[settings.tenantID]
 	if !ok {
 		return fmt.Errorf("no seeded Org country for tenant %q", settings.tenantID)
 	}
 	for _, org := range seededOrgs {
 		domain := seededOrgDomain(hiringCompanyKind, org.number, settings.tenantID)
 		displayName := hiringCompanyName(settings.tenantID, org.number)
-		if err := seeder.seedOrg(ctx, org.number, domain, displayName, country, org.plan); err != nil {
+		if err := seeder.seedOrg(
+			ctx, org.number, domain, displayName,
+			countries[(org.number-1)%len(countries)], org.plan,
+		); err != nil {
 			return fmt.Errorf("seed %s Org %s: %w", org.label, domain, err)
 		}
 	}
@@ -142,6 +146,7 @@ func (s *orgSeeder) signupOrg(
 		ctx, origin, "/api/orgs/request-signup", orgsauth.RequestSignupRequest{
 			EmailAddress:      common.EmailAddress(email),
 			PreferredLanguage: orgs.EnglishUnitedStates,
+			DataCountry:       country,
 		}, "", http.StatusAccepted, nil,
 	); err != nil {
 		return "", fmt.Errorf("request Org signup: %w", err)
@@ -158,7 +163,6 @@ func (s *orgSeeder) signupOrg(
 		ctx, origin, "/api/orgs/complete-signup", orgsauth.CompleteSignupRequest{
 			SignupToken:          orgsauth.OrgSignupToken(token[1]),
 			OrgDisplayName:       common.DisplayName(displayName),
-			OrgCountry:           country,
 			AcceptedTermsVersion: orgsauth.CurrentTermsVersion,
 			Password:             common.NewPassword(devSeedHubUserPassword),
 		}, "", http.StatusCreated, nil,

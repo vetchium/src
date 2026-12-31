@@ -59,6 +59,46 @@
       "restart": "unless-stopped",
       "security_opt": ["no-new-privileges:true"]
     },
+    "global-country-shards": {
+      "image": "${REGISTRY:-ghcr.io/vetchium}/global-coordinator:${TAG:-latest}",
+      "profiles": ["migrate"],
+      "command": [
+        "country-shards",
+        "check",
+        "-table",
+        "/etc/vetchium/country-table.json"
+      ],
+      "configs": [
+        {
+          "source": "global_coordinator_config",
+          "target": "/etc/vetchium/global-coordinator.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
+        }
+      ],
+      "environment": {
+        "PGDATABASE": "global_db",
+        "PGSSLMODE": "disable"
+      },
+      "secrets": [
+        "global_app_postgres_password",
+        "mesh_ca_certificate",
+        "global_coordinator_tls_certificate",
+        "global_coordinator_tls_key",
+        "global_coordinator_health_certificate",
+        "global_coordinator_health_key"
+      ],
+      "depends_on": {
+        "global-db": {
+          "condition": "service_healthy"
+        }
+      },
+      "read_only": true,
+      "restart": "no",
+      "security_opt": ["no-new-privileges:true"]
+    },
     "global-coordinator": {
       "image": "${REGISTRY:-ghcr.io/vetchium}/global-coordinator:${TAG:-latest}",
       "configs": [
@@ -217,6 +257,9 @@
     "global-pgdata": {}
   },
   "configs": {
+    "country_table": {
+      "file": "./country-table.json"
+    },
     "global_coordinator_config": {
       "file": "./global-coordinator.json"
     },

@@ -36,6 +36,9 @@ type Service interface {
 	ResolveOrgDomain(
 		context.Context, orgs.OrgDomain,
 	) (directoryspec.ResolveOrgDomainResponse, error)
+	ListCountryShards(
+		context.Context,
+	) (directoryspec.ListCountryShardsResponse, error)
 	ResolvePrincipal(
 		context.Context, directoryspec.ResolvePrincipalRequest,
 	) (directoryspec.ResolvePrincipalResponse, error)
@@ -47,6 +50,9 @@ type Service interface {
 		context.Context, directoryspec.TenantID,
 		directoryspec.ActivateOrgPrincipalRequest,
 	) (globaldirectory.OrgOutcome, error)
+	ResolveOrgSignInDomain(
+		context.Context, orgs.OrgDomain,
+	) (directoryspec.ResolveOrgDomainResponse, error)
 	ReleaseOrgDomain(
 		context.Context, directoryspec.TenantID,
 		directoryspec.ReleaseOrgDomainRequest,
@@ -276,6 +282,23 @@ func AbandonHubAccountEmailChange(
 func ResolveOrgDomain(
 	runtime *apiserver.Runtime, service Service,
 ) http.HandlerFunc {
+	return readOrgDomain(runtime, service.ResolveOrgDomain)
+}
+
+// ResolveOrgSignInDomain also finds the last Org of a released domain
+// (CS-LOG-004). Only a sign-in lookup may use it.
+func ResolveOrgSignInDomain(
+	runtime *apiserver.Runtime, service Service,
+) http.HandlerFunc {
+	return readOrgDomain(runtime, service.ResolveOrgSignInDomain)
+}
+
+func readOrgDomain(
+	runtime *apiserver.Runtime,
+	read func(context.Context, orgs.OrgDomain) (
+		directoryspec.ResolveOrgDomainResponse, error,
+	),
+) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := authenticate(runtime, w, r); !ok {
 			return
@@ -284,7 +307,7 @@ func ResolveOrgDomain(
 		if !apiserver.Decode(runtime, w, r, &request) {
 			return
 		}
-		response, err := service.ResolveOrgDomain(r.Context(), request.Domain)
+		response, err := read(r.Context(), request.Domain)
 		if errors.Is(err, globaldirectory.ErrNotFound) {
 			runtime.Problem(
 				r.Context(), w,
@@ -294,6 +317,27 @@ func ResolveOrgDomain(
 		}
 		if err != nil {
 			runtime.InternalError(r.Context(), w, "resolve Org domain", err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		runtime.JSON(r.Context(), w, http.StatusOK, response)
+	}
+}
+
+func ListCountryShards(
+	runtime *apiserver.Runtime, service Service,
+) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := authenticate(runtime, w, r); !ok {
+			return
+		}
+		var request directoryspec.ListCountryShardsRequest
+		if !apiserver.Decode(runtime, w, r, &request) {
+			return
+		}
+		response, err := service.ListCountryShards(r.Context())
+		if err != nil {
+			runtime.InternalError(r.Context(), w, "list country_shards", err)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")

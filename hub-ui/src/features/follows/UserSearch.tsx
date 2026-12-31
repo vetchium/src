@@ -65,7 +65,7 @@ export function UserSearch({
                 id={regionID}
                 value={region}
                 onChange={onRegionChange}
-                options={regionTable.regions.map((entry) => ({
+                options={regionTable.tenants.map((entry) => ({
                   value: entry.tenantId,
                   label: regionName(t, entry, language),
                 }))}

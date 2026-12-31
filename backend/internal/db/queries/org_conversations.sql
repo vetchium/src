@@ -262,17 +262,19 @@ WHERE c.org_did = sqlc.arg(org_did)
   AND c.party_deleted_at IS NULL;
 
 -- name: ListOrgConversationsDueForRetention :many
-SELECT org_did, hub_user_did
+SELECT org_did, hub_user_did, country_shard_id
 FROM vetchium.org_conversations
 WHERE last_activity_at <= now() - interval '365 days'
+  AND country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY last_activity_at, org_did, hub_user_did
 LIMIT sqlc.arg(batch_size);
 
 -- name: ListDeletedPartyConversationsDueForRetention :many
-SELECT org_did, hub_user_did
+SELECT org_did, hub_user_did, country_shard_id
 FROM vetchium.org_conversations
 WHERE party_deleted_at IS NOT NULL
   AND party_deleted_at <= sqlc.arg(cutoff_party_deleted_at)::timestamptz
+  AND country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY party_deleted_at, org_did, hub_user_did
 LIMIT sqlc.arg(batch_size);
 
@@ -311,3 +313,14 @@ SELECT o.display_name, d.domain::text AS domain
 FROM vetchium.orgs AS o
 JOIN vetchium.org_domains AS d ON d.org_did = o.org_did
 WHERE o.org_did = sqlc.arg(org_did);
+
+-- name: ListOrgConversationRetentionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_conversations
+WHERE last_activity_at <= now() - interval '365 days';
+
+-- name: ListDeletedPartyConversationRetentionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_conversations
+WHERE party_deleted_at IS NOT NULL
+  AND party_deleted_at <= sqlc.arg(cutoff_party_deleted_at)::timestamptz;

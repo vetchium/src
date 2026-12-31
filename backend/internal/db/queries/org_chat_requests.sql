@@ -42,7 +42,7 @@ WITH contact AS (
     SELECT created.org_did, sqlc.arg(day)::date, 1
     FROM created
     WHERE created.direction = 'to_hub_user'
-    ON CONFLICT (org_did, created_on) DO UPDATE
+    ON CONFLICT (org_did, created_on, country_shard_id) DO UPDATE
     SET created = vetchium.org_chat_request_creations.created + 1
     RETURNING created
 ), audit AS (
@@ -255,6 +255,7 @@ WITH due AS (
         ON c.org_did = r.org_did AND c.hub_user_did = r.hub_user_did
     WHERE r.state = 'pending'
       AND r.sent_at <= sqlc.arg(cutoff_sent_at)::timestamptz
+      AND r.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY r.sent_at, r.org_did, r.hub_user_did
     LIMIT sqlc.arg(batch_size)
     FOR UPDATE OF c SKIP LOCKED
@@ -290,8 +291,9 @@ FROM expired;
 WITH due AS (
     SELECT c.org_did, c.hub_user_did
     FROM vetchium.org_contacts AS c
-    WHERE c.agency_requests_blocked_until <= now()
-       OR c.hub_requests_blocked_until <= now()
+    WHERE (c.agency_requests_blocked_until <= now()
+            OR c.hub_requests_blocked_until <= now())
+      AND c.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY LEAST(c.agency_requests_blocked_until,
         c.hub_requests_blocked_until), c.org_did, c.hub_user_did
     LIMIT sqlc.arg(batch_size)
@@ -332,6 +334,7 @@ WITH pruned AS (
         SELECT s.org_did, s.created_on
         FROM vetchium.org_chat_request_creations AS s
         WHERE s.created_on < (now() AT TIME ZONE 'UTC')::date - 1
+          AND s.country_shard_id = sqlc.arg(country_shard_id)
         ORDER BY s.created_on, s.org_did
         LIMIT sqlc.arg(batch_size)
     )
@@ -350,3 +353,19 @@ WITH pruned AS (
 )
 SELECT pruned.org_did, (SELECT count(*) FROM audit) AS audit_rows
 FROM pruned;
+
+-- name: ListPrunableOrgChatRequestCreationsShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_chat_request_creations
+WHERE created_on < (now() AT TIME ZONE 'UTC')::date - 1;
+
+-- name: ListExpirableChatRequestShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_chat_requests
+WHERE state = 'pending' AND sent_at <= sqlc.arg(cutoff_sent_at)::timestamptz;
+
+-- name: ListLiftedChatRequestBlockShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_contacts
+WHERE agency_requests_blocked_until <= now()
+   OR hub_requests_blocked_until <= now();

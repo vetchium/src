@@ -14,9 +14,11 @@ import (
 	"backend/internal/agencycontacts"
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
+	"backend/internal/handlerauth"
 	hubruntime "backend/internal/hub"
 	hubauthn "backend/internal/hub/auth"
 	"backend/internal/middleware"
+	"backend/internal/shardtx"
 )
 
 func MyInfo(s *hubruntime.Server) http.HandlerFunc {
@@ -70,13 +72,14 @@ func SetPreferredLanguage(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
-		changed, err := s.Queries.SetHubPreferredLanguage(
-			r.Context(), sqlc.SetHubPreferredLanguageParams{
-				PreferredLanguage: string(request.PreferredLanguage),
-				HubUserDid:        identity.UserDID,
-				TenantID:          s.TenantID,
-			},
-		)
+		changed, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (bool, error) {
+				return q.SetHubPreferredLanguage(r.Context(), sqlc.SetHubPreferredLanguageParams{
+					PreferredLanguage: string(request.PreferredLanguage),
+					HubUserDid:        identity.UserDID,
+					TenantID:          s.TenantID,
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "set Hub preferred language", err)
 			return
@@ -99,13 +102,14 @@ func SetResidentCountry(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
-		changed, err := s.Queries.SetHubResidentCountry(
-			r.Context(), sqlc.SetHubResidentCountryParams{
-				ResidentCountry: string(request.ResidentCountry),
-				HubUserDid:      identity.UserDID,
-				TenantID:        s.TenantID,
-			},
-		)
+		changed, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (bool, error) {
+				return q.SetHubResidentCountry(r.Context(), sqlc.SetHubResidentCountryParams{
+					ResidentCountry: string(request.ResidentCountry),
+					HubUserDid:      identity.UserDID,
+					TenantID:        s.TenantID,
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "set Hub resident country", err)
 			return
@@ -128,13 +132,14 @@ func SetPreferredJobCountries(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
-		changed, err := s.Queries.SetHubPreferredJobCountries(
-			r.Context(), sqlc.SetHubPreferredJobCountriesParams{
-				PreferredJobCountries: countryStrings(request.PreferredJobCountries),
-				HubUserDid:            identity.UserDID,
-				TenantID:              s.TenantID,
-			},
-		)
+		changed, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (bool, error) {
+				return q.SetHubPreferredJobCountries(r.Context(), sqlc.SetHubPreferredJobCountriesParams{
+					PreferredJobCountries: countryStrings(request.PreferredJobCountries),
+					HubUserDid:            identity.UserDID,
+					TenantID:              s.TenantID,
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "set Hub preferred job countries", err)
 			return
@@ -157,13 +162,14 @@ func SetIdealJob(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
-		changed, err := s.Queries.SetHubIdealJob(
-			r.Context(), sqlc.SetHubIdealJobParams{
-				IdealJob:   *request.IdealJob,
-				HubUserDid: identity.UserDID,
-				TenantID:   s.TenantID,
-			},
-		)
+		changed, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (bool, error) {
+				return q.SetHubIdealJob(r.Context(), sqlc.SetHubIdealJobParams{
+					IdealJob:   *request.IdealJob,
+					HubUserDid: identity.UserDID,
+					TenantID:   s.TenantID,
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "set Hub ideal job", err)
 			return
@@ -186,13 +192,14 @@ func SetLookingForJob(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
-		changed, err := s.Queries.SetHubLookingForJob(
-			r.Context(), sqlc.SetHubLookingForJobParams{
-				LookingForJob: *request.LookingForJob,
-				HubUserDid:    identity.UserDID,
-				TenantID:      s.TenantID,
-			},
-		)
+		changed, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (bool, error) {
+				return q.SetHubLookingForJob(r.Context(), sqlc.SetHubLookingForJobParams{
+					LookingForJob: *request.LookingForJob,
+					HubUserDid:    identity.UserDID,
+					TenantID:      s.TenantID,
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "set Hub looking for job", err)
 			return
@@ -215,12 +222,13 @@ func DismissJobSearchPrompt(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
-		changed, err := s.Queries.DismissHubJobSearchPrompt(
-			r.Context(), sqlc.DismissHubJobSearchPromptParams{
-				HubUserDid: identity.UserDID,
-				TenantID:   s.TenantID,
-			},
-		)
+		changed, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (bool, error) {
+				return q.DismissHubJobSearchPrompt(r.Context(), sqlc.DismissHubJobSearchPromptParams{
+					HubUserDid: identity.UserDID,
+					TenantID:   s.TenantID,
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "dismiss Hub job search prompt", err)
 			return
@@ -243,7 +251,7 @@ func SetAgenciesMayMessage(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
-		tx, err := s.DB.Begin(r.Context())
+		tx, err := shardtx.Begin(r.Context(), s.DB, identity.CountryShardID)
 		if err != nil {
 			s.InternalError(r.Context(), w, "begin transaction", err)
 			return

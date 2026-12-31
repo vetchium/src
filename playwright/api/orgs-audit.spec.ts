@@ -89,7 +89,11 @@ test("signup writes commit exactly one audit event each and roll back with it", 
       await expectInternalError(
         await api.post(
           "/request-signup",
-          { email_address: emailAddress, preferred_language: "en-US" },
+          {
+            email_address: emailAddress,
+            preferred_language: "en-US",
+            data_country: "SG",
+          },
           { idempotencyKey: orgsIdempotencyKey() },
         ),
       );
@@ -104,7 +108,11 @@ test("signup writes commit exactly one audit event each and roll back with it", 
     expect(await orgEmailCount(emailAddress)).toBe(0);
 
     const requestKey = orgsIdempotencyKey();
-    const body = { email_address: emailAddress, preferred_language: "en-US" };
+    const body = {
+      email_address: emailAddress,
+      preferred_language: "en-US",
+      data_country: "SG",
+    };
     expect(
       (
         await api.post("/request-signup", body, { idempotencyKey: requestKey })
@@ -130,6 +138,7 @@ test("signup writes commit exactly one audit event each and roll back with it", 
     expect(requested.payload).toEqual({
       domain,
       preferred_language: "en-US",
+      data_country: "SG",
       emails_queued: 2,
     });
 
@@ -145,7 +154,6 @@ test("signup writes commit exactly one audit event each and roll back with it", 
     const completion = {
       signup_token: token,
       org_display_name: "Audited Org",
-      org_country: "SG",
       accepted_terms_version: currentTermsVersion,
       password,
     };
@@ -735,7 +743,6 @@ test("a rejected or refused signup records no state and no event", async ({
       {
         signup_token: pending.token,
         org_display_name: "No Record",
-        org_country: "SG",
         accepted_terms_version: currentTermsVersion,
         password: orgPassword(),
       },

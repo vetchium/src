@@ -8,6 +8,7 @@ package identitydigest
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"strings"
 )
@@ -22,6 +23,8 @@ const rootDomain = "vetchium-identity-digest-root"
 const digestPrefix = "vetchium/identity-digest/v1/"
 
 const keyIDPurpose = "vetchium/identity-digest/key-id/v1"
+
+const madeUpTenantPurpose = "vetchium/identity-digest/made-up-hub-tenant/v1\x00"
 
 // Namespace separates digests of the same address computed for different
 // purposes, so a future second purpose could never be correlated with the
@@ -54,6 +57,16 @@ func (k Key) digest(namespace Namespace, address string) []byte {
 		[]byte(digestPrefix + string(namespace) + "\x00" + Normalize(address)),
 	)
 	return mac.Sum(nil)
+}
+
+// MadeUpHubTenant picks, out of tenants entries of an ordered list, the one
+// that a lookup answers for an address without an account (CS-LOG-003). Every
+// tenant picks the same one, and only a holder of the secret can predict it.
+func (k Key) MadeUpHubTenant(accountDigest []byte, tenants int) int {
+	mac := hmac.New(sha256.New, k.root[:])
+	_, _ = mac.Write([]byte(madeUpTenantPurpose))
+	_, _ = mac.Write(accountDigest)
+	return int(binary.BigEndian.Uint64(mac.Sum(nil)) % uint64(tenants))
 }
 
 // ID identifies which shared secret produced a digest, without revealing

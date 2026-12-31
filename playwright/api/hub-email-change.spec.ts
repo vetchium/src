@@ -790,7 +790,7 @@ test("after a successful change the old address frees up elsewhere and the new o
         email_address: newAddress,
         display_name: "Too Late",
         preferred_language: "en-US",
-        resident_country: "US",
+        data_country: "US",
       },
       { idempotencyKey: elsewhereKey },
     );
@@ -802,7 +802,7 @@ test("after a successful change the old address frees up elsewhere and the new o
       newAddress,
       "already have an account",
     );
-    expect(mail).toContain("sgp region");
+    expect(mail).toContain("stored in Singapore");
     expect(mail).not.toContain("complete-signup");
   } finally {
     if (account !== undefined) {

@@ -5,6 +5,7 @@ const baseURL =
 
 export default defineConfig({
   testDir: ".",
+  globalTeardown: "./lib/global-teardown.ts",
   fullyParallel: true,
   // PLAYWRIGHT_WORKERS caps parallelism on a shared or small machine.
   workers: process.env.PLAYWRIGHT_WORKERS

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"backend/internal/answercache"
 )
 
 func TestSignGetUsesBrowserOriginAndTenMinuteExpiry(t *testing.T) {
@@ -33,6 +35,30 @@ func TestSignGetUsesBrowserOriginAndTenMinuteExpiry(t *testing.T) {
 		!strings.Contains(u.Query().Get("X-Amz-Credential"), "testaccesskey1234") ||
 		strings.Contains(signed, "testsecretkey") {
 		t.Fatalf("invalid signed media URL: %s", signed)
+	}
+}
+
+// A logo link can be used from a cached Opening search answer as late as the
+// cache time after it was signed, and must then stay valid for that long again.
+func TestLogoLinksOutliveCachedAnswers(t *testing.T) {
+	if logoURLTTL <= 2*answercache.MaxTTL {
+		t.Fatalf("logo links last %s, answers up to %s", logoURLTTL, answercache.MaxTTL)
+	}
+	client, err := New(
+		"http://seaweedfs-sgp:8333", "https://media.sgp.vetchium.com",
+		"testaccesskey1234", "testsecretkey1234567890123456789012",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := client.SignLogoGet(context.Background(),
+		pgtype.UUID{Bytes: [16]byte{1}, Valid: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(signed)
+	if err != nil || u.Query().Get("X-Amz-Expires") != "900" {
+		t.Fatalf("signed logo URL: %s, %v", signed, err)
 	}
 }
 

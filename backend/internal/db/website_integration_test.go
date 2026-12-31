@@ -17,6 +17,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtest"
 )
 
 // websiteHarness runs against a migrated disposable tenant database inside a
@@ -36,11 +37,7 @@ func newWebsiteHarness(t *testing.T, handle string) *websiteHarness {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := shardtest.OwnerPool(t, databaseURL)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -485,11 +482,7 @@ func TestHubWebsiteRacingWritesKeepInvariantsIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := shardtest.OwnerPool(t, databaseURL)
 	did, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
 		t.Fatal(err)

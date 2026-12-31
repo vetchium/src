@@ -7,7 +7,7 @@ import type {
 import { IdempotencyKeyConflictError } from "typespec/problem/common";
 import { InvalidSignupTokenError } from "typespec/problem/hub/signup";
 import { stubShellReads, stubSignupDetails } from "../lib/hub-ui-stubs.ts";
-import { HUB_PORTAL } from "../lib/portals.ts";
+import { HUB_PORTAL, linkPlace } from "../lib/portals.ts";
 import { chooseOption } from "../lib/region-ui.ts";
 
 const password = "Str0ng!Passphrase2026";
@@ -23,14 +23,17 @@ const newPasswordError = {
 const passwordField = (page: Page) =>
   page.getByLabel("Password", { exact: true });
 
+const confirmation = (page: Page) => page.getByLabel("Confirm password");
+
 async function submit(page: Page, value = password) {
   await passwordField(page).fill(value);
+  await confirmation(page).fill(value);
   await page.getByRole("button", { name: "Create account" }).click();
 }
 
-function open(page: Page, region = "usa1") {
+function open(page: Page, tenant: "usa1" = "usa1", linkToken = token) {
   return page.goto(
-    `${HUB_PORTAL}/complete-signup?region=${region}&token=${token}`,
+    `${HUB_PORTAL}/complete-signup?${linkPlace(tenant)}&token=${linkToken}`,
   );
 }
 
@@ -89,10 +92,10 @@ async function stubNewHome(page: Page) {
 test.beforeEach(({ page }) => stubSignupDetails(page));
 
 /**
- * Drives CompleteSignupPage directly with a mocked API response, mirroring
- * signup-regions.spec.ts's mocked-network style rather than a real signup:
- * the homed-elsewhere response is a coordinator-driven edge case that is far
- * cheaper to exercise this way than through a second real tenant signup.
+ * Drives CompleteSignupPage directly with a mocked API response rather than a
+ * real signup: the homed-elsewhere response is a coordinator-driven edge case
+ * that is far cheaper to exercise this way than through a second real tenant
+ * signup.
  */
 test("the password error follows the language without validating again", async ({
   page,
@@ -147,11 +150,11 @@ test("a signup completed elsewhere sends the user to their home region instead o
       contentType: "application/problem+json",
       json: {
         type: "vetchium-problem-details/hub-account-homed-elsewhere",
-        title: "Hub account homed in another region",
+        title: "Hub account stored in another location",
         status: 409,
-        detail: "This Hub account signs in at another region",
-        tenant_id: "sgp",
-        hosting_country: "SG",
+        detail: "This email address has a Hub account in another location",
+        data_country: "SG",
+        location: "singapore",
       },
     });
   });
@@ -162,16 +165,18 @@ test("a signup completed elsewhere sends the user to their home region instead o
   const notice = page.getByTestId("complete-signup-homed-elsewhere");
   await expect(notice).toBeVisible();
   await expect(
-    notice.getByText("You already have a Vetchium account in Singapore"),
+    notice.getByText(
+      "You already have a Vetchium account for Singapore, stored in Singapore",
+    ),
   ).toBeVisible();
   await expect(passwordField(page)).toHaveCount(0);
   await expect(
     notice.getByRole("link", { name: "Go to sign in" }),
-  ).toHaveAttribute("href", "/login?region=sgp");
+  ).toHaveAttribute("href", "/login");
   expect(logins).toBe(0);
 });
 
-test("completion shows the link's address and asks only for a password", async ({
+test("completion shows the link's address and asks only for a password, twice", async ({
   page,
 }) => {
   await page.route("**/api/hub/get-signup-details", async (route) => {
@@ -187,12 +192,11 @@ test("completion shows the link's address and asks only for a password", async (
   await expect(
     page.getByText(`Creating account for ${address}`, { exact: true }),
   ).toBeVisible();
-  await expect(page.locator("form input:visible")).toHaveCount(1);
+  await expect(page.locator("form input:visible")).toHaveCount(2);
   await expect(passwordField(page)).toBeFocused();
-  await expect(passwordField(page)).toHaveAttribute(
-    "autocomplete",
-    "new-password",
-  );
+  for (const field of [passwordField(page), confirmation(page)]) {
+    await expect(field).toHaveAttribute("autocomplete", "new-password");
+  }
   const username = page.locator('form input[autocomplete="username"]');
   await expect(username).toHaveValue(address);
   await expect(username).toBeHidden();
@@ -221,6 +225,41 @@ test("completion states the password rule and validates before sending", async (
     await expect(invalid).toBeVisible();
   }
   expect(sent).toBe(0);
+});
+
+test("a mistyped password is refused before anything is sent", async ({
+  page,
+}) => {
+  await stubNewHome(page);
+  const sent: CompleteSignupRequest[] = [];
+  await page.route("**/api/hub/complete-signup", async (route) => {
+    sent.push(route.request().postDataJSON() as CompleteSignupRequest);
+    await route.fulfill({ json: { handle } });
+  });
+  await page.route("**/api/hub/login", (route) =>
+    route.fulfill({ json: session() }),
+  );
+  await open(page);
+  const create = page.getByRole("button", { name: "Create account" });
+  const mismatch = page.getByText("The passwords do not match.");
+
+  await passwordField(page).fill(password);
+  await create.click();
+  await expect(mismatch).toBeVisible();
+  await expect(confirmation(page)).toBeFocused();
+
+  await confirmation(page).fill(`${password}x`);
+  await expect(mismatch).toHaveCount(0);
+  await create.click();
+  await expect(mismatch).toBeVisible();
+  expect(sent).toEqual([]);
+
+  // Correcting the first entry clears the error on the second.
+  await passwordField(page).fill(`${password}x`);
+  await expect(mismatch).toHaveCount(0);
+  await create.click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/`);
+  expect(sent).toEqual([{ signup_token: token, password: `${password}x` }]);
 });
 
 test("a pending completion retries the same request, then signs in", async ({
@@ -292,6 +331,7 @@ test("a failed sign-in after creation retries only the sign-in", async ({
   await expect(page.getByText("Your account is ready.")).toBeVisible();
   await expect(page.getByText(address, { exact: true })).toBeVisible();
   await expect(passwordField(page)).not.toBeEditable();
+  await expect(confirmation(page)).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "Continue to sign in" }),
   ).toHaveAttribute("href", "/login");
@@ -516,7 +556,7 @@ test("a truncated token is refused without a request", async ({ page }) => {
   page.on("request", (request) => {
     if (request.url().includes("/api/hub/")) sent.push(request.url());
   });
-  await page.goto(`${HUB_PORTAL}/complete-signup?region=usa1&token=abc`);
+  await open(page, "usa1", "abc");
   await expect(
     page.getByRole("heading", { name: "This link doesn't work", level: 1 }),
   ).toBeVisible();

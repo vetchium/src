@@ -13,6 +13,7 @@ import {
   cleanupHubIdempotency,
   cleanupHubSignupDomain,
   cleanupHubUser,
+  countryShardID,
   hubSignupCompletionState,
   seedHubSignupDomain,
   sqlLiteral,
@@ -20,8 +21,9 @@ import {
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { HubAPI, hubIdempotencyKey, MAILPIT_ORIGIN } from "../lib/hub-api.ts";
-import { signup } from "../lib/hub-signup.ts";
-import { emailedLinkToken, HUB_PORTAL } from "../lib/portals.ts";
+import { DEFAULT_COUNTRY, signup } from "../lib/hub-signup.ts";
+import { orgEmailCount } from "../lib/orgs-api.ts";
+import { emailedLinkToken, HUB_PORTAL, linkPlace } from "../lib/portals.ts";
 
 /** Each test owns an allowlisted domain and removes everything it created. */
 function testDomain(): string {
@@ -54,12 +56,15 @@ async function latestMail(
   return text;
 }
 
-function requestSignupBody(email: string): RequestSignupRequest {
+function requestSignupBody(
+  email: string,
+  tenant: TestTenant,
+): RequestSignupRequest {
   return {
     email_address: email,
     display_name: "Race Signer",
     preferred_language: "en-US",
-    resident_country: "US",
+    data_country: DEFAULT_COUNTRY[tenant],
   };
 }
 
@@ -76,7 +81,7 @@ async function requestSignupAndGetToken(
 ): Promise<string> {
   const requested = await hub.post(
     "/request-signup",
-    requestSignupBody(email),
+    requestSignupBody(email, tenant),
     {
       idempotencyKey: key,
     },
@@ -85,7 +90,7 @@ async function requestSignupAndGetToken(
   const mail = await latestMail(
     request,
     email,
-    `${HUB_PORTAL}/complete-signup?region=${tenant}&token=`,
+    `${HUB_PORTAL}/complete-signup?${linkPlace(tenant)}&token=`,
   );
   const token = emailedLinkToken(mail, "/complete-signup", tenant);
   expect(token).toBeDefined();
@@ -104,21 +109,24 @@ test("a signup request for an address already registered elsewhere sends no link
     seedHubSignupDomain(domain, "usa1");
     const [signupKey, completeKey] = [hubIdempotencyKey(), hubIdempotencyKey()];
     keys.push(signupKey, completeKey);
-    await signup(request, "sgp", email, keys, { displayName: "Sgp Owner" });
+    await signup(request, "sgp", email, keys, {
+      displayName: "Sgp Owner",
+      residentCountry: DEFAULT_COUNTRY.sgp,
+    });
 
     const usa1 = new HubAPI(request, "usa1");
     const requestKey = hubIdempotencyKey();
     usa1Keys.push(requestKey);
     const requested = await usa1.post(
       "/request-signup",
-      requestSignupBody(email),
+      requestSignupBody(email, "usa1"),
       { idempotencyKey: requestKey },
     );
     expect(requested.status(), await requested.text()).toBe(202);
 
     const mail = await latestMail(request, email, "already have an account");
-    expect(mail).toContain("sgp region");
-    expect(mail).toContain(`${HUB_PORTAL}/login?region=sgp`);
+    expect(mail).toContain("for Singapore, stored in Singapore");
+    expect(mail).toContain(`${HUB_PORTAL}/login?${linkPlace("sgp")}`);
     expect(mail).not.toContain("complete-signup");
 
     const audit = auditEventJSONForTenant(
@@ -130,14 +138,84 @@ test("a signup request for an address already registered elsewhere sends no link
       action: "hub.signup.rejected",
       payload: {
         reason: "email_registered_elsewhere",
-        home_tenant_id: "sgp",
+        country_shard_id: countryShardID("sgp"),
       },
     });
+    expect(audit[0]?.payload).not.toHaveProperty("home_tenant_id");
   } finally {
     cleanupHubUser(email, "sgp");
     cleanupHubUser(email, "usa1");
     cleanupHubIdempotency(keys, "sgp");
     cleanupHubIdempotency(usa1Keys, "usa1");
+    cleanupHubSignupDomain(domain, "sgp");
+    cleanupHubSignupDomain(domain, "usa1");
+  }
+});
+
+test("an existing account's email names its country and location in every locale, here and elsewhere", async ({
+  request,
+}) => {
+  const domain = testDomain();
+  const email = addressAt(domain);
+  const keys: string[] = [];
+  const remoteKeys: string[] = [];
+  const notices = [
+    ["en-US", "for Singapore, stored in Singapore"],
+    ["de-DE", "gespeichert am Standort Singapur"],
+    ["ta", "சிங்கப்பூர் நாட்டிற்கான"],
+  ] as const;
+  try {
+    seedHubSignupDomain(domain, "sgp");
+    seedHubSignupDomain(domain, "usa1");
+    await signup(request, "sgp", email, keys, {
+      displayName: "Sgp Owner",
+      residentCountry: DEFAULT_COUNTRY.sgp,
+    });
+    let mails = await orgEmailCount(email);
+    for (const [tenant, tenantKeys] of [
+      ["sgp", keys],
+      ["usa1", remoteKeys],
+    ] as const) {
+      for (const [locale, notice] of notices) {
+        const key = hubIdempotencyKey();
+        tenantKeys.push(key);
+        const response = await new HubAPI(request, tenant).post(
+          "/request-signup",
+          { ...requestSignupBody(email, tenant), preferred_language: locale },
+          { idempotencyKey: key },
+        );
+        // The answer is the one a free address gets.
+        expect(response.status(), await response.text()).toBe(202);
+        mails += 1;
+        await expect
+          .poll(() => orgEmailCount(email), { timeout: 15_000 })
+          .toBe(mails);
+        const mail = await latestMail(request, email, notice);
+        expect(mail).toContain(`${HUB_PORTAL}/login?${linkPlace("sgp")}`);
+        expect(mail).not.toContain("complete-signup");
+        expect(mail).not.toContain("sgp ");
+        const audit = auditEventJSONForTenant(
+          tenant,
+          `idempotency_key = ${sqlLiteral(key)}`,
+        );
+        expect(audit).toHaveLength(1);
+        expect(audit[0]).toMatchObject({
+          action: "hub.signup.rejected",
+          payload: {
+            reason:
+              tenant === "sgp"
+                ? "email_already_registered"
+                : "email_registered_elsewhere",
+            country_shard_id: countryShardID("sgp"),
+          },
+        });
+      }
+    }
+  } finally {
+    cleanupHubUser(email, "sgp");
+    cleanupHubUser(email, "usa1");
+    cleanupHubIdempotency(keys, "sgp");
+    cleanupHubIdempotency(remoteKeys, "usa1");
     cleanupHubSignupDomain(domain, "sgp");
     cleanupHubSignupDomain(domain, "usa1");
   }
@@ -205,8 +283,9 @@ test("racing signups for the same address: the second completion is sent to the 
       "vetchium-problem-details/hub-account-homed-elsewhere",
     );
     const lostBody = await responseJSON<HubAccountHomedElsewhereDetails>(lost);
-    expect(lostBody.tenant_id).toBe("sgp");
-    expect(lostBody.hosting_country).toBe("SG");
+    expect(lostBody.data_country).toBe("SG");
+    expect(lostBody.location).toBe("singapore");
+    expect(lostBody).not.toHaveProperty("tenant_id");
     expect(lostBody).not.toHaveProperty("hub_url");
 
     const state = hubSignupCompletionState(email, "usa1");

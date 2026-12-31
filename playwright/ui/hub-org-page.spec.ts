@@ -4,13 +4,12 @@ import type { OrgOpening } from "typespec/orgs/openings/types";
 import { InternalServerError } from "typespec/problem/details";
 import { loginOrg, OrgsAPI } from "../lib/orgs-api.ts";
 import { HUB_PORTAL } from "../lib/portals.ts";
-import { chooseOption, chooseRegion, expect, test } from "../lib/region-ui.ts";
+import { chooseOption, expect, test } from "../lib/region-ui.ts";
 
 async function signIn(page: Page, user: { email: string; password: string }) {
-  await page.goto(`${HUB_PORTAL}/login?region=sgp`);
+  await page.goto(`${HUB_PORTAL}/login`);
   await page.getByLabel("Email address").fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
-  await chooseRegion(page, "sgp");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(
     page.getByRole("heading", { name: /^(Welcome|Hello), / }),
@@ -53,7 +52,6 @@ test("signed-out Org and Opening URLs return to the same page after sign-in", as
   expect(new URL(page.url()).searchParams.get("returnTo")).toBe(target);
   await page.getByLabel("Email address").fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
-  await chooseRegion(page, "sgp");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}${target}`);
   await expect(page.getByText("Opening not found.")).toBeVisible();
@@ -95,8 +93,11 @@ test("Hub user browses a remote Org, filters Openings, and sees safe published a
   await expect(
     page.getByRole("heading", { name: "Playwright Org" }),
   ).toBeVisible();
+  const basedIn = new Intl.DisplayNames("en", { type: "region" }).of(
+    remote.dataCountry,
+  );
   await expect(
-    page.getByText(`${remote.domain} · Based in Singapore`),
+    page.getByText(`${remote.domain} · Based in ${basedIn}`),
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Remote engineer" }),

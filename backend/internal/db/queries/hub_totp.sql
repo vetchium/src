@@ -48,7 +48,8 @@ SELECT hub_totp_enrollment_id, expires_at FROM enrollment;
 SELECT
     e.hub_totp_enrollment_id,
     e.hub_user_did,
-    e.secret_ciphertext
+    e.secret_ciphertext,
+    e.country_shard_id
 FROM vetchium.hub_totp_enrollments AS e
 JOIN vetchium.hub_users AS u USING (hub_user_did)
 WHERE e.token_hash = sqlc.arg(token_hash)
@@ -274,7 +275,7 @@ WITH eligible_user AS (
     WHERE u.hub_user_did = sqlc.arg(hub_user_did)
       AND u.hub_user_state = 'active'
       AND u.totp_enabled
-    FOR UPDATE
+    FOR NO KEY UPDATE
 ), deleted_codes AS (
     DELETE FROM vetchium.hub_totp_recovery_codes
     WHERE hub_user_did IN (SELECT hub_user_did FROM eligible_user)

@@ -602,15 +602,15 @@ test("mesh user search serves a verified viewer and refuses an unverified one", 
     expect(JSON.stringify(stranger.body)).not.toContain(remote.handle);
     expect(JSON.stringify(stranger.body)).not.toContain("Remote");
 
-    // A viewer handle that does not match the viewer DID is refused too.
+    // The serving tenant admits a peer's viewer by the DID alone, and no
+    // search uses the handle (PST-RD-003). The viewer's own relay compares it
+    // and refuses a handle that does not match the DID.
     const mismatch = { ...search, viewer_handle: remote.handle };
     const peerMismatch = meshPeerRequest("usa1", "sgp", mismatch, apiCoverage, {
       path: "/api/mesh/users/search",
     });
-    expect(peerMismatch.status, JSON.stringify(peerMismatch.body)).toBe(404);
-    expect(peerMismatch.body).toMatchObject({
-      type: ProfileNotFoundError.type,
-    });
+    expect(peerMismatch.status, JSON.stringify(peerMismatch.body)).toBe(200);
+    expect(peerMismatch.body).toEqual(peer.body);
     const relayMismatch = meshRelayRequest(
       "usa1",
       "/mesh/users/search",

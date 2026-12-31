@@ -9,14 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	hubspec "github.com/vetchium/src/typespec/hub"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/hub/aliaschange"
+	"backend/internal/shardtest"
 )
 
 func TestHubAliasCompletionAndCompensationIntegration(t *testing.T) {
@@ -25,11 +24,7 @@ func TestHubAliasCompletionAndCompensationIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := shardtest.OwnerPool(t, databaseURL)
 	for _, test := range []struct {
 		name        string
 		handle      string

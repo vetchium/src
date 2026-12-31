@@ -30,13 +30,13 @@ VALUES (
 -- name: InsertPendingHubReplyText :execrows
 INSERT INTO vetchium.hub_reply_texts (
     reply_id, author_hub_user_did, post_owner_hub_user_did,
-    post_owner_handle, post_owner_tenant_id, post_id, parent_reply_id,
+    post_owner_handle, post_owner_country_shard_id, post_id, parent_reply_id,
     parent_author_hub_user_did, reply_to_author_hub_user_did, operation_id,
     body, state
 )
 SELECT sqlc.arg(reply_id), sqlc.arg(author_hub_user_did),
     sqlc.arg(post_owner_hub_user_did), sqlc.arg(post_owner_handle),
-    sqlc.arg(post_owner_tenant_id), sqlc.arg(post_id),
+    sqlc.arg(post_owner_country_shard_id), sqlc.arg(post_id),
     sqlc.narg(parent_reply_id), sqlc.narg(parent_author_hub_user_did),
     sqlc.narg(reply_to_author_hub_user_did),
     sqlc.arg(operation_id), sqlc.arg(body), 'pending'
@@ -64,7 +64,7 @@ WHERE r.operation_id = sqlc.arg(operation_id)
 -- reply of this author. window_open uses the database clock, as the edit does.
 -- name: GetHubReplyText :one
 SELECT r.reply_id, r.post_id, r.parent_reply_id, r.parent_author_hub_user_did,
-    r.reply_to_author_hub_user_did, r.post_owner_hub_user_did, r.post_owner_handle, r.post_owner_tenant_id, r.body, r.state,
+    r.reply_to_author_hub_user_did, r.post_owner_hub_user_did, r.post_owner_handle, r.post_owner_country_shard_id, r.body, r.state,
     r.revision, r.version, r.created_at, r.edited_at,
     (r.created_at > now() - interval '30 minutes') AS window_open
 FROM vetchium.hub_reply_texts AS r
@@ -173,7 +173,7 @@ WHERE r.author_hub_user_did = sqlc.arg(author_hub_user_did)
 -- words.
 -- name: ListHubReplyTextsByAuthor :many
 SELECT r.reply_id, r.post_id, r.parent_reply_id, r.post_owner_handle,
-    r.post_owner_tenant_id, r.state,
+    r.post_owner_country_shard_id, r.state,
     words.body,
     r.revision, r.version, r.created_at, r.edited_at
 FROM vetchium.hub_reply_texts AS r
@@ -198,6 +198,7 @@ FROM vetchium.hub_reply_texts AS r
 JOIN vetchium.federation_operations AS o ON o.operation_id = r.operation_id
 WHERE r.state = 'pending'
   AND o.expires_at < now()
+  AND r.country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY o.expires_at, r.reply_id
 LIMIT sqlc.arg(page_limit);
 
@@ -246,8 +247,8 @@ WHERE p.post_id = sqlc.arg(post_id)
 -- name: GetHubPostReplyForUpdate :one
 SELECT r.post_id, r.reply_id, r.parent_reply_id, r.reply_to_reply_id,
     r.reply_to_handle, r.author_hub_user_did,
-    r.author_handle, r.author_tenant_id, r.body, r.revision, r.state,
-    r.child_count, r.child_row_count, r.created_at
+    r.author_handle, r.author_country_shard_id, r.body, r.revision, r.state,
+    r.child_count, r.child_row_count, r.created_at, r.country_shard_id
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
   AND r.reply_id = sqlc.arg(reply_id)
@@ -271,17 +272,18 @@ WITH post AS (
 ), inserted AS (
     INSERT INTO vetchium.hub_post_replies (
         post_id, reply_id, parent_reply_id, reply_to_reply_id, reply_to_handle,
-        author_hub_user_did, author_handle, author_tenant_id, body
+        author_hub_user_did, author_handle, author_country_shard_id, body
     )
     SELECT sqlc.arg(post_id)::text, sqlc.arg(reply_id)::text,
         sqlc.narg(parent_reply_id)::text, sqlc.narg(reply_to_reply_id)::text,
         sqlc.narg(reply_to_handle)::text, sqlc.arg(author_hub_user_did)::uuid,
-        sqlc.arg(author_handle)::text, sqlc.arg(author_tenant_id)::text,
+        sqlc.arg(author_handle)::text,
+        sqlc.arg(author_country_shard_id)::integer,
         sqlc.narg(body)::text
     WHERE EXISTS (SELECT 1 FROM post)
       AND (sqlc.narg(parent_reply_id)::text IS NULL
            OR EXISTS (SELECT 1 FROM parent))
-    ON CONFLICT (post_id, reply_id) DO NOTHING
+    ON CONFLICT (post_id, reply_id, country_shard_id) DO NOTHING
     RETURNING 1
 )
 SELECT EXISTS (SELECT 1 FROM post) AS post_live,
@@ -366,7 +368,7 @@ RETURNING target.old_state, r.parent_reply_id;
 -- name: ListHubPostReplies :many
 SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
     r.author_hub_user_did, r.author_handle,
-    r.author_tenant_id, r.body, r.revision, r.state, r.child_count,
+    r.author_country_shard_id, r.body, r.revision, r.state, r.child_count,
     r.child_row_count, r.created_at
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
@@ -396,7 +398,7 @@ LIMIT sqlc.arg(page_limit);
 -- name: ListHubPostRepliesNewestFirst :many
 SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
     r.author_hub_user_did, r.author_handle,
-    r.author_tenant_id, r.body, r.revision, r.state, r.child_count,
+    r.author_country_shard_id, r.body, r.revision, r.state, r.child_count,
     r.child_row_count, r.created_at
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
@@ -421,13 +423,14 @@ LIMIT sqlc.arg(page_limit);
 -- (PST-THR-004). Returns the columns of ListHubPostReplies.
 -- name: ListHubPostSubReplies :many
 SELECT s.reply_id, s.parent_reply_id, s.reply_to_handle,
-    s.author_hub_user_did, s.author_handle, s.author_tenant_id, s.body,
+    s.author_hub_user_did, s.author_handle, s.author_country_shard_id, s.body,
     s.revision, s.state, s.child_count, s.child_row_count, s.created_at
 FROM unnest(sqlc.arg(parent_reply_ids)::text[]) AS p(id)
 CROSS JOIN LATERAL (
     -- One bounded read of hub_post_replies_children_idx per parent.
     SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
-        r.author_hub_user_did, r.author_handle, r.author_tenant_id, r.body,
+        r.author_hub_user_did, r.author_handle, r.author_country_shard_id,
+        r.body,
         r.revision, r.state, r.child_count, r.child_row_count, r.created_at
     FROM vetchium.hub_post_replies AS r
     WHERE r.post_id = sqlc.arg(post_id)
@@ -455,13 +458,14 @@ ORDER BY s.parent_reply_id, s.created_at ASC, s.reply_id ASC;
 -- shown is left out (PST-THR-004). Returns the columns of ListHubPostReplies.
 -- name: ListHubPostNewestSubReplies :many
 SELECT s.reply_id, s.parent_reply_id, s.reply_to_handle,
-    s.author_hub_user_did, s.author_handle, s.author_tenant_id, s.body,
+    s.author_hub_user_did, s.author_handle, s.author_country_shard_id, s.body,
     s.revision, s.state, s.child_count, s.child_row_count, s.created_at
 FROM unnest(sqlc.arg(parent_reply_ids)::text[]) AS p(id)
 CROSS JOIN LATERAL (
     -- One bounded read of hub_post_replies_children_idx per parent.
     SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
-        r.author_hub_user_did, r.author_handle, r.author_tenant_id, r.body,
+        r.author_hub_user_did, r.author_handle, r.author_country_shard_id,
+        r.body,
         r.revision, r.state, r.child_count, r.child_row_count, r.created_at
     FROM vetchium.hub_post_replies AS r
     WHERE r.post_id = sqlc.arg(post_id)
@@ -484,7 +488,7 @@ ORDER BY s.parent_reply_id, s.created_at DESC, s.reply_id DESC;
 
 -- name: GetHubPostReply :one
 SELECT r.reply_id, r.parent_reply_id, r.author_hub_user_did, r.author_handle,
-    r.author_tenant_id, r.body, r.revision, r.state, r.child_count,
+    r.author_country_shard_id, r.body, r.revision, r.state, r.child_count,
     r.child_row_count, r.created_at
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
@@ -498,11 +502,13 @@ WHERE r.post_id = sqlc.arg(post_id)
 -- receivers insert only while the post is live, in the one statement that
 -- inserts, so that statement has committed or aborted by then (PST-RPL-013).
 -- name: ListRemovedHubPostsForCleanup :many
-SELECT p.post_id, p.author_hub_user_did, p.version, p.cleanup_author_cursor
+SELECT p.post_id, p.author_hub_user_did, p.version, p.cleanup_author_cursor,
+    p.country_shard_id
 FROM vetchium.hub_posts AS p
 WHERE p.state <> 'live'
   AND p.cleanup_done_at IS NULL
   AND (p.removed_at IS NULL OR p.removed_at < now() - interval '1 minute')
+  AND p.country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY p.removed_at NULLS LAST, p.post_id
 LIMIT sqlc.arg(page_limit);
 
@@ -519,7 +525,7 @@ FOR NO KEY UPDATE;
 -- are all author_removed hold no words to mark and are left out.
 -- name: ListHubPostReplyAuthors :many
 SELECT DISTINCT ON (r.author_hub_user_did)
-    r.author_hub_user_did, r.author_handle, r.author_tenant_id
+    r.author_hub_user_did, r.author_handle, r.author_country_shard_id
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
   AND r.state <> 'author_removed'
@@ -567,3 +573,17 @@ SET cleanup_done_at = now()
 WHERE p.post_id = sqlc.arg(post_id)
   AND p.state <> 'live'
   AND p.cleanup_done_at IS NULL;
+
+-- name: ListExpiredPendingHubReplyShards :many
+SELECT DISTINCT r.country_shard_id
+FROM vetchium.hub_reply_texts AS r
+JOIN vetchium.federation_operations AS o ON o.operation_id = r.operation_id
+WHERE r.state = 'pending'
+  AND o.expires_at < now();
+
+-- name: ListRemovedHubPostShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_posts
+WHERE state <> 'live'
+  AND cleanup_done_at IS NULL
+  AND (removed_at IS NULL OR removed_at < now() - interval '1 minute');

@@ -274,11 +274,11 @@ func (r Reader) Posts(ctx context.Context, refs []PostRef) (Batch, error) {
 			Revision: row.Revision,
 			Version:  row.Version, CreatedAt: row.CreatedAt,
 			EditedAt: row.EditedAt, QuoteTargetType: row.QuoteTargetType,
-			QuoteOwnerPrincipalType: row.QuoteOwnerPrincipalType,
-			QuoteOwnerDid:           row.QuoteOwnerDid,
-			QuoteOwnerAddress:       row.QuoteOwnerAddress,
-			QuoteOwnerTenantID:      row.QuoteOwnerTenantID,
-			QuoteTargetID:           row.QuoteTargetID,
+			QuoteOwnerPrincipalType:  row.QuoteOwnerPrincipalType,
+			QuoteOwnerDid:            row.QuoteOwnerDid,
+			QuoteOwnerAddress:        row.QuoteOwnerAddress,
+			QuoteOwnerCountryShardID: row.QuoteOwnerCountryShardID,
+			QuoteTargetID:            row.QuoteTargetID,
 		})
 	}
 	return batch, nil
@@ -377,9 +377,10 @@ func repeatItem(row sqlc.ListHubPostsByAuthorRow) postsspec.MeshPostListItem {
 			CreatedAt:    row.CreatedAt.Time.UTC(),
 			OriginalOwnerHubUserDID: hubspec.HubUserDID(
 				dbvalue.FormatUUID(row.QuoteOwnerDid)),
-			OriginalOwnerHandle:   hubspec.HubHandle(row.QuoteOwnerAddress.String),
-			OriginalOwnerTenantID: directoryspec.TenantID(row.QuoteOwnerTenantID.String),
-			OriginalPostID:        postsspec.PostID(row.QuoteTargetID.String),
+			OriginalOwnerHandle: hubspec.HubHandle(row.QuoteOwnerAddress.String),
+			OriginalOwnerCountryShardID: directoryspec.CountryShardID(
+				row.QuoteOwnerCountryShardID.Int32),
+			OriginalPostID: postsspec.PostID(row.QuoteTargetID.String),
 		},
 	}
 }

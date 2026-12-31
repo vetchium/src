@@ -3,7 +3,8 @@
 Professional networking and jobs platform. Each region (tenant) — `sgp`,
 `usa1`, `deu`, `ind1`, more possible — runs an isolated stack: PostgreSQL,
 SeaweedFS, APIs, workers, and the Admin portal. The Hub and Orgs portals are one
-global static site each; the user picks the region at sign-in.
+global static site each. The user picks a data country at signup, and sign-in
+finds the region.
 
 ## Components
 
@@ -59,6 +60,7 @@ Read every guide that applies before changing files.
 | [`ux.md`](agent-guides/ux.md) | every portal screen, before designing it |
 | [`playwright.md`](agent-guides/playwright.md) | API and UI tests |
 | [`federation.md`](agent-guides/federation.md) | global directory, mesh trust, cross-tenant commands |
+| [`country-shards.md`](agent-guides/country-shards.md) | every tenant database write, country table, sign-in lookup, stored keys, messages between accounts |
 | [`mesh-topology.md`](agent-guides/mesh-topology.md) | mesh and coordinator deployment, certificates, networks |
 | [`object-storage.md`](agent-guides/object-storage.md) | SeaweedFS, blobs, signed media |
 | [`hub-signup.md`](agent-guides/hub-signup.md) | Hub signup, region selection, account email |

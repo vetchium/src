@@ -36,6 +36,9 @@ func RegisterHubRoutes(mux *http.ServeMux, s *hubruntime.Server) {
 		"POST /api/hub/get-signup-details", hubauth.GetSignupDetails(s),
 	)
 	mux.HandleFunc("POST /api/hub/complete-signup", hubauth.CompleteSignup(s))
+	mux.HandleFunc(
+		"POST /api/hub/find-hub-account", hubauth.FindHubAccount(s),
+	)
 	mux.HandleFunc("POST /api/hub/login", hubauth.Login(s))
 	mux.HandleFunc("POST /api/hub/login/tfa", hubauth.VerifyTFA(s))
 	mux.HandleFunc(

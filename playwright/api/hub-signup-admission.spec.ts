@@ -7,12 +7,18 @@ import {
   globalHubPrincipal,
   seedHubSignupDomain,
   seedPendingHubSignup,
+  sqlScalarForTenant,
   type TestTenant,
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { hubIdempotencyKey, MAILPIT_ORIGIN } from "../lib/hub-api.ts";
-import { signup } from "../lib/hub-signup.ts";
-import { apiOrigin, emailedLinkToken, HUB_PORTAL } from "../lib/portals.ts";
+import { DEFAULT_COUNTRY, mailTexts, signup } from "../lib/hub-signup.ts";
+import {
+  apiOrigin,
+  emailedLinkToken,
+  HUB_PORTAL,
+  linkPlace,
+} from "../lib/portals.ts";
 
 // Destination admission and global handle claims. The destination region is
 // authoritative: closed regions, country restrictions, and allowlists are
@@ -33,7 +39,7 @@ async function requestSignupToken(
       email_address: email,
       display_name: "Independent User",
       preferred_language: "en-US",
-      resident_country: "FR",
+      data_country: DEFAULT_COUNTRY[tenant],
     },
   });
   expect(response.status(), await response.text()).toBe(202);
@@ -48,7 +54,9 @@ async function requestSignupToken(
       },
       { timeout: 15_000 },
     )
-    .toContain(`${HUB_PORTAL}/complete-signup?region=${tenant}&token=`);
+    .toContain(
+      `${HUB_PORTAL}/complete-signup?${linkPlace(tenant, DEFAULT_COUNTRY[tenant])}&token=`,
+    );
   const token = emailedLinkToken(text, "/complete-signup", tenant);
   if (token === undefined)
     throw new Error("signup email did not contain a token");
@@ -176,7 +184,7 @@ test("a closed tenant rejects signup without creating an account", async ({
           email_address: email,
           display_name: "Closed Signup",
           preferred_language: "en-US",
-          resident_country: "DE",
+          data_country: "DE",
         },
       },
     );
@@ -241,7 +249,7 @@ test("India requires its own allowlist at signup initiation and completion", asy
       data: {
         email_address: email,
         display_name: "Independent User",
-        resident_country: "IN",
+        data_country: "IN",
         preferred_language: "en-US",
       },
     });
@@ -291,5 +299,200 @@ test("India requires its own allowlist at signup initiation and completion", asy
     for (const tenant of ["sgp", "usa1", "deu", "ind1"] as const) {
       cleanupHubSignupDomain(domain, tenant);
     }
+  }
+});
+
+test("a tenant refuses a resident of a country that it does not hold", async ({
+  request,
+}) => {
+  const email = `e2e+${randomUUID()}@test.test`;
+  const key = hubIdempotencyKey();
+  try {
+    const response = await request.post(
+      `${apiOrigin("sgp")}/api/hub/request-signup`,
+      {
+        headers: { "Idempotency-Key": key },
+        data: {
+          email_address: email,
+          display_name: "Elsewhere",
+          preferred_language: "en-US",
+          data_country: "IN",
+        },
+      },
+    );
+    expect(response.status()).toBe(403);
+    expect(await response.json()).toMatchObject({
+      type: "vetchium-problem-details/signup-country-not-available",
+      status: 403,
+    });
+  } finally {
+    cleanupHubUser(email, "sgp");
+    cleanupHubIdempotency([key], "sgp");
+  }
+});
+
+// sgp holds Singapore and Malaysia, each a country_shard of its own.
+async function requestSignupFor(
+  request: APIRequestContext,
+  email: string,
+  country: "SG" | "MY",
+  keys: string[],
+): Promise<void> {
+  const key = hubIdempotencyKey();
+  keys.push(key);
+  const response = await request.post(
+    `${apiOrigin("sgp")}/api/hub/request-signup`,
+    {
+      headers: { "Idempotency-Key": key },
+      data: {
+        email_address: email,
+        display_name: "Independent User",
+        preferred_language: "en-US",
+        data_country: country,
+      },
+    },
+  );
+  expect(response.status(), await response.text()).toBe(202);
+}
+
+// The token of the signup email that none of `seen` came from.
+async function nextSignupToken(email: string, seen: string[]) {
+  let token: string | undefined;
+  await expect
+    .poll(
+      async () => {
+        token = (await mailTexts(email))
+          .map((text) => emailedLinkToken(text, "/complete-signup", "sgp"))
+          .find((found) => found !== undefined && !seen.includes(found));
+        return token !== undefined;
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+  return token as string;
+}
+
+// Housekeeping prunes an ended request at any moment, so only live ones count.
+function signupRequestRows(email: string): string {
+  return sqlScalarForTenant(
+    "sgp",
+    `SELECT string_agg(data_country || ':' ||
+         (country_shard_id = (SELECT country_shard_id
+            FROM vetchium.country_shards AS s
+            WHERE s.data_country = r.data_country
+              AND s.tenant_id = 'sgp'))::text, ',' ORDER BY created_at)
+     FROM vetchium.hub_signup_requests AS r
+     WHERE email_address = '${email}' AND active`,
+  );
+}
+
+test("a repeat with another country replaces the pending signup", async ({
+  request,
+}) => {
+  const domain = `e2e-${randomUUID()}.example.test`;
+  const email = `e2e+${randomUUID()}@${domain}`;
+  const keys: string[] = [];
+  const details = (token: string) =>
+    request.post(`${apiOrigin("sgp")}/api/hub/get-signup-details`, {
+      data: { signup_token: token },
+    });
+  try {
+    seedHubSignupDomain(domain, "sgp");
+    await requestSignupFor(request, email, "SG", keys);
+    const first = await nextSignupToken(email, []);
+    await requestSignupFor(request, email, "MY", keys);
+    const second = await nextSignupToken(email, [first]);
+    expect((await details(first)).status()).toBe(401);
+    expect((await details(second)).status()).toBe(200);
+    expect(signupRequestRows(email)).toBe("MY:true");
+
+    // The same country again replaces the link in place.
+    await requestSignupFor(request, email, "MY", keys);
+    const third = await nextSignupToken(email, [first, second]);
+    expect((await details(second)).status()).toBe(401);
+    expect(signupRequestRows(email)).toBe("MY:true");
+
+    const key = hubIdempotencyKey();
+    keys.push(key);
+    const completed = await request.post(
+      `${apiOrigin("sgp")}/api/hub/complete-signup`,
+      {
+        headers: { "Idempotency-Key": key },
+        data: { signup_token: third, password: `Password!${randomUUID()}` },
+      },
+    );
+    expect(completed.status(), await completed.text()).toBe(201);
+    expect(
+      sqlScalarForTenant(
+        "sgp",
+        `SELECT u.resident_country || ':' || s.data_country
+         FROM vetchium.hub_users AS u
+         JOIN vetchium.country_shards AS s USING (country_shard_id)
+         WHERE u.email_address = '${email}'`,
+      ),
+    ).toBe("MY:MY");
+  } finally {
+    cleanupHubUser(email, "sgp");
+    cleanupHubIdempotency(keys, "sgp");
+    cleanupHubSignupDomain(domain, "sgp");
+  }
+});
+
+test("another country does not replace a signup that is completing", async ({
+  request,
+}) => {
+  const domain = `e2e-${randomUUID()}.example.test`;
+  const email = `e2e+${randomUUID()}@${domain}`;
+  const keys: string[] = [];
+  try {
+    seedHubSignupDomain(domain, "sgp");
+    await requestSignupFor(request, email, "SG", keys);
+    await nextSignupToken(email, []);
+    // What preparing a completion does to its request.
+    sqlScalarForTenant(
+      "sgp",
+      `UPDATE vetchium.hub_signup_requests SET consumed_at = now()
+       WHERE email_address = '${email}'`,
+    );
+    await requestSignupFor(request, email, "MY", keys);
+    expect(signupRequestRows(email)).toBe("SG:true");
+    expect(
+      sqlScalarForTenant(
+        "sgp",
+        `SELECT count(*) FROM vetchium.hub_email_outbox
+         WHERE recipient_email_address = '${email}'`,
+      ),
+    ).toBe("1");
+  } finally {
+    cleanupHubUser(email, "sgp");
+    cleanupHubIdempotency(keys, "sgp");
+    cleanupHubSignupDomain(domain, "sgp");
+  }
+});
+
+test("parallel requests with two countries leave one live signup", async ({
+  request,
+}) => {
+  const domain = `e2e-${randomUUID()}.example.test`;
+  const emails = Array.from(
+    { length: 5 },
+    () => `e2e+${randomUUID()}@${domain}`,
+  );
+  const keys: string[] = [];
+  try {
+    seedHubSignupDomain(domain, "sgp");
+    await Promise.all(
+      emails.flatMap((email) => [
+        requestSignupFor(request, email, "SG", keys),
+        requestSignupFor(request, email, "MY", keys),
+      ]),
+    );
+    for (const email of emails) {
+      expect(signupRequestRows(email)).toMatch(/^(SG|MY):true$/);
+    }
+  } finally {
+    for (const email of emails) cleanupHubUser(email, "sgp");
+    cleanupHubIdempotency(keys, "sgp");
+    cleanupHubSignupDomain(domain, "sgp");
   }
 });

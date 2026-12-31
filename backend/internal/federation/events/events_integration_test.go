@@ -17,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient"
+	"backend/internal/shardtest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,6 +32,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtx"
 )
 
 const testKind federationspec.EventKind = "test-display-name-projected"
@@ -43,11 +47,7 @@ func integrationPools(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +68,12 @@ func integrationPools(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 // outbox, inbox, watermark, and audit row naming it afterwards.
 func seedHubUser(t *testing.T, owner *pgxpool.Pool) Principal {
 	t.Helper()
+	return seedHubUserIn(t, owner, shardtest.Sender)
+}
+
+// seedHubUserIn is seedHubUser for a user of the country_shard number.
+func seedHubUserIn(t *testing.T, owner *pgxpool.Pool, number int32) Principal {
+	t.Helper()
 	ctx := context.Background()
 	did, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
@@ -77,10 +83,10 @@ func seedHubUser(t *testing.T, owner *pgxpool.Pool) Principal {
 	raw := hex.EncodeToString(did.Bytes[10:])
 	_, err = owner.Exec(ctx, `INSERT INTO vetchium.hub_users
         (hub_user_did, handle, email_address, email_digest, display_name,
-         password_hash, resident_country, hub_plan_oid)
+         password_hash, resident_country, hub_plan_oid, country_shard_id)
         VALUES ($1, $2, $3, sha256(convert_to($3, 'UTF8')), 'Before',
-                'test-hash', 'SG', 'hub-free-tier')`,
-		did, raw[:8]+"-"+raw[:11], "events-"+text+"@example.com")
+                'test-hash', 'SG', 'hub-free-tier', $4)`,
+		did, raw[:8]+"-"+raw[:11], "events-"+text+"@example.com", number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,12 +141,25 @@ func projectName(calls *atomic.Int32, failures *atomic.Int32) Handler {
 	}
 }
 
+// fixedLocator homes every principal, or none. A homed one has usa1's number.
 type fixedLocator bool
 
-func (l fixedLocator) IsLocal(
+func (l fixedLocator) CountryShard(
 	context.Context, *sqlc.Queries, Principal,
-) (bool, error) {
-	return bool(l), nil
+) (int32, error) {
+	if l {
+		return remoteNumber, nil
+	}
+	return 0, nil
+}
+
+// remoteNumber is the number of the accounts that a test receives at usa1.
+const remoteNumber int32 = 102
+
+// numberOf is the number of the accounts that a test's directory homes at a
+// tenant; harness.receiver's table gives it that tenant.
+var numberOf = map[string]directoryspec.CountryShardID{
+	"sgp": 101, "usa1": 102, "deu": 103,
 }
 
 // directoryStub homes principals by DID; an unknown one is not found.
@@ -153,20 +172,23 @@ type directoryStub struct {
 
 func (d *directoryStub) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.calls++
 	if d.err != nil {
-		return directoryspec.ResolvePrincipalResponse{}, nil, d.err
+		return directoryclient.PrincipalRoute{}, nil, d.err
 	}
 	home, ok := d.homes[string(request.PrincipalDID)]
 	if !ok {
 		details := coordinatorproblem.DirectoryEntryNotFoundError
-		return directoryspec.ResolvePrincipalResponse{}, &details, nil
+		return directoryclient.PrincipalRoute{}, &details, nil
 	}
-	return directoryspec.ResolvePrincipalResponse{
-		HomeTenantID: directoryspec.TenantID(home), RoutingVersion: 1,
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			CountryShardID: numberOf[home],
+		},
+		HomeTenantID: directoryspec.TenantID(home),
 	}, nil, nil
 }
 
@@ -180,14 +202,14 @@ func (d *directoryStub) home(principal Principal, tenant string) {
 // fallback. An answer's error leaves the whole batch unconfirmed.
 type scriptedRelay struct {
 	mu        sync.Mutex
-	responses []func(federationspec.DeliverEventRequest) (Delivery, error)
-	fallback  func(federationspec.DeliverEventRequest) (Delivery, error)
-	requests  []federationspec.DeliverEventRequest
+	responses []func(federationspec.RelayEventRequest) (Delivery, error)
+	fallback  func(federationspec.RelayEventRequest) (Delivery, error)
+	requests  []federationspec.RelayEventRequest
 	batches   [][]federationspec.EventID
 }
 
 func (r *scriptedRelay) DeliverBatch(
-	_ context.Context, requests []federationspec.DeliverEventRequest,
+	_ context.Context, requests []federationspec.RelayEventRequest,
 ) ([]Delivery, error) {
 	r.mu.Lock()
 	first := len(r.requests)
@@ -240,16 +262,35 @@ func (r *scriptedRelay) batchOf(eventID pgtype.UUID) int {
 	return -1
 }
 
+// addressed is what mesh-api makes of a relayed event: the same event with its
+// destination number, which for a relayed account of these tests is usa1's.
+func addressed(
+	request federationspec.RelayEventRequest,
+) federationspec.DeliverEventRequest {
+	number := directoryspec.CountryShardID(remoteNumber)
+	if request.DestinationCountryShardID != nil {
+		number = *request.DestinationCountryShardID
+	}
+	return federationspec.DeliverEventRequest{
+		EventEnvelope:             request.EventEnvelope,
+		DestinationCountryShardID: number,
+	}
+}
+
 // peerRelay delivers through the wire representation to a receiver that
 // stands for the destination tenant, as mesh-api and the peer would.
 func peerRelay(t *testing.T, receiver *Receiver, source string) func(
-	federationspec.DeliverEventRequest,
+	federationspec.RelayEventRequest,
 ) (Delivery, error) {
-	return func(request federationspec.DeliverEventRequest) (Delivery, error) {
+	return func(request federationspec.RelayEventRequest) (Delivery, error) {
 		if fields := request.Validate(); len(fields) != 0 {
 			t.Errorf("relayed an invalid event: %v", fields)
 		}
-		event, err := FromWire(request, source)
+		delivered := addressed(request)
+		if fields := delivered.Validate(); len(fields) != 0 {
+			t.Errorf("addressed an invalid event: %v", fields)
+		}
+		event, err := FromWire(delivered, source)
 		if err != nil {
 			return Delivery{}, err
 		}
@@ -271,9 +312,9 @@ func peerRelay(t *testing.T, receiver *Receiver, source string) func(
 
 // answering is a relay response that is a definite problem.
 func answering(details problem.Details) func(
-	federationspec.DeliverEventRequest,
+	federationspec.RelayEventRequest,
 ) (Delivery, error) {
-	return func(federationspec.DeliverEventRequest) (Delivery, error) {
+	return func(federationspec.RelayEventRequest) (Delivery, error) {
 		return Delivery{Problem: &details}, nil
 	}
 }
@@ -304,10 +345,23 @@ func newHarness(t *testing.T) *harness {
 	return h
 }
 
+// newRemoteHarness is newHarness for events that usa1 applies: the
+// destination has a number that usa1 holds, and the origin, another user,
+// stays at sgp.
+func newRemoteHarness(t *testing.T) *harness {
+	h := newHarness(t)
+	h.user = seedHubUserIn(t, h.owner, remoteNumber)
+	return h
+}
+
 func (h *harness) receiver(tenant string, locator Locator) *Receiver {
 	return NewReceiver(ReceiverConfig{
 		Pool: h.app, TenantID: tenant, Source: "workers",
 		Registry: h.registry, Locator: locator, Directory: h.directory,
+		// 2 and 3 are further numbers of sgp that tests give accounts.
+		Shards: shardtest.Holders{
+			2: "sgp", 3: "sgp", 101: "sgp", 102: "usa1", 103: "deu",
+		},
 	})
 }
 
@@ -330,8 +384,20 @@ func (h *harness) enqueueFor(
 	destination Principal, aggregateID string, version int64, payload namePayload,
 ) pgtype.UUID {
 	h.t.Helper()
+	return h.enqueueFrom(
+		shardtest.Sender, destination, aggregateID, version, payload,
+	)
+}
+
+// enqueueFrom is enqueueFor for a sending account of the country_shard
+// number.
+func (h *harness) enqueueFrom(
+	number int32, destination Principal, aggregateID string, version int64,
+	payload namePayload,
+) pgtype.UUID {
+	h.t.Helper()
 	ctx := context.Background()
-	tx, err := h.app.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, h.app, number)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -457,7 +523,7 @@ func (h *harness) deliveryMechanicsAudits(eventID pgtype.UUID) int {
 
 func failingRelay(t *testing.T) *scriptedRelay {
 	return &scriptedRelay{fallback: func(
-		request federationspec.DeliverEventRequest,
+		request federationspec.RelayEventRequest,
 	) (Delivery, error) {
 		t.Errorf("a local event went to the relay: %+v", request)
 		return Delivery{}, errors.New("unexpected relay call")
@@ -484,7 +550,7 @@ func TestLocalEventAppliesInProcess(t *testing.T) {
 			h.calls.Load())
 	}
 	if count := h.count(`SELECT count(*) FROM vetchium.federation_inbox
-        WHERE event_id = $1 AND source_tenant_id = 'sgp' AND applied
+        WHERE event_id = $1 AND source_country_shard_id = 101 AND applied
           AND aggregate_version = 1`, eventID); count != 1 {
 		t.Fatalf("inbox receipts = %d", count)
 	}
@@ -533,7 +599,7 @@ func TestLocalAppliesStopOnceTheBatchSpentItsShareOfTheLease(t *testing.T) {
 }
 
 func TestRemoteEventDeliversThroughTheRelay(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	relay := &scriptedRelay{fallback: peerRelay(t, remote, "sgp")}
 	d := h.deliverer(h.receiver("sgp", fixedLocator(false)), relay, nil)
@@ -554,7 +620,7 @@ func TestRemoteEventDeliversThroughTheRelay(t *testing.T) {
 }
 
 func TestDuplicateAndConflictingEventIDs(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	ctx := context.Background()
 	receiver := h.receiver("usa1", fixedLocator(true))
 	eventID, err := dbvalue.NewUUID()
@@ -563,6 +629,7 @@ func TestDuplicateAndConflictingEventIDs(t *testing.T) {
 	}
 	event := Event{
 		EventID: eventID, SourceTenantID: "sgp", Kind: testKind,
+		SourceCountryShardID: 101, DestinationCountryShardID: remoteNumber,
 		Destination: h.user, AggregateType: "test_aggregate",
 		AggregateID: h.aggregateID(), AggregateVersion: 1,
 		Payload: json.RawMessage(`{"display_name":"First"}`),
@@ -584,9 +651,11 @@ func TestDuplicateAndConflictingEventIDs(t *testing.T) {
 		"payload": func(e *Event) {
 			e.Payload = json.RawMessage(`{"display_name":"Other"}`)
 		},
-		"source tenant": func(e *Event) { e.SourceTenantID = "deu" },
-		"version":       func(e *Event) { e.AggregateVersion = 2 },
-		"kind":          func(e *Event) { e.Kind = "test-other-projection" },
+		"source number": func(e *Event) {
+			e.SourceTenantID, e.SourceCountryShardID = "deu", 103
+		},
+		"version": func(e *Event) { e.AggregateVersion = 2 },
+		"kind":    func(e *Event) { e.Kind = "test-other-projection" },
 	} {
 		changed := event
 		change(&changed)
@@ -602,7 +671,7 @@ func TestDuplicateAndConflictingEventIDs(t *testing.T) {
 
 	var logs bytes.Buffer
 	relay := &scriptedRelay{fallback: func(
-		federationspec.DeliverEventRequest,
+		federationspec.RelayEventRequest,
 	) (Delivery, error) {
 		details := federationproblem.EventConflictError
 		return Delivery{Problem: &details}, nil
@@ -619,7 +688,7 @@ func TestDuplicateAndConflictingEventIDs(t *testing.T) {
 }
 
 func TestOlderVersionsNeverOverwriteNewerState(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	ctx := context.Background()
 	receiver := h.receiver("usa1", fixedLocator(true))
 	receive := func(version int64, name string) federationspec.EventDeliveryOutcome {
@@ -630,6 +699,7 @@ func TestOlderVersionsNeverOverwriteNewerState(t *testing.T) {
 		}
 		outcome, err := receiver.Receive(ctx, Event{
 			EventID: eventID, SourceTenantID: "sgp", Kind: testKind,
+			SourceCountryShardID: 101, DestinationCountryShardID: remoteNumber,
 			Destination: h.user, AggregateType: "test_aggregate",
 			AggregateID: h.aggregateID(), AggregateVersion: version,
 			Payload: json.RawMessage(fmt.Sprintf(`{"display_name":%q}`, name)),
@@ -662,11 +732,11 @@ func TestOlderVersionsNeverOverwriteNewerState(t *testing.T) {
 }
 
 func TestDeliveryRetriesAfterTheDestinationFails(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	relay := &scriptedRelay{
-		responses: []func(federationspec.DeliverEventRequest) (Delivery, error){
-			func(federationspec.DeliverEventRequest) (Delivery, error) {
+		responses: []func(federationspec.RelayEventRequest) (Delivery, error){
+			func(federationspec.RelayEventRequest) (Delivery, error) {
 				return Delivery{}, errors.New("federation event relay " +
 					federationproblem.EventUndeliveredError.Type)
 			},
@@ -691,6 +761,7 @@ func TestDeliveryRetriesAfterTheDestinationFails(t *testing.T) {
 	}
 
 	// A failing local handler rolls back its receipt and watermark too.
+	h.user = h.origin
 	h.failures.Store(1)
 	local := h.deliverer(h.receiver("sgp", nil), failingRelay(t), nil)
 	failing := h.enqueue(2, namePayload{DisplayName: "Recovered", Fail: true})
@@ -700,7 +771,7 @@ func TestDeliveryRetriesAfterTheDestinationFails(t *testing.T) {
 	}
 	if h.failures.Load() == 0 {
 		if state := h.outbox(failing); state.delivered ||
-			h.displayName() != "Eventually" ||
+			h.displayName() != "Before" ||
 			h.count(`SELECT count(*) FROM vetchium.federation_inbox
                 WHERE event_id = $1`, failing) != 0 {
 			t.Fatalf("failed handler committed: %+v", state)
@@ -743,7 +814,8 @@ func TestExpiredLeaseIsClaimedAgain(t *testing.T) {
 	}
 	moved, err := sqlc.New(h.app).CompleteFederationOutboxEvents(ctx,
 		sqlc.CompleteFederationOutboxEventsParams{
-			EventIds: []pgtype.UUID{eventID}, Outcomes: []string{"applied"},
+			CountryShardID: shardtest.Sender,
+			EventIds:       []pgtype.UUID{eventID}, Outcomes: []string{"applied"},
 			LeaseToken: otherLease,
 		})
 	if err != nil || moved != 0 || h.outbox(eventID).delivered {
@@ -769,7 +841,7 @@ func TestExpiredLeaseIsClaimedAgain(t *testing.T) {
 func TestUnknownDestinationFailsTheEvent(t *testing.T) {
 	h := newHarness(t)
 	relay := &scriptedRelay{fallback: func(
-		federationspec.DeliverEventRequest,
+		federationspec.RelayEventRequest,
 	) (Delivery, error) {
 		details := federationproblem.DestinationNotFoundError
 		return Delivery{Problem: &details}, nil
@@ -789,7 +861,7 @@ func TestUnknownDestinationFailsTheEvent(t *testing.T) {
 func TestEventOlderThanTheAgeLimitFailsAndYoungerOnesRetry(t *testing.T) {
 	h := newHarness(t)
 	relay := &scriptedRelay{fallback: func(
-		federationspec.DeliverEventRequest,
+		federationspec.RelayEventRequest,
 	) (Delivery, error) {
 		return Delivery{}, errors.New("destination unreachable")
 	}}
@@ -874,6 +946,7 @@ func TestOriginLookupFailureIsRetried(t *testing.T) {
 	}
 	_, err = remote.Receive(context.Background(), Event{
 		EventID: eventID, SourceTenantID: "sgp", Kind: testKind,
+		SourceCountryShardID: 101, DestinationCountryShardID: remoteNumber,
 		Destination: h.user, AggregateType: "test_aggregate",
 		AggregateID: h.aggregateID(), AggregateVersion: 1,
 		Payload: json.RawMessage(`{"display_name":"Later"}`),
@@ -905,10 +978,13 @@ func TestLocalEventWhoseOriginIsNotLocalFails(t *testing.T) {
 // principalLocator homes only the listed principals.
 type principalLocator map[Principal]bool
 
-func (l principalLocator) IsLocal(
+func (l principalLocator) CountryShard(
 	_ context.Context, _ *sqlc.Queries, principal Principal,
-) (bool, error) {
-	return l[principal], nil
+) (int32, error) {
+	if l[principal] {
+		return shardtest.Sender, nil
+	}
+	return 0, nil
 }
 
 // historyOutcome returns the outcome recorded for a delivered event.
@@ -946,7 +1022,7 @@ func (h *harness) deliverUntilSettled(d *Deliverer, eventIDs ...pgtype.UUID) {
 
 func TestMixedLocalAndRemoteBatchCompletes(t *testing.T) {
 	h := newHarness(t)
-	remoteUser := seedHubUser(t, h.owner)
+	remoteUser := seedHubUserIn(t, h.owner, remoteNumber)
 	h.directory.home(remoteUser, "usa1")
 	remote := h.receiver("usa1", fixedLocator(true))
 	relay := &scriptedRelay{fallback: peerRelay(t, remote, "sgp")}
@@ -1006,12 +1082,12 @@ func eventIDTexts(ids []pgtype.UUID) []string {
 }
 
 func TestOneRemoteFailureRetriesOnlyThatEvent(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	peer := peerRelay(t, remote, "sgp")
 	var slow pgtype.UUID
 	relay := &scriptedRelay{fallback: func(
-		request federationspec.DeliverEventRequest,
+		request federationspec.RelayEventRequest,
 	) (Delivery, error) {
 		if request.EventID == federationspec.EventID(dbvalue.FormatUUID(slow)) {
 			return answering(federationproblem.EventUndeliveredError)(request)
@@ -1049,12 +1125,12 @@ func TestOneRemoteFailureRetriesOnlyThatEvent(t *testing.T) {
 }
 
 func TestConflictFailsOnlyThatEvent(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	peer := peerRelay(t, remote, "sgp")
 	var conflicted pgtype.UUID
 	relay := &scriptedRelay{fallback: func(
-		request federationspec.DeliverEventRequest,
+		request federationspec.RelayEventRequest,
 	) (Delivery, error) {
 		if request.EventID == federationspec.EventID(dbvalue.FormatUUID(conflicted)) {
 			return answering(federationproblem.EventConflictError)(request)
@@ -1120,7 +1196,7 @@ func TestFailingLocalEventDoesNotBlockTheBatch(t *testing.T) {
 }
 
 func TestEventsOfOneAggregateInOneBatchApplyInOrderOrSupersede(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	relay := &scriptedRelay{fallback: peerRelay(t, remote, "sgp")}
 	d := h.deliverer(h.receiver("sgp", fixedLocator(false)), relay, nil)
@@ -1137,11 +1213,11 @@ func TestEventsOfOneAggregateInOneBatchApplyInOrderOrSupersede(t *testing.T) {
 }
 
 func TestTwoDeliverersNeverDeliverOneEventTwice(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	peer := peerRelay(t, remote, "sgp")
 	relay := &scriptedRelay{fallback: func(
-		request federationspec.DeliverEventRequest,
+		request federationspec.RelayEventRequest,
 	) (Delivery, error) {
 		time.Sleep(time.Millisecond)
 		return peer(request)
@@ -1151,7 +1227,7 @@ func TestTwoDeliverersNeverDeliverOneEventTwice(t *testing.T) {
 	second := h.deliverer(h.receiver("sgp", locator), relay, nil)
 
 	ctx := context.Background()
-	tx, err := h.app.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, h.app, shardtest.Sender)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1218,7 +1294,7 @@ func TestTwoDeliverersNeverDeliverOneEventTwice(t *testing.T) {
 }
 
 func TestReceiveBatchResolvesEachOriginOnce(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	var received []Event
 	for i := range 5 {
@@ -1228,6 +1304,7 @@ func TestReceiveBatchResolvesEachOriginOnce(t *testing.T) {
 		}
 		received = append(received, Event{
 			EventID: eventID, SourceTenantID: "sgp", Kind: testKind,
+			SourceCountryShardID: 101, DestinationCountryShardID: remoteNumber,
 			Destination: h.user, AggregateType: "test_aggregate",
 			AggregateID:      fmt.Sprintf("origins-%d-%s", i, h.aggregateID()),
 			AggregateVersion: 1,
@@ -1257,7 +1334,7 @@ func TestStalledAttemptsLogAtError(t *testing.T) {
 	h := newHarness(t)
 	var logs bytes.Buffer
 	relay := &scriptedRelay{fallback: func(
-		federationspec.DeliverEventRequest,
+		federationspec.RelayEventRequest,
 	) (Delivery, error) {
 		return Delivery{}, errors.New("relay unreachable")
 	}}
@@ -1322,12 +1399,12 @@ func TestMonthlyPartitionFunctionIsIdempotentAndAllowlisted(t *testing.T) {
 }
 
 func TestARowDeletedMidBatchDoesNotStrandTheRest(t *testing.T) {
-	h := newHarness(t)
+	h := newRemoteHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	peer := peerRelay(t, remote, "sgp")
 	var doomed pgtype.UUID
 	relay := &scriptedRelay{fallback: func(
-		request federationspec.DeliverEventRequest,
+		request federationspec.RelayEventRequest,
 	) (Delivery, error) {
 		if request.EventID == federationspec.EventID(dbvalue.FormatUUID(doomed)) {
 			// Its row vanishes, as a cleanup would, and its answer is a
@@ -1361,16 +1438,16 @@ func TestARowDeletedMidBatchDoesNotStrandTheRest(t *testing.T) {
 	}
 }
 
-const testTenantKind federationspec.EventKind = "test-tenant-announced"
+const testShardKind federationspec.EventKind = "test-shard-announced"
 
-// tenantHarness adds a kind addressed to a tenant to h. Its handler counts
-// calls; the aggregate is a fresh ID, which the cleanup removes with every
-// row that names it.
-func tenantHarness(t *testing.T) (*harness, *atomic.Int32, string) {
+// shardHarness adds a kind addressed to a country_shard to h. Its handler
+// counts calls; the aggregate is a fresh ID, which the cleanup removes with
+// every row that names it.
+func shardHarness(t *testing.T) (*harness, *atomic.Int32, string) {
 	t.Helper()
 	h := newHarness(t)
 	var calls atomic.Int32
-	h.registry.RegisterTenantDestination(testTenantKind,
+	h.registry.RegisterShardDestination(testShardKind,
 		func(context.Context, pgx.Tx, Event) error {
 			calls.Add(1)
 			return nil
@@ -1391,7 +1468,7 @@ func tenantHarness(t *testing.T) (*harness, *atomic.Int32, string) {
                 WHERE aggregate_id = $1)`, aggregateID)
 		for _, table := range []string{
 			"federation_outbox", "federation_outbox_history",
-			"federation_inbox", "federation_tenant_event_watermarks",
+			"federation_inbox", "federation_shard_event_watermarks",
 		} {
 			_, _ = h.owner.Exec(ctx, `DELETE FROM vetchium.`+table+`
                 WHERE aggregate_id = $1`, aggregateID)
@@ -1409,12 +1486,12 @@ func mustNewUUID(t *testing.T) pgtype.UUID {
 	return id
 }
 
-func (h *harness) enqueueTenant(
-	tenant, aggregateID string, version int64,
+func (h *harness) enqueueShard(
+	number int32, aggregateID string, version int64,
 ) pgtype.UUID {
 	h.t.Helper()
 	ctx := context.Background()
-	tx, err := h.app.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, h.app, shardtest.Sender)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -1426,7 +1503,7 @@ func (h *harness) enqueueTenant(
 		h.t.Fatal(err)
 	}
 	eventID, err := Enqueue(ctx, sqlc.New(tx), Outgoing{
-		Kind: testTenantKind, DestinationTenantID: tenant,
+		Kind: testShardKind, DestinationCountryShardID: number,
 		AggregateType: "test_aggregate", AggregateID: aggregateID,
 		AggregateVersion: version, Payload: namePayload{DisplayName: "x"},
 	})
@@ -1439,31 +1516,32 @@ func (h *harness) enqueueTenant(
 	return eventID
 }
 
-func TestTenantEventForThisTenantAppliesInProcessWithOneWatermark(t *testing.T) {
-	h, calls, aggregateID := tenantHarness(t)
+func TestShardEventForAHeldNumberAppliesInProcessWithOneWatermark(t *testing.T) {
+	h, calls, aggregateID := shardHarness(t)
 	d := h.deliverer(h.receiver("sgp", nil), failingRelay(t), nil)
-	first := h.enqueueTenant("sgp", aggregateID, 1)
+	first := h.enqueueShard(101, aggregateID, 1)
 
 	state := h.deliver(d, first)
 	if !state.delivered || calls.Load() != 1 {
 		t.Fatalf("state = %+v, calls = %d", state, calls.Load())
 	}
 	if count := h.count(`SELECT count(*) FROM vetchium.federation_outbox_history
-        WHERE event_id = $1 AND destination_principal_type = 'tenant'
-          AND destination_tenant_id = 'sgp' AND destination_principal_did IS NULL
+        WHERE event_id = $1 AND destination_principal_type = 'country_shard'
+          AND destination_country_shard_id = 101
+          AND destination_principal_did IS NULL
           AND outcome = 'applied'`, first); count != 1 {
 		t.Fatalf("history rows = %d", count)
 	}
-	if count := h.count(`SELECT count(*) FROM vetchium.federation_tenant_event_watermarks
-        WHERE kind = $1 AND destination_tenant_id = 'sgp' AND aggregate_id = $2
-          AND aggregate_version = 1`, string(testTenantKind), aggregateID); count != 1 {
-		t.Fatalf("tenant watermarks = %d", count)
+	if count := h.count(`SELECT count(*) FROM vetchium.federation_shard_event_watermarks
+        WHERE kind = $1 AND country_shard_id = 101 AND aggregate_id = $2
+          AND aggregate_version = 1`, string(testShardKind), aggregateID); count != 1 {
+		t.Fatalf("number watermarks = %d", count)
 	}
 	// A newer event of the aggregate applies; an older one is superseded.
-	if state := h.deliver(d, h.enqueueTenant("sgp", aggregateID, 3)); !state.delivered {
+	if state := h.deliver(d, h.enqueueShard(101, aggregateID, 3)); !state.delivered {
 		t.Fatalf("newer event state = %+v", state)
 	}
-	older := h.enqueueTenant("sgp", aggregateID, 2)
+	older := h.enqueueShard(101, aggregateID, 2)
 	if state := h.deliver(d, older); !state.delivered || calls.Load() != 2 {
 		t.Fatalf("older event state = %+v, calls = %d", state, calls.Load())
 	}
@@ -1471,43 +1549,45 @@ func TestTenantEventForThisTenantAppliesInProcessWithOneWatermark(t *testing.T) 
         WHERE event_id = $1 AND outcome = 'superseded'`, older); count != 1 {
 		t.Fatal("the older event was not superseded")
 	}
-	if count := h.count(`SELECT count(*) FROM vetchium.federation_tenant_event_watermarks
+	if count := h.count(`SELECT count(*) FROM vetchium.federation_shard_event_watermarks
         WHERE aggregate_id = $1`, aggregateID); count != 1 {
-		t.Fatalf("tenant watermarks = %d, want one", count)
+		t.Fatalf("number watermarks = %d, want one", count)
 	}
 }
 
-func TestTenantEventForAnotherTenantGoesToTheRelayNamingTheTenant(t *testing.T) {
-	h, calls, aggregateID := tenantHarness(t)
+func TestShardEventForAnotherTenantsNumberGoesToTheRelayNamingTheNumber(t *testing.T) {
+	h, calls, aggregateID := shardHarness(t)
 	remote := h.receiver("usa1", fixedLocator(true))
 	relay := &scriptedRelay{fallback: func(
-		request federationspec.DeliverEventRequest,
+		request federationspec.RelayEventRequest,
 	) (Delivery, error) {
-		if request.DestinationTenantID == nil || *request.DestinationTenantID != "usa1" ||
+		if request.DestinationCountryShardID == nil ||
+			*request.DestinationCountryShardID != 102 ||
 			request.DestinationPrincipalType != "" || request.DestinationPrincipalDID != "" {
 			t.Errorf("relayed destination = %+v", request)
 		}
 		return peerRelay(t, remote, "sgp")(request)
 	}}
 	d := h.deliverer(h.receiver("sgp", fixedLocator(false)), relay, nil)
-	eventID := h.enqueueTenant("usa1", aggregateID, 1)
+	eventID := h.enqueueShard(102, aggregateID, 1)
 
 	state := h.deliver(d, eventID)
 	if !state.delivered || relay.sent(eventID) < 1 || calls.Load() != 1 {
 		t.Fatalf("state = %+v, sent = %d, calls = %d", state, relay.sent(eventID), calls.Load())
 	}
-	if count := h.count(`SELECT count(*) FROM vetchium.federation_tenant_event_watermarks
-        WHERE destination_tenant_id = 'usa1' AND aggregate_id = $1`, aggregateID); count != 1 {
-		t.Fatalf("watermarks for the receiving tenant = %d", count)
+	if count := h.count(`SELECT count(*) FROM vetchium.federation_shard_event_watermarks
+        WHERE country_shard_id = 102 AND aggregate_id = $1`, aggregateID); count != 1 {
+		t.Fatalf("watermarks for the receiving number = %d", count)
 	}
 }
 
-func TestTenantEventNamingAnotherTenantIsMisdirected(t *testing.T) {
-	h, calls, aggregateID := tenantHarness(t)
+func TestShardEventForANumberNotHeldIsMisdirected(t *testing.T) {
+	h, calls, aggregateID := shardHarness(t)
 	receiver := h.receiver("sgp", nil)
 	event := Event{
-		EventID: mustNewUUID(t), SourceTenantID: "sgp", Kind: testTenantKind,
-		DestinationTenantID: "deu", AggregateType: "test_aggregate",
+		EventID: mustNewUUID(t), SourceTenantID: "sgp", Kind: testShardKind,
+		SourceCountryShardID:      101,
+		DestinationCountryShardID: 103, AggregateType: "test_aggregate",
 		AggregateID: aggregateID, AggregateVersion: 1,
 		Payload: json.RawMessage(`{"display_name":"x"}`),
 	}
@@ -1521,24 +1601,24 @@ func TestTenantEventNamingAnotherTenantIsMisdirected(t *testing.T) {
 }
 
 func TestKindsRefuseTheOtherDestinationForm(t *testing.T) {
-	h, calls, aggregateID := tenantHarness(t)
+	h, calls, aggregateID := shardHarness(t)
 	receiver := h.receiver("sgp", nil)
-	toTenant := Event{
+	toShard := Event{
 		EventID: mustNewUUID(t), SourceTenantID: "sgp", Kind: testKind,
-		DestinationTenantID: "sgp", AggregateType: "test_aggregate",
+		SourceCountryShardID:      101,
+		DestinationCountryShardID: 101, AggregateType: "test_aggregate",
 		AggregateID: aggregateID, AggregateVersion: 1,
 		Payload: json.RawMessage(`{"display_name":"x"}`),
 	}
-	if _, err := receiver.Receive(context.Background(), toTenant); !errors.Is(err, ErrWrongDestinationForm) {
-		t.Fatalf("principal kind to a tenant: %v", err)
+	if _, err := receiver.Receive(context.Background(), toShard); !errors.Is(err, ErrWrongDestinationForm) {
+		t.Fatalf("principal kind to a number: %v", err)
 	}
-	toPrincipal := toTenant
+	toPrincipal := toShard
 	toPrincipal.EventID = mustNewUUID(t)
-	toPrincipal.Kind = testTenantKind
-	toPrincipal.DestinationTenantID = ""
+	toPrincipal.Kind = testShardKind
 	toPrincipal.Destination = h.user
 	if _, err := receiver.Receive(context.Background(), toPrincipal); !errors.Is(err, ErrWrongDestinationForm) {
-		t.Fatalf("tenant kind to a principal: %v", err)
+		t.Fatalf("number kind to a principal: %v", err)
 	}
 	if calls.Load() != 0 || h.calls.Load() != 0 {
 		t.Fatal("a refused event was applied")
@@ -1546,15 +1626,15 @@ func TestKindsRefuseTheOtherDestinationForm(t *testing.T) {
 }
 
 func TestEnqueueRefusesAnAmbiguousOrInvalidDestination(t *testing.T) {
-	h, _, aggregateID := tenantHarness(t)
+	h, _, aggregateID := shardHarness(t)
 	q := sqlc.New(h.app)
 	for name, destination := range map[string]Outgoing{
-		"both":       {Destination: h.user, DestinationTenantID: "sgp"},
-		"neither":    {},
-		"bad tenant": {DestinationTenantID: "Not A Tenant"},
+		"both":            {Destination: h.user, DestinationCountryShardID: 101},
+		"neither":         {},
+		"negative number": {DestinationCountryShardID: -1},
 	} {
 		outgoing := destination
-		outgoing.Kind, outgoing.AggregateType = testTenantKind, "test_aggregate"
+		outgoing.Kind, outgoing.AggregateType = testShardKind, "test_aggregate"
 		outgoing.AggregateID, outgoing.AggregateVersion = aggregateID, 1
 		outgoing.Payload = namePayload{}
 		if _, err := Enqueue(context.Background(), q, outgoing); err == nil {
@@ -1567,21 +1647,112 @@ func TestEnqueueRefusesAnAmbiguousOrInvalidDestination(t *testing.T) {
 }
 
 func TestOutboxConstraintTiesTheDestinationTypeToItsColumns(t *testing.T) {
-	h, _, aggregateID := tenantHarness(t)
+	h, _, aggregateID := shardHarness(t)
 	for name, columns := range map[string]string{
-		"tenant with a principal": `'tenant', gen_random_uuid(), 'sgp'`,
-		"tenant without a tenant": `'tenant', NULL, NULL`,
-		"principal with a tenant": `'org', gen_random_uuid(), 'sgp'`,
+		"number with a principal": `'country_shard', gen_random_uuid(), 101`,
+		"number without a number": `'country_shard', NULL, NULL`,
+		"principal with a number": `'org', gen_random_uuid(), 101`,
 		"principal without a DID": `'org', NULL, NULL`,
 	} {
 		_, err := h.owner.Exec(context.Background(), `INSERT INTO vetchium.federation_outbox (
                 event_id, kind, destination_principal_type, destination_principal_did,
-                destination_tenant_id, aggregate_type, aggregate_id,
+                destination_country_shard_id, aggregate_type, aggregate_id,
                 aggregate_version, payload_bytes)
             SELECT gen_random_uuid(), 'check', `+columns+`, 'check', $1, 1, '\x7b7d'`,
 			aggregateID)
 		if err == nil || !strings.Contains(err.Error(), "federation_outbox_destination_check") {
 			t.Errorf("%s: error = %v, want the destination check", name, err)
+		}
+	}
+}
+
+// rowNumbers lists the distinct numbers of the rows that query selects.
+func (h *harness) rowNumbers(query string, args ...any) string {
+	h.t.Helper()
+	var numbers string
+	if err := h.owner.QueryRow(context.Background(),
+		`SELECT COALESCE(string_agg(DISTINCT country_shard_id::text, ','), '')
+        FROM (`+query+`) AS selected`, args...).Scan(&numbers); err != nil {
+		h.t.Fatal(err)
+	}
+	return numbers
+}
+
+// A local event writes the destination's rows with its number, then moves the
+// sender's outbox row with the sender's, each in a transaction of its own.
+func TestLocalEventBetweenTwoNumbers(t *testing.T) {
+	h := newHarness(t)
+	destination := seedHubUserIn(t, h.owner, 3)
+	aggregateID := dbvalue.FormatUUID(destination.DID)
+	// The origin has the sender's number.
+	h.origin = seedHubUserIn(t, h.owner, 2)
+	eventID := h.enqueueFrom(2, destination, aggregateID, 1,
+		namePayload{DisplayName: "After"})
+	d := h.deliverer(h.receiver("sgp", DatabaseLocator{}),
+		&scriptedRelay{}, nil)
+	if state := h.deliver(d, eventID); !state.delivered {
+		t.Fatalf("outbox = %+v", state)
+	}
+	event := dbvalue.FormatUUID(eventID)
+	for name, check := range map[string]struct {
+		want, query string
+		argument    any
+	}{
+		"history": {"2", `SELECT country_shard_id
+            FROM vetchium.federation_outbox_history
+            WHERE event_id::text = $1`, event},
+		"receipt": {"3", `SELECT country_shard_id
+            FROM vetchium.federation_inbox WHERE event_id::text = $1`, event},
+		"receipt audit": {"3", `SELECT country_shard_id
+            FROM vetchium.audit_events
+            WHERE action = 'federation.event.received' AND entity_id = $1`,
+			event},
+		"watermark": {"3", `SELECT country_shard_id
+            FROM vetchium.federation_event_watermarks
+            WHERE destination_principal_did = $1`, destination.DID},
+	} {
+		if got := h.rowNumbers(check.query, check.argument); got != check.want {
+			t.Errorf("%s has number %q, want %s", name, got, check.want)
+		}
+	}
+	shardtest.RequireWritten(t, h.owner, 3,
+		[]string{"federation_inbox", "federation_event_watermarks", "audit_events"},
+		`SELECT xmin::text FROM vetchium.federation_inbox
+        WHERE event_id = $1`, eventID)
+	shardtest.RequireWritten(t, h.owner, 2,
+		[]string{"federation_outbox_history"},
+		`SELECT xmin::text FROM vetchium.federation_outbox_history
+        WHERE event_id = $1`, eventID)
+}
+
+// The events of two sender numbers leave in one relay call, and each row
+// keeps its number.
+func TestEventsOfTwoNumbersShareARelayCall(t *testing.T) {
+	h := newHarness(t)
+	remote := seedHubUser(t, h.owner)
+	aggregateID := dbvalue.FormatUUID(remote.DID)
+	first := h.enqueueFrom(2, remote, aggregateID, 1, namePayload{DisplayName: "A"})
+	second := h.enqueueFrom(3, remote, aggregateID, 2, namePayload{DisplayName: "B"})
+	applied := func(federationspec.RelayEventRequest) (Delivery, error) {
+		return Delivery{Outcome: federationspec.EventApplied}, nil
+	}
+	relay := &scriptedRelay{fallback: applied}
+	// This tenant homes neither principal.
+	d := h.deliverer(h.receiver("sgp", principalLocator{}), relay, nil)
+	h.makeDue(first)
+	h.makeDue(second)
+	if _, err := d.Deliver(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if relay.batchOf(first) < 0 || relay.batchOf(first) != relay.batchOf(second) {
+		t.Fatalf("relay calls = %d and %d", relay.batchOf(first),
+			relay.batchOf(second))
+	}
+	for want, eventID := range map[string]pgtype.UUID{"2": first, "3": second} {
+		if got := h.rowNumbers(`SELECT country_shard_id
+            FROM vetchium.federation_outbox_history WHERE event_id = $1`,
+			eventID); got != want {
+			t.Errorf("history has number %q, want %s", got, want)
 		}
 	}
 }

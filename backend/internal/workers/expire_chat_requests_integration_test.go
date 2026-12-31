@@ -22,6 +22,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtest"
 )
 
 // The stack's own workers share the database and may run the job first;
@@ -32,10 +33,7 @@ func TestExpireChatRequestsIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	owner := shardtest.OwnerPool(t, databaseURL)
 	defer owner.Close()
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
@@ -162,7 +160,8 @@ func TestExpireChatRequestsIntegration(t *testing.T) {
 
 	worker := &Worker{
 		queries: sqlc.New(app), chatRequestExpiryDB: app, tenantID: "usa1",
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		write: poolWrite[sqlc.Querier](app),
+		log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	if err := worker.expireChatRequests(ctx); err != nil {
 		t.Fatal(err)
@@ -246,10 +245,7 @@ func TestRetentionOfContactsWithRequestsOrBlocksIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	owner := shardtest.OwnerPool(t, databaseURL)
 	defer owner.Close()
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
@@ -343,7 +339,10 @@ func TestRetentionOfContactsWithRequestsOrBlocksIntegration(t *testing.T) {
         SET hub_requests_blocked_until = now() + interval '1 day'
         WHERE org_did = $1 AND hub_user_did = $2`, sender.orgDID, sender.hubDID)
 
-	listed, err := sqlc.New(owner).ListOrgContactsDueForRetention(ctx, 100000)
+	listed, err := sqlc.New(owner).ListOrgContactsDueForRetention(ctx,
+		sqlc.ListOrgContactsDueForRetentionParams{
+			CountryShardID: shardtest.Number, BatchSize: 100000,
+		})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +372,7 @@ func TestRetentionOfContactsWithRequestsOrBlocksIntegration(t *testing.T) {
 		if due[id] {
 			t.Errorf("%s: listed for retention", name)
 		}
-		if done, err := retainContact(ctx, app, "usa1", id); err != nil || done {
+		if done, err := retainContact(ctx, app, "usa1", shardtest.Number, id); err != nil || done {
 			t.Errorf("%s: retained = %t, %v", name, done, err)
 		}
 	}
@@ -384,7 +383,7 @@ func TestRetentionOfContactsWithRequestsOrBlocksIntegration(t *testing.T) {
 		if !due[id] {
 			t.Errorf("%s: not listed for retention", name)
 		}
-		if done, err := retainContact(ctx, app, "usa1", id); err != nil || !done {
+		if done, err := retainContact(ctx, app, "usa1", shardtest.Number, id); err != nil || !done {
 			t.Errorf("%s: retained = %t, %v", name, done, err)
 		}
 	}

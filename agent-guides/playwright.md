@@ -59,10 +59,11 @@ count. Any test may run at any moment, on any worker, repeatedly.
   `apiOrigin(tenant)` (`lib/portals.ts`). Admin stays at
   `admin-ui.<region>.localhost`, the config `baseURL` (`PLAYWRIGHT_BASE_URL`
   overrides it).
-- A test signing in through a portal explicitly chooses its region on the page.
-  `rememberRegion` sets preferences only for flows that use preselection.
-- Read emailed links with `emailedLinkToken` (checks `region=`) and open them as
-  emailed.
+- A test signing in through a portal fills the email address, or the Org domain,
+  and chooses no region. `chooseRegion` (`lib/region-ui.ts`) sets the region
+  select of Hub user search.
+- Read emailed links with `emailedLinkToken` (checks `location=`) and open them
+  as emailed; build one with `linkPlace`.
 
 ## Required coverage
 
@@ -108,15 +109,25 @@ Commands are in [`verification.md`](verification.md).
   the host renews an address. Keep the image tag and `playwright-core` on the
   `@playwright/test` version.
 - Read a download with `createReadStream()`; a remote browser has no `path()`.
+- A test that stops a container or changes what every other test depends on
+  goes in `playwright/degraded/` (own config, `workers: 1`, run by
+  `make playwright-test-run` after the other suites). It stops a service with
+  `stopService` and always starts it again with `startService`, also after a
+  failure, and restores any directory change.
 - Run SQL through `sqlScalarForTenant` and `globalSQLScalar`, which reuse one
   psql session per worker; reach other containers with `docker exec` on
   `ciContainer(service)`. Never `docker compose exec` per call: loading the
   project costs about 0.2 s of CPU each time.
 - CI-only `orgs-api-unavailable` listens on `127.0.0.1:18084`, shares the sgp
   test database, and uses `config/ci/fixtures/orgs-unavailable.json` with Org
-  signup disabled. Mount its matching signup catalog;
+  signup disabled. Mount its own country table
+  (`config/ci/fixtures/orgs-unavailable-country-table.json`);
   attach `orgs_fixture_access` so Docker can publish the loopback port. Use it
   for unavailable-service responses; never toggle a shared running tenant's
-  configuration in tests. Its region catalog also names `gone`, a tenant that
+  configuration in tests. Its country table also names `gone`, a tenant that
   never answers, so a search or read that fans out to every tenant can show an
   unavailable one.
+- CI `ind1` has no path to the coordinator; its stored `country_shards` come
+  from the one-shot `country-shards-copy-ind1` service.
+- Tenants keep a looked-up account's number for ever. Change where an account
+  is only with `moveGlobalPrincipal`, which also clears those copies.

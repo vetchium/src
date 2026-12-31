@@ -23,10 +23,9 @@ import {
   stageOf,
   utcDate,
 } from "../lib/orgs-applications.ts";
-import { HUB_PORTAL } from "../lib/portals.ts";
+import { HUB_PORTAL, linkPlace } from "../lib/portals.ts";
 import {
   chooseOption,
-  chooseRegion,
   expect,
   type HubTestUser,
   type OrgTestOrg,
@@ -42,10 +41,9 @@ const pipeline = [
 ] as const;
 
 async function signIn(page: Page, user: HubTestUser) {
-  await page.goto(`${HUB_PORTAL}/login?region=sgp`);
+  await page.goto(`${HUB_PORTAL}/login`);
   await page.getByLabel("Email address").fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
-  await chooseRegion(page, "sgp");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(
     page.getByRole("heading", { name: /^(Welcome|Hello), / }),
@@ -878,7 +876,7 @@ test("an unreachable Org shows a retry state, and the retry succeeds", async ({
   });
 });
 
-test("the emailed Applications link opens the page and explains another region's link", async ({
+test("the emailed Applications link opens the page and explains another account's link", async ({
   page,
   request,
   hubUser,
@@ -886,16 +884,16 @@ test("the emailed Applications link opens the page and explains another region's
 }) => {
   await withWorld(request, hubUser, org, async (world) => {
     await signIn(page, world.applicant);
-    await page.goto(`${HUB_PORTAL}/applications?region=sgp`);
+    await page.goto(`${HUB_PORTAL}/applications?${linkPlace("sgp")}`);
     await expect(
       page.getByRole("heading", { name: "Applications", level: 1 }),
     ).toBeVisible();
     await expect(
-      page.getByText(/This link is for an account in another region/),
+      page.getByText(/This link belongs to another account/),
     ).toHaveCount(0);
-    await page.goto(`${HUB_PORTAL}/applications?region=deu`);
+    await page.goto(`${HUB_PORTAL}/applications?${linkPlace("deu")}`);
     await expect(
-      page.getByText(/This link is for an account in another region/),
+      page.getByText(/This link belongs to another account/),
     ).toBeVisible();
   });
 });

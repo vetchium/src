@@ -4,7 +4,7 @@ export const SignupUnavailableError: Readonly<Details> = {
   type: "vetchium-problem-details/org-signup-unavailable",
   title: "Org signup unavailable",
   status: 403,
-  detail: "This region is not accepting Org signup. Choose another region.",
+  detail: "This location is not accepting Org signup right now.",
 };
 
 export const SignupDomainBlockedError: Readonly<Details> = {

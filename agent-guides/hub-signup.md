@@ -6,15 +6,17 @@ which owns the directory commands, digest key, and claim protocol.
 
 ## Signup ownership
 
-- Signup is one form at `/signup`: display name, email, resident country, and
-  the region. The country selects its recommended region (the table default
-  when none is), or the first eligible one when that is not eligible, shown as
-  a summary with Change; a recommendation never forces placement. The preferred
+- Signup is one form at `/signup`: display name, email, data country, and
+  where the data is stored (CS-SGN-001). With several eligible tenants a
+  location field starts on the first one the country table lists. The preferred
   language is the header's language at submit; never ask for it again.
+- The page after submit has no button or link: never offer to send again or to
+  change the email address there. Hub and Orgs share this page
+  (`@vetchium/portal-ui/check-email`).
 - Nothing typed leaves the browser, or enters a URL, before submit.
 - Send email, display name, and every later signup request only to the chosen
-  region; it issues and redeems the verification link, which names it with
-  `region=`.
+  region; it issues and redeems the verification link, which names the data
+  country and its location (CS-SGN-004).
 - The destination tenant owns admission. Its signup-enabled setting and active,
   admin-managed email-domain allowlist are authoritative. Check the allowlist
   in SQL at both initiation and completion, and recheck region eligibility at
@@ -29,15 +31,19 @@ which owns the directory commands, digest key, and claim protocol.
   `{reason: signup_completion_in_progress}`, sends no mail, and never replaces
   it — that would strand the reservation and local user.
 - No user row exists unless its completion reaches `local_created`.
+- The request carries `data_country`, which becomes the resident country. It
+  is checked at request and at completion (CS-SGN-002 and CS-SGN-003 in
+  [`country-shards.md`](country-shards.md)).
 - A policy refusal creates no Hub user. A replay of a completed idempotent
   request keeps its original result rather than applying current policy.
 - `get-signup-details` resolves a link's token to its address while the link
   is fresh or its completion is unresolved; never for a completed or failed
   one, because a spent link is no longer a credential. It writes nothing.
-- Completion asks for one new password and shows that address as text, never
-  an input. Once it answers `handle`, sign in with both at the link's region and
-  open Home. A failed sign-in retries sign-in only, never the completion. No
-  request of these steps carries an existing session's token.
+- Completion asks for the new password twice and shows that address as text,
+  never an input. The two entries must match before anything is sent. Once it
+  answers `handle`, sign in with the address and the password at the link's
+  region and open Home. A failed sign-in retries sign-in only, never the
+  completion. No request of these steps carries an existing session's token.
 
 ## Global account email at signup
 
@@ -46,33 +52,46 @@ which owns the directory commands, digest key, and claim protocol.
 - **GU-SIG-001** Compute the digest in Go and store it on the completion at
   prepare time and on `hub_users.email_digest` (unique). A failed completion
   records `failure_reason` (`expired` or `email_registered_elsewhere`) and, for
-  the latter, the `conflicting_home_tenant_id` when known.
+  the latter, the `conflicting_country_shard_id` when known.
 - The request-time answer is the same `202` whether the address is free,
   registered here, or registered at another tenant, so it never tests
   registration anywhere. Only mailbox-proven flows (the emailed notice, the
   completion) may reveal the home region. There is no unauthenticated
   homed-elsewhere answer at login — it would be an account-enumeration oracle.
-- **GU-SIG-002** Resolve the digest (`resolve-hub-account-email`) before the
-  idempotent transaction opens. When it names another tenant in the region
-  catalog, create no signup request; in the same statement queue a
-  `signup-registered-elsewhere` email and audit `hub.signup.rejected`
-  `{reason: email_registered_elsewhere, home_tenant_id, resident_country}`.
-  Not found, this tenant, an unknown tenant, or an error take the normal path —
-  completion fails closed anyway.
-- **GU-SIG-003** The `signup-registered-elsewhere` email names the home region
-  by tenant id and links to sign-in there. It never carries a signup link.
+  `find-hub-account` names a tenant for every address, made up for an unknown
+  one ([`country-shards.md`](country-shards.md), CS-LOG-003). It hides accounts
+  only in part, which is accepted: an unlikely or changing answer can help a
+  person guess whether an address has an account
+  ([design, section 6](../docs/shard-design/README.md)).
+- **GU-SIG-002** Find the account of the address before the idempotent
+  transaction opens: a local user that is not `provisioning`, else
+  `resolve-hub-account-email` naming another tenant. Call the directory for
+  every address, a local one too, so timing does not show that an account is
+  here; a local account wins over its answer. Look nothing up when signup is
+  off or the tenant does not admit the data country: those refusals must not
+  depend on the address. For an account, create no
+  signup request, queue a `signup-already-registered` email in the same
+  statement, and audit `hub.signup.rejected` with `country_shard_id` and the
+  requested `data_country`; `reason` is `email_already_registered` here and
+  `email_registered_elsewhere` for another tenant. Not found, a tenant outside
+  the country table, or an error take the normal path, which creates nothing for
+  a local user; completion fails closed anyway.
+- **GU-SIG-003** The `signup-already-registered` email names the data country
+  and location of the account and links to sign-in with both (CS-SGN-004). It
+  never carries a signup link.
 - **GU-SIG-004** The completion sends the stored digest and `digest_key_id`
   with `reserve-hub-principal`. Check `directory-email-claim-conflict` before
   the handle-conflict branch and never rotate the handle for it — that loops
-  through rotation and then `202` forever. On that conflict, resolve the home
-  tenant (null on error) and, in one statement, fail the completion,
+  through rotation and then `202` forever. On that conflict, resolve the
+  account's `country_shard_id` (null on error) and, in one statement, fail the
+  completion,
   deactivate the request, and audit `hub.signup.rejected`. A replay of a failed
   completion returns the error its `failure_reason` recorded.
 - **GU-SIG-005** `completeSignup` answers that conflict with `409`
-  `hub-account-homed-elsewhere` carrying `tenant_id` and `hosting_country`.
-  When the home tenant is unknown or missing from the catalog, return the
-  invalid-signup-token problem instead. The portal names the region in the
-  viewer's language from `hosting_country` and offers sign-in there.
+  `hub-account-homed-elsewhere` carrying `data_country` and `location`. When
+  the account's tenant is unknown or missing from the country table, return the
+  invalid-signup-token problem instead. The portal names both in the viewer's
+  language and offers sign-in.
 
 ## Identity and profile locality
 
@@ -169,21 +188,22 @@ which owns the directory commands, digest key, and claim protocol.
 
 ## Region selection
 
-The Hub portal is one global site, so the visitor picks the region in the
-browser before entering anything personal; see `ui.md` for the mechanism.
+The Hub portal is one global site, so the signup form's data country, and
+location where asked, name the tenant in the browser before anything is sent;
+see `ui.md` for the mechanism.
 
-- Eligible regions come from the portal's compiled-in region table, kept equal
-  to each environment's `signup-regions.json` by a repository test. There is no
-  discovery API; the browser never asks any region which regions exist.
-- Eligible means `signupEnabled` and an empty or matching `allowedCountries`.
-  The country's recommendation preselects a region and never forces placement.
-- The table and catalog are deployment configuration, not live policy. A stale
-  portal may offer a region that then refuses signup; destination admission
-  stays authoritative and rechecks the catalog and its own setting.
-- `allowedCountries: []` means every country. Reject unknown tenant ids at
-  admission, and keep tenant ids open strings, not a four-tenant enum.
-- Wrong-region sign-in fails exactly like a wrong password. The chosen region
-  never consults another region or the coordinator to redirect a Hub login.
+- Eligible regions are the tenants that the compiled-in country table lists for
+  the country ([`country-shards.md`](country-shards.md), CS-TAB) with
+  `hubSignupEnabled`. There is no discovery API; the browser never asks any
+  region which regions exist.
+- The table is deployment configuration, not live policy. A stale portal may
+  offer a region that then refuses signup; destination admission stays
+  authoritative and rechecks the table and its own setting.
+- Reject unknown tenant ids at admission, and keep tenant ids open strings, not
+  a four-tenant enum.
+- `login` at a tenant that is not the account's fails exactly like a wrong
+  password; it never consults another tenant or the coordinator to redirect.
+  The portal gets the tenant from `find-hub-account` first (CS-LOG-002).
 
 ## Federation and migration
 
@@ -191,10 +211,10 @@ Federated routing and migration use `federation.md`. In addition:
 
 - Follow edges belong to the follower; mutual connections need a deterministic
   owner. Applications, interviews, and offers stay with the hiring Org.
-- A destination rechecks its active email-domain allowlist and must offer the
-  user's plan before handover. Resolve destination email collisions
-  explicitly; equal emails never merge accounts. Preserve the DID and permanent
-  handle.
+- A migration moves a whole `country_shard`, never one account (CS-GEN-001).
+  The destination must offer every plan that the accounts of the number hold
+  before the move. The signup allowlist gates signup only. Preserve each DID
+  and permanent handle; equal emails never merge accounts.
 - Derive expansion reports from aggregate tenant counts by residence and
   activity; never centralize individual business data for reporting.
 

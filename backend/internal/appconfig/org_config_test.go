@@ -10,7 +10,7 @@ import (
 
 	orgsubscriptionspec "github.com/vetchium/src/typespec/orgs/subscriptions"
 
-	"backend/internal/regions"
+	"backend/internal/countrytable"
 )
 
 func TestLoadFileParsesOrgSettings(t *testing.T) {
@@ -20,7 +20,7 @@ func TestLoadFileParsesOrgSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.OrgsAPIServer != (OrgsAPIServer{
-		Signup:        regions.Admission{Enabled: true},
+		Signup:        countrytable.Admission{Enabled: true},
 		SessionTTL:    12 * time.Hour,
 		SignupTTL:     168 * time.Hour,
 		InvitationTTL: 168 * time.Hour,

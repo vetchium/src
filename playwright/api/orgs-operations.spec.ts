@@ -3,6 +3,7 @@ import type { OperationStatus } from "typespec/orgs/operations/operations";
 import { expectProblem } from "../lib/admin-api.ts";
 import { sqlLiteral } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
+import { orgShardSQL } from "../lib/country-shard-sql.ts";
 import {
   addOrgMember,
   cleanupOrg,
@@ -34,14 +35,15 @@ function seedOperation(
       owner_principal_type, owner_principal_id, idempotency_key,
       request_digest, payload_bytes, state, response_status,
       response_ciphertext, completed_at, next_attempt_at, expires_at,
-      authority_principal_type, authority_principal_did
+      authority_principal_type, authority_principal_did, country_shard_id
     ) VALUES (
       ${sqlLiteral(operationID)}, gen_random_uuid(), 'e2e-operation-status',
       'tenant', ${sqlLiteral(operationID)}, ${sqlLiteral(ownerType)},
       ${sqlLiteral(ownerID)}, ${sqlLiteral(operationID)},
       sha256(convert_to(${sqlLiteral(operationID)}, 'UTF8')),
       convert_to('{}', 'UTF8'), ${resolved}, now() + interval '1 hour',
-      now() + interval '1 hour', 'org', ${sqlLiteral(authorityDID)}
+      now() + interval '1 hour', 'org', ${sqlLiteral(authorityDID)},
+      ${orgShardSQL(sqlLiteral(authorityDID))}
     )`);
   return operationID;
 }

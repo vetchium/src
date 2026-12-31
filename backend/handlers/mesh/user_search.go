@@ -63,7 +63,7 @@ func PeerSearchUsers(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		if !peerViewer(s, w, r, request.ViewerHubUserDID, request.ViewerHandle) {
+		if !peerViewer(s, w, r, request.ViewerHubUserDID) {
 			return
 		}
 		result, err := userSearcher(s).Search(r.Context(), request)

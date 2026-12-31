@@ -15,6 +15,7 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/email"
 	"backend/internal/handlerauth"
+	"backend/internal/shardtx"
 )
 
 const maxHubMessageNoticeBatchSize = 100
@@ -28,31 +29,33 @@ var noticeEmailKinds = map[string]email.Kind{
 // queueHubMessageEmails turns agency message and chat request notices
 // (MKT-CNV-008, MKT-REQ-010) into outbox emails.
 func (w *Worker) queueHubMessageEmails(ctx context.Context) error {
-	for range maxHubMessageNoticeBatchSize {
-		queued, err := queueHubMessageEmail(
-			ctx, w.applicationDB, w.hubEmailDelivery, w.tenantID)
-		if err != nil {
-			return fmt.Errorf("queue Hub message email: %w", err)
-		}
-		if !queued {
-			return nil
-		}
+	numbers, err := sqlc.New(w.applicationDB).ListHubMessageNoticeShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards with message notices: %w", err)
 	}
-	return nil
+	return eachCountryShard(ctx, numbers, maxHubMessageNoticeBatchSize,
+		func(number int32) (bool, error) {
+			queued, err := queueHubMessageEmail(
+				ctx, w.applicationDB, w.hubEmailDelivery, w.tenantID, number)
+			if err != nil {
+				return false, fmt.Errorf("queue Hub message email: %w", err)
+			}
+			return queued, nil
+		})
 }
 
 // queueHubMessageEmail reports false once the queue is empty.
 func queueHubMessageEmail(
 	ctx context.Context, db *pgxpool.Pool, delivery *HubEmailDelivery,
-	tenantID string,
+	tenantID string, number int32,
 ) (bool, error) {
-	tx, err := db.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, db, number)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
-	row, err := q.ClaimHubMessageNotice(ctx)
+	row, err := q.ClaimHubMessageNotice(ctx, number)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -66,16 +69,24 @@ func queueHubMessageEmail(
 	if !ok {
 		return false, fmt.Errorf("unknown message notice kind %q", row.Kind)
 	}
+	country, err := delivery.dataCountry(number)
+	if err != nil {
+		return false, err
+	}
 	payload, err := json.Marshal(hubEmailPayload{
 		DisplayName: row.DisplayName,
 		AgencyName:  row.AgencyDisplayName,
 		MessagesURL: handlerauth.EmailLink(
-			delivery.PublicBaseURL, "/messages", tenantID, ""),
+			delivery.PublicBaseURL, "/messages", country, delivery.Location, ""),
 	})
 	if err != nil {
 		return false, err
 	}
-	ciphertext, err := credentials.Encrypt(delivery.OutboxKey, payload)
+	key, err := delivery.Keys.Subkey(ctx, number, "outbox")
+	if err != nil {
+		return false, err
+	}
+	ciphertext, err := credentials.Encrypt(key, payload)
 	if err != nil {
 		return false, err
 	}

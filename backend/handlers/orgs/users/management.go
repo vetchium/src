@@ -28,6 +28,7 @@ import (
 	"backend/internal/middleware"
 	orgsruntime "backend/internal/orgs"
 	orgusers "backend/internal/orgs/users"
+	"backend/internal/shardtx"
 )
 
 const usersPaginationPurpose = "orgs-list-users-v1"
@@ -266,7 +267,7 @@ func runChange(
 ) {
 	ctx := r.Context()
 	identity, _ := middleware.OrgIdentityFromContext(ctx)
-	tx, err := s.DB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 	if err != nil {
 		s.InternalError(ctx, w, "begin Org user change", err)
 		return

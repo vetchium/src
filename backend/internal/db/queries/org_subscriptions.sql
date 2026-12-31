@@ -10,7 +10,7 @@ WHERE o.org_did = sqlc.arg(org_did);
 SELECT org_did
 FROM vetchium.orgs
 WHERE org_did = sqlc.arg(org_did)
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: SaveOrgSubscription :exec
 WITH previous AS (

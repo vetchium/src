@@ -292,6 +292,7 @@ async function signupHogwarts() {
   await post<unknown, RequestSignupRequest>(API, "/api/orgs/request-signup", {
     email_address: ALBUS.email,
     preferred_language: "en-US",
+    data_country: "SG",
   });
   await post<unknown, CompleteSignupRequest>(API, "/api/orgs/complete-signup", {
     signup_token: linkToken(
@@ -299,7 +300,6 @@ async function signupHogwarts() {
       "/complete-signup",
     ),
     org_display_name: "Hogwarts",
-    org_country: "GB",
     accepted_terms_version: TERMS,
     password: PASSWORD,
   });

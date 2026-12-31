@@ -75,7 +75,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   owner's tenant.
 - **PST-OWN-003** No tenant keeps a copy of a remote post's words, a remote
   display name, or a remote picture URL. A row may keep a remote permanent
-  handle and a routing hint.
+  handle and the account's `country_shard` number, never its tenant
+  (CS-TBL-004). The tenant that holds the number is read from the copy of the
+  table when the row is used.
 - **PST-OWN-004** A backend reference is (owner principal type, owner DID,
   target ID). A browser reference is (owner address, target ID). The browser
   never gets a DID (PROF-GEN-006).
@@ -243,14 +245,18 @@ mesh reads, commands, events, workers, and Hub portal screens.
   - Each change inserts one `hub_post_count_deltas` row in its own
     transaction: a reply registered, hidden, unhidden, or removed by its
     author, a quote or Repeat received or ended (PST-QTE-005, PST-RPT-007).
-    The table has no key and no foreign key.
+    The table has no foreign key, and its key is a UUIDv7 `delta_id`, which is
+    not the commit order.
   - The `apply-hub-counts` job (every 15 s; 1 s in CI) takes up to 5,000 rows
-    of each delta table in one `DELETE ... RETURNING`, sums them for each post,
-    parent reply, and user, applies each sum with one `UPDATE` or upsert, and
+    of each delta table in one `DELETE ... RETURNING` of exactly those ids,
+    sums them for each post, parent reply, and user, applies each sum with one `UPDATE` or upsert, and
     writes one audit event `hub.counts.applied` with a bounded summary and an
     operation ID, in one commit. It keeps committing while a batch is full and
     its budget (3/4 of the timer) lasts. A sum never takes a count below 0, and
     a parent reply gains only the positive part of the child row sums.
+    It locks a post (`KEY SHARE`, `SKIP LOCKED`) before its counter and reply
+    rows, as the post's delete does; the deltas of a post being deleted wait for
+    a later run.
   - Counts live in `hub_post_counters` (`reply_count`, `quote_count`,
     `repeat_count`) and `hub_user_counters` (`follower_count`); a missing row
     reads 0. `child_count` and `child_row_count` stay on the structure row,
@@ -384,8 +390,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   takes `region` (a tenant ID), `query`, an optional `limit` (default 20,
   maximum 50), and an optional `pagination_key`. `query` holds 2 to 64
   Unicode code points after trimming. Refuse U+0000 as `validation-failed`.
-- **PST-SRC-002** A `region` that is not in the region catalog
-  (`signupRegionsFile`) returns `validation-failed` naming `region`.
+- **PST-SRC-002** A `region` that is not in the country table
+  (`countryTableFile`) returns `validation-failed` naming `region`.
 - **PST-SRC-003** The region's tenant matches its `active` Hub users whose
   display name, handle, or active alias contains the query, ignoring case.
   `%`, `_`, and `\` in the query match only themselves. It leaves out the
@@ -401,9 +407,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   (`/mesh/users/search`, peer `/api/mesh/users/search`) with the viewer's DID
   and handle (PST-RD-003) and a 2-second deadline. A region that does not
   answer returns `hub-user-search-unavailable` (`503`). The other region
-  checks the viewer in the global directory, so a directory outage also
-  returns `hub-user-search-unavailable`. A search of the viewer's own region
-  needs no directory.
+  checks the viewer as PST-RD-003 does, so a directory outage fails the search
+  only when that region has not looked the viewer up. A search of the viewer's
+  own region needs no directory.
 - **PST-SRC-006** Each result has the handle, the active alias, the display
   name, and the picture URL, and the viewer's relationship to the user from
   the viewer's own tenant: `follow`, `blocked`, `muted`, and
@@ -460,9 +466,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-RPT-009** A live Repeat fans out to the repeater's followers as
   PST-TL-003 says. Its `hub-timeline-post-added` names the repeater as author
   and the Repeat's ID and `created_at` as `post_id` and `post_created_at`,
-  and adds `repeat_of`: the original owner's DID, handle, and tenant, and the
-  original's post ID. An undone Repeat stops its fan-out (PST-TL-003); entries
-  it already delivered stay.
+  and adds `repeat_of`: the original owner's DID, handle, and `country_shard`
+  number, and the original's post ID. That number is a third account's: the
+  receiver stores it only in the entry, to find the post. An undone Repeat
+  stops its fan-out (PST-TL-003); entries it already delivered stay.
 - **PST-RPT-010** The receiver of a Repeat's event first applies PST-TL-005
   to the repeater. It then adds nothing when the reader is the original
   owner, when the reader muted or blocked the original owner, when the
@@ -470,7 +477,7 @@ mesh reads, commands, events, workers, and Hub portal screens.
   relationship copy), or when the reader's Timeline already holds an entry
   for the original: the post counts as seen. Otherwise it inserts a repeat entry: the original's post ID and
   owner, `entry_at` the Repeat's `created_at`, and the repeater's DID,
-  handle, and tenant. A later Repeat of the same original changes nothing. A
+  handle, and number. A later Repeat of the same original changes nothing. A
   quote of the original is a new post and arrives as PST-TL-005 says.
 - **PST-RPT-011** A direct entry for a post (a fan-out event or the follow
   backfill) replaces a repeat entry for the same post: it clears the
@@ -504,7 +511,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   also keeps at most one relationship copy `hub_relationship_copies` (local A,
   remote B): `follow_state` (`none`, `pending`, `following`, `rejected`),
   `follow_seq`, and `blocked_by_remote`. Each row keeps the remote permanent
-  handle and a routing hint. The key is (local DID, remote DID).
+  handle and the remote account's `country_shard` number. The key is (local
+  DID, remote DID). A relationship row holds number `0` while an unfollow
+  arrived before its follow, or after the scrub (PST-REL-015).
 - **PST-REL-002** Every change to a relationship row locks that row first, so
   a follow and a block for the same pair serialize in A's tenant.
   Every change a user starts (follow, unfollow, block, unblock, mute) first
@@ -581,9 +590,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
   - The job keeps the copy while a `hub-follow-set` operation for the pair is
     pending, or expired less than a day ago. An attempt that began before
     the expiry may still answer.
-  - The job clears `remote_handle` and `remote_tenant_id` of a relationship
-    row with `is_follower` and `is_blocked` false. The row keeps its DID,
-    `follower_seq`, and `version`. The job never deletes a relationship row.
+  - The job clears `remote_handle` and `remote_country_shard_id` of a
+    relationship row with `is_follower` and `is_blocked` false. The row keeps
+    its DID, `follower_seq`, and `version`. The job never deletes a
+    relationship row.
   - The other tenant keeps two event watermarks that are never pruned:
     `hub-follow-ended` for `follower_seq`, and `hub-relationship-changed`
     for `version`. A new row would restart both counters. The watermarks
@@ -593,8 +603,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
     follow with the same sequence would show `following`, and the late event
     would end it at the authority. The two keep rules above prevent this.
   - Once no such event or operation is open, a restart is safe. The
-    `hub-timeline-post-added` watermark is keyed by post and tenant, not by the
-    copy.
+    `hub-timeline-post-added` watermark is keyed by author, post, and
+    `country_shard`, not by the copy.
   - The job changes at most 1,000 rows of one table in each commit and
     audits each commit.
   - A reaped copy sends `follow_seq` 1 and gets `following` false with the
@@ -609,8 +619,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
   a no-op `204`.
 - **PST-FOL-002** A follow is the command `hub-follow-set` with the follower
   as initiator and the followed user as authority. The payload has the
-  follower's DID, handle, and tenant, the followed user's DID, and
-  `follow_seq`.
+  follower's DID, handle, and `country_shard` number, the followed user's
+  DID, and `follow_seq`.
 - **PST-FOL-003** The follower's hub-api reads the copy's `follow_seq` and
   sends `follow_seq + 1`. The `Prepare` hook locks the copy. It sends
   nothing when the copy is already `pending` or `following`: the request ends
@@ -692,38 +702,40 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `hub_post_fanouts` row (`post_id`, `created_at`) in the statement that
   creates it. The `fan-out-hub-posts` job runs every minute and keeps
   committing while rows are pending and its time budget (3/4 of the timer)
-  lasts. Each commit claims with `SKIP LOCKED` the oldest 50 pending rows and
-  the newest 50 of the rest, so one account's backlog cannot hold back the
-  newer posts of other authors. For each live post it reads the distinct
-  `remote_tenant_id` of the author's `hub_relationships` rows with
+  lasts. Each page takes the oldest 50 pending rows and the newest 50 of the
+  rest, so one account's backlog cannot hold back the newer posts of other
+  authors, and the job finishes a page before it checks the budget. Each post
+  has a transaction of its own, which claims its row with `SKIP LOCKED`; a
+  post that fails stays pending and the others continue. For each live post it
+  reads the distinct
+  `remote_country_shard_id` of the author's `hub_relationships` rows with
   `is_follower` (a skip scan over `hub_relationships_followers_idx`, so the
-  cost follows the number of tenants, not of followers), enqueues one
-  `hub-timeline-post-added` event for each tenant, deletes the post's row,
-  and audits it, all in the commit. A post that is no longer live deletes the
-  row without enqueuing. The author's own tenant is one of the tenants when
-  local users follow. The job locks only `hub_post_fanouts` rows and reads
-  `hub_posts` without a lock, so it never blocks a reply or a removal.
-  - `remote_tenant_id` is a routing hint (federation.md). The authority sets
-    it from the source tenant of each `hub-follow-set` command, so a
-    follower's next follow command refreshes it. No code moves a Hub user to
-    another tenant yet. When one does, it must send `hub-follow-set` again
-    for every follow of that user, or the user's Timeline misses new posts
-    until it does: the old tenant has no copy and the new tenant gets no
-    event. A hint that names a tenant that does not exist leaves its event
-    retrying at the 5-minute backoff.
+  cost follows the number of numbers, not of followers), inserts the entries
+  of the author's own number as PST-TL-005 does, enqueues one
+  `hub-timeline-post-added` event for each other number, deletes the post's
+  row, and audits it, all in that commit. A post that is no longer live deletes
+  the row without enqueuing. The job locks only `hub_post_fanouts` rows and
+  reads `hub_posts` without a lock, so it never blocks a reply or a removal.
+  - The authority stores `remote_country_shard_id` from the number of the
+    sender of each `hub-follow-set` command: its own row for a local sender,
+    the answer of `resolve-principal` before the transaction for another. A
+    follower keeps the number while the number moves between tenants, and the
+    relay finds the tenant at each attempt. A number that no tenant holds
+    leaves its event retrying at the 5-minute backoff.
 - **PST-TL-004** `hub-timeline-post-added` carries the author's DID, handle,
-  and tenant, the post ID, `post_created_at`, and for a Repeat `repeat_of`
+  and `country_shard` number, the post ID, `post_created_at`, and for a
+  Repeat `repeat_of`
   (PST-RPT-009). It uses aggregate type `hub_post`, the post ID, and the
-  post's `version`. Its destination is a tenant, not a principal: the
-  receiver accepts it only when it names itself, and its watermark is one row
-  for the post and the tenant (federation.md). Its origin is the author,
-  named in the payload field `author_hub_user_did`.
+  post's `version`. Its destination is a `country_shard`, not a principal:
+  the receiver accepts it only when it holds the number, and its watermark is
+  one row for the author, the post, and the number (federation.md). Its origin
+  is the author, named in the payload field `author_hub_user_did`.
 - **PST-TL-005** The receiver applies an event in the transaction of its
   inbox receipt. In one `INSERT ... SELECT` it inserts the entry for every
-  local reader whose `hub_relationship_copies` row for the author is
+  reader of the number whose `hub_relationship_copies` row for the author is
   `following` or `pending`, found by `hub_relationship_copies_author_idx`. A
   `pending` copy gets the entry because the receiver fills every pending or
-  following copy at its tenant: a post that arrives while the copy is
+  following copy of the number: a post that arrives while the copy is
   `pending` was made after the accept and before the settle (PST-FOL-006), or
   the follow is still in flight. The statement share-locks the copies it reads, so an
   unfollow or block that commits first leaves its reader out and one that
@@ -733,10 +745,13 @@ mesh reads, commands, events, workers, and Hub portal screens.
   the follow settle, own-post inserts, and Repeat receivers never trim: a
   Timeline can hold more than 1,000 entries until the `trim-hub-timelines`
   job runs (PST-TL-008). The statement is not batched: with 100,000 readers
-  of one author in one tenant it takes about 1.5 s (`EXPLAIN ANALYZE` on a
-  scratch database, index scan), so the 30 s statement timeout allows about
-  1.5 million. Batch it through a local queue before one tenant can hold
-  that many readers of one author.
+  of one author in one `country_shard` it takes about 1.5 s
+  (`EXPLAIN ANALYZE` on a scratch database, index scan), so the 30 s
+  statement timeout allows about 1.5 million. The fan-out runs it for the
+  author's own number in the post's commit, which holds the share locks until
+  it ends. It locks the copies before the entries, as an unfollow and a block
+  do. Batch it through a local queue before one number can hold that many
+  readers of one author.
 - **PST-TL-006** `/api/hub/timeline/list` reads the reader's entries, then
   reads the posts from each author's tenant in parallel through the fan-out
   helper (PST-RD-001) with `/mesh/posts/get-many`. A post that is removed or
@@ -752,15 +767,18 @@ mesh reads, commands, events, workers, and Hub portal screens.
   `entry_at` more than 90 days old, each Timeline's entries beyond its newest
   1,000 by `(entry_at, post_id)`, and `hub_follow_log` rows more than 24 hours
   old, at most 1,000 rows of one table in each commit, and audits each
-  commit. It finds over-limit readers with one grouped count in an
-  index-only scan, 100 readers at a time (about 100 ms for 1 million entries).
-- **PST-TL-009** Fan-out sends one event for each post and tenant, not for
-  each follower. A new post reaches every follower's Timeline within 2
-  minutes at p99 while the tenants are healthy: at most the 1-minute job timer
+  commit. It finds the over-limit readers of all numbers with one ordered
+  grouped count over an index, 100 readers at a time. A run continues until no
+  due row and no over-limit reader is left. A number that fails waits for the
+  next run; the others continue.
+- **PST-TL-009** Fan-out sends one event for each post and `country_shard`,
+  not for each follower, and none for the author's own number (CS-MSG-006). A
+  new post reaches every follower's Timeline within 2 minutes at p99 while the
+  tenants are healthy: at most the 1-minute job timer
   (`fanOutHubPostsTimer`), the 5-second deliverer timer in production
   (`deliverFederationEventsTimer`), and one relay call and one statement per
-  tenant. A tenant that is down delays only its own readers; its event retries
-  (federation.md). A shared stream for very large accounts is deferred
+  number. A tenant that is down delays only the readers of its numbers; their
+  events retry (federation.md). A shared stream for very large accounts is deferred
   (`docs/todo.md`).
 
 ## Reads
@@ -768,7 +786,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-RD-001** `backend/internal/fanout` sends reads to regions in parallel
   with a 2-second deadline for each region. It returns partial results. It
   re-resolves `not-homed` principals once and reads again, one call for each
-  tenant.
+  tenant. A stored `country_shard` number is turned into its tenant at read
+  time; an owner whose number the copy of the table does not hold is resolved
+  through the directory the same way.
 - **PST-RD-002** A batch read reads each table once for all its items, never
   once per item. One item that cannot be read leaves only that item
   unavailable. The relay answers `unavailable` for the posts of an owner it
@@ -780,7 +800,7 @@ mesh reads, commands, events, workers, and Hub portal screens.
   other owners, so a directory outage leaves the reader's own posts and those
   of same-region authors readable.
 - **PST-RD-003** Every mesh read carries the viewer's DID and handle. The
-  serving tenant verifies that the calling tenant homes the viewer
+  serving tenant verifies by the DID that the calling tenant homes the viewer
   (`federation.md`, "Reads and privacy").
 - **PST-RD-004** A single-target remote read that fails returns
   `hub-post-unavailable`. Never fall back to a local copy.

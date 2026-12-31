@@ -1,8 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
+import type { HomeCountryChoice } from "@vetchium/portal-ui/account-lookup";
 import { localized } from "@vetchium/portal-ui/localized";
 import { safeReturnTo } from "@vetchium/portal-ui/navigation";
 import { usePendingOperations } from "@vetchium/portal-ui/pending-operations";
-import { useExplicitRegionSelection } from "@vetchium/portal-ui/region-picker";
 import { App, Button, Card, Flex, Form, Input, Typography } from "antd";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,7 +20,9 @@ import { paths } from "../app/paths";
 import type { LoginAttempt } from "../auth/AuthContext";
 import { useAuth } from "../auth/AuthContext";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
-import { RegionField } from "../features/regions/RegionField";
+import { useOrgHomeTenant } from "../features/regions/useOrgHomeTenant";
+
+type LoginValues = LoginRequest & HomeCountryChoice;
 
 function forgotPasswordPath(domain: string): string {
   const normalized = normalizeOrgDomain(domain);
@@ -36,17 +38,22 @@ export function LoginPage() {
   const auth = useAuth();
   const returnTo = safeReturnTo(searchParams.get("returnTo"));
   const prefilledDomain = normalizeOrgDomain(searchParams.get("domain") ?? "");
+  const home = useOrgHomeTenant();
   const mutation = useMutation({
-    mutationFn: ({
+    // The tenant the request is sent to also issues the session, so it is
+    // answered with the response rather than looked up again.
+    mutationFn: async ({
       request,
-      tenantId,
+      choice,
     }: {
       request: LoginRequest;
-      tenantId: string;
-    }) => orgsAPI.login(request, tenantId),
+      choice: HomeCountryChoice;
+    }) => {
+      const tenantId = await home.find(request.domain, choice);
+      return { tenantId, response: await orgsAPI.login(request, tenantId) };
+    },
   });
-  const [region, setRegion] = useExplicitRegionSelection();
-  const [form] = Form.useForm<LoginRequest>();
+  const [form] = Form.useForm<LoginValues>();
   const enteredDomain = Form.useWatch("domain", form) ?? "";
   const { message } = App.useApp();
   // A verification in flight still owns the challenge it is about to spend.
@@ -72,24 +79,24 @@ export function LoginPage() {
 
   if (auth.authenticated) return <Navigate replace to={returnTo} />;
 
-  const submit = async (values: LoginRequest) => {
+  const submit = async ({ data_country, location, ...values }: LoginValues) => {
     if (supersedingBlocked()) return;
     const request = normalizeLoginRequest(values);
     if (validateLoginRequest(request).length !== 0) return;
-    // The region the request is sent to also issues the session, so it is
-    // captured once rather than re-read after the response.
-    if (region === undefined) return;
-    const tenantId = region;
     // Claimed before the request so that a response arriving after the user
     // has started another sign-in is discarded rather than replacing it.
     const attempt = auth.beginAttempt();
     unhandedAttempt.current = attempt;
-    let response: Awaited<ReturnType<typeof orgsAPI.login>>;
+    let result: Awaited<ReturnType<typeof mutation.mutateAsync>>;
     try {
-      response = await mutation.mutateAsync({ request, tenantId });
+      result = await mutation.mutateAsync({
+        request,
+        choice: { data_country, location },
+      });
     } catch {
       return;
     }
+    const { response, tenantId } = result;
     if (response.authentication_state === AuthenticationStateTOTPRequired) {
       if (!auth.beginChallenge(response, { tenantId }, attempt)) return;
       unhandedAttempt.current = null;
@@ -113,22 +120,13 @@ export function LoginPage() {
             {t("login.description")}
           </Typography.Text>
         </div>
-        <APIErrorAlert error={mutation.error} />
-        <Form<LoginRequest>
+        <APIErrorAlert error={home.shownError(mutation.error)} />
+        <Form<LoginValues>
           form={form}
           layout="vertical"
           initialValues={{ domain: prefilledDomain }}
           onFinish={(values) => void submit(values)}
         >
-          <RegionField
-            value={region}
-            autoFocus
-            onChange={(value) => {
-              mutation.reset();
-              setRegion(value);
-            }}
-            disabled={mutation.isPending}
-          />
           <Form.Item
             name="domain"
             label={t("fields.domain")}
@@ -149,6 +147,7 @@ export function LoginPage() {
               autoComplete="organization"
               autoCapitalize="none"
               spellCheck={false}
+              autoFocus={prefilledDomain === ""}
             />
           </Form.Item>
           <Form.Item
@@ -162,7 +161,11 @@ export function LoginPage() {
               },
             ]}
           >
-            <Input autoComplete="username" inputMode="email" />
+            <Input
+              autoComplete="username"
+              inputMode="email"
+              autoFocus={prefilledDomain !== ""}
+            />
           </Form.Item>
           <Form.Item
             name="password"
@@ -173,11 +176,11 @@ export function LoginPage() {
           >
             <Input.Password autoComplete="current-password" />
           </Form.Item>
+          {home.fields(mutation.isPending)}
           <Button
             type="primary"
             htmlType="submit"
             block
-            disabled={region === undefined}
             loading={mutation.isPending}
           >
             {t("login.action")}

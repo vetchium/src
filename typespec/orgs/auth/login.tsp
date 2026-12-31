@@ -65,7 +65,8 @@ union OptionalOrgBearerAuth {
 @route("/api/orgs")
 @tag("Org authentication")
 interface LoginOperations {
-  /** Authenticate only in the explicitly selected region. */
+  /** Authenticate only in the tenant that receives the request. The portal
+   * finds it with find-org. */
   @route("/login")
   @post
   login(@body request: LoginRequest):

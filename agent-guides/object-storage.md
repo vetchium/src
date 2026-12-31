@@ -126,8 +126,10 @@ lifecycle, and profile-picture and Org logo storage.
   serves `hub-profile-pictures` and `org-logos` paths.
 - The lifecycle is the profile picture's: staged `uploading` row with an
   idempotency-ledger entry, HMAC object id, 30 s Put, activation that retires
-  the old object, one-minute delayed retryable deletion, signed ten-minute
-  `GET`/`HEAD` URL from `my-info`.
+  the old object, one-minute delayed retryable deletion, signed
+  fifteen-minute `GET`/`HEAD` URL. Longer than a picture's because hub-api
+  keeps other tenants' search answers ([`openings.md`](openings.md)
+  OPN-SRCH-018).
 - Only the limits differ: PNG or JPEG, each side 128 to 4096 pixels, at most
   2 MiB, sanitized by the shared `internal/imagesanitize` with the limits as a
   parameter. Downgrading below Silver removes the reference in the

@@ -505,6 +505,8 @@ test-go-static: typespec-deps sqlc
 	done
 	@echo "==> singlecommit backend"
 	@cd backend && go tool singlecommit ./...
+	@echo "==> namedshard backend"
+	@cd backend && go tool namedshard ./...
 
 test-go-lint: typespec-deps sqlc tools
 	@for m in $(GO_MODULES); do \
@@ -618,8 +620,7 @@ typespec-check-ready: typespec-deps
 	cd typespec && npm run format:check
 	cd typespec && npm run typecheck
 	cd typespec && npm run test:ts
-	# Failure ignored until TypeSpec ships tar 8: docs/todo.md.
-	-cd typespec && npm audit --audit-level=high
+	cd typespec && npm audit --audit-level=high
 	cd typespec && npm run compile
 	cd typespec && npm run test:openapi
 
@@ -655,6 +656,7 @@ api-coverage-prepare:
 playwright-test-run:
 	$(MAKE) --no-print-directory api-coverage-prepare
 	cd playwright && API_COVERAGE_DIR="$(API_COVERAGE_DIR)" npm test
+	cd playwright && API_COVERAGE_DIR="$(API_COVERAGE_DIR)" npm run test:degraded
 
 api-coverage-report:
 	@test -f "$(OPENAPI_DOCUMENT)" || { \

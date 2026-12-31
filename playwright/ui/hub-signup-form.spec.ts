@@ -57,14 +57,22 @@ const email = (page: Page) =>
   page.getByRole("textbox", { name: "Email", exact: true });
 const country = (page: Page) =>
   page.getByRole("combobox", { name: "Country you live in" });
+const location = (page: Page) =>
+  page.getByRole("combobox", { name: "Location of your data" });
+const storage = (page: Page) => page.getByTestId("signup-location");
+const storedIn = (place: string) => `Your data will be stored in ${place}.`;
 const send = (page: Page) =>
   page.getByRole("button", { name: "Email me a link" }).click();
 
-async function fillForm(page: Page, address = "person@example.com") {
+async function fillForm(
+  page: Page,
+  address = "person@example.com",
+  residence = "Singapore",
+) {
   await page.goto(`${HUB_PORTAL}/signup`);
   await name(page).fill(" Example Person ");
   await email(page).fill(address);
-  await searchAndChooseOption(page, country(page), "Singapore");
+  await searchAndChooseOption(page, country(page), residence);
 }
 
 test("signup explains every missing or invalid field and sends nothing", async ({
@@ -164,15 +172,40 @@ test("each signup field explains itself to the keyboard and the pointer", async 
     "Shown on your profile. You can still apply to jobs worldwide.",
   );
   await page.keyboard.press("Escape");
-  await searchAndChooseOption(page, country(page), "Singapore");
-  await page
-    .getByRole("button", { name: "About Account region", exact: true })
-    .click();
+  // What the country decides is stated before one is chosen.
   await expect(
     page.getByText(
-      "Where your account is stored. You pick it when you sign in, and can't change it later.",
+      "The country where you live decides where we store your account and profile.",
     ),
   ).toBeVisible();
+  await expect(storage(page)).toHaveCount(0);
+  await searchAndChooseOption(page, country(page), "Singapore");
+  // One tenant holds Singapore: the location is stated, not asked.
+  await expect(storage(page)).toHaveText(storedIn("Singapore"));
+  await expect(location(page)).toHaveCount(0);
+});
+
+test("a changed country moves the second request to its tenant", async ({
+  page,
+}) => {
+  const requests = await stubSignup(page, refused(RateLimitExceededError));
+  await fillForm(page);
+  await send(page);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await searchAndChooseOption(page, country(page), "India");
+  await expect(storage(page)).toHaveText(storedIn("India"));
+  await send(page);
+  await expect(
+    page.getByRole("heading", { name: "Check your email" }),
+  ).toBeVisible();
+
+  expect(requests.map((request) => new URL(request.url()).host)).toEqual([
+    "sgp.api.vetchium.localhost",
+    "ind1.api.vetchium.localhost",
+  ]);
+  expect(body(requests[0]).data_country).toBe("SG");
+  expect(body(requests[1]).data_country).toBe("IN");
+  expect(key(requests[1])).not.toBe(key(requests[0]));
 });
 
 test("the header's language when sent is the email's language, with no second language field", async ({
@@ -195,52 +228,37 @@ test("the header's language when sent is the email's language, with no second la
     display_name: "Example Person",
     email_address: "person@example.com",
     preferred_language: "de-DE",
-    resident_country: "SG",
+    data_country: "SG",
   });
 });
 
-test("a sent link can be sent again or to another address", async ({
+test("a retried send keeps its key, and the page after it offers no action", async ({
   page,
 }) => {
-  const requests = await stubSignup(
-    page,
-    accepted,
-    refused(RateLimitExceededError),
-  );
-  await fillForm(page, "typo@example.com");
+  const requests = await stubSignup(page, refused(RateLimitExceededError));
+  await fillForm(page);
   await send(page);
-  await expect(
-    page.getByText(
-      "If typo@example.com can be used, a link to finish signup is on its way.",
-    ),
-  ).toBeVisible();
-  await expect(email(page)).toHaveCount(0);
-
-  const again = page.getByRole("button", { name: "Send again" });
-  await again.click();
   await expect(page.getByRole("alert")).toContainText(
     "Too many attempts. Please wait and try again.",
   );
-  await again.click();
-  await expect(
-    page.getByText("Sent again. Only the newest link works."),
-  ).toBeVisible();
-  expect(requests).toHaveLength(3);
-  expect(body(requests[2])).toEqual(body(requests[0]));
-  // A new send has a new key; retrying a failed one keeps its key.
-  expect(key(requests[1])).not.toBe(key(requests[0]));
-  expect(key(requests[2])).toBe(key(requests[1]));
-
-  await page.getByRole("button", { name: "Use a different email" }).click();
-  await expect(email(page)).toBeFocused();
-  await expect(email(page)).toHaveValue("typo@example.com");
-  await expect(name(page)).toHaveValue(" Example Person ");
-  await expect(page.getByTestId("signup-region")).toHaveText("Singapore");
-  await email(page).fill("right@example.com");
   await send(page);
-  await expect(page.getByText("right@example.com")).toBeVisible();
-  expect(body(requests[3]).email_address).toBe("right@example.com");
-  expect(key(requests[3])).not.toBe(key(requests[2]));
+  await expect(
+    page.getByText(
+      "We are emailing a link to person@example.com. Open it to continue.",
+    ),
+  ).toBeVisible();
+  expect(requests).toHaveLength(2);
+  expect(key(requests[1])).toBe(key(requests[0]));
+  await expect(email(page)).toHaveCount(0);
+
+  await expect(
+    page.getByText(
+      "The email can take a few minutes. If it does not arrive, check your spam folder.",
+    ),
+  ).toBeVisible();
+  const main = page.getByRole("main");
+  await expect(main.getByRole("button")).toHaveCount(0);
+  await expect(main.getByRole("link")).toHaveCount(0);
 });
 
 test("a refused email domain is the email field's error", async ({ page }) => {
@@ -262,26 +280,23 @@ test("a refused email domain is the email field's error", async ({ page }) => {
   expect(key(requests[1])).not.toBe(key(requests[0]));
 });
 
-test("a region that refuses signup opens the region choice", async ({
+test("after a location refuses signup, another can be chosen", async ({
   page,
 }) => {
   const requests = await stubSignup(page, refused(SignupUnavailableError));
-  await fillForm(page);
+  // Two tenants hold Canada in CI, so there is another one to choose.
+  await fillForm(page, "person@example.com", "Canada");
   await send(page);
   await expect(page.getByRole("alert")).toContainText(
-    "This region is not accepting signup for your country. Choose another region.",
+    "This location is not accepting signup for your country. Try again later.",
   );
-  await chooseOption(
-    page,
-    page.getByRole("combobox", { name: "Account region" }),
-    "India",
-  );
+  await chooseOption(page, location(page), "Singapore");
   await send(page);
   await expect(
-    page.getByText("Account region: India", { exact: true }),
+    page.getByRole("heading", { name: "Check your email" }),
   ).toBeVisible();
   expect(new URL(requests[1]?.url() ?? "").host).toBe(
-    "ind1.api.vetchium.localhost",
+    "sgp.api.vetchium.localhost",
   );
   expect(key(requests[1])).not.toBe(key(requests[0]));
 });

@@ -1,11 +1,8 @@
 package hubreplies
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -22,46 +19,31 @@ import (
 
 // RegisterEvents adds the three reply event receivers to registry.
 func RegisterEvents(registry *events.Registry) {
+	// The origin of an event is the Hub user it reports on: only that user's
+	// home tenant may send it (PST-RPL-015).
 	registry.Register(federationspec.HubReplyEditedKind, applyEdited,
-		PayloadOrigin("author_hub_user_did"))
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubReplyEditedPayload) string {
+				return string(p.AuthorHubUserDID)
+			}))
 	registry.Register(federationspec.HubReplyRemovedKind, applyRemoved,
-		PayloadOrigin("author_hub_user_did"))
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubReplyRemovedPayload) string {
+				return string(p.AuthorHubUserDID)
+			}))
 	// An edit delayed past a removal must not bring the copy back.
 	registry.ShareWatermark(federationspec.HubReplyRemovedKind,
 		federationspec.HubReplyEditedKind)
 	registry.Register(federationspec.HubPostRemovedKind, applyPostRemoved,
-		PayloadOrigin("owner_hub_user_did"))
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubPostRemovedPayload) string {
+				return string(p.OwnerHubUserDID)
+			}))
 }
 
-// PayloadOrigin names the Hub user in the payload field as the origin of the
-// event: only that user's home tenant may report on them (PST-RPL-015).
-func PayloadOrigin(field string) events.Origin {
-	return func(event events.Event) (events.Principal, bool) {
-		var payload map[string]json.RawMessage
-		if json.Unmarshal(event.Payload, &payload) != nil {
-			return events.Principal{}, false
-		}
-		var value string
-		if json.Unmarshal(payload[field], &value) != nil {
-			return events.Principal{}, false
-		}
-		did, err := dbvalue.ParseUUID(value)
-		if err != nil {
-			return events.Principal{}, false
-		}
-		return events.Principal{Type: directoryspec.PrincipalHubUser, DID: did}, true
-	}
-}
-
-// DecodeEvent decodes the payload of event and refuses unknown fields.
+// DecodeEvent is events.DecodePayload for the handlers of post events.
 func DecodeEvent(event events.Event, target any) error {
-	decoder := json.NewDecoder(bytes.NewReader(event.Payload))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil ||
-		decoder.Decode(&struct{}{}) != io.EOF {
-		return fmt.Errorf("decode %s payload: %v", event.Kind, err)
-	}
-	return nil
+	return events.DecodePayload(event, target)
 }
 
 // CheckEvent refuses an event for a destination, aggregate, or payload that

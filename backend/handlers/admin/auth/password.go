@@ -51,7 +51,7 @@ func RequestPasswordReset(s *adminruntime.Server) http.HandlerFunc {
 			return
 		}
 		_, err = handlerauth.WithCredentialLock(
-			s, r, adminCredentialLocker(adminCredentialLock{
+			s, r, 0, adminCredentialLocker(adminCredentialLock{
 				emailAddress: string(request.EmailAddress),
 			}),
 			func(q sqlc.Querier) (bool, error) {
@@ -90,7 +90,7 @@ func CompletePasswordReset(s *adminruntime.Server) http.HandlerFunc {
 		resetHash := credentials.TokenHash(string(request.ResetToken))
 		binding := base64.RawURLEncoding.EncodeToString(resetHash)
 		handlerauth.RunIdempotent(
-			s, w, r, "admin:complete-password-reset", binding, key,
+			s, w, r, 0, "admin:complete-password-reset", binding, key,
 			request, s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[struct{}], *handlerauth.Problem, error,
@@ -148,13 +148,20 @@ func ChangePassword(s *adminruntime.Server) http.HandlerFunc {
 		handlerauth.ChangePassword(
 			s, w, r, "change admin password",
 			string(request.NewPassword),
+			// The lock is a statement of its own, so the change sees and
+			// deletes a session that a sign-in committed while it waited.
 			func(ctx context.Context, hash string) (bool, error) {
-				return s.Queries.ChangeAdminPassword(
-					ctx, sqlc.ChangeAdminPasswordParams{
-						PasswordHash:          hash,
-						TargetAdminUserID:     identity.UserID,
-						CurrentAdminSessionID: identity.SessionID,
-						TenantID:              s.TenantID,
+				return handlerauth.WithCredentialLock(
+					s, r, 0, adminCredentialLocker(adminCredentialLock{
+						userID: identity.UserID,
+					}),
+					func(q sqlc.Querier) (bool, error) {
+						return q.ChangeAdminPassword(ctx, sqlc.ChangeAdminPasswordParams{
+							PasswordHash:          hash,
+							TargetAdminUserID:     identity.UserID,
+							CurrentAdminSessionID: identity.SessionID,
+							TenantID:              s.TenantID,
+						})
 					},
 				)
 			},

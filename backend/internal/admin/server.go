@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"time"
 
 	"backend/internal/admin/auth"
@@ -44,10 +45,16 @@ func (s *Server) HandlerQueries() sqlc.Querier {
 	return s.Queries
 }
 
-func (s *Server) EncryptIdempotency(plaintext []byte) ([]byte, error) {
+// The secrets of admins use the tenant's key, whatever the number
+// (CS-KEY-002).
+func (s *Server) EncryptIdempotency(
+	_ context.Context, _ int32, plaintext []byte,
+) ([]byte, error) {
 	return credentials.Encrypt(s.CredentialSubkey("idempotency"), plaintext)
 }
 
-func (s *Server) DecryptIdempotency(ciphertext []byte) ([]byte, error) {
+func (s *Server) DecryptIdempotency(
+	_ context.Context, _ int32, ciphertext []byte,
+) ([]byte, error) {
 	return credentials.Decrypt(s.CredentialSubkey("idempotency"), ciphertext)
 }

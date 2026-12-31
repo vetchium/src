@@ -15,37 +15,31 @@ import (
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	"github.com/vetchium/src/typespec/problem"
 	federationproblem "github.com/vetchium/src/typespec/problem/federation"
-	coordinatorproblem "github.com/vetchium/src/typespec/problem/global-coordinator"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/federation/msgcheck"
+	"backend/internal/shardtx"
 )
 
-// Locator decides whether this tenant homes a principal.
+// Locator finds a principal in this tenant's database. CountryShard is the
+// number of its row, or 0 when there is no row. A row does not prove that the
+// number is still here: the executor also asks the table.
 type Locator interface {
-	IsLocal(context.Context, *sqlc.Queries, Principal) (bool, error)
+	CountryShard(context.Context, *sqlc.Queries, Principal) (int32, error)
 }
 
-// DatabaseLocator treats a principal row in this tenant's database as proof
-// that this tenant is its home.
+// DatabaseLocator reads the number of a principal's own row.
 type DatabaseLocator struct{}
 
-func (DatabaseLocator) IsLocal(
+func (DatabaseLocator) CountryShard(
 	ctx context.Context, q *sqlc.Queries, principal Principal,
-) (bool, error) {
-	return q.IsLocalFederationPrincipal(ctx,
-		sqlc.IsLocalFederationPrincipalParams{
+) (int32, error) {
+	return q.GetLocalFederationPrincipalShard(ctx,
+		sqlc.GetLocalFederationPrincipalShardParams{
 			PrincipalType: string(principal.Type),
 			PrincipalDid:  principal.DID,
 		})
-}
-
-// PrincipalDirectory is the global directory's resolve-principal;
-// directoryclient.Client satisfies it.
-type PrincipalDirectory interface {
-	ResolvePrincipal(
-		context.Context, directoryspec.ResolvePrincipalRequest,
-	) (directoryspec.ResolvePrincipalResponse, *problem.Details, error)
 }
 
 type ExecutorConfig struct {
@@ -54,9 +48,12 @@ type ExecutorConfig struct {
 	Registry *Registry
 	// Locator defaults to DatabaseLocator.
 	Locator Locator
-	// Directory proves where the initiator of a command from another tenant
-	// is homed. Only mesh-api, which receives such commands, needs it.
-	Directory PrincipalDirectory
+	// Shards tells which tenant holds a number. Every process needs it: an
+	// executor without it takes no number as held.
+	Shards msgcheck.Table
+	// Directory proves the number of the sending account of a command from
+	// another tenant. Only mesh-api, which receives such commands, needs it.
+	Directory msgcheck.Directory
 }
 
 // Executor runs commands at their authority and keeps the command-result
@@ -66,16 +63,8 @@ type Executor struct {
 	tenantID  string
 	registry  *Registry
 	locator   Locator
-	directory PrincipalDirectory
-}
-
-// initiatorHome is where the directory homes a remote command's initiator,
-// resolved before the command's transaction opens.
-type initiatorHome struct {
-	principal Principal
-	tenantID  string
-	found     bool
-	err       error
+	directory msgcheck.Directory
+	shards    msgcheck.Table
 }
 
 func NewExecutor(config ExecutorConfig) *Executor {
@@ -86,21 +75,73 @@ func NewExecutor(config ExecutorConfig) *Executor {
 	return &Executor{
 		pool: config.Pool, tenantID: config.TenantID,
 		registry: config.Registry, locator: locator,
-		directory: config.Directory,
+		directory: config.Directory, shards: config.Shards,
 	}
 }
 
-// Execute runs command in its own transaction. The initiator of a command
-// from another tenant is resolved first, so no transaction is held across
-// the directory call.
+// holds reports whether this tenant's copy of the table gives it number. It
+// never loads the table: the sender asks before it runs a command in process,
+// and that must not depend on the directory.
+func (e *Executor) holds(number int32) bool {
+	if e.shards == nil {
+		return false
+	}
+	tenant, known := e.shards.Tenant(directoryspec.CountryShardID(number))
+	return known && string(tenant) == e.tenantID
+}
+
+// localShard is principal's number when this tenant has its row and its copy
+// of the table gives it that number, else 0. A row of a number that left this
+// tenant is dead (CS-MSG-001).
+func (e *Executor) localShard(
+	ctx context.Context, q *sqlc.Queries, principal Principal,
+) (int32, error) {
+	number, err := e.locator.CountryShard(ctx, q, principal)
+	if err != nil || !e.holds(number) {
+		return 0, err
+	}
+	return number, nil
+}
+
+// initiatorCheck is what checkNumbers learned about the sending account.
+type initiatorCheck int
+
+const (
+	// initiatorVerified: the calling tenant holds the source number, and the
+	// account has it.
+	initiatorVerified initiatorCheck = iota + 1
+	// initiatorNotHeld: the calling tenant does not hold the source number.
+	// The refusal is not recorded, so the tenant that holds the number can
+	// still run the same command.
+	initiatorNotHeld
+	// initiatorWithoutNumber: the account does not have the number, which no
+	// later attempt changes, so the refusal is recorded.
+	initiatorWithoutNumber
+)
+
+// Execute runs command in its own transaction, which names the authority's
+// number. The numbers of the command are checked first, so no transaction is
+// held across a directory call. An error that wraps ErrNotSent means that
+// nothing ran.
 func (e *Executor) Execute(ctx context.Context, command Command) (Response, error) {
-	home := e.resolveInitiator(ctx, command)
-	tx, err := e.pool.Begin(ctx)
+	check, err := e.checkNumbers(ctx, command)
 	if err != nil {
-		return Response{}, fmt.Errorf("begin federation command: %w", err)
+		return Response{}, err
+	}
+	// An authority that is not homed here has the number 0; such a command
+	// writes nothing.
+	number, err := e.localShard(ctx, sqlc.New(e.pool), command.Authority)
+	if err != nil {
+		return Response{}, fmt.Errorf(
+			"locate federation command authority: %w: %w", ErrNotSent, err)
+	}
+	tx, err := shardtx.Begin(ctx, e.pool, number)
+	if err != nil {
+		return Response{}, fmt.Errorf(
+			"begin federation command: %w: %w", ErrNotSent, err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	response, err := e.executeInTx(ctx, tx, command, home)
+	response, err := e.executeInTx(ctx, tx, command, check)
 	if err != nil {
 		return Response{}, err
 	}
@@ -110,83 +151,88 @@ func (e *Executor) Execute(ctx context.Context, command Command) (Response, erro
 	return response, nil
 }
 
-// resolveInitiator looks up where the directory homes the initiator of a
-// command from another tenant. A command from this tenant is checked against
-// the local database in its transaction instead.
-func (e *Executor) resolveInitiator(
+// checkNumbers checks the numbers of a command (CS-MSG-002 and CS-MSG-003).
+// It returns ErrMisdirected for a destination number of a command from another
+// tenant that this tenant does not hold. For a command of this tenant it
+// checks only that the sending number is still here; the transaction checks
+// the rest against the local database.
+func (e *Executor) checkNumbers(
 	ctx context.Context, command Command,
-) *initiatorHome {
+) (initiatorCheck, error) {
+	checker := msgcheck.New(e.shards, e.directory)
 	if command.SourceTenantID == e.tenantID {
-		return nil
+		held, err := checker.Holds(
+			ctx, command.InitiatorCountryShardID, e.tenantID,
+		)
+		if err != nil {
+			return 0, err
+		}
+		if !held {
+			return initiatorNotHeld, nil
+		}
+		return initiatorVerified, nil
+	}
+	held, err := checker.Holds(
+		ctx, command.AuthorityCountryShardID, e.tenantID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	if !held {
+		return 0, ErrMisdirected
+	}
+	held, err = checker.Holds(
+		ctx, command.InitiatorCountryShardID, command.SourceTenantID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	if !held {
+		return initiatorNotHeld, nil
 	}
 	entry, ok := e.registry.registration(command.Kind)
 	if !ok {
-		return nil
+		return initiatorVerified, nil
 	}
-	principal, ok := entry.initiator(command)
-	if !ok || !principal.valid() {
-		return nil
+	initiator, ok := entry.initiator(command)
+	if !ok || !initiator.valid() {
+		return initiatorVerified, nil
 	}
-	home := &initiatorHome{principal: principal}
-	if e.directory == nil {
-		home.err = errors.New("no directory to locate the command initiator")
-		return home
+	numbered, err := checker.HasNumber(
+		ctx, initiator.Type, initiator.DID, command.InitiatorCountryShardID,
+	)
+	if err != nil {
+		return 0, err
 	}
-	resolved, details, err := e.directory.ResolvePrincipal(ctx,
-		directoryspec.ResolvePrincipalRequest{
-			PrincipalType: principal.Type,
-			PrincipalDID: directoryspec.PrincipalDID(
-				dbvalue.FormatUUID(principal.DID),
-			),
-		})
-	switch {
-	case err != nil:
-		home.err = fmt.Errorf("resolve federation command initiator: %w", err)
-	case details != nil &&
-		details.Type == coordinatorproblem.DirectoryEntryNotFoundError.Type:
-	case details != nil:
-		home.err = fmt.Errorf("resolve federation command initiator: %s",
-			details.Type)
-	default:
-		home.tenantID, home.found = string(resolved.HomeTenantID), true
+	if !numbered {
+		return initiatorWithoutNumber, nil
 	}
-	return home
+	return initiatorVerified, nil
 }
 
-// initiatorHomed reports whether the command's initiator is homed at the
-// tenant that sent it: this tenant's database proves a local initiator, the
-// directory a remote one.
-func (e *Executor) initiatorHomed(
-	ctx context.Context, q *sqlc.Queries, command Command,
-	initiator Principal, home *initiatorHome,
-) (bool, error) {
-	if command.SourceTenantID == e.tenantID {
-		local, err := e.locator.IsLocal(ctx, q, initiator)
-		if err != nil {
-			return false, fmt.Errorf("locate federation command initiator: %w", err)
-		}
-		return local, nil
-	}
-	if home == nil || home.principal != initiator {
-		return false, errors.New("federation command initiator not resolved")
-	}
-	if home.err != nil {
-		return false, home.err
-	}
-	return home.found && home.tenantID == command.SourceTenantID, nil
-}
-
-// executeInTx returns ErrMisdirected before writing anything, so a sender
-// may keep tx and route the command elsewhere. home is nil for a command
-// from this tenant.
+// executeInTx writes only rows of the authority's number, which tx must name.
+// It returns ErrMisdirected before writing anything, so a sender may keep tx
+// and route the command elsewhere. check is checkNumbers' answer; a sender that
+// runs its own command passes initiatorVerified after it saw both numbers held.
 func (e *Executor) executeInTx(
-	ctx context.Context, tx pgx.Tx, command Command, home *initiatorHome,
+	ctx context.Context, tx pgx.Tx, command Command, check initiatorCheck,
 ) (Response, error) {
 	command.TenantID = e.tenantID
 	if !command.Authority.valid() {
 		return Response{}, fmt.Errorf("invalid federation command authority")
 	}
 	q := sqlc.New(tx)
+	remote := command.SourceTenantID != e.tenantID
+	if !remote && command.AuthorityCountryShardID == 0 {
+		number, err := e.localShard(ctx, q, command.Authority)
+		if err != nil {
+			return Response{}, fmt.Errorf("locate federation command authority: %w", err)
+		}
+		if number == 0 {
+			return Response{}, ErrMisdirected
+		}
+		command.AuthorityCountryShardID = number
+	}
 	// Serializes duplicate deliveries of one command, so the ledger read
 	// below sees any concurrent first execution.
 	if err := q.LockIdempotency(ctx,
@@ -199,7 +245,11 @@ func (e *Executor) executeInTx(
 	}
 	stored, err := q.GetFederationCommandResult(ctx, command.CommandID)
 	if err == nil {
-		if stored.SourceTenantID != command.SourceTenantID ||
+		// A stored result is only for the tenant that holds the source number.
+		if check != initiatorVerified {
+			return rejection(federationproblem.InitiatorMismatchError)
+		}
+		if stored.SourceCountryShardID != command.InitiatorCountryShardID ||
 			stored.Kind != string(command.Kind) ||
 			stored.AggregateID != command.AggregateID ||
 			!bytes.Equal(stored.RequestDigest, commandDigest) {
@@ -212,11 +262,11 @@ func (e *Executor) executeInTx(
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return Response{}, fmt.Errorf("read federation command result: %w", err)
 	}
-	local, err := e.locator.IsLocal(ctx, q, command.Authority)
+	number, err := e.localShard(ctx, q, command.Authority)
 	if err != nil {
 		return Response{}, fmt.Errorf("locate federation command authority: %w", err)
 	}
-	if !local {
+	if number == 0 || number != command.AuthorityCountryShardID {
 		return Response{}, ErrMisdirected
 	}
 	entry, ok := e.registry.registration(command.Kind)
@@ -225,28 +275,40 @@ func (e *Executor) executeInTx(
 	}
 	var response Response
 	initiator, ok := entry.initiator(command)
-	if !ok || !initiator.valid() {
+	switch {
+	case check == initiatorNotHeld:
+		return rejection(federationproblem.InitiatorMismatchError)
+	case check == initiatorWithoutNumber:
+		response, err = rejection(federationproblem.InitiatorMismatchError)
+	case !ok || !initiator.valid():
 		details := problem.ValidationFailedError
 		details.Fields = []string{"payload"}
 		response, err = rejection(details)
-	} else {
-		var homed bool
-		homed, err = e.initiatorHomed(ctx, q, command, initiator, home)
-		switch {
-		case err != nil:
-		case homed:
-			response, err = runHandler(ctx, tx, entry.handler, command)
-		default:
-			response, err = rejection(federationproblem.InitiatorMismatchError)
+	default:
+		homed := remote
+		if !remote {
+			var local int32
+			local, err = e.locator.CountryShard(ctx, q, initiator)
+			if err != nil {
+				return Response{}, fmt.Errorf(
+					"locate federation command initiator: %w", err)
+			}
+			homed = local != 0 && local == command.InitiatorCountryShardID
 		}
+		if !homed {
+			response, err = rejection(federationproblem.InitiatorMismatchError)
+			break
+		}
+		response, err = runHandler(ctx, tx, entry.handler, command)
 	}
 	if err != nil {
 		return Response{}, err
 	}
 	if _, err := q.RecordFederationCommandResult(ctx,
 		sqlc.RecordFederationCommandResultParams{
-			CommandID: command.CommandID, SourceTenantID: command.SourceTenantID,
-			Kind: string(command.Kind), AggregateID: command.AggregateID,
+			CommandID:            command.CommandID,
+			SourceCountryShardID: command.InitiatorCountryShardID,
+			Kind:                 string(command.Kind), AggregateID: command.AggregateID,
 			RequestDigest: commandDigest, ResponseStatus: int32(response.Status),
 			ResponseBody: response.Body,
 		}); err != nil {

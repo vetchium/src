@@ -5,7 +5,11 @@ import type {
   ResolveOrgDomainResponse,
   ResolvePrincipalResponse,
 } from "typespec/directory/directory";
-import { globalSQLScalar, type TestTenant } from "../lib/admin-db.ts";
+import {
+  countryShardID,
+  globalSQLScalar,
+  type TestTenant,
+} from "../lib/admin-db.ts";
 import { type APIObservation, expect, test } from "../lib/admin-fixtures.ts";
 import { coordinator, coordinatorContext } from "../lib/coordinator.ts";
 import { uniqueOrgDomain } from "../lib/dev-dns.ts";
@@ -13,6 +17,7 @@ import { meshRelayRequest } from "../lib/mesh.ts";
 
 const ROUTES = [
   "resolve-org-domain",
+  "resolve-org-sign-in-domain",
   "resolve-principal",
   "reserve-org-principal",
   "activate-org-principal",
@@ -66,7 +71,7 @@ function reservation(tenant: string, domain: string, did = orgDID()) {
     command_id: randomUUID(),
     org_did: did,
     domain,
-    home_tenant_id: tenant,
+    country_shard_id: countryShardID(tenant),
     provisioning_expires_at: new Date(Date.now() + 60_000).toISOString(),
   };
 }
@@ -122,6 +127,7 @@ async function activeOrg(call: Call, tenant: TestTenant, domain: string) {
 function invalidBody(route: Route): unknown {
   switch (route) {
     case "resolve-org-domain":
+    case "resolve-org-sign-in-domain":
       return { domain: "localhost" };
     case "resolve-principal":
       return { principal_type: "org", principal_did: "not-a-uuid" };
@@ -176,6 +182,11 @@ for (const transport of transports) {
       const domain = uniqueOrgDomain();
       const dids: string[] = [];
       try {
+        expectProblem(
+          await call("usa1", "resolve-org-sign-in-domain", { domain }),
+          404,
+          "vetchium-problem-details/directory-entry-not-found",
+        );
         const reserve = reservation("sgp", domain);
         dids.push(reserve.org_did);
         expectOrg(
@@ -231,14 +242,16 @@ for (const transport of transports) {
         expect(home.status, JSON.stringify(home.body)).toBe(200);
         expect(home.body as ResolvePrincipalResponse).toMatchObject({
           ...principal,
-          home_tenant_id: "sgp",
+          country_shard_id: countryShardID("sgp"),
+          country_shard_version: 1,
         });
         const resolved = await call("usa1", "resolve-org-domain", { domain });
         expect(resolved.status).toBe(200);
         expect(resolved.body as ResolveOrgDomainResponse).toMatchObject({
           org_did: reserve.org_did,
           domain,
-          home_tenant_id: "sgp",
+          country_shard_id: countryShardID("sgp"),
+          country_shard_version: 1,
         });
 
         const release = {
@@ -267,6 +280,21 @@ for (const transport of transports) {
           "active",
           null,
         );
+        // A released domain routes nothing, but still finds its last Org at
+        // sign-in.
+        expectProblem(
+          await call("usa1", "resolve-org-domain", { domain }),
+          404,
+          "vetchium-problem-details/directory-entry-not-found",
+        );
+        const lastOwner = await call("usa1", "resolve-org-sign-in-domain", {
+          domain,
+        });
+        expect(lastOwner.status, JSON.stringify(lastOwner.body)).toBe(200);
+        expect(lastOwner.body).toMatchObject({
+          org_did: reserve.org_did,
+          country_shard_id: countryShardID("sgp"),
+        });
         const claim = {
           command_id: randomUUID(),
           org_did: reserve.org_did,
@@ -279,20 +307,29 @@ for (const transport of transports) {
         );
 
         // A command id replayed with a different body is refused on every
-        // command, whatever its first outcome was.
-        for (const [route, first] of [
-          ["claim-org-domain", claim],
-          ["release-org-domain", release],
+        // command, whatever its first outcome was. The body keeps naming an
+        // account of the caller's: any other is refused before the ledger.
+        const activation = {
+          command_id: randomUUID(),
+          org_did: reserve.org_did,
+        };
+        await call("sgp", "activate-org-principal", activation);
+        const another = reservation("sgp", `dir-${randomUUID()}.example.com`);
+        expectOrg(
+          await call("sgp", "reserve-org-principal", another),
+          "provisioning",
+          another.domain,
+        );
+        for (const [route, body] of [
+          ["claim-org-domain", { ...claim, domain: another.domain }],
+          ["release-org-domain", { ...release, domain: another.domain }],
           [
             "activate-org-principal",
-            { command_id: randomUUID(), org_did: reserve.org_did },
+            { ...activation, org_did: another.org_did },
           ],
         ] as const) {
-          if (route === "activate-org-principal") {
-            await call("sgp", route, first);
-          }
           expectProblem(
-            await call("sgp", route, { ...first, org_did: orgDID() }),
+            await call("sgp", route, body),
             409,
             "vetchium-problem-details/idempotency-key-conflict",
           );

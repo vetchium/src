@@ -9,6 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -52,11 +56,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -131,21 +131,25 @@ func newFixture(t *testing.T) *fixture {
 	Register(registry)
 	f.executor = commands.NewExecutor(commands.ExecutorConfig{
 		Pool: app, TenantID: "usa1", Registry: registry, Directory: f,
+		Shards: shardtest.Receiving("usa1"),
 	})
 	return f
 }
 
 func (f *fixture) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
-	home := directoryspec.TenantID("sgp")
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
+	home, number := directoryspec.TenantID("sgp"), shardtest.Sender
 	if string(request.PrincipalDID) == dbvalue.FormatUUID(f.elsewhere) {
-		home = "deu"
+		home, number = "deu", shardtest.Elsewhere
 	}
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID, HomeTenantID: home,
-		RoutingVersion: 1,
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType:  request.PrincipalType,
+			PrincipalDID:   request.PrincipalDID,
+			CountryShardID: directoryspec.CountryShardID(number),
+		},
+		HomeTenantID: home,
 	}, nil, nil
 }
 
@@ -212,7 +216,9 @@ func (f *fixture) send(
 	t.Helper()
 	response, err := f.executor.Execute(context.Background(), commands.Command{
 		CommandID: commandID, CorrelationID: commandID, SourceTenantID: "sgp",
-		Kind: kind,
+		InitiatorCountryShardID: shardtest.Sender,
+		AuthorityCountryShardID: shardtest.Number,
+		Kind:                    kind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalOrg, DID: f.orgDID,
 		},

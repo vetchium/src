@@ -43,6 +43,7 @@ SELECT
     scheduled_billing_interval
 FROM vetchium.hub_users
 WHERE subscription_period_end <= sqlc.arg(at)
+    AND country_shard_id = sqlc.arg(country_shard_id)
   AND hub_user_did <> ALL (
       COALESCE(sqlc.arg(skipped_hub_user_dids)::uuid[], '{}')
   )
@@ -50,6 +51,7 @@ ORDER BY subscription_period_end, hub_user_did
 LIMIT sqlc.arg(batch_size)
 FOR NO KEY UPDATE SKIP LOCKED;
 
+-- FOR UPDATE: a downgrade clears profile_alias, which has a unique key.
 -- name: SaveHubSubscriptionStates :one
 -- The single write statement shared by the set-plan handler and the worker.
 -- A jsonb array with explicit `->>`/`->` field extraction lets one statement
@@ -226,28 +228,43 @@ SELECT
 -- Candidates for a subscription-ending warning: a paid plan with a scheduled
 -- change, and a period end inside the widest lead window. Whether the
 -- scheduled plan is genuinely lower stays a Go-side decision, since plan
--- ranks are a TypeSpec contract concept the database does not hold. The
--- exclusion list plays the same role as ClaimDueHubSubscriptions' above: it
--- lets one run walk multiple batches without re-selecting rows it already
--- looked at, without needing to lock or mutate hub_users.
+-- ranks are a TypeSpec contract concept the database does not hold. A user
+-- whose notice for the lead that is due now is recorded is left out; the lead
+-- windows are those of subscriptionExpiryLeads. A renewal gets no notice and
+-- stays a candidate, so a run walks on from its last row (after_*) and ends.
 SELECT
-    hub_user_did,
-    email_address,
-    display_name,
-    preferred_language,
-    hub_plan_oid,
-    scheduled_hub_plan_oid,
-    subscription_period_end
-FROM vetchium.hub_users
-WHERE hub_user_state = 'active'
-  AND hub_plan_oid <> 'hub-free-tier'
-  AND scheduled_hub_plan_oid IS NOT NULL
-  AND subscription_period_end > sqlc.arg(at)
-  AND subscription_period_end <= sqlc.arg(at) + interval '7 days'
-  AND hub_user_did <> ALL (
-      COALESCE(sqlc.arg(skipped_hub_user_dids)::uuid[], '{}')
+    u.hub_user_did,
+    u.email_address,
+    u.display_name,
+    u.preferred_language,
+    u.hub_plan_oid,
+    u.scheduled_hub_plan_oid,
+    u.subscription_period_end,
+    u.country_shard_id
+FROM vetchium.hub_users AS u
+WHERE u.hub_user_state = 'active'
+  AND u.hub_plan_oid <> 'hub-free-tier'
+  AND u.scheduled_hub_plan_oid IS NOT NULL
+  AND u.subscription_period_end > sqlc.arg(at)
+  AND u.subscription_period_end <= sqlc.arg(at) + interval '7 days'
+  AND u.country_shard_id = sqlc.arg(country_shard_id)
+  AND (u.subscription_period_end, u.hub_user_did) > (
+      sqlc.arg(after_period_end)::timestamptz,
+      sqlc.arg(after_hub_user_did)::uuid
   )
-ORDER BY subscription_period_end, hub_user_did
+  AND NOT EXISTS (
+      SELECT 1
+      FROM vetchium.hub_subscription_expiry_notices AS n
+      WHERE n.hub_user_did = u.hub_user_did
+        AND n.country_shard_id = u.country_shard_id
+        AND n.period_end = u.subscription_period_end
+        AND n.lead_time = (CASE
+            WHEN u.subscription_period_end <= sqlc.arg(at) + interval '1 day'
+                THEN 'one_day'
+            ELSE 'seven_day'
+        END)::vetchium.hub_subscription_notice_lead
+  )
+ORDER BY u.subscription_period_end, u.hub_user_did
 LIMIT sqlc.arg(batch_size);
 
 -- name: RecordHubSubscriptionExpiryNotice :one
@@ -295,3 +312,17 @@ WITH inserted AS (
     RETURNING audit_event_id
 )
 SELECT EXISTS (SELECT 1 FROM audit) AS queued;
+
+-- name: ListDueHubSubscriptionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_users
+WHERE subscription_period_end <= sqlc.arg(at);
+
+-- name: ListEndingHubSubscriptionShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_users
+WHERE hub_user_state = 'active'
+  AND hub_plan_oid <> 'hub-free-tier'
+  AND scheduled_hub_plan_oid IS NOT NULL
+  AND subscription_period_end > sqlc.arg(at)
+  AND subscription_period_end <= sqlc.arg(at) + interval '7 days';

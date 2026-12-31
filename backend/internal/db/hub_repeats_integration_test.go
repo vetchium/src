@@ -10,6 +10,8 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+
+	"backend/internal/shardtest"
 )
 
 type repeatsHarness struct {
@@ -26,7 +28,7 @@ func (h *repeatsHarness) repeat(author, owner pgtype.UUID, targetID string) (str
 	id := h.newID()
 	row, err := h.q.InsertHubRepeatPost(h.ctx, sqlc.InsertHubRepeatPostParams{
 		PostID: id, QuoteOwnerDid: owner, QuoteOwnerAddress: "owner",
-		QuoteOwnerTenantID: "tenant-b", QuoteTargetID: targetID,
+		QuoteOwnerCountryShardID: 102, QuoteTargetID: targetID,
 		AuthorHubUserDid: author, TenantID: "tenant-a",
 		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
 		CapLimit: 100,
@@ -46,7 +48,7 @@ func (h *repeatsHarness) cappedRepeat(author, owner pgtype.UUID, targetID string
 	id := h.newID()
 	row, err := h.q.InsertHubRepeatPost(h.ctx, sqlc.InsertHubRepeatPostParams{
 		PostID: id, QuoteOwnerDid: owner, QuoteOwnerAddress: "owner",
-		QuoteOwnerTenantID: "tenant-b", QuoteTargetID: targetID,
+		QuoteOwnerCountryShardID: 102, QuoteTargetID: targetID,
 		AuthorHubUserDid: author, TenantID: "tenant-a",
 		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
 		CapLimit: 1,
@@ -73,7 +75,8 @@ func (h *repeatsHarness) remove(author pgtype.UUID, targetID string) (sqlc.Remov
 
 func (h *repeatsHarness) repeatCount(postID string) int32 {
 	h.t.Helper()
-	if _, err := h.q.ApplyHubPostCountDeltas(h.ctx, 1000); err != nil {
+	if _, err := h.q.ApplyHubPostCountDeltas(h.ctx,
+		sqlc.ApplyHubPostCountDeltasParams{CountryShardID: shardtest.Number, Batch: 1000}); err != nil {
 		h.t.Fatal(err)
 	}
 	var n int32
@@ -162,16 +165,17 @@ func TestHubRepeatRowChecks(t *testing.T) {
 		_, err = sp.Exec(h.ctx, `INSERT INTO vetchium.hub_posts
             (post_id, author_hub_user_did, kind, allow_replies, quote_target_type,
              quote_owner_principal_type, quote_owner_did, quote_owner_address,
-             quote_owner_tenant_id, quote_target_id`+extra, h.newID(), author, owner, target)
+             quote_owner_country_shard_id, quote_target_id`+extra,
+			h.newID(), author, owner, target)
 		return err
 	}
 	cases := map[string]string{
-		"body":            `, body) VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3, 'o', 't', $4, 'words')`,
-		"tags":            `, tag_oids) VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3, 'o', 't', $4, ARRAY['golang'])`,
-		"replies":         `) VALUES ($1, $2, 'repeat', true, 'timeline_post', 'hub_user', $3, 'o', 't', $4)`,
-		"opening":         `) VALUES ($1, $2, 'repeat', false, 'opening', 'hub_user', $3, 'o', 't', $4)`,
-		"org owner":       `) VALUES ($1, $2, 'repeat', false, 'timeline_post', 'org', $3, 'o', 't', $4)`,
-		"missing address": `) VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3, NULL, 't', $4)`,
+		"body":            `, body) VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3, 'o', 101, $4, 'words')`,
+		"tags":            `, tag_oids) VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3, 'o', 101, $4, ARRAY['golang'])`,
+		"replies":         `) VALUES ($1, $2, 'repeat', true, 'timeline_post', 'hub_user', $3, 'o', 101, $4)`,
+		"opening":         `) VALUES ($1, $2, 'repeat', false, 'opening', 'hub_user', $3, 'o', 101, $4)`,
+		"org owner":       `) VALUES ($1, $2, 'repeat', false, 'timeline_post', 'org', $3, 'o', 101, $4)`,
+		"missing address": `) VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3, NULL, 101, $4)`,
 	}
 	for name, extra := range cases {
 		err := insert(extra)
@@ -180,7 +184,7 @@ func TestHubRepeatRowChecks(t *testing.T) {
 		}
 	}
 	// The valid shape passes.
-	if err := insert(`) VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3, 'o', 't', $4)`); err != nil {
+	if err := insert(`) VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3, 'o', 101, $4)`); err != nil {
 		t.Fatalf("valid repeat refused: %v", err)
 	}
 }
@@ -256,7 +260,7 @@ func TestHubPostRepeatRowsAndCounts(t *testing.T) {
 	record := func() int64 {
 		n, err := h.q.InsertHubPostRepeat(h.ctx, sqlc.InsertHubPostRepeatParams{
 			TargetPostID: target, RepeaterHubUserDid: repeater, RepeaterHandle: "rep",
-			RepeaterTenantID: "tenant-a", RepeatPostID: repeatID,
+			RepeaterCountryShardID: 101, RepeatPostID: repeatID,
 		})
 		if err != nil {
 			h.t.Fatal(err)
@@ -300,8 +304,8 @@ func TestHubPostRepeatCleanupDeletesInBatches(t *testing.T) {
 	target, _ := h.create(owner, "original")
 	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_post_repeats
         (target_post_id, repeater_hub_user_did, repeater_handle,
-         repeater_tenant_id, repeat_post_id)
-        SELECT $1, $2, 'rep', 'tenant-a',
+         repeater_country_shard_id, repeat_post_id)
+        SELECT $1, $2, 'rep', 101,
             substr(md5(g::text) || md5('x' || g::text), 1, 40)
         FROM generate_series(1, 5) AS g`, target, owner); err != nil {
 		t.Fatal(err)
@@ -330,8 +334,9 @@ func TestHubMutedOrBlockedAmong(t *testing.T) {
 	blocker, follower := h.user("rp-k6"), h.user("rp-f6")
 	for owner, blockedByRemote := range map[pgtype.UUID]bool{blocker: true, follower: false} {
 		if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_relationship_copies
-            (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id, blocked_by_remote)
-            VALUES ($1, $2, 'owner', 'tenant-b', $3)`, reader, owner, blockedByRemote); err != nil {
+            (local_hub_user_did, remote_hub_user_did, remote_handle,
+             remote_country_shard_id, blocked_by_remote)
+            VALUES ($1, $2, 'owner', 102, $3)`, reader, owner, blockedByRemote); err != nil {
 			t.Fatal(err)
 		}
 	}

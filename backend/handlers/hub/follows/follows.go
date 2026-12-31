@@ -32,6 +32,7 @@ import (
 	hubruntime "backend/internal/hub"
 	"backend/internal/hubfollows"
 	"backend/internal/middleware"
+	"backend/internal/shardtx"
 )
 
 const listPurpose = "hub:follows:list"
@@ -193,7 +194,8 @@ func Follow(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		follower := hubfollows.User{
-			DID: identity.UserDID, Handle: handle, TenantID: s.TenantID,
+			DID: identity.UserDID, Handle: handle,
+			CountryShardID: identity.CountryShardID,
 		}
 		aggregate := dbvalue.FormatUUID(follower.DID)
 		// A replay returns its stored outcome, so only a new request is a no-op
@@ -233,6 +235,7 @@ func Follow(s *hubruntime.Server) http.HandlerFunc {
 				AggregateID: aggregate,
 				Owner: commands.Owner{
 					Type: commands.OwnerHubUser, ID: aggregate,
+					CountryShardID: identity.CountryShardID,
 				},
 				IdempotencyKey: attemptKey(key, attempt),
 				RequestDigest:  requestDigest(request),
@@ -284,7 +287,7 @@ func Unfollow(s *hubruntime.Server) http.HandlerFunc {
 			s.InternalError(ctx, w, "read relationship copy", err)
 			return
 		}
-		tx, err := s.DB.Begin(ctx)
+		tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 		if err != nil {
 			s.InternalError(ctx, w, "begin unfollow", err)
 			return

@@ -31,6 +31,8 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/directoryclient"
 	"backend/internal/dnsverify"
+	"backend/internal/shardkeys"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -55,7 +57,7 @@ var (
 type Directory interface {
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
-	) (directoryspec.ResolveOrgDomainResponse, *problem.Details, error)
+	) (directoryclient.OrgDomainRoute, *problem.Details, error)
 	ReserveOrgPrincipal(
 		context.Context, directoryspec.ReserveOrgPrincipalRequest,
 	) (directoryclient.OrgOutcome, error)
@@ -75,10 +77,13 @@ type Service struct {
 	checker         Checker
 	tenantID        string
 	allowSpecialUse bool
-	payloadKey      [32]byte
+	keys            shardkeys.Source
 	checkInterval   time.Duration
 	now             func() time.Time
 }
+
+// payloadPurpose names the key that encrypts a completion's payload.
+const payloadPurpose = "signup-provisioning"
 
 type payload struct {
 	DisplayName       string `json:"display_name"`
@@ -100,7 +105,7 @@ type Result struct {
 // orgsAPIServer.allowSpecialUseDomains.
 func New(
 	pool *pgxpool.Pool, directory Directory, checker Checker, tenantID string,
-	allowSpecialUse bool, payloadKey [32]byte, checkInterval time.Duration,
+	allowSpecialUse bool, keys shardkeys.Source, checkInterval time.Duration,
 	now func() time.Time,
 ) *Service {
 	if now == nil {
@@ -109,7 +114,7 @@ func New(
 	return &Service{
 		pool: pool, queries: sqlc.New(pool), directory: directory,
 		checker: checker, tenantID: tenantID,
-		allowSpecialUse: allowSpecialUse, payloadKey: payloadKey,
+		allowSpecialUse: allowSpecialUse, keys: keys,
 		checkInterval: checkInterval, now: now,
 	}
 }
@@ -170,7 +175,7 @@ func (s *Service) Start(
 	}
 	plaintext, err := json.Marshal(payload{
 		DisplayName:       string(request.OrgDisplayName),
-		Country:           string(request.OrgCountry),
+		Country:           signup.DataCountry,
 		TermsVersion:      string(request.AcceptedTermsVersion),
 		EmailAddress:      signup.EmailAddress,
 		PasswordHash:      passwordHash,
@@ -180,12 +185,16 @@ func (s *Service) Start(
 	if err != nil {
 		return Result{}, err
 	}
-	ciphertext, err := credentials.Encrypt(s.payloadKey, plaintext)
+	payloadKey, err := s.keys.Subkey(ctx, signup.CountryShardID, payloadPurpose)
+	if err != nil {
+		return Result{}, err
+	}
+	ciphertext, err := credentials.Encrypt(payloadKey, plaintext)
 	if err != nil {
 		return Result{}, err
 	}
 
-	tx, err := s.pool.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.pool, signup.CountryShardID)
 	if err != nil {
 		return Result{}, err
 	}
@@ -284,7 +293,7 @@ func (s *Service) Advance(
 		if (operation.State == sqlc.VetchiumOrgSignupCompletionStatePrepared ||
 			operation.State == sqlc.VetchiumOrgSignupCompletionStateReserved) &&
 			!s.now().UTC().Before(operation.ProvisioningExpiresAt.Time) {
-			if err := s.abandon(ctx, operation.OperationID, source); err != nil {
+			if err := s.abandon(ctx, operation, source); err != nil {
 				return Result{}, err
 			}
 			return pendingResult(operation), ErrExpired
@@ -304,7 +313,7 @@ func (s *Service) Advance(
 				operation = fromCreate(created)
 			}
 			if err != nil {
-				s.recordRetry(ctx, operation.OperationID, err, source)
+				s.recordRetry(ctx, operation, err, source)
 				return pendingResult(operation), ErrPending
 			}
 		case sqlc.VetchiumOrgSignupCompletionStateLocalCreated:
@@ -332,25 +341,29 @@ func (s *Service) reserve(
 ) (sqlc.VetchiumOrgSignupCompletion, error) {
 	outcome, err := s.directory.ReserveOrgPrincipal(
 		ctx, directoryspec.ReserveOrgPrincipalRequest{
-			CommandID:             commandID(operation.ReserveCommandID),
-			OrgDID:                orgDID(operation.OrgDid),
-			Domain:                orgs.OrgDomain(operation.Domain),
-			HomeTenantID:          directoryspec.TenantID(s.tenantID),
+			CommandID: commandID(operation.ReserveCommandID),
+			OrgDID:    orgDID(operation.OrgDid),
+			Domain:    orgs.OrgDomain(operation.Domain),
+			CountryShardID: directoryspec.CountryShardID(
+				operation.CountryShardID),
 			ProvisioningExpiresAt: operation.ProvisioningExpiresAt.Time,
 		},
 	)
 	if err != nil {
-		s.recordRetry(ctx, operation.OperationID, err, source)
+		s.recordRetry(ctx, operation, err, source)
 		return operation, ErrPending
 	}
 	if outcome.Problem != nil {
 		if outcome.Problem.Type == coordinatorproblem.DirectoryClaimConflictError.Type {
-			failed, err := s.queries.FailOrgSignupCompletionDomainOwned(
-				ctx, sqlc.FailOrgSignupCompletionDomainOwnedParams{
-					OperationID: operation.OperationID, TenantID: s.tenantID,
-					Source: source,
-				},
-			)
+			failed, err := shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+				func(q *sqlc.Queries) (sqlc.FailOrgSignupCompletionDomainOwnedRow, error) {
+					return q.FailOrgSignupCompletionDomainOwned(
+						ctx, sqlc.FailOrgSignupCompletionDomainOwnedParams{
+							OperationID: operation.OperationID, TenantID: s.tenantID,
+							Source: source,
+						},
+					)
+				})
 			if err != nil {
 				return operation, fmt.Errorf(
 					"fail Org signup completion: %w", err,
@@ -359,27 +372,30 @@ func (s *Service) reserve(
 			return fromFail(failed), ErrDomainOwned
 		}
 		err := fmt.Errorf("reserve global Org principal: %s", outcome.Problem.Type)
-		s.recordRetry(ctx, operation.OperationID, err, source)
+		s.recordRetry(ctx, operation, err, source)
 		return operation, ErrPending
 	}
 	if err := validatePrincipal(
 		outcome.Org, operation, s.tenantID, directoryspec.PrincipalProvisioning,
 	); err != nil {
-		s.recordRetry(ctx, operation.OperationID, err, source)
+		s.recordRetry(ctx, operation, err, source)
 		return operation, ErrPending
 	}
-	reserved, err := s.queries.MarkOrgSignupCompletionReserved(
-		ctx, sqlc.MarkOrgSignupCompletionReservedParams{
-			OperationID:      operation.OperationID,
-			ReserveCommandID: operation.ReserveCommandID,
-			TenantID:         s.tenantID, Source: source,
-		},
-	)
+	reserved, err := shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+		func(q *sqlc.Queries) (sqlc.MarkOrgSignupCompletionReservedRow, error) {
+			return q.MarkOrgSignupCompletionReserved(
+				ctx, sqlc.MarkOrgSignupCompletionReservedParams{
+					OperationID:      operation.OperationID,
+					ReserveCommandID: operation.ReserveCommandID,
+					TenantID:         s.tenantID, Source: source,
+				},
+			)
+		})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s.reload(ctx, operation)
 	}
 	if err != nil {
-		s.recordRetry(ctx, operation.OperationID, err, source)
+		s.recordRetry(ctx, operation, err, source)
 		return operation, ErrPending
 	}
 	return sqlc.VetchiumOrgSignupCompletion(reserved), nil
@@ -396,63 +412,97 @@ func (s *Service) activate(
 		},
 	)
 	if err != nil {
-		s.recordRetry(ctx, operation.OperationID, err, source)
+		s.recordRetry(ctx, operation, err, source)
 		return operation, ErrPending
 	}
 	if outcome.Problem != nil {
 		if outcome.Problem.Type == coordinatorproblem.DirectoryStateConflictError.Type &&
 			!s.now().UTC().Before(operation.ProvisioningExpiresAt.Time) {
-			if err := s.abandon(ctx, operation.OperationID, source); err != nil {
+			if err := s.abandon(ctx, operation, source); err != nil {
 				return operation, err
 			}
 			return operation, ErrExpired
 		}
 		err := fmt.Errorf("activate global Org principal: %s", outcome.Problem.Type)
-		s.recordRetry(ctx, operation.OperationID, err, source)
+		s.recordRetry(ctx, operation, err, source)
 		return operation, ErrPending
 	}
 	if err := validatePrincipal(
 		outcome.Org, operation, s.tenantID, directoryspec.PrincipalActive,
 	); err != nil {
-		s.recordRetry(ctx, operation.OperationID, err, source)
+		s.recordRetry(ctx, operation, err, source)
 		return operation, ErrPending
 	}
-	completed, err := s.queries.CompleteProvisioningOrg(
-		ctx, sqlc.CompleteProvisioningOrgParams{
-			OperationID: operation.OperationID, TenantID: s.tenantID,
-			Source: source,
-		},
-	)
+	completed, err := shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+		func(q *sqlc.Queries) (sqlc.CompleteProvisioningOrgRow, error) {
+			return q.CompleteProvisioningOrg(
+				ctx, sqlc.CompleteProvisioningOrgParams{
+					OperationID: operation.OperationID, TenantID: s.tenantID,
+					Source: source,
+				},
+			)
+		})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s.reload(ctx, operation)
 	}
 	if err != nil {
-		s.recordRetry(ctx, operation.OperationID, err, source)
+		s.recordRetry(ctx, operation, err, source)
 		return operation, ErrPending
 	}
 	return fromComplete(completed), nil
 }
 
+// Recover drives one batch of due completions of each number (CS-WRT-005) and
+// prunes the expired ones.
 func (s *Service) Recover(ctx context.Context) (int, error) {
-	operations, err := s.queries.ListRecoverableOrgSignupCompletions(ctx)
+	numbers, err := s.queries.ListRecoverableOrgSignupCompletionShards(ctx)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("list due Org signup completion shards: %w", err)
 	}
 	completed := 0
-	for _, row := range operations {
-		result, err := s.Advance(ctx, row, "workers")
-		if err != nil && !errors.Is(err, ErrPending) &&
-			!errors.Is(err, ErrExpired) && !errors.Is(err, ErrDomainOwned) {
-			return completed, err
-		}
-		if result.Completed {
-			completed++
+	var failures []error
+	if err := shardtx.EachShard(ctx, numbers, len(numbers),
+		func(number int32) (bool, error) {
+			operations, err := s.queries.ListRecoverableOrgSignupCompletions(
+				ctx, number,
+			)
+			if err != nil {
+				return false, err
+			}
+			var failed []error
+			for _, row := range operations {
+				result, err := s.Advance(ctx, row, "workers")
+				if err != nil && !errors.Is(err, ErrPending) &&
+					!errors.Is(err, ErrExpired) &&
+					!errors.Is(err, ErrDomainOwned) {
+					failed = append(failed, err)
+					continue
+				}
+				if result.Completed {
+					completed++
+				}
+			}
+			return false, errors.Join(failed...)
+		}); err != nil {
+		failures = append(failures, err)
+	}
+	numbers, err = s.queries.ListExpiredOrgSignupCompletionShards(ctx)
+	if err != nil {
+		return completed, fmt.Errorf("list expired Org signup completions: %w", err)
+	}
+	for _, number := range numbers {
+		if _, err := shardtx.Statement(ctx, s.pool, number,
+			func(q *sqlc.Queries) (int64, error) {
+				return q.PruneExpiredOrgSignupCompletions(ctx,
+					sqlc.PruneExpiredOrgSignupCompletionsParams{
+						TenantID: s.tenantID, CountryShardID: number,
+					})
+			}); err != nil {
+			failures = append(failures, fmt.Errorf(
+				"prune expired Org signup completions: %w", err))
 		}
 	}
-	if _, err := s.queries.PruneExpiredOrgSignupCompletions(ctx, s.tenantID); err != nil {
-		return completed, fmt.Errorf("prune expired Org signup completions: %w", err)
-	}
-	return completed, nil
+	return completed, errors.Join(failures...)
 }
 
 func (s *Service) reload(
@@ -466,13 +516,18 @@ func (s *Service) reload(
 }
 
 func (s *Service) abandon(
-	ctx context.Context, operationID pgtype.UUID, source string,
+	ctx context.Context, operation sqlc.VetchiumOrgSignupCompletion,
+	source string,
 ) error {
-	_, err := s.queries.AbandonExpiredOrgSignupCompletion(
-		ctx, sqlc.AbandonExpiredOrgSignupCompletionParams{
-			OperationID: operationID, TenantID: s.tenantID, Source: source,
-		},
-	)
+	_, err := shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+		func(q *sqlc.Queries) (sqlc.AbandonExpiredOrgSignupCompletionRow, error) {
+			return q.AbandonExpiredOrgSignupCompletion(
+				ctx, sqlc.AbandonExpiredOrgSignupCompletionParams{
+					OperationID: operation.OperationID, TenantID: s.tenantID,
+					Source: source,
+				},
+			)
+		})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -482,47 +537,71 @@ func (s *Service) abandon(
 	return nil
 }
 
-func (s *Service) createLocal(
+// openPayload reads a payload with the key of its row's number.
+func (s *Service) openPayload(
 	ctx context.Context, operation sqlc.VetchiumOrgSignupCompletion,
-	source string,
-) (sqlc.CreateProvisioningOrgRow, error) {
-	plaintext, err := credentials.Decrypt(s.payloadKey, operation.PayloadCiphertext)
+) (payload, error) {
+	key, err := s.keys.StoredSubkey(
+		ctx, operation.CountryShardID, payloadPurpose,
+	)
 	if err != nil {
-		return sqlc.CreateProvisioningOrgRow{}, err
+		return payload{}, err
+	}
+	plaintext, err := credentials.Decrypt(key, operation.PayloadCiphertext)
+	if err != nil {
+		return payload{}, err
 	}
 	var data payload
 	decoder := json.NewDecoder(bytes.NewReader(plaintext))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&data); err != nil {
+		return payload{}, err
+	}
+	return data, nil
+}
+
+func (s *Service) createLocal(
+	ctx context.Context, operation sqlc.VetchiumOrgSignupCompletion,
+	source string,
+) (sqlc.CreateProvisioningOrgRow, error) {
+	data, err := s.openPayload(ctx, operation)
+	if err != nil {
 		return sqlc.CreateProvisioningOrgRow{}, err
 	}
-	return s.queries.CreateProvisioningOrg(
-		ctx, sqlc.CreateProvisioningOrgParams{
-			OperationID: operation.OperationID, DisplayName: data.DisplayName,
-			Country:           data.Country,
-			TermsVersion:      data.TermsVersion,
-			OrgPlanOid:        DefaultPlan,
-			VerificationToken: data.VerificationToken,
-			NextCheckAt: dbvalue.Timestamp(
-				s.now().UTC().Add(s.checkInterval),
-			),
-			EmailAddress:      data.EmailAddress,
-			PreferredLanguage: data.PreferredLanguage,
-			PasswordHash:      data.PasswordHash,
-			TenantID:          s.tenantID, Source: source,
-		},
-	)
+	return shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+		func(q *sqlc.Queries) (sqlc.CreateProvisioningOrgRow, error) {
+			return q.CreateProvisioningOrg(
+				ctx, sqlc.CreateProvisioningOrgParams{
+					OperationID: operation.OperationID, DisplayName: data.DisplayName,
+					Country:           data.Country,
+					TermsVersion:      data.TermsVersion,
+					OrgPlanOid:        DefaultPlan,
+					VerificationToken: data.VerificationToken,
+					NextCheckAt: dbvalue.Timestamp(
+						s.now().UTC().Add(s.checkInterval),
+					),
+					EmailAddress:      data.EmailAddress,
+					PreferredLanguage: data.PreferredLanguage,
+					PasswordHash:      data.PasswordHash,
+					TenantID:          s.tenantID, Source: source,
+				},
+			)
+		})
 }
 
 func (s *Service) recordRetry(
-	ctx context.Context, operationID pgtype.UUID, err error, source string,
+	ctx context.Context, operation sqlc.VetchiumOrgSignupCompletion, err error,
+	source string,
 ) {
-	_ = s.queries.RecordOrgSignupCompletionRetry(
-		ctx, sqlc.RecordOrgSignupCompletionRetryParams{
-			OperationID: operationID, LastError: err.Error(),
-			TenantID: s.tenantID, Source: source,
-		},
-	)
+	_, _ = shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+		func(q *sqlc.Queries) (struct{}, error) {
+			return struct{}{}, q.RecordOrgSignupCompletionRetry(
+				ctx, sqlc.RecordOrgSignupCompletionRetryParams{
+					OperationID: operation.OperationID, LastError: err.Error(),
+					TenantID: s.tenantID, Source: source,
+				},
+			)
+		})
 }
 
 func requestDigest(request orgsauth.CompleteSignupRequest) ([]byte, error) {
@@ -548,7 +627,7 @@ func validateReplay(
 }
 
 func validatePrincipal(
-	principal *directoryspec.OrgPrincipalCommandResponse,
+	principal *directoryclient.OrgPrincipal,
 	operation sqlc.VetchiumOrgSignupCompletion, tenantID string,
 	state directoryspec.PrincipalState,
 ) error {

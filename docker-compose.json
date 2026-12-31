@@ -1,8 +1,8 @@
 {
   "name": "vetchium",
   "configs": {
-    "signup_regions": {
-      "file": "./config/signup-regions.json"
+    "country_table": {
+      "file": "./config/country-table.json"
     },
     "global_coordinator_config": {
       "file": "./config/global-coordinator.json"
@@ -1461,6 +1461,100 @@
         }
       ]
     },
+    "global-country-shards-apply": {
+      "build": {
+        "context": ".",
+        "dockerfile": "backend/Dockerfile",
+        "target": "global-coordinator"
+      },
+      "command": [
+        "country-shards",
+        "apply",
+        "-table",
+        "/etc/vetchium/country-table.json"
+      ],
+      "configs": [
+        {
+          "source": "global_coordinator_config",
+          "target": "/etc/vetchium/global-coordinator.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
+        }
+      ],
+      "depends_on": {
+        "global-migrate": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      },
+      "environment": {
+        "PGDATABASE": "${GLOBAL_POSTGRES_DB:-global_db}",
+        "PGSSLMODE": "${PGSSLMODE:-disable}"
+      },
+      "networks": {
+        "global_backend": null
+      },
+      "read_only": true,
+      "restart": "no",
+      "secrets": [
+        "global_app_postgres_password",
+        "mesh_ca_certificate",
+        "global_coordinator_tls_certificate",
+        "global_coordinator_tls_key",
+        "global_coordinator_health_certificate",
+        "global_coordinator_health_key"
+      ],
+      "security_opt": ["no-new-privileges:true"]
+    },
+    "global-country-shards-check": {
+      "build": {
+        "context": ".",
+        "dockerfile": "backend/Dockerfile",
+        "target": "global-coordinator"
+      },
+      "command": [
+        "country-shards",
+        "check",
+        "-table",
+        "/etc/vetchium/country-table.json"
+      ],
+      "configs": [
+        {
+          "source": "global_coordinator_config",
+          "target": "/etc/vetchium/global-coordinator.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
+        }
+      ],
+      "depends_on": {
+        "global-country-shards-apply": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      },
+      "environment": {
+        "PGDATABASE": "${GLOBAL_POSTGRES_DB:-global_db}",
+        "PGSSLMODE": "${PGSSLMODE:-disable}"
+      },
+      "networks": {
+        "global_backend": null
+      },
+      "read_only": true,
+      "restart": "no",
+      "secrets": [
+        "global_app_postgres_password",
+        "mesh_ca_certificate",
+        "global_coordinator_tls_certificate",
+        "global_coordinator_tls_key",
+        "global_coordinator_health_certificate",
+        "global_coordinator_health_key"
+      ],
+      "security_opt": ["no-new-privileges:true"]
+    },
     "global-coordinator": {
       "build": {
         "context": ".",
@@ -1474,7 +1568,7 @@
         }
       ],
       "depends_on": {
-        "global-migrate": {
+        "global-country-shards-check": {
           "condition": "service_completed_successfully",
           "required": true
         }
@@ -1594,6 +1688,10 @@
         "target": "hub-api"
       },
       "depends_on": {
+        "seaweedfs-deu": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "db-seed-deu": {
           "condition": "service_completed_successfully",
           "required": true
@@ -1601,8 +1699,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_deu",
@@ -1662,6 +1760,10 @@
         "target": "hub-api"
       },
       "depends_on": {
+        "seaweedfs-ind1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "db-seed-ind1": {
           "condition": "service_completed_successfully",
           "required": true
@@ -1669,8 +1771,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_ind1",
@@ -1730,6 +1832,10 @@
         "target": "hub-api"
       },
       "depends_on": {
+        "seaweedfs-sgp": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "db-seed-sgp": {
           "condition": "service_completed_successfully",
           "required": true
@@ -1737,8 +1843,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_sgp",
@@ -1798,6 +1904,10 @@
         "target": "hub-api"
       },
       "depends_on": {
+        "seaweedfs-usa1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "db-seed-usa1": {
           "condition": "service_completed_successfully",
           "required": true
@@ -1805,8 +1915,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_usa1",
@@ -2521,6 +2631,10 @@
         "target": "orgs-api"
       },
       "depends_on": {
+        "seaweedfs-deu": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "ai-dev": {
           "condition": "service_healthy",
           "required": true
@@ -2536,8 +2650,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_deu",
@@ -2593,6 +2707,10 @@
         "target": "orgs-api"
       },
       "depends_on": {
+        "seaweedfs-ind1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "ai-dev": {
           "condition": "service_healthy",
           "required": true
@@ -2608,8 +2726,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_ind1",
@@ -2665,6 +2783,10 @@
         "target": "orgs-api"
       },
       "depends_on": {
+        "seaweedfs-sgp": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "ai-dev": {
           "condition": "service_healthy",
           "required": true
@@ -2680,8 +2802,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_sgp",
@@ -2737,6 +2859,10 @@
         "target": "orgs-api"
       },
       "depends_on": {
+        "seaweedfs-usa1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "ai-dev": {
           "condition": "service_healthy",
           "required": true
@@ -2752,8 +2878,8 @@
       },
       "configs": [
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         },
         {
           "source": "app_config_usa1",
@@ -3104,7 +3230,8 @@
     },
     "traefik-deu": {
       "command": [
-        "--providers.file.filename=/etc/traefik/dynamic.json",
+        "--providers.file.directory=/etc/traefik/dynamic",
+        "--entrypoints.web.forwardedHeaders.trustedIPs=10.${VETCHIUM_DOCKER_NETWORK_OCTET:-231}.4.0/24",
         "--providers.file.watch=true",
         "--entrypoints.web.address=:80",
         "--metrics.prometheus=true",
@@ -3138,14 +3265,24 @@
           },
           "read_only": true,
           "source": "./traefik/deu.json",
-          "target": "/etc/traefik/dynamic.json",
+          "target": "/etc/traefik/dynamic/routes.yml",
+          "type": "bind"
+        },
+        {
+          "bind": {
+            "create_host_path": true
+          },
+          "read_only": true,
+          "source": "./traefik/account-lookup-limit.json",
+          "target": "/etc/traefik/dynamic/limits.yml",
           "type": "bind"
         }
       ]
     },
     "traefik-ind1": {
       "command": [
-        "--providers.file.filename=/etc/traefik/dynamic.json",
+        "--providers.file.directory=/etc/traefik/dynamic",
+        "--entrypoints.web.forwardedHeaders.trustedIPs=10.${VETCHIUM_DOCKER_NETWORK_OCTET:-231}.11.0/24",
         "--providers.file.watch=true",
         "--entrypoints.web.address=:80",
         "--metrics.prometheus=true",
@@ -3179,14 +3316,24 @@
           },
           "read_only": true,
           "source": "./traefik/ind1.json",
-          "target": "/etc/traefik/dynamic.json",
+          "target": "/etc/traefik/dynamic/routes.yml",
+          "type": "bind"
+        },
+        {
+          "bind": {
+            "create_host_path": true
+          },
+          "read_only": true,
+          "source": "./traefik/account-lookup-limit.json",
+          "target": "/etc/traefik/dynamic/limits.yml",
           "type": "bind"
         }
       ]
     },
     "traefik-sgp": {
       "command": [
-        "--providers.file.filename=/etc/traefik/dynamic.json",
+        "--providers.file.directory=/etc/traefik/dynamic",
+        "--entrypoints.web.forwardedHeaders.trustedIPs=10.${VETCHIUM_DOCKER_NETWORK_OCTET:-231}.22.0/24",
         "--providers.file.watch=true",
         "--entrypoints.web.address=:80",
         "--metrics.prometheus=true",
@@ -3220,14 +3367,24 @@
           },
           "read_only": true,
           "source": "./traefik/sgp.json",
-          "target": "/etc/traefik/dynamic.json",
+          "target": "/etc/traefik/dynamic/routes.yml",
+          "type": "bind"
+        },
+        {
+          "bind": {
+            "create_host_path": true
+          },
+          "read_only": true,
+          "source": "./traefik/account-lookup-limit.json",
+          "target": "/etc/traefik/dynamic/limits.yml",
           "type": "bind"
         }
       ]
     },
     "traefik-usa1": {
       "command": [
-        "--providers.file.filename=/etc/traefik/dynamic.json",
+        "--providers.file.directory=/etc/traefik/dynamic",
+        "--entrypoints.web.forwardedHeaders.trustedIPs=10.${VETCHIUM_DOCKER_NETWORK_OCTET:-231}.29.0/24",
         "--providers.file.watch=true",
         "--entrypoints.web.address=:80",
         "--metrics.prometheus=true",
@@ -3261,7 +3418,16 @@
           },
           "read_only": true,
           "source": "./traefik/usa1.json",
-          "target": "/etc/traefik/dynamic.json",
+          "target": "/etc/traefik/dynamic/routes.yml",
+          "type": "bind"
+        },
+        {
+          "bind": {
+            "create_host_path": true
+          },
+          "read_only": true,
+          "source": "./traefik/account-lookup-limit.json",
+          "target": "/etc/traefik/dynamic/limits.yml",
           "type": "bind"
         }
       ]
@@ -3273,6 +3439,10 @@
         "target": "workers"
       },
       "depends_on": {
+        "seaweedfs-deu": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "dns-dev": {
           "condition": "service_healthy",
           "required": true
@@ -3290,6 +3460,10 @@
         {
           "source": "app_config_deu",
           "target": "/etc/vetchium/config.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -3341,6 +3515,10 @@
         "target": "workers"
       },
       "depends_on": {
+        "seaweedfs-ind1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "dns-dev": {
           "condition": "service_healthy",
           "required": true
@@ -3358,6 +3536,10 @@
         {
           "source": "app_config_ind1",
           "target": "/etc/vetchium/config.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -3409,6 +3591,10 @@
         "target": "workers"
       },
       "depends_on": {
+        "seaweedfs-sgp": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "dns-dev": {
           "condition": "service_healthy",
           "required": true
@@ -3426,6 +3612,10 @@
         {
           "source": "app_config_sgp",
           "target": "/etc/vetchium/config.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -3477,6 +3667,10 @@
         "target": "workers"
       },
       "depends_on": {
+        "seaweedfs-usa1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "dns-dev": {
           "condition": "service_healthy",
           "required": true
@@ -3494,6 +3688,10 @@
         {
           "source": "app_config_usa1",
           "target": "/etc/vetchium/config.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {

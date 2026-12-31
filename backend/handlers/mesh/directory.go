@@ -28,13 +28,19 @@ type Directory interface {
 	) (directoryclient.Outcome, error)
 	ResolveOrgDomain(
 		context.Context, directoryspec.ResolveOrgDomainRequest,
-	) (directoryspec.ResolveOrgDomainResponse, *problem.Details, error)
+	) (directoryclient.OrgDomainRoute, *problem.Details, error)
+	ResolveOrgSignInDomain(
+		context.Context, directoryspec.ResolveOrgDomainRequest,
+	) (directoryclient.OrgDomainRoute, *problem.Details, error)
 	ResolveProfileSlug(
 		context.Context, directoryspec.ResolveProfileSlugRequest,
-	) (directoryspec.ResolveProfileSlugResponse, *problem.Details, error)
+	) (directoryclient.ProfileSlugRoute, *problem.Details, error)
+	ListCountryShards(
+		context.Context, directoryspec.ListCountryShardsRequest,
+	) (directoryspec.ListCountryShardsResponse, *problem.Details, error)
 	ResolvePrincipal(
 		context.Context, directoryspec.ResolvePrincipalRequest,
-	) (directoryspec.ResolvePrincipalResponse, *problem.Details, error)
+	) (directoryclient.PrincipalRoute, *problem.Details, error)
 	ReserveOrgPrincipal(
 		context.Context, directoryspec.ReserveOrgPrincipalRequest,
 	) (directoryclient.OrgOutcome, error)
@@ -49,7 +55,7 @@ type Directory interface {
 	) (directoryclient.OrgOutcome, error)
 	ResolveHubAccountEmail(
 		context.Context, directoryspec.ResolveHubAccountEmailRequest,
-	) (directoryspec.ResolveHubAccountEmailResponse, *problem.Details, error)
+	) (directoryclient.AccountEmailRoute, *problem.Details, error)
 	ReserveHubAccountEmailChange(
 		context.Context, directoryspec.ReserveHubAccountEmailChangeRequest,
 	) (directoryclient.EmailChangeOutcome, error)
@@ -67,11 +73,23 @@ func ResolveOrgDomain(
 	return relayRead(runtime, credential, directory.ResolveOrgDomain)
 }
 
+func ResolveOrgSignInDomain(
+	runtime *apiserver.Runtime, directory Directory, credential string,
+) http.HandlerFunc {
+	return relayRead(runtime, credential, directory.ResolveOrgSignInDomain)
+}
+
 // ResolveProfileSlug relays a local API's lookup of a handle or alias.
 func ResolveProfileSlug(
 	runtime *apiserver.Runtime, directory Directory, credential string,
 ) http.HandlerFunc {
 	return relayRead(runtime, credential, directory.ResolveProfileSlug)
+}
+
+func ListCountryShards(
+	runtime *apiserver.Runtime, directory Directory, credential string,
+) http.HandlerFunc {
+	return relayRead(runtime, credential, directory.ListCountryShards)
 }
 
 // ResolvePrincipal relays a local API's lookup of where a principal lives.

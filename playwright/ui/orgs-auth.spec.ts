@@ -12,16 +12,8 @@ import {
   orgPassword,
   signupOrg,
 } from "../lib/orgs-api.ts";
-import {
-  emailedLinkToken,
-  ORGS_PORTAL,
-  rememberRegion,
-} from "../lib/portals.ts";
-import {
-  chooseRegion,
-  cleanupPasswordResetLedger,
-  searchAndChooseOption,
-} from "../lib/region-ui.ts";
+import { emailedLinkToken, linkPlace, ORGS_PORTAL } from "../lib/portals.ts";
+import { cleanupPasswordResetLedger } from "../lib/region-ui.ts";
 
 const token = "a".repeat(64);
 const domain = "mocked.example";
@@ -37,14 +29,11 @@ async function openCompletion(page: Page) {
       },
     }),
   );
-  await page.goto(`${ORGS_PORTAL}/complete-signup?region=sgp&token=${token}`);
+  await page.goto(
+    `${ORGS_PORTAL}/complete-signup?${linkPlace("sgp")}&token=${token}`,
+  );
   const password = orgPassword();
   await page.getByLabel("Organization name").fill("Mocked Org");
-  await searchAndChooseOption(
-    page,
-    page.getByRole("combobox", { name: "Country" }),
-    "Singapore",
-  );
   await page
     .getByRole("checkbox", {
       name: "I accept the terms for organizations on this organization's behalf.",
@@ -116,7 +105,6 @@ test("an incomplete signup link explains itself", async ({ page }) => {
 });
 
 test("a forgotten password is reset from the emailed link", async ({
-  context,
   page,
   request,
 }) => {
@@ -124,7 +112,6 @@ test("a forgotten password is reset from the emailed link", async ({
   const org = await signupOrg(api);
   let resetToken: string | undefined;
   try {
-    await rememberRegion(context, "orgs", api.tenant);
     await page.goto(`${ORGS_PORTAL}/forgot-password?domain=${org.domain}`);
     await page.getByLabel("Email address").fill(org.emailAddress);
     await page.getByRole("button", { name: "Send reset link" }).click();
@@ -133,7 +120,7 @@ test("a forgotten password is reset from the emailed link", async ({
     const email = await orgEmailText(request, org.emailAddress, "Reset");
     resetToken = emailedLinkToken(email, "/reset-password", api.tenant);
     expect(resetToken).toBeDefined();
-    const resetLink = `${ORGS_PORTAL}/reset-password?region=${api.tenant}&token=${resetToken}`;
+    const resetLink = `${ORGS_PORTAL}/reset-password?${linkPlace(api.tenant, org.dataCountry)}&token=${resetToken}`;
     expect(email).toContain(resetLink);
     const newPassword = orgPassword();
     await page.goto(resetLink);
@@ -164,18 +151,15 @@ test("a forgotten password is reset from the emailed link", async ({
 });
 
 test("a wrong password is refused without leaving the sign-in page", async ({
-  context,
   page,
   request,
 }) => {
   const api = new OrgsAPI(request);
   const org = await signupOrg(api);
   try {
-    await rememberRegion(context, "orgs", api.tenant);
     await page.goto(`${ORGS_PORTAL}/login?domain=${org.domain}`);
     await page.getByLabel("Email address").fill(org.emailAddress);
     await page.getByLabel("Password", { exact: true }).fill(orgPassword());
-    await chooseRegion(page, "sgp");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("alert")).toBeVisible();
     await expect(page).toHaveURL(`${ORGS_PORTAL}/login?domain=${org.domain}`);

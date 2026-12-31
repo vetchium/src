@@ -15,6 +15,7 @@ import (
 	"github.com/vetchium/src/typespec/problem"
 
 	"backend/internal/dbvalue"
+	"backend/internal/shardtest"
 )
 
 var hookRefusal = problem.Details{
@@ -94,7 +95,10 @@ func (h *hookRecorder) events(t *testing.T, action string) int {
 
 func newHooks(t *testing.T, owner *pgxpool.Pool) *hookRecorder {
 	t.Helper()
-	hooks := &hookRecorder{owner: owner, principal: seedHubUser(t, owner)}
+	// The initiator of a local command has its own number in the request.
+	hooks := &hookRecorder{
+		owner: owner, principal: seedHubUserIn(t, owner, shardtest.Number),
+	}
 	t.Cleanup(func() {
 		_, _ = owner.Exec(context.Background(),
 			`DELETE FROM vetchium.audit_events
@@ -111,10 +115,14 @@ func hookExecutor(
 	var calls atomic.Int32
 	registry.Register(testKind, renameHandler(&calls), authorityInitiator)
 	registry.RegisterSettle(testKind, hooks.settle)
-	return NewExecutor(ExecutorConfig{
+	config := ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry,
-		Locator: fixedLocator(local),
-	})
+		Shards: shardtest.All("sgp"),
+	}
+	if !local {
+		config.Locator = fixedLocator(false)
+	}
+	return NewExecutor(config)
 }
 
 func hookRequest(hooks *hookRecorder, name, key string) Request {

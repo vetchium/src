@@ -120,15 +120,16 @@ func TestDigestCoversEveryFieldButNotEncoding(t *testing.T) {
 	}
 }
 
-func TestTenantDestinationsDifferInTheDigestAndRoundTripTheWire(t *testing.T) {
+func TestNumberDestinationsDifferInTheDigestAndRoundTripTheWire(t *testing.T) {
 	t.Parallel()
 	eventID, err := dbvalue.NewUUID()
 	if err != nil {
 		t.Fatal(err)
 	}
 	event := Event{
-		EventID: eventID, Kind: "test-event", DestinationTenantID: "sgp",
-		AggregateType: "test_aggregate", AggregateID: "aggregate",
+		EventID: eventID, Kind: "test-event", SourceCountryShardID: 103,
+		DestinationCountryShardID: 101,
+		AggregateType:             "test_aggregate", AggregateID: "aggregate",
 		AggregateVersion: 2, Payload: json.RawMessage(`{"a":1}`),
 	}
 	base, err := digest(event)
@@ -136,17 +137,27 @@ func TestTenantDestinationsDifferInTheDigestAndRoundTripTheWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := event
-	other.DestinationTenantID = "deu"
+	other.DestinationCountryShardID = 102
 	if changed, err := digest(other); err != nil || string(changed) == string(base) {
-		t.Fatalf("another tenant kept the digest: %v", err)
+		t.Fatalf("another number kept the digest: %v", err)
+	}
+	source := event
+	source.SourceCountryShardID = 104
+	if changed, err := digest(source); err != nil || string(changed) == string(base) {
+		t.Fatalf("another source number kept the digest: %v", err)
 	}
 	request := wireRequest(event)
 	if request.DestinationPrincipalType != "" || request.DestinationPrincipalDID != "" ||
-		request.DestinationTenantID == nil || *request.DestinationTenantID != "sgp" || len(request.Validate()) != 0 {
+		request.DestinationCountryShardID == nil ||
+		*request.DestinationCountryShardID != 101 || len(request.Validate()) != 0 {
 		t.Fatalf("wire request = %+v, %v", request, request.Validate())
 	}
-	back, err := FromWire(request, "usa1")
-	if err != nil || back.DestinationTenantID != "sgp" || back.Destination != (Principal{}) {
+	back, err := FromWire(federationspec.DeliverEventRequest{
+		EventEnvelope:             request.EventEnvelope,
+		DestinationCountryShardID: *request.DestinationCountryShardID,
+	}, "usa1")
+	if err != nil || back.DestinationCountryShardID != 101 ||
+		back.SourceCountryShardID != 103 || back.Destination != (Principal{}) {
 		t.Fatalf("round trip = %+v, %v", back, err)
 	}
 }
@@ -159,15 +170,25 @@ func TestWireRequestRoundTrips(t *testing.T) {
 	}
 	event := Event{
 		EventID: eventID, Kind: "test-event", Destination: testDestination(t),
+		SourceCountryShardID: 102, DestinationCountryShardID: 101,
 		AggregateType: "test_aggregate", AggregateID: "aggregate",
 		AggregateVersion: 7, Payload: json.RawMessage(`{"a":1}`),
 	}
-	request := wireRequest(event)
+	// A relayed principal event names no number; mesh-api adds it.
+	relayed := wireRequest(event)
+	if fields := relayed.Validate(); len(fields) != 0 ||
+		relayed.DestinationCountryShardID != nil {
+		t.Fatalf("relay request = %+v, %v", relayed, fields)
+	}
+	request := federationspec.DeliverEventRequest{
+		EventEnvelope: relayed.EventEnvelope, DestinationCountryShardID: 101,
+	}
 	if fields := request.Validate(); len(fields) != 0 {
 		t.Fatalf("wire request invalid: %v", fields)
 	}
 	back, err := FromWire(request, "usa1")
 	if err != nil || back.EventID != event.EventID ||
+		back.SourceCountryShardID != 102 || back.DestinationCountryShardID != 101 ||
 		back.Destination != event.Destination || back.SourceTenantID != "usa1" ||
 		back.AggregateVersion != 7 || string(back.Payload) != `{"a":1}` {
 		t.Fatalf("round trip = %+v, %v", back, err)
@@ -176,11 +197,21 @@ func TestWireRequestRoundTrips(t *testing.T) {
 
 func testRequest() federationspec.DeliverEventRequest {
 	return federationspec.DeliverEventRequest{
-		EventID: "f4847331-5a4f-4eae-a5f4-cc131b0cd270", Kind: "test-event",
-		DestinationPrincipalType: directoryspec.PrincipalOrg,
-		DestinationPrincipalDID:  "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
-		AggregateType:            "test_aggregate", AggregateID: "aggregate",
-		AggregateVersion: 1, Payload: json.RawMessage(`{"value":1}`),
+		EventEnvelope: federationspec.EventEnvelope{
+			EventID: "f4847331-5a4f-4eae-a5f4-cc131b0cd270", Kind: "test-event",
+			SourceCountryShardID:     101,
+			DestinationPrincipalType: directoryspec.PrincipalOrg,
+			DestinationPrincipalDID:  "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
+			AggregateType:            "test_aggregate", AggregateID: "aggregate",
+			AggregateVersion: 1, Payload: json.RawMessage(`{"value":1}`),
+		},
+		DestinationCountryShardID: 102,
+	}
+}
+
+func testRelayRequest() federationspec.RelayEventRequest {
+	return federationspec.RelayEventRequest{
+		EventEnvelope: testRequest().EventEnvelope,
 	}
 }
 
@@ -258,7 +289,7 @@ func TestRelayClientClassifiesAnswers(t *testing.T) {
 			t.Parallel()
 			server := httptest.NewServer(http.HandlerFunc(
 				func(w http.ResponseWriter, r *http.Request) {
-					var request federationspec.DeliverEventsRequest
+					var request federationspec.RelayEventsRequest
 					if r.URL.Path != "/mesh/events/deliver-batch" ||
 						r.Header.Get("Authorization") != "Bearer secret" ||
 						json.NewDecoder(r.Body).Decode(&request) != nil ||
@@ -274,7 +305,7 @@ func TestRelayClientClassifiesAnswers(t *testing.T) {
 			client := NewRelay(server.URL+"/", "secret", time.Second)
 			deliveries, err := client.DeliverBatch(
 				context.Background(),
-				[]federationspec.DeliverEventRequest{testRequest()},
+				[]federationspec.RelayEventRequest{testRelayRequest()},
 			)
 			if !test.check(deliveries, err) {
 				t.Fatalf("deliveries = %+v, err = %v", deliveries, err)
@@ -293,7 +324,8 @@ func TestRelayClientConnectionFailureRetries(t *testing.T) {
 	_ = listener.Close()
 	client := NewRelay("http://"+address, "secret", time.Second)
 	if _, err := client.DeliverBatch(
-		context.Background(), []federationspec.DeliverEventRequest{testRequest()},
+		context.Background(),
+		[]federationspec.RelayEventRequest{testRelayRequest()},
 	); !errors.Is(err, meshwire.ErrNotSent) {
 		t.Fatalf("err = %v, want not sent", err)
 	}

@@ -52,30 +52,26 @@ func relayViewer(
 	return true
 }
 
-// peerViewer checks that the calling tenant homes the viewer (PST-RD-003).
+// peerViewer checks that the calling tenant holds the viewer's number
+// (PST-RD-003). The stored entry of the account answers first, because a
+// directory that does not answer must not use up the caller's deadline. No
+// read behind this check uses the viewer's handle, so it goes unchecked.
 func peerViewer(
 	s *meshapi.Server, w http.ResponseWriter, r *http.Request,
-	did hubspec.HubUserDID, handle hubspec.HubHandle,
+	did hubspec.HubUserDID,
 ) bool {
 	caller, ok := meshidentity.TenantFromContext(r.Context())
 	if !ok {
 		s.Problem(r.Context(), w, hubproblem.ProfileNotFoundError)
 		return false
 	}
-	viewer, details, err := s.Directory.ResolveProfileSlug(
-		r.Context(), directoryspec.ResolveProfileSlugRequest{Slug: string(handle)},
-	)
+	held, err := callerHolds(r.Context(), s, caller,
+		directoryspec.PrincipalHubUser, directoryspec.PrincipalDID(did))
 	if err != nil {
 		s.Problem(r.Context(), w, hubproblem.ProfileUnavailableError)
 		return false
 	}
-	if details != nil {
-		writeProfileDirectoryProblem(s, w, r, details.Type)
-		return false
-	}
-	if viewer.Kind != directoryspec.ProfileSlugKindHandle ||
-		viewer.HubUserDID != did || viewer.HomeTenantID != caller ||
-		viewer.Slug != string(handle) {
+	if !held {
 		s.Problem(r.Context(), w, hubproblem.ProfileNotFoundError)
 		return false
 	}
@@ -197,7 +193,7 @@ func PeerListPosts(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		if !peerViewer(s, w, r, request.ViewerHubUserDID, request.ViewerHandle) {
+		if !peerViewer(s, w, r, request.ViewerHubUserDID) {
 			return
 		}
 		serveList(s, w, r, request)
@@ -421,7 +417,7 @@ func PeerGetManyPosts(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		if !peerViewer(s, w, r, request.ViewerHubUserDID, request.ViewerHandle) {
+		if !peerViewer(s, w, r, request.ViewerHubUserDID) {
 			return
 		}
 		results, err := serveGetMany(r.Context(), s, request.Posts)

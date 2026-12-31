@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { countryCodeValues } from "typespec/common/countries";
 import ci from "./regions/ci.json" with { type: "json" };
 import dev from "./regions/dev.json" with { type: "json" };
 import production from "./regions/production.json" with { type: "json" };
@@ -13,25 +14,28 @@ import {
 function validTable() {
   return {
     defaultTenant: "sgp",
-    recommendations: { IN: "ind1" },
-    regions: [
+    tenants: [
       {
         tenantId: "sgp",
+        location: "singapore",
         hostingCountry: "SG",
         apiOrigin: "https://sgp.api.example.com",
-        signupEnabled: true,
+        hubSignupEnabled: true,
         orgSignupEnabled: true,
-        allowedCountries: [],
       },
       {
         tenantId: "ind1",
+        location: "india",
         hostingCountry: "IN",
         apiOrigin: "https://ind1.api.example.com",
-        signupEnabled: false,
+        hubSignupEnabled: false,
         orgSignupEnabled: true,
-        allowedCountries: ["IN"],
       },
     ],
+    countries: countryCodeValues.map((country) => ({
+      country,
+      tenants: country === "IN" ? ["ind1", "sgp"] : ["sgp"],
+    })),
   };
 }
 
@@ -43,7 +47,7 @@ test("every checked-in environment table is valid", () => {
     production,
   })) {
     const name = parsePortalEnvironment(environment);
-    assert.ok(parseRegionTable(table, name).regions.length > 0);
+    assert.ok(parseRegionTable(table, name).tenants.length > 0);
   }
 });
 
@@ -60,7 +64,7 @@ test("a valid table parses into a new value", () => {
   const raw = validTable();
   const table = parseRegionTable(raw, "production");
   assert.deepEqual(table, raw);
-  assert.notEqual(table.regions, raw.regions);
+  assert.notEqual(table.tenants, raw.tenants);
 });
 
 test("invalid tables are rejected", () => {
@@ -71,22 +75,35 @@ test("invalid tables are rejected", () => {
     PortalEnvironment?,
   ][] = [
     ["unknown member", (t) => ({ ...t, extra: 1 }), /extra is not a known/],
-    ["empty regions", (t) => ({ ...t, regions: [] }), /non-empty array/],
+    ["empty tenants", (t) => ({ ...t, tenants: [] }), /non-empty array/],
     [
       "duplicate tenant",
-      (t) => ({ ...t, regions: [t.regions[0], { ...t.regions[0] }] }),
-      /regions\[1\]\.tenantId/,
+      (t) => ({ ...t, tenants: [t.tenants[0], { ...t.tenants[0] }] }),
+      /tenants\[1\]\.tenantId/,
     ],
     [
       "invalid tenant id",
-      (t) => ({ ...t, regions: [{ ...t.regions[0], tenantId: "SGP" }] }),
-      /regions\[0\]\.tenantId/,
+      (t) => ({ ...t, tenants: [{ ...t.tenants[0], tenantId: "SGP" }] }),
+      /tenants\[0\]\.tenantId/,
+    ],
+    [
+      "invalid location",
+      (t) => ({ ...t, tenants: [{ ...t.tenants[0], location: "US East" }] }),
+      /tenants\[0\]\.location/,
+    ],
+    [
+      "duplicate location",
+      (t) => ({
+        ...t,
+        tenants: [t.tenants[0], { ...t.tenants[1], location: "singapore" }],
+      }),
+      /tenants\[1\]\.location/,
     ],
     [
       "HTTP API origin in production",
       (t) => ({
         ...t,
-        regions: [{ ...t.regions[0], apiOrigin: "http://sgp.api.example.com" }],
+        tenants: [{ ...t.tenants[0], apiOrigin: "http://sgp.api.example.com" }],
       }),
       /apiOrigin/,
     ],
@@ -94,7 +111,7 @@ test("invalid tables are rejected", () => {
       "HTTP API origin in staging",
       (t) => ({
         ...t,
-        regions: [{ ...t.regions[0], apiOrigin: "http://sgp.api.example.com" }],
+        tenants: [{ ...t.tenants[0], apiOrigin: "http://sgp.api.example.com" }],
       }),
       /apiOrigin/,
       "staging",
@@ -103,8 +120,8 @@ test("invalid tables are rejected", () => {
       "API origin with a path",
       (t) => ({
         ...t,
-        regions: [
-          { ...t.regions[0], apiOrigin: "http://sgp.api.example.com/api" },
+        tenants: [
+          { ...t.tenants[0], apiOrigin: "http://sgp.api.example.com/api" },
         ],
       }),
       /apiOrigin/,
@@ -113,18 +130,10 @@ test("invalid tables are rejected", () => {
     [
       "missing flag",
       (t) => {
-        const { signupEnabled: _, ...region } = t.regions[0] ?? {};
-        return { ...t, regions: [region] };
+        const { hubSignupEnabled: _, ...tenant } = t.tenants[0] ?? {};
+        return { ...t, tenants: [tenant] };
       },
-      /regions\[0\]\.signupEnabled must be a boolean/,
-    ],
-    [
-      "duplicate allowed country",
-      (t) => ({
-        ...t,
-        regions: [{ ...t.regions[0], allowedCountries: ["SG", "SG"] }],
-      }),
-      /allowedCountries/,
+      /tenants\[0\]\.hubSignupEnabled must be a boolean/,
     ],
     [
       "unknown default tenant",
@@ -132,14 +141,37 @@ test("invalid tables are rejected", () => {
       /defaultTenant/,
     ],
     [
-      "recommendation to an unknown tenant",
-      (t) => ({ ...t, recommendations: { DE: "deu" } }),
-      /recommendations\.DE/,
+      "missing country",
+      (t) => ({ ...t, countries: t.countries.slice(1) }),
+      /countries lacks/,
     ],
     [
-      "recommendation for an invalid country",
-      (t) => ({ ...t, recommendations: { XX: "sgp" } }),
-      /recommendations\.XX/,
+      "duplicate country",
+      (t) => ({ ...t, countries: [...t.countries, t.countries[0]] }),
+      /country must be a unique/,
+    ],
+    [
+      "invalid country",
+      (t) => ({ ...t, countries: [{ country: "XX", tenants: ["sgp"] }] }),
+      /countries\[0\]\.country/,
+    ],
+    [
+      "country without a tenant",
+      (t) => ({ ...t, countries: [{ country: "IN", tenants: [] }] }),
+      /countries\[0\]\.tenants/,
+    ],
+    [
+      "country with an unknown tenant",
+      (t) => ({ ...t, countries: [{ country: "IN", tenants: ["deu"] }] }),
+      /countries\[0\]\.tenants/,
+    ],
+    [
+      "country with a repeated tenant",
+      (t) => ({
+        ...t,
+        countries: [{ country: "IN", tenants: ["sgp", "sgp"] }],
+      }),
+      /countries\[0\]\.tenants/,
     ],
   ];
   for (const [name, mutate, message, environment] of cases) {

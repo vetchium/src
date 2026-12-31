@@ -7,13 +7,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"backend/internal/db/sqlc"
+
+	"backend/internal/shardtest"
 )
 
 func (h *blocksHarness) ensureRelationship(local, remote pgtype.UUID, handle string) {
 	h.t.Helper()
 	if err := h.q.EnsureHubRelationship(h.ctx, sqlc.EnsureHubRelationshipParams{
 		LocalHubUserDid: local, RemoteHubUserDid: remote,
-		RemoteHandle: handle, RemoteTenantID: "tenant-b",
+		RemoteHandle: handle, RemoteCountryShardID: 102,
 	}); err != nil {
 		h.t.Fatal(err)
 	}
@@ -23,7 +25,7 @@ func (h *blocksHarness) ensureCopy(local, remote pgtype.UUID, handle string) {
 	h.t.Helper()
 	if err := h.q.EnsureHubRelationshipCopy(h.ctx, sqlc.EnsureHubRelationshipCopyParams{
 		LocalHubUserDid: local, RemoteHubUserDid: remote,
-		RemoteHandle: handle, RemoteTenantID: "tenant-b",
+		RemoteHandle: handle, RemoteCountryShardID: 102,
 	}); err != nil {
 		h.t.Fatal(err)
 	}
@@ -55,7 +57,7 @@ func TestSetHubFollowerIgnoresLowerSequenceAndCounts(t *testing.T) {
 	set := func(seq int64) sqlc.SetHubFollowerRow {
 		row, err := h.q.SetHubFollower(h.ctx, sqlc.SetHubFollowerParams{
 			LocalHubUserDid: a, RemoteHubUserDid: b, FollowerSeq: seq,
-			RemoteHandle: "fol-b1", RemoteTenantID: "tenant-b"})
+			RemoteHandle: "fol-b1", RemoteCountryShardID: 101})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -76,7 +78,8 @@ func TestSetHubFollowerIgnoresLowerSequenceAndCounts(t *testing.T) {
 	if row := set(3); row.UpdatedRows != 1 || row.BecameFollower {
 		t.Fatalf("higher repeat = %+v", row)
 	}
-	if _, err := h.q.ApplyHubUserCountDeltas(h.ctx, 1000); err != nil {
+	if _, err := h.q.ApplyHubUserCountDeltas(h.ctx,
+		sqlc.ApplyHubUserCountDeltasParams{CountryShardID: shardtest.Number, Batch: 1000}); err != nil {
 		t.Fatal(err)
 	}
 	count, err := h.q.GetHubFollowerCount(h.ctx, a)
@@ -97,7 +100,8 @@ func TestSetHubFollowerIgnoresLowerSequenceAndCounts(t *testing.T) {
 		HubUserDid: a, Delta: -1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.q.ApplyHubUserCountDeltas(h.ctx, 1000); err != nil {
+	if _, err := h.q.ApplyHubUserCountDeltas(h.ctx,
+		sqlc.ApplyHubUserCountDeltasParams{CountryShardID: shardtest.Number, Batch: 1000}); err != nil {
 		t.Fatal(err)
 	}
 	if count, err = h.q.GetHubFollowerCount(h.ctx, a); err != nil || count != 0 {
@@ -111,7 +115,7 @@ func TestSetHubFollowerRefusesABlockedRow(t *testing.T) {
 	h.block(a, b, "fol-b2")
 	row, err := h.q.SetHubFollower(h.ctx, sqlc.SetHubFollowerParams{
 		LocalHubUserDid: a, RemoteHubUserDid: b, FollowerSeq: 1,
-		RemoteHandle: "fol-b2", RemoteTenantID: "tenant-b"})
+		RemoteHandle: "fol-b2", RemoteCountryShardID: 101})
 	if err != nil || row.UpdatedRows != 0 {
 		t.Fatalf("blocked follow = %+v, %v", row, err)
 	}
@@ -166,7 +170,7 @@ func TestApplyHubRelationshipChangedStoresTheChosenState(t *testing.T) {
 	apply := func(blocked bool, state sqlc.VetchiumHubFollowState, seq int64) sqlc.GetHubRelationshipCopyRow {
 		if err := h.q.ApplyHubRelationshipChanged(h.ctx, sqlc.ApplyHubRelationshipChangedParams{
 			LocalHubUserDid: a, RemoteHubUserDid: b, RemoteHandle: "fol-b4",
-			RemoteTenantID: "tenant-b", Blocked: blocked,
+			RemoteCountryShardID: 102, Blocked: blocked,
 			FollowState: state, FollowSeq: seq}); err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +194,7 @@ func TestApplyHubRelationshipChangedStoresTheChosenState(t *testing.T) {
 	// An event for a user with no copy creates one.
 	if err := h.q.ApplyHubRelationshipChanged(h.ctx, sqlc.ApplyHubRelationshipChangedParams{
 		LocalHubUserDid: a, RemoteHubUserDid: c, RemoteHandle: "fol-c4",
-		RemoteTenantID: "tenant-b", Blocked: true,
+		RemoteCountryShardID: 102, Blocked: true,
 		FollowState: sqlc.VetchiumHubFollowStateNone}); err != nil {
 		t.Fatal(err)
 	}
@@ -316,11 +320,13 @@ func TestRelationshipSelfRowsViolateChecks(t *testing.T) {
 	a := h.user("fol-a8")
 	for _, statement := range []string{
 		`INSERT INTO vetchium.hub_relationships
-            (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id)
-            VALUES ($1, $1, 'self', 'tenant-a')`,
+            (local_hub_user_did, remote_hub_user_did, remote_handle,
+             remote_country_shard_id)
+            VALUES ($1, $1, 'self', 101)`,
 		`INSERT INTO vetchium.hub_relationship_copies
-            (local_hub_user_did, remote_hub_user_did, remote_handle, remote_tenant_id)
-            VALUES ($1, $1, 'self', 'tenant-a')`,
+            (local_hub_user_did, remote_hub_user_did, remote_handle,
+             remote_country_shard_id)
+            VALUES ($1, $1, 'self', 101)`,
 	} {
 		sp, err := h.tx.Begin(h.ctx)
 		if err != nil {

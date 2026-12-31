@@ -10,10 +10,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/shardtest"
 )
 
 type blocksHarness struct {
@@ -30,11 +30,7 @@ func newBlocksHarness(t *testing.T) *blocksHarness {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := shardtest.OwnerPool(t, databaseURL)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +74,7 @@ func (h *blocksHarness) block(blocker, blocked pgtype.UUID, handle string) int64
 	h.t.Helper()
 	row, err := h.q.InsertHubUserBlock(h.ctx, sqlc.InsertHubUserBlockParams{
 		BlockerHubUserDid: blocker, BlockedHubUserDid: blocked,
-		BlockedHandle: handle, BlockedTenantID: "tenant-a", TenantID: "tenant-a",
+		BlockedHandle: handle, BlockedCountryShardID: 101, TenantID: "tenant-a",
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -93,7 +89,7 @@ func (h *blocksHarness) mute(muter, muted pgtype.UUID, handle string) int64 {
 	h.t.Helper()
 	row, err := h.q.InsertHubUserMute(h.ctx, sqlc.InsertHubUserMuteParams{
 		MuterHubUserDid: muter, MutedHubUserDid: muted,
-		MutedHandle: handle, MutedTenantID: "tenant-a", TenantID: "tenant-a",
+		MutedHandle: handle, MutedCountryShardID: 101, TenantID: "tenant-a",
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -170,7 +166,7 @@ func TestHubUserBlockSelfViolatesCheck(t *testing.T) {
 	}
 	_, err = sqlc.New(sp).InsertHubUserBlock(h.ctx, sqlc.InsertHubUserBlockParams{
 		BlockerHubUserDid: a, BlockedHubUserDid: a, BlockedHandle: "blk-a3",
-		BlockedTenantID: "tenant-a", TenantID: "tenant-a"})
+		BlockedCountryShardID: 101, TenantID: "tenant-a"})
 	if err == nil {
 		t.Fatal("self block succeeded")
 	}
@@ -181,7 +177,7 @@ func TestHubUserBlockSelfViolatesCheck(t *testing.T) {
 	}
 	_, err = sqlc.New(sp).InsertHubUserMute(h.ctx, sqlc.InsertHubUserMuteParams{
 		MuterHubUserDid: a, MutedHubUserDid: a, MutedHandle: "blk-a3",
-		MutedTenantID: "tenant-a", TenantID: "tenant-a"})
+		MutedCountryShardID: 101, TenantID: "tenant-a"})
 	if err == nil {
 		t.Fatal("self mute succeeded")
 	}
@@ -297,13 +293,13 @@ func TestHubUserBlockClearsFollowAndUnblockRestoresNone(t *testing.T) {
 	a, b := h.user("blk-a8"), h.user("blk-b8")
 	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_relationships
         (local_hub_user_did, remote_hub_user_did, remote_handle,
-         remote_tenant_id, is_follower, followed_at, follower_seq)
-        VALUES ($1, $2, 'blk-b8', 'tenant-a', true, now(), 4)`, a, b); err != nil {
+         is_follower, followed_at, follower_seq, remote_country_shard_id)
+        VALUES ($1, $2, 'blk-b8', true, now(), 4, 101)`, a, b); err != nil {
 		t.Fatal(err)
 	}
 	row, err := h.q.InsertHubUserBlock(h.ctx, sqlc.InsertHubUserBlockParams{
 		BlockerHubUserDid: a, BlockedHubUserDid: b, BlockedHandle: "blk-b8",
-		BlockedTenantID: "tenant-a", TenantID: "tenant-a"})
+		BlockedCountryShardID: 101, TenantID: "tenant-a"})
 	if err != nil || row.InsertedRows != 1 || !row.WasFollower || row.Version != 2 {
 		t.Fatalf("block = %+v, %v", row, err)
 	}

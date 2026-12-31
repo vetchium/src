@@ -285,9 +285,10 @@ func (r Reader) Reply(
 	response := postsspec.MeshGetReplyResponse{
 		ReplyID: postsspec.PostID(row.ReplyID), PostID: postsspec.PostID(postID),
 		AuthorHubUserDID: hubspec.HubUserDID(dbvalue.FormatUUID(row.AuthorHubUserDid)),
-		AuthorTenantID:   directoryspec.TenantID(row.AuthorTenantID),
-		AuthorHandle:     hubspec.HubHandle(row.AuthorHandle),
-		State:            threadState(row.State),
+		AuthorCountryShardID: directoryspec.CountryShardID(
+			row.AuthorCountryShardID),
+		AuthorHandle: hubspec.HubHandle(row.AuthorHandle),
+		State:        threadState(row.State),
 	}
 	if row.ParentReplyID.Valid {
 		parent := postsspec.PostID(row.ParentReplyID.String)

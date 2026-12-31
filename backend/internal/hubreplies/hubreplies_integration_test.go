@@ -7,12 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"backend/internal/shardkeys"
+	"backend/internal/shardtest"
+	"backend/internal/shardtx"
+
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -48,7 +54,7 @@ type fixture struct {
 type refusingRelay struct{ t *testing.T }
 
 func (r refusingRelay) Execute(
-	context.Context, federationspec.ExecuteCommandRequest,
+	context.Context, federationspec.RelayCommandRequest,
 ) (commands.Response, error) {
 	r.t.Error("a local authority must not use the relay")
 	return commands.Response{}, errors.New("relay used")
@@ -61,11 +67,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -85,18 +87,22 @@ func newFixture(t *testing.T) *fixture {
 	Register(registry)
 	f.executor = commands.NewExecutor(commands.ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry,
+		Shards: shardtest.All("sgp"),
 	})
 	f.sender = commands.NewSender(commands.SenderConfig{
 		Pool: app, TenantID: "sgp", Source: "hub-api", Executor: f.executor,
 		Relay: refusingRelay{t},
-		ResultKeys: map[commands.OwnerType][32]byte{
-			commands.OwnerHubUser: sha256.Sum256([]byte("hub replies test")),
+		ResultKeys: map[commands.OwnerType]shardkeys.Source{
+			commands.OwnerHubUser: shardtest.Keys(
+				sha256.Sum256([]byte("hub replies test")),
+			),
 		},
 	})
 	eventRegistry := events.NewRegistry()
 	RegisterEvents(eventRegistry)
 	f.receiver = events.NewReceiver(events.ReceiverConfig{
 		Pool: app, TenantID: "sgp", Source: "mesh-api", Registry: eventRegistry,
+		Shards: shardtest.Receiving("sgp"),
 	})
 	return f
 }
@@ -158,11 +164,23 @@ func (f *fixture) applyCounts() {
 	q := sqlc.New(f.owner)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if _, err := q.ApplyHubPostCountDeltas(f.ctx, 1000); err != nil {
+		numbers, err := q.ListHubCountDeltaShards(f.ctx)
+		if err != nil {
 			f.t.Fatal(err)
 		}
-		if _, err := q.ApplyHubUserCountDeltas(f.ctx, 1000); err != nil {
-			f.t.Fatal(err)
+		for _, number := range numbers {
+			if _, err := q.ApplyHubPostCountDeltas(f.ctx,
+				sqlc.ApplyHubPostCountDeltasParams{
+					CountryShardID: number, Batch: 1000,
+				}); err != nil {
+				f.t.Fatal(err)
+			}
+			if _, err := q.ApplyHubUserCountDeltas(f.ctx,
+				sqlc.ApplyHubUserCountDeltasParams{
+					CountryShardID: number, Batch: 1000,
+				}); err != nil {
+				f.t.Fatal(err)
+			}
 		}
 		if f.scalar(`SELECT ((SELECT count(*) FROM vetchium.hub_post_count_deltas
             WHERE post_id = ANY($1)) + (SELECT count(*)
@@ -289,7 +307,8 @@ func (f *fixture) executeRegister(
 	}
 	return f.executor.Execute(f.ctx, commands.Command{
 		CommandID: id, CorrelationID: id, SourceTenantID: "sgp",
-		Kind: federationspec.HubPostReplyRegisterKind,
+		InitiatorCountryShardID: shardtest.Number,
+		Kind:                    federationspec.HubPostReplyRegisterKind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: owner,
 		},
@@ -349,8 +368,8 @@ func TestRegisterRefusalsFollowTheDocumentedOrderIntegration(t *testing.T) {
 	}
 	// A post with replies closed refuses before the block check runs.
 	f.exec(`INSERT INTO vetchium.hub_relationships (local_hub_user_did, remote_hub_user_did,
-            remote_handle, remote_tenant_id, is_blocked, blocked_at)
-        VALUES ($1, $2, 'replier', 'sgp', true, now())`, owner, replier)
+            remote_handle, remote_country_shard_id, is_blocked, blocked_at)
+        VALUES ($1, $2, 'replier', 103, true, now())`, owner, replier)
 	closed := f.newPost(owner, `allow_replies = false`)
 	response := register(closed, "")
 	if got := problemOf(t, response); got != "hub-post-replies-closed" || response.Status != 409 {
@@ -425,8 +444,8 @@ func TestRegisterCountsReplaysAndAuditsIntegration(t *testing.T) {
 	if got := f.copyState(post, topID); got != "live:a reply:1" {
 		t.Fatalf("copy = %s", got)
 	}
-	if got := f.scalar(`SELECT author_tenant_id || ' ' || author_handle
-        FROM vetchium.hub_post_replies WHERE reply_id = $1`, topID); got != "sgp "+string(handleOf(replier)) {
+	if got := f.scalar(`SELECT author_country_shard_id || ' ' || author_handle
+        FROM vetchium.hub_post_replies WHERE reply_id = $1`, topID); got != "103 "+string(handleOf(replier)) {
 		t.Fatalf("author = %s", got)
 	}
 
@@ -478,7 +497,8 @@ func (f *fixture) send(
 		},
 		AggregateID: post,
 		Owner: commands.Owner{
-			Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
+			CountryShardID: shardtest.Number,
+			Type:           commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
 		},
 		IdempotencyKey: common.IdempotencyKey(key), RequestDigest: digest[:],
 		Payload: payload,
@@ -486,7 +506,7 @@ func (f *fixture) send(
 			ReplierDID: replier, ReplyID: reply,
 			Post: PostRef{
 				OwnerDID: owner, OwnerHandle: string(handleOf(owner)),
-				OwnerTenantID: "sgp", PostID: post,
+				OwnerCountryShardID: shardtest.Number, PostID: post,
 			},
 			Body: payload.Body,
 		}),
@@ -559,8 +579,8 @@ func TestSettleDiscardsAPendingReplyOnRejectionIntegration(t *testing.T) {
 	f := newFixture(t)
 	owner, replier := f.newUser(), f.newUser()
 	f.exec(`INSERT INTO vetchium.hub_relationships (local_hub_user_did, remote_hub_user_did,
-            remote_handle, remote_tenant_id, is_blocked, blocked_at)
-        VALUES ($1, $2, 'replier', 'sgp', true, now())`, owner, replier)
+            remote_handle, remote_country_shard_id, is_blocked, blocked_at)
+        VALUES ($1, $2, 'replier', 103, true, now())`, owner, replier)
 	post := f.newPost(owner, "")
 	reply := f.newID()
 
@@ -582,6 +602,22 @@ func TestSettleDiscardsAPendingReplyOnRejectionIntegration(t *testing.T) {
 	}
 }
 
+// insertReply tells a purged post from a purged parent by this name.
+func TestReplyToAMissingPostNamesThePostForeignKeyIntegration(t *testing.T) {
+	f := newFixture(t)
+	replier := f.newUser()
+	_, err := f.owner.Exec(f.ctx, `INSERT INTO vetchium.hub_post_replies
+            (post_id, reply_id, author_hub_user_did, author_handle,
+             author_country_shard_id, body)
+        VALUES ($1, $2, $3, 'replier', 103, 'a reply')`,
+		f.newID(), f.newID(), replier)
+	var violation *pgconn.PgError
+	if !errors.As(err, &violation) || violation.Code != "23503" ||
+		violation.ConstraintName != postForeignKey {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestSettleChangesNoRowInAnotherStateIntegration(t *testing.T) {
 	f := newFixture(t)
 	owner, replier := f.newUser(), f.newUser()
@@ -589,13 +625,13 @@ func TestSettleChangesNoRowInAnotherStateIntegration(t *testing.T) {
 	reply := f.newID()
 	operation := mustUUID(t)
 	f.exec(`INSERT INTO vetchium.hub_reply_texts (reply_id, author_hub_user_did,
-            post_owner_hub_user_did, post_owner_handle, post_owner_tenant_id,
+            post_owner_hub_user_did, post_owner_handle, post_owner_country_shard_id,
             post_id, body, state)
-        VALUES ($1, $2, $3, 'owner', 'sgp', $4, 'kept', 'post_removed')`,
+        VALUES ($1, $2, $3, 'owner', 103, $4, 'kept', 'post_removed')`,
 		reply, replier, owner, post)
 	payload, _ := json.Marshal(f.payload(post, reply, "", replier))
 	for _, state := range []commands.State{commands.StateSucceeded, commands.StateFailed} {
-		tx, err := f.app.Begin(f.ctx)
+		tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -622,10 +658,10 @@ func TestPrepareRefusesPastTheDailyCapIntegration(t *testing.T) {
 	owner, replier := f.newUser(), f.newUser()
 	post := f.newPost(owner, "")
 	f.exec(`INSERT INTO vetchium.hub_reply_texts (reply_id, author_hub_user_did,
-            post_owner_hub_user_did, post_owner_handle, post_owner_tenant_id,
+            post_owner_hub_user_did, post_owner_handle, post_owner_country_shard_id,
             post_id, body, state)
         SELECT md5($1::uuid::text || i::text) || substr(md5(i::text), 1, 8), $1, $2,
-            'owner', 'sgp', $3, 'old', 'live'
+            'owner', 103, $3, 'old', 'live'
         FROM generate_series(1, $4::int) AS i`,
 		replier, owner, post, DailyLimit-1)
 	reply := f.newID()
@@ -665,6 +701,8 @@ func (f *fixture) deliver(
 	}
 	outcome, err := f.receiver.Receive(f.ctx, events.Event{
 		EventID: mustUUID(f.t), SourceTenantID: "sgp", Kind: kind,
+		SourceCountryShardID:      shardtest.Number,
+		DestinationCountryShardID: shardtest.Number,
 		Destination: events.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: destination,
 		},
@@ -805,17 +843,17 @@ func TestPostRemovedMarksOnlyPendingAndLiveRepliesIntegration(t *testing.T) {
 			operation = "gen_random_uuid()"
 		}
 		f.exec(`INSERT INTO vetchium.hub_reply_texts (reply_id, author_hub_user_did,
-                post_owner_hub_user_did, post_owner_handle, post_owner_tenant_id,
+                post_owner_hub_user_did, post_owner_handle, post_owner_country_shard_id,
                 post_id, operation_id, body, state)
-            VALUES ($1, $2, $3, 'owner', 'sgp', $4, `+operation+`, `+body+`, $5)`,
+            VALUES ($1, $2, $3, 'owner', 103, $4, `+operation+`, `+body+`, $5)`,
 			id, author, owner, post, state)
 	}
 	// Another author's reply on the same post is not this event's.
 	bystander := f.newID()
 	f.exec(`INSERT INTO vetchium.hub_reply_texts (reply_id, author_hub_user_did,
-            post_owner_hub_user_did, post_owner_handle, post_owner_tenant_id,
+            post_owner_hub_user_did, post_owner_handle, post_owner_country_shard_id,
             post_id, body, state)
-        VALUES ($1, $2, $3, 'owner', 'sgp', $4, 'words', 'live')`,
+        VALUES ($1, $2, $3, 'owner', 103, $4, 'words', 'live')`,
 		bystander, other, owner, post)
 
 	got := f.deliver(federationspec.HubPostRemovedKind, author,
@@ -969,7 +1007,8 @@ func TestPrepareStoresTheTargetAuthorIntegration(t *testing.T) {
 		},
 		AggregateID: post,
 		Owner: commands.Owner{
-			Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
+			CountryShardID: shardtest.Number,
+			Type:           commands.OwnerHubUser, ID: dbvalue.FormatUUID(replier),
 		},
 		IdempotencyKey: common.IdempotencyKey(f.key()), RequestDigest: digest[:],
 		Payload: payload,
@@ -977,7 +1016,7 @@ func TestPrepareStoresTheTargetAuthorIntegration(t *testing.T) {
 			ReplierDID: replier, ReplyID: reply,
 			Post: PostRef{
 				OwnerDID: owner, OwnerHandle: string(handleOf(owner)),
-				OwnerTenantID: "sgp", PostID: post,
+				OwnerCountryShardID: shardtest.Number, PostID: post,
 			},
 			ParentReplyID: &parent, ParentAuthorDID: other,
 			ReplyToAuthorDID: other, Body: payload.Body,
@@ -1006,7 +1045,7 @@ func TestRepliesToOnePostDoNotWaitForEachOtherIntegration(t *testing.T) {
 
 	// An open transaction that registered a reply and a sub-reply of the
 	// post and has not committed.
-	held, err := f.app.Begin(f.ctx)
+	held, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1015,7 +1054,7 @@ func TestRepliesToOnePostDoNotWaitForEachOtherIntegration(t *testing.T) {
 	if _, err := q.InsertHubPostReply(f.ctx, sqlc.InsertHubPostReplyParams{
 		PostID: post, ReplyID: f.newID(), ParentReplyID: pgtype.Text{String: top, Valid: true},
 		AuthorHubUserDid: first, AuthorHandle: string(handleOf(first)),
-		AuthorTenantID: "sgp", Body: pgtype.Text{String: "held", Valid: true},
+		AuthorCountryShardID: shardtest.Number, Body: pgtype.Text{String: "held", Valid: true},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1030,7 +1069,7 @@ func TestRepliesToOnePostDoNotWaitForEachOtherIntegration(t *testing.T) {
 	// committed.
 	f.exec(`INSERT INTO vetchium.hub_post_fanouts (post_id, created_at)
         VALUES ($1, now())`, post)
-	claim, err := f.app.Begin(f.ctx)
+	claim, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1094,20 +1133,18 @@ func TestParallelRepliesWithAFanOutCommitDoNotDeadlockIntegration(t *testing.T) 
 	go func() {
 		defer group.Done()
 		for range 10 {
-			tx, err := f.app.Begin(f.ctx)
+			tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 			if err != nil {
 				return
 			}
 			q := sqlc.New(tx)
-			rows, err := q.ListHubPostsToFanOut(f.ctx, sqlc.ListHubPostsToFanOutParams{
-				OldestLimit: 100, NewestLimit: 100,
+			_, err = q.ClaimHubPostFanout(f.ctx, sqlc.ClaimHubPostFanoutParams{
+				PostID: post, CountryShardID: shardtest.Number,
 			})
 			if err == nil {
-				for _, row := range rows {
-					if row.PostID == post {
-						_, err = q.DeleteHubPostFanouts(f.ctx, []string{post})
-					}
-				}
+				_, err = q.DeleteHubPostFanouts(f.ctx, []string{post})
+			} else if errors.Is(err, pgx.ErrNoRows) {
+				err = nil
 			}
 			if err != nil {
 				_ = tx.Rollback(f.ctx)
@@ -1139,7 +1176,7 @@ func TestParallelRepliesWithAFanOutCommitDoNotDeadlockIntegration(t *testing.T) 
 func TestInsertReplyAnswersNotFoundWhenThePostRowIsGoneIntegration(t *testing.T) {
 	f := newFixture(t)
 	replier := f.newUser()
-	tx, err := f.app.Begin(f.ctx)
+	tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1165,7 +1202,7 @@ func refusal(refused problem.Body) string {
 func (f *fixture) insertParams(post, parent string, author pgtype.UUID) sqlc.InsertHubPostReplyParams {
 	params := sqlc.InsertHubPostReplyParams{
 		PostID: post, ReplyID: f.newID(), AuthorHubUserDid: author,
-		AuthorHandle: string(handleOf(author)), AuthorTenantID: "sgp",
+		AuthorHandle: string(handleOf(author)), AuthorCountryShardID: shardtest.Number,
 		Body: pgtype.Text{String: "late", Valid: true},
 	}
 	if parent != "" {
@@ -1182,7 +1219,7 @@ func TestReplyInsertRefusesAPostOrParentRemovedAfterTheReadIntegration(t *testin
 	owner, replier := f.newUser(), f.newUser()
 	post, top, _ := f.thread(owner, replier)
 
-	tx, err := f.app.Begin(f.ctx)
+	tx, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1208,5 +1245,53 @@ func TestReplyInsertRefusesAPostOrParentRemovedAfterTheReadIntegration(t *testin
 	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_post_replies
         WHERE post_id = $1`, post); got != "2" {
 		t.Fatalf("replies of the post = %s, want the 2 from before", got)
+	}
+}
+
+// The count job locks a post before its counter rows, as a post's delete does,
+// and leaves a post that is being deleted to a later run, so the two cannot
+// deadlock.
+func TestCountJobSkipsAPostBeingDeleted(t *testing.T) {
+	f := newFixture(t)
+	owner := f.newUser()
+	postID := f.newPost(owner, "")
+	f.exec(`INSERT INTO vetchium.hub_post_counters (post_id, reply_count)
+        VALUES ($1, 1)`, postID)
+	f.exec(`INSERT INTO vetchium.hub_post_count_deltas (post_id, reply_delta)
+        VALUES ($1, 1)`, postID)
+	deltas := `SELECT count(*)::text FROM vetchium.hub_post_count_deltas
+        WHERE post_id = $1`
+
+	deletion, err := f.owner.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = deletion.Rollback(f.ctx) }()
+	if _, err := deletion.Exec(f.ctx, `DELETE FROM vetchium.hub_posts
+        WHERE post_id = $1`, postID); err != nil {
+		t.Fatal(err)
+	}
+	number, err := strconv.Atoi(f.scalar(`SELECT country_shard_id::text
+        FROM vetchium.hub_post_count_deltas WHERE post_id = $1`, postID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	if _, err := sqlc.New(f.owner).ApplyHubPostCountDeltas(ctx,
+		sqlc.ApplyHubPostCountDeltasParams{
+			CountryShardID: int32(number), Batch: 1000,
+		}); err != nil {
+		t.Fatalf("apply beside a delete: %v", err)
+	}
+	if got := f.scalar(deltas, postID); got != "1" {
+		t.Fatalf("deltas of a post being deleted = %s", got)
+	}
+	if err := deletion.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.applyCounts()
+	if got := f.scalar(deltas, postID); got != "0" {
+		t.Fatalf("deltas of a deleted post = %s", got)
 	}
 }

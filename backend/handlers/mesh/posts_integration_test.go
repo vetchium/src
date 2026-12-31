@@ -13,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+	"backend/internal/shardtest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -40,11 +43,7 @@ func TestRelayGetManyReadsLocalOwnersWhileTheDirectoryIsDownIntegration(t *testi
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer owner.Close()
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -171,12 +170,8 @@ func TestRelayListPostsAnswersRepeatItemsIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Registered first, so it runs after the cleanups that use the pool.
-	t.Cleanup(owner.Close)
+	// Created first, so it closes after the cleanups that use it.
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -241,9 +236,10 @@ func TestRelayListPostsAnswersRepeatItemsIntegration(t *testing.T) {
 		if _, err := owner.Exec(ctx, `INSERT INTO vetchium.hub_posts
             (post_id, author_hub_user_did, kind, allow_replies, quote_target_type,
              quote_owner_principal_type, quote_owner_did, quote_owner_address,
-             quote_owner_tenant_id, quote_target_id, state, removed_at, created_at)
+             quote_owner_country_shard_id, quote_target_id, state, removed_at,
+             created_at)
             VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3, $4,
-                'deu', $5, $6::text::vetchium.hub_post_state,
+                102, $5, $6::text::vetchium.hub_post_state,
                 CASE WHEN $6::text = 'removed' THEN now() END,
                 now() - $7::interval)`,
 			row.id, repeater, originalOwner, originalHandle, row.target, row.state,
@@ -253,7 +249,7 @@ func TestRelayListPostsAnswersRepeatItemsIntegration(t *testing.T) {
 	}
 
 	// The directory homes every principal at this tenant.
-	directory := httptest.NewServer(http.HandlerFunc(
+	directory := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {
 			var lookup directoryspec.ResolvePrincipalRequest
 			if err := json.NewDecoder(r.Body).Decode(&lookup); err != nil {
@@ -261,8 +257,10 @@ func TestRelayListPostsAnswersRepeatItemsIntegration(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(directoryspec.ResolvePrincipalResponse{
-				PrincipalType: lookup.PrincipalType, PrincipalDID: lookup.PrincipalDID,
-				HomeTenantID: "sgp", RoutingVersion: 1,
+				PrincipalType:       lookup.PrincipalType,
+				PrincipalDID:        lookup.PrincipalDID,
+				CountryShardID:      directorytest.ShardOf("sgp"),
+				CountryShardVersion: 1,
 			})
 		}))
 	t.Cleanup(directory.Close)
@@ -305,7 +303,7 @@ func TestRelayListPostsAnswersRepeatItemsIntegration(t *testing.T) {
 		first.Repeat.OriginalPostID != postsspec.PostID(original) ||
 		first.Repeat.OriginalOwnerHubUserDID != hubspec.HubUserDID(dbvalue.FormatUUID(originalOwner)) ||
 		string(first.Repeat.OriginalOwnerHandle) != originalHandle ||
-		first.Repeat.OriginalOwnerTenantID != "deu" {
+		first.Repeat.OriginalOwnerCountryShardID != 102 {
 		t.Fatalf("repeat item = %+v", first)
 	}
 	if !second.Valid() || second.Type != postsspec.MeshPostListItemPost ||

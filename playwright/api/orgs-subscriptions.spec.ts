@@ -5,6 +5,7 @@ import { expectProblem, responseJSON } from "../lib/admin-api.ts";
 import type { TestTenant } from "../lib/admin-db.ts";
 import { openTenantSession } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
+import { orgShardSQL } from "../lib/country-shard-sql.ts";
 import { deleteOrgVerificationRecord } from "../lib/dev-dns.ts";
 import {
   addOrgMember,
@@ -90,10 +91,12 @@ function suspend(org: SignedUpOrg): void {
 function fillSeats(org: SignedUpOrg, count: number): void {
   orgSQL(
     `INSERT INTO vetchium.org_users (
-       org_user_id, org_did, email_address, org_user_state, preferred_language
+       org_user_id, org_did, email_address, org_user_state, preferred_language,
+       country_shard_id
      )
      SELECT gen_random_uuid(), d.org_did,
-            'filler-' || n || '@${org.domain}', 'active', 'en-US'
+            'filler-' || n || '@${org.domain}', 'active', 'en-US',
+            d.country_shard_id
      FROM vetchium.org_domains AS d, generate_series(1, ${count}) AS n
      WHERE d.domain = '${org.domain}'`,
   );
@@ -343,7 +346,7 @@ test("a plan change reads seats committed while waiting for the Org lock", async
         )
         .toBeGreaterThan(0);
       await session.run(
-        `INSERT INTO vetchium.org_users(org_user_id,org_did,email_address,org_user_state,preferred_language) SELECT gen_random_uuid(),${did},'lock-'||n||'@${org.domain}','active','en-US' FROM generate_series(1,5) n; COMMIT;`,
+        `INSERT INTO vetchium.org_users(org_user_id,org_did,email_address,org_user_state,preferred_language,country_shard_id) SELECT gen_random_uuid(),${did},'lock-'||n||'@${org.domain}','active','en-US',${orgShardSQL(did)} FROM generate_series(1,5) n; COMMIT;`,
       );
       await expectProblem(await pending, 409, exceedsTarget);
       expect((await subscription(api, owner)).plan_oid).toBe("org-gold-tier");

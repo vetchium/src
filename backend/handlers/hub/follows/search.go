@@ -33,7 +33,7 @@ func SearchUsers(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		ctx := r.Context()
-		if _, ok := s.Regions.Region(string(request.Region)); !ok {
+		if _, ok := s.Countries.Tenant(string(request.Region)); !ok {
 			s.ValidationFailed(ctx, w, []string{"region"})
 			return
 		}

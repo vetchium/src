@@ -17,7 +17,7 @@ import type { PipelineStage } from "typespec/orgs/hiring/pipelines";
 import type { OrgOpening } from "typespec/orgs/openings/types";
 import { expectProblem } from "../lib/admin-api.ts";
 import {
-  globalSQLScalar,
+  moveGlobalPrincipal,
   sqlLiteral,
   type TestTenant,
 } from "../lib/admin-db.ts";
@@ -1277,12 +1277,7 @@ for (const verb of ["give", "decline"] as const) {
       );
       expect(asked.status(), await asked.text()).toBe(200);
       const setHome = (tenant: TestTenant) =>
-        globalSQLScalar(
-          `UPDATE vetchium.org_principals
-         SET home_tenant_id = ${sqlLiteral(tenant)},
-           routing_version = routing_version + 1
-         WHERE org_did = ${sqlLiteral(world.did)}::uuid`,
-        );
+        moveGlobalPrincipal("org", world.did, tenant);
       const key = hubIdempotencyKey();
       setHome("deu");
       try {

@@ -9,6 +9,20 @@ var RateLimitExceededError = Details{
 	Detail: "Too many requests have been made",
 }
 
+var AccountLookupUnavailableError = Details{
+	Type:   "vetchium-problem-details/account-lookup-unavailable",
+	Title:  "Account lookup unavailable",
+	Status: 503,
+	Detail: "Accounts cannot be looked up now. Try again later.",
+}
+
+var SignupCountryNotAvailableError = Details{
+	Type:   "vetchium-problem-details/signup-country-not-available",
+	Title:  "Signup country not available",
+	Status: 403,
+	Detail: "This location does not accept signup for that country. Try again later.",
+}
+
 var InvalidPaginationKeyError = Details{
 	Type:   "vetchium-problem-details/invalid-pagination-key",
 	Title:  "Invalid pagination key",

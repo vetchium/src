@@ -15,8 +15,13 @@ import type {
   ListContactsResponse,
 } from "typespec/orgs/marketplace/contacts/contacts";
 import { expectProblem } from "../lib/admin-api.ts";
-import { sqlLiteral, sqlScalarForTenant } from "../lib/admin-db.ts";
+import {
+  accountCountryShardID,
+  sqlLiteral,
+  sqlScalarForTenant,
+} from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
+import { orgShardSQL } from "../lib/country-shard-sql.ts";
 import {
   cleanupApplicant,
   seedApplicant,
@@ -476,8 +481,10 @@ test("contact retention worker removes contacts inactive for 730 days and prunes
 
       // Seed an old creation row older than yesterday to test pruning
       orgSQL(
-        `INSERT INTO vetchium.org_contact_creations (org_did, created_on, created)
-         VALUES ('${orgDid}', (now() AT TIME ZONE 'UTC')::date - 5, 10)
+        `INSERT INTO vetchium.org_contact_creations (org_did, created_on, created,
+           country_shard_id)
+         VALUES ('${orgDid}', (now() AT TIME ZONE 'UTC')::date - 5, 10,
+           ${orgShardSQL(`'${orgDid}'`)})
          ON CONFLICT DO NOTHING`,
         provider.tenant,
       );
@@ -591,6 +598,16 @@ test("the agency chat-requests switch reaches the agency, and hub-account-delete
       const accountDeletedEvent: DeliverEventRequest = {
         event_id: randomUUID(),
         kind: HubAccountDeletedKind,
+        source_country_shard_id: accountCountryShardID(
+          applicant.tenant,
+          "hub",
+          applicant.did,
+        ),
+        destination_country_shard_id: accountCountryShardID(
+          provider.tenant,
+          "org",
+          orgDid,
+        ),
         destination_principal_type: "org",
         destination_principal_did: orgDid,
         aggregate_type: HubAccountAggregate,
@@ -785,6 +802,16 @@ test("a deleted Hub account leaves a Contact with a conversation read-only and i
         {
           event_id: randomUUID(),
           kind: HubAccountDeletedKind,
+          source_country_shard_id: accountCountryShardID(
+            applicant.tenant,
+            "hub",
+            applicant.did,
+          ),
+          destination_country_shard_id: accountCountryShardID(
+            provider.tenant,
+            "org",
+            orgDid,
+          ),
           destination_principal_type: "org",
           destination_principal_did: orgDid,
           aggregate_type: HubAccountAggregate,

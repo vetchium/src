@@ -10,6 +10,7 @@ import (
 	adminauthn "backend/internal/admin/auth"
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
+	"backend/internal/handlerauth"
 	"backend/internal/middleware"
 )
 
@@ -20,13 +21,14 @@ func SetPreferredLanguage(s *adminruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.AdminIdentityFromContext(r.Context())
-		_, err := s.Queries.SetAdminPreferredLanguage(
-			r.Context(), sqlc.SetAdminPreferredLanguageParams{
-				AdminUserID:       identity.UserID,
-				PreferredLanguage: string(request.PreferredLanguage),
-				TenantID:          s.TenantID,
-			},
-		)
+		_, err := handlerauth.Statement(r.Context(), s, 0,
+			func(q sqlc.Querier) (int64, error) {
+				return q.SetAdminPreferredLanguage(r.Context(), sqlc.SetAdminPreferredLanguageParams{
+					AdminUserID:       identity.UserID,
+					PreferredLanguage: string(request.PreferredLanguage),
+					TenantID:          s.TenantID,
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "set preferred language", err)
 			return
@@ -42,13 +44,14 @@ func SetDisplayName(s *adminruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.AdminIdentityFromContext(r.Context())
-		updated, err := s.Queries.SetAdminDisplayName(
-			r.Context(), sqlc.SetAdminDisplayNameParams{
-				TargetAdminUserID: identity.UserID,
-				DisplayName:       string(request.DisplayName),
-				TenantID:          s.TenantID,
-			},
-		)
+		updated, err := handlerauth.Statement(r.Context(), s, 0,
+			func(q sqlc.Querier) (int64, error) {
+				return q.SetAdminDisplayName(r.Context(), sqlc.SetAdminDisplayNameParams{
+					TargetAdminUserID: identity.UserID,
+					DisplayName:       string(request.DisplayName),
+					TenantID:          s.TenantID,
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "set admin display name", err)
 			return

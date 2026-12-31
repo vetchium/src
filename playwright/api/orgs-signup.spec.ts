@@ -12,6 +12,7 @@ import {
   setOrgVerificationRecord,
   uniqueOrgDomain,
 } from "../lib/dev-dns.ts";
+import { DEFAULT_COUNTRY } from "../lib/hub-signup.ts";
 import {
   cleanupOrg,
   OrgsAPI,
@@ -20,9 +21,12 @@ import {
   orgPassword,
   orgSQL,
   orgsIdempotencyKey,
+  recordValue,
   requestOrgSignup,
   signupOrg,
+  signupToken,
 } from "../lib/orgs-api.ts";
+import { apiOrigin } from "../lib/portals.ts";
 
 const invalidJSON = "vetchium-problem-details/invalid-json";
 const validationFailed = "vetchium-problem-details/validation-failed";
@@ -46,7 +50,6 @@ test.describe("Org signup in reserved TLDs", () => {
           {
             signup_token: pending.token,
             org_display_name: "Unchecked Org",
-            org_country: "SG",
             accepted_terms_version: currentTermsVersion,
             password: orgPassword(),
           },
@@ -104,7 +107,11 @@ test.describe("Org signup request", () => {
     const domain = uniqueOrgDomain();
     const emailAddress = `it@${domain}`;
     const key = orgsIdempotencyKey();
-    const body = { email_address: emailAddress, preferred_language: "ta" };
+    const body = {
+      email_address: emailAddress,
+      preferred_language: "ta",
+      data_country: "SG",
+    };
     try {
       expect(
         (
@@ -143,7 +150,11 @@ test.describe("Org signup request", () => {
       await expectProblem(
         await api.post(
           "/request-signup",
-          { email_address: emailAddress, preferred_language: "en-US" },
+          {
+            email_address: emailAddress,
+            preferred_language: "en-US",
+            data_country: "SG",
+          },
           { idempotencyKey: orgsIdempotencyKey() },
         ),
         403,
@@ -153,7 +164,11 @@ test.describe("Org signup request", () => {
     await expectProblem(
       await api.post(
         "/request-signup",
-        { email_address: "it@localhost", preferred_language: "fr-FR" },
+        {
+          email_address: "it@localhost",
+          preferred_language: "fr-FR",
+          data_country: "SG",
+        },
         { idempotencyKey: orgsIdempotencyKey() },
       ),
       400,
@@ -164,6 +179,7 @@ test.describe("Org signup request", () => {
       await api.post("/request-signup", {
         email_address: `it@${uniqueOrgDomain()}`,
         preferred_language: "en-US",
+        data_country: "SG",
       }),
       400,
       validationFailed,
@@ -208,7 +224,6 @@ test.describe("Org signup completion", () => {
       const completion = {
         signup_token: pending.token,
         org_display_name: "  Acme Test  ",
-        org_country: "SG",
         accepted_terms_version: currentTermsVersion,
         password,
       };
@@ -262,7 +277,7 @@ test.describe("Org signup completion", () => {
            JOIN vetchium.org_users u USING (org_did)
            WHERE d.domain = '${domain}'`,
         ),
-      ).toBe("Acme Test|SG|en-US|active|active");
+      ).toBe(`Acme Test|${pending.dataCountry}|en-US|active|active`);
       expect(
         orgSQL(
           `SELECT a.terms_version || '|' || u.email_address
@@ -302,7 +317,6 @@ test.describe("Org signup completion", () => {
           {
             signup_token: rival.token,
             org_display_name: "Rival",
-            org_country: "SG",
             accepted_terms_version: currentTermsVersion,
             password: orgPassword(),
           },
@@ -318,6 +332,7 @@ test.describe("Org signup completion", () => {
             {
               email_address: `late@${domain}`,
               preferred_language: "en-US",
+              data_country: DEFAULT_COUNTRY[api.tenant],
             },
             { idempotencyKey: orgsIdempotencyKey() },
           ),
@@ -348,7 +363,6 @@ test.describe("Org signup completion", () => {
           {
             signup_token: rival.token,
             org_display_name: "Rival",
-            org_country: "SG",
             accepted_terms_version: currentTermsVersion,
             password: orgPassword(),
           },
@@ -371,7 +385,6 @@ test.describe("Org signup completion", () => {
       {
         signup_token: "b".repeat(64),
         org_display_name: "Acme",
-        org_country: "SG",
         accepted_terms_version: currentTermsVersion,
         password: orgPassword(),
       },
@@ -384,7 +397,6 @@ test.describe("Org signup completion", () => {
         {
           signup_token: "short",
           org_display_name: " ",
-          org_country: "sg",
           accepted_terms_version: "2020-01-01",
           password: "short",
         },
@@ -395,7 +407,6 @@ test.describe("Org signup completion", () => {
       [
         "signup_token",
         "org_display_name",
-        "org_country",
         "accepted_terms_version",
         "password",
       ],
@@ -423,7 +434,11 @@ test("signup fails closed while login stays local when the directory is unreacha
     await expectProblem(
       await api.post(
         "/request-signup",
-        { email_address: `it@${domain}`, preferred_language: "en-US" },
+        {
+          email_address: `it@${domain}`,
+          preferred_language: "en-US",
+          data_country: "SG",
+        },
         { idempotencyKey: orgsIdempotencyKey() },
       ),
       503,
@@ -443,9 +458,11 @@ test("signup fails closed while login stays local when the directory is unreacha
     const tokenHash = createHash("sha256").update(token).digest("hex");
     orgSQL(
       `INSERT INTO vetchium.org_signup_requests (org_signup_request_id,
-         email_address, domain, preferred_language, verification_token,
-         token_hash, expires_at)
-       VALUES (gen_random_uuid(), 'it@${domain}', '${domain}', 'en-US',
+         email_address, domain, preferred_language, data_country,
+         country_shard_id, verification_token, token_hash, expires_at)
+       VALUES (gen_random_uuid(), 'it@${domain}', '${domain}', 'en-US', 'IN',
+         (SELECT country_shard_id FROM vetchium.country_shards
+          WHERE data_country = 'IN' AND tenant_id = 'ind1'),
          'aaaaaaaaaaaaaaaaaaaaaaaaaa', decode('${tokenHash}', 'hex'),
          now() + interval '1 hour')`,
       "ind1",
@@ -456,7 +473,6 @@ test("signup fails closed while login stays local when the directory is unreacha
         {
           signup_token: token,
           org_display_name: "Offline",
-          org_country: "SG",
           accepted_terms_version: currentTermsVersion,
           password: orgPassword(),
         },
@@ -484,7 +500,6 @@ test("completion rechecks whether the requested domain has been blocked", async 
     const body: CompleteSignupRequest = {
       signup_token: pending.token,
       org_display_name: "Blocked after request",
-      org_country: "SG",
       accepted_terms_version: currentTermsVersion,
       password: orgPassword(),
     };
@@ -500,5 +515,131 @@ test("completion rechecks whether the requested domain has been blocked", async 
     );
     await deleteOrgVerificationRecord(domain);
     cleanupOrg(domain);
+  }
+});
+
+test("a tenant refuses a data country that it does not hold", async ({
+  request,
+}) => {
+  const domain = uniqueOrgDomain();
+  try {
+    await expectProblem(
+      await new OrgsAPI(request, "sgp").requestSignup({
+        email_address: `it@${domain}`,
+        preferred_language: "en-US",
+        data_country: "IN",
+      }),
+      403,
+      "vetchium-problem-details/signup-country-not-available",
+    );
+    expect(await orgEmailCount(`it@${domain}`)).toBe(0);
+  } finally {
+    cleanupOrg(domain);
+  }
+});
+
+// sgp holds Singapore and Malaysia, each a country_shard of its own.
+// Housekeeping prunes an ended request at any moment, so only live ones count.
+function orgSignupRows(emailAddress: string): string {
+  return orgSQL(
+    `SELECT string_agg(data_country || ':' ||
+         (country_shard_id = (SELECT country_shard_id
+            FROM vetchium.country_shards AS s
+            WHERE s.data_country = r.data_country
+              AND s.tenant_id = 'sgp'))::text, ',' ORDER BY created_at)
+     FROM vetchium.org_signup_requests AS r
+     WHERE email_address = '${emailAddress}' AND active`,
+  );
+}
+
+test("a repeat with another country replaces the pending Org signup", async ({
+  request,
+}) => {
+  const api = new OrgsAPI(request);
+  const domain = uniqueOrgDomain();
+  const emailAddress = `it@${domain}`;
+  const ask = async (data_country: "SG" | "MY", emails: number) => {
+    const response = await api.requestSignup({
+      email_address: emailAddress,
+      preferred_language: "en-US",
+      data_country,
+    });
+    expect(response.status(), await response.text()).toBe(202);
+    await expect
+      .poll(() => orgEmailCount(emailAddress), { timeout: 15_000 })
+      .toBe(emails);
+    const link = await orgEmailText(request, emailAddress, "Complete");
+    const dns = await orgEmailText(request, emailAddress, "DNS record");
+    return { token: signupToken(link, "sgp"), value: recordValue(dns) };
+  };
+  try {
+    const first = await ask("SG", 2);
+    const second = await ask("MY", 4);
+    expect(second.token).not.toBe(first.token);
+    expect(orgSignupRows(emailAddress)).toBe("MY:true");
+    expect(
+      orgSQL(
+        `SELECT count(*) FROM vetchium.audit_events AS a
+         JOIN vetchium.country_shards AS s USING (country_shard_id)
+         WHERE a.action = 'org.signup.superseded'
+           AND a.payload->>'data_country' = 'SG' AND s.data_country = 'SG'
+           AND a.idempotency_key IN (
+             SELECT idempotency_key FROM vetchium.audit_events
+             WHERE action = 'org.signup.requested'
+               AND payload->>'domain' = '${domain}')`,
+      ),
+    ).toBe("1");
+    expect(
+      (
+        await request.post(`${apiOrigin("sgp")}/api/orgs/get-signup-details`, {
+          data: { signup_token: first.token },
+        })
+      ).status(),
+    ).toBe(401);
+    await setOrgVerificationRecord(domain, [second.value]);
+    const completed = await api.completeSignup({
+      signup_token: second.token,
+      org_display_name: "Moved Country",
+      accepted_terms_version: currentTermsVersion,
+      password: orgPassword(),
+    });
+    expect(completed.status(), await completed.text()).toBe(201);
+    expect(
+      orgSQL(
+        `SELECT o.country || ':' || s.data_country FROM vetchium.orgs AS o
+         JOIN vetchium.country_shards AS s USING (country_shard_id)
+         JOIN vetchium.org_domains AS d ON d.org_did = o.org_did
+         WHERE d.domain = '${domain}'`,
+      ),
+    ).toBe("MY:MY");
+  } finally {
+    await deleteOrgVerificationRecord(domain);
+    cleanupOrg(domain);
+  }
+});
+
+test("parallel Org requests with two countries leave one live signup", async ({
+  request,
+}) => {
+  const api = new OrgsAPI(request);
+  const domains = Array.from({ length: 5 }, () => uniqueOrgDomain());
+  try {
+    await Promise.all(
+      domains.flatMap((domain) =>
+        (["SG", "MY"] as const).map(async (data_country) => {
+          const response = await api.requestSignup({
+            email_address: `it@${domain}`,
+            preferred_language: "en-US",
+            data_country,
+          });
+          expect(response.status(), await response.text()).toBe(202);
+        }),
+      ),
+    );
+    for (const domain of domains) {
+      expect(orgSignupRows(`it@${domain}`)).toMatch(/^(SG|MY):true$/);
+    }
+  } finally {
+    for (const domain of domains) cleanupOrg(domain);
   }
 });

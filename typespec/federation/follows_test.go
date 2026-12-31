@@ -39,13 +39,13 @@ func TestFollowSetPayload(t *testing.T) {
 	t.Parallel()
 	valid := HubFollowSetPayload{
 		FollowerHubUserDID: followDID, FollowerHandle: "abcde000-123456789ab",
-		FollowerTenantID: "sgp", FolloweeHubUserDID: followDID, FollowSeq: 1,
+		FollowerCountryShardID: 101, FolloweeHubUserDID: followDID, FollowSeq: 1,
 	}
 	if got := valid.Validate(); len(got) != 0 {
 		t.Fatalf("valid payload rejected: %v", got)
 	}
 	want := []string{
-		"follower_hub_user_did", "follower_handle", "follower_tenant_id",
+		"follower_hub_user_did", "follower_handle", "follower_country_shard_id",
 		"followee_hub_user_did", "follow_seq",
 	}
 	if got := (HubFollowSetPayload{}).Validate(); !reflect.DeepEqual(got, want) {
@@ -93,13 +93,13 @@ func TestFollowEndedAndRelationshipPayloads(t *testing.T) {
 	}
 	changed := HubRelationshipChangedPayload{
 		OwnerHubUserDID: followDID, OwnerHandle: "abcde000-123456789ab",
-		OwnerTenantID: "deu", RemoteHubUserDID: followDID, Blocked: true,
+		OwnerCountryShardID: 102, RemoteHubUserDID: followDID, Blocked: true,
 		FollowerSeq: 3,
 	}
 	if got := changed.Validate(); len(got) != 0 {
 		t.Fatalf("valid changed rejected: %v", got)
 	}
-	want = []string{"owner_hub_user_did", "owner_handle", "owner_tenant_id", "remote_hub_user_did"}
+	want = []string{"owner_hub_user_did", "owner_handle", "owner_country_shard_id", "remote_hub_user_did"}
 	if got := (HubRelationshipChangedPayload{}).Validate(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("changed fields: %v", got)
 	}
@@ -113,19 +113,19 @@ func TestTimelinePostAddedPayload(t *testing.T) {
 	t.Parallel()
 	valid := HubTimelinePostAddedPayload{
 		AuthorHubUserDID: followDID, AuthorHandle: "abcde000-123456789ab",
-		AuthorTenantID: "sgp", PostID: "0123456789abcdefghij0123456789abcdefghij",
+		AuthorCountryShardID: 101, PostID: "0123456789abcdefghij0123456789abcdefghij",
 		PostCreatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 	}
 	if got := valid.Validate(); len(got) != 0 {
 		t.Fatalf("valid payload rejected: %v", got)
 	}
-	want := []string{"author_hub_user_did", "author_handle", "author_tenant_id", "post_id", "post_created_at"}
+	want := []string{"author_hub_user_did", "author_handle", "author_country_shard_id", "post_id", "post_created_at"}
 	if got := (HubTimelinePostAddedPayload{}).Validate(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("fields: %v", got)
 	}
 	valid.RepeatOf = &HubTimelineRepeatOf{
 		OwnerHubUserDID: followDID, OwnerHandle: "abcde000-123456789ab",
-		OwnerTenantID: "usa1", PostID: valid.PostID,
+		OwnerCountryShardID: 103, PostID: valid.PostID,
 	}
 	if got := valid.Validate(); len(got) != 0 {
 		t.Fatalf("valid repeat rejected: %v", got)
@@ -133,7 +133,7 @@ func TestTimelinePostAddedPayload(t *testing.T) {
 	valid.RepeatOf = &HubTimelineRepeatOf{}
 	want = []string{
 		"repeat_of.owner_hub_user_did", "repeat_of.owner_handle",
-		"repeat_of.owner_tenant_id", "repeat_of.post_id",
+		"repeat_of.owner_country_shard_id", "repeat_of.post_id",
 	}
 	if got := valid.Validate(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("repeat fields: %v", got)

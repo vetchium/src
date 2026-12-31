@@ -11,13 +11,17 @@ import (
 
 func validCommand() ExecuteCommandRequest {
 	return ExecuteCommandRequest{
-		CommandID:              "f4847331-5a4f-4eae-a5f4-cc131b0cd270",
-		CorrelationID:          "0d3b2a35-5f1c-4f5e-9d47-0a5b7f2e9c11",
-		Kind:                   "hub-apply-to-opening",
-		AuthorityPrincipalType: directory.PrincipalOrg,
-		AuthorityPrincipalDID:  "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
-		AggregateID:            "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
-		Payload:                json.RawMessage(`{"opening_number":7}`),
+		RelayCommandRequest: RelayCommandRequest{
+			CommandID:              "f4847331-5a4f-4eae-a5f4-cc131b0cd270",
+			CorrelationID:          "0d3b2a35-5f1c-4f5e-9d47-0a5b7f2e9c11",
+			Kind:                   "hub-apply-to-opening",
+			SourceCountryShardID:   101,
+			AuthorityPrincipalType: directory.PrincipalOrg,
+			AuthorityPrincipalDID:  "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
+			AggregateID:            "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
+			Payload:                json.RawMessage(`{"opening_number":7}`),
+		},
+		DestinationCountryShardID: 102,
 	}
 }
 
@@ -56,6 +60,12 @@ func TestExecuteCommandRequestValidation(t *testing.T) {
 		}, []string{"payload"}},
 		{"missing payload", func(r *ExecuteCommandRequest) { r.Payload = nil },
 			[]string{"payload"}},
+		{"source number", func(r *ExecuteCommandRequest) {
+			r.SourceCountryShardID = 100
+		}, []string{"source_country_shard_id"}},
+		{"destination number", func(r *ExecuteCommandRequest) {
+			r.DestinationCountryShardID = 0
+		}, []string{"destination_country_shard_id"}},
 		{"several", func(r *ExecuteCommandRequest) {
 			r.CommandID = ""
 			r.Payload = json.RawMessage(`null`)

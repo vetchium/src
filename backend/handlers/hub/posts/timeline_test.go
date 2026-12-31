@@ -12,9 +12,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	directoryspec "github.com/vetchium/src/typespec/directory"
 	hubspec "github.com/vetchium/src/typespec/hub"
 	postsspec "github.com/vetchium/src/typespec/hub/posts"
+	"github.com/vetchium/src/typespec/problem"
 
+	"backend/internal/countryshards"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	hubruntime "backend/internal/hub"
@@ -53,14 +56,57 @@ func (timelineQueries) ListHubLiveRepeatTargets(
 	return nil, nil
 }
 
+// testNumbers is the number that stands for the accounts of each tenant.
+var testNumbers = map[string]int32{"sgp": 101, "deu": 102, "ind1": 104}
+
+// shardDirectory is a directory whose list of numbers a test can change.
+type shardDirectory struct {
+	shards []directoryspec.CountryShard
+}
+
+func (d *shardDirectory) ListCountryShards(
+	context.Context, directoryspec.ListCountryShardsRequest,
+) (directoryspec.ListCountryShardsResponse, *problem.Details, error) {
+	return directoryspec.ListCountryShardsResponse{CountryShards: d.shards},
+		nil, nil
+}
+
+func (d *shardDirectory) put(number int32, tenant string, version int64) {
+	d.shards = append(d.shards, directoryspec.CountryShard{
+		CountryShardID: directoryspec.CountryShardID(number), DataCountry: "IN",
+		TenantID: directoryspec.TenantID(tenant), Version: version,
+	})
+}
+
+// loadedShards is a table of the tenant sgp that holds testNumbers.
+func loadedShards(t *testing.T) (*countryshards.Table, *shardDirectory) {
+	t.Helper()
+	directory := &shardDirectory{}
+	for tenant, number := range testNumbers {
+		directory.put(number, tenant, 1)
+	}
+	table := countryshards.NewTable(directory, nil, "sgp")
+	if err := table.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return table, directory
+}
+
+func testShards(t *testing.T) *countryshards.Table {
+	t.Helper()
+	table, _ := loadedShards(t)
+	return table
+}
+
 func timelineRow(did, handle, tenant, id string, at time.Time) sqlc.ListHubTimelineEntriesRow {
 	parsed, err := dbvalue.ParseUUID(did)
 	if err != nil {
 		panic(err)
 	}
 	return sqlc.ListHubTimelineEntriesRow{
-		AuthorHubUserDid: parsed, AuthorHandle: handle, AuthorTenantID: tenant,
-		PostID: id, EntryAt: dbvalue.Timestamp(at),
+		AuthorHubUserDid: parsed, AuthorHandle: handle,
+		AuthorCountryShardID: testNumbers[tenant],
+		PostID:               id, EntryAt: dbvalue.Timestamp(at),
 	}
 }
 
@@ -118,6 +164,7 @@ func TestReadTimelinePostsKeepsOrderAndDropsRemovedAndUnavailable(t *testing.T) 
 	s := &hubruntime.Server{
 		Queries: timelineQueries{},
 		Posts:   postsclient.NewRelay(server.URL, "credential", 2*time.Second),
+		Shards:  testShards(t),
 	}
 	viewer, err := dbvalue.ParseUUID(timelineViewerDID)
 	if err != nil {
@@ -186,9 +233,37 @@ func TestTimelineRefsGroupByAuthorTenant(t *testing.T) {
 		timelineRow(timelineDeuDID, "b", "deu", timelineID("b"), now),
 		timelineRow(timelineSgpDID, "a", "sgp", timelineID("c"), now),
 	}
-	groups := groupQuoteRefs(timelineRefs(rows))
-	if len(groups) != 2 || len(groups["sgp"]) != 2 || len(groups["deu"]) != 1 {
-		t.Fatalf("groups = %v", groups)
+	groups, unknown := groupQuoteRefs(timelineRefs(rows), testShards(t).Tenant)
+	if len(groups) != 2 || len(groups["sgp"]) != 2 || len(groups["deu"]) != 1 ||
+		len(unknown) != 0 {
+		t.Fatalf("groups = %v, unknown = %v", groups, unknown)
+	}
+}
+
+// A stored row keeps the number: it routes to the tenant that holds the number
+// when it is read, and a number the table does not know goes to no tenant.
+func TestTimelineRefsFollowANumberThatMoved(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	rows := []sqlc.ListHubTimelineEntriesRow{
+		timelineRow(timelineDeuDID, "b", "deu", timelineID("b"), now),
+		timelineRow(timelineSgpDID, "a", "unlisted", timelineID("a"), now),
+	}
+	rows[1].AuthorCountryShardID = 150
+	table, directory := loadedShards(t)
+	groups, unknown := groupQuoteRefs(timelineRefs(rows), table.Tenant)
+	if len(groups["deu"]) != 1 || len(unknown) != 1 {
+		t.Fatalf("before the move: groups = %v, unknown = %v", groups, unknown)
+	}
+
+	directory.shards = nil
+	directory.put(testNumbers["deu"], "usa1", 2)
+	if err := table.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	groups, _ = groupQuoteRefs(timelineRefs(rows), table.Tenant)
+	if len(groups["usa1"]) != 1 || len(groups["deu"]) != 0 {
+		t.Fatalf("after the move: groups = %v", groups)
 	}
 }
 
@@ -223,6 +298,7 @@ func TestReadQuotePostsKeepsReadablePostsBesideAnUnavailableOwner(t *testing.T) 
 	s := &hubruntime.Server{
 		Queries: timelineQueries{},
 		Posts:   postsclient.NewRelay(server.URL, "credential", 2*time.Second),
+		Shards:  testShards(t),
 	}
 	viewer, err := dbvalue.ParseUUID(timelineViewerDID)
 	if err != nil {
@@ -274,7 +350,7 @@ func repeatRow(
 	row := timelineRow(did, handle, tenant, id, at)
 	row.RepeaterHubUserDid = pgtype.UUID{Bytes: [16]byte{9}, Valid: true}
 	row.RepeaterHandle = dbvalue.Text(repeater)
-	row.RepeaterTenantID = dbvalue.Text("sgp")
+	row.RepeaterCountryShardID = pgtype.Int4{Int32: testNumbers["sgp"], Valid: true}
 	return row
 }
 
@@ -297,6 +373,7 @@ func TestReadTimelinePostsShapesRepeatEntries(t *testing.T) {
 	s := &hubruntime.Server{
 		Queries: hidingQueries{hidden: []string{timelineDeuDID}},
 		Posts:   postsclient.NewRelay(server.URL, "credential", 2*time.Second),
+		Shards:  testShards(t),
 	}
 	viewer, err := dbvalue.ParseUUID(timelineViewerDID)
 	if err != nil {

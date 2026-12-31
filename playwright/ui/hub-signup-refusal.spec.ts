@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { stubSignupDetails } from "../lib/hub-ui-stubs.ts";
-import { HUB_PORTAL } from "../lib/portals.ts";
+import { HUB_PORTAL, linkPlace } from "../lib/portals.ts";
 
-test("a signup completion policy refusal offers a new region choice", async ({
+test("a signup completion policy refusal offers to start signup again", async ({
   page,
 }) => {
   await stubSignupDetails(page);
@@ -18,17 +18,20 @@ test("a signup completion policy refusal offers a new region choice", async ({
     });
   });
   await page.goto(
-    `${HUB_PORTAL}/complete-signup?region=sgp&token=${"a".repeat(64)}`,
+    `${HUB_PORTAL}/complete-signup?${linkPlace("sgp")}&token=${"a".repeat(64)}`,
   );
   await page
     .getByLabel("Password", { exact: true })
+    .fill("A sufficiently long password!");
+  await page
+    .getByLabel("Confirm password")
     .fill("A sufficiently long password!");
   await page
     .getByRole("button", { name: "Create account", exact: true })
     .click();
   await expect(
     page.getByText(
-      "This region is not accepting signup for your country. Choose another region.",
+      "This location is not accepting signup for your country. Try again later.",
     ),
   ).toBeVisible();
   await page.getByRole("link", { name: "Start signup again" }).click();

@@ -1,3 +1,15 @@
+-- name: GetHubPasswordResetAccountShard :one
+-- The number of the account that CreateHubPasswordReset would write for.
+SELECT country_shard_id
+FROM vetchium.hub_users
+WHERE email_address = sqlc.arg(email_address)
+  AND hub_user_state = 'active';
+
+-- name: GetHubPasswordResetTokenShard :one
+SELECT country_shard_id
+FROM vetchium.hub_password_reset_tokens
+WHERE token_hash = $1;
+
 -- name: CreateHubPasswordReset :one
 WITH eligible_user AS (
     SELECT hub_user_did, email_address, preferred_language

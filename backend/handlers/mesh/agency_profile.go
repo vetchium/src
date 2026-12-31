@@ -139,17 +139,14 @@ func PeerReadAgencyProfile(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		resolved, details, err := s.Directory.ResolvePrincipal(r.Context(),
-			directoryspec.ResolvePrincipalRequest{
-				PrincipalType: directoryspec.PrincipalOrg,
-				PrincipalDID:  directoryspec.PrincipalDID(request.AgencyOrgDID),
-			})
-		if err != nil || (details != nil &&
-			details.Type != coordinatorproblem.DirectoryEntryNotFoundError.Type) {
-			listingTenantUnavailable(s, w, r, caller, err, details)
+		held, err := callerHolds(r.Context(), s, caller,
+			directoryspec.PrincipalOrg,
+			directoryspec.PrincipalDID(request.AgencyOrgDID))
+		if err != nil {
+			listingTenantUnavailable(s, w, r, caller, err, nil)
 			return
 		}
-		if details != nil || resolved.HomeTenantID != caller {
+		if !held {
 			s.Problem(r.Context(), w, orgsproblem.HubUserNotFoundError)
 			return
 		}

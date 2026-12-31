@@ -37,7 +37,7 @@ func RequestProfessionalEmailCode(s *hubruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:profile:request-professional-email-code",
+			s, w, r, identity.CountryShardID, "hub:profile:request-professional-email-code",
 			dbvalue.FormatUUID(identity.UserDID), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (
@@ -63,8 +63,18 @@ func RequestProfessionalEmailCode(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return zero, nil, err
 				}
-				ciphertext, err := credentials.Encrypt(
-					s.CredentialSubkey("outbox"), payload,
+				outboxKey, err := s.Keys.Subkey(
+					r.Context(), identity.CountryShardID, "outbox",
+				)
+				if err != nil {
+					return zero, nil, err
+				}
+				ciphertext, err := credentials.Encrypt(outboxKey, payload)
+				if err != nil {
+					return zero, nil, err
+				}
+				codeKey, err := s.Keys.Subkey(
+					r.Context(), identity.CountryShardID, "professional-email-code",
 				)
 				if err != nil {
 					return zero, nil, err
@@ -83,8 +93,7 @@ func RequestProfessionalEmailCode(s *hubruntime.Server) http.HandlerFunc {
 						HubUserDid:          identity.UserDID,
 						ChallengeID:         challengeID,
 						CodeHash: credentials.VerificationCodeHash(
-							s.CredentialSubkey("professional-email-code"),
-							dbvalue.FormatUUID(challengeID), code,
+							codeKey, dbvalue.FormatUUID(challengeID), code,
 						),
 						PayloadCiphertext: ciphertext,
 						TenantID:          s.TenantID,
@@ -136,7 +145,7 @@ func VerifyProfessionalEmailCode(s *hubruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:profile:verify-professional-email-code",
+			s, w, r, identity.CountryShardID, "hub:profile:verify-professional-email-code",
 			dbvalue.FormatUUID(identity.UserDID), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (
@@ -153,14 +162,20 @@ func VerifyProfessionalEmailCode(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return zero, nil, err
 				}
+				// The challenge is the account's own row, so it has its number.
+				codeKey, err := s.Keys.StoredSubkey(
+					r.Context(), identity.CountryShardID, "professional-email-code",
+				)
+				if err != nil {
+					return zero, nil, err
+				}
 				result, err := q.VerifyHubProfessionalEmailChallenge(
 					r.Context(), sqlc.VerifyHubProfessionalEmailChallengeParams{
 						ChallengeID:         challengeID,
 						ProfessionalEmailID: emailID,
 						HubUserDid:          identity.UserDID,
 						CodeHash: credentials.VerificationCodeHash(
-							s.CredentialSubkey("professional-email-code"),
-							dbvalue.FormatUUID(challengeID), request.Code,
+							codeKey, dbvalue.FormatUUID(challengeID), request.Code,
 						),
 						TenantID:       s.TenantID,
 						IdempotencyKey: dbvalue.Text(string(key)),

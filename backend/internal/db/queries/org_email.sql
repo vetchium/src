@@ -6,6 +6,7 @@ WITH candidate AS (
       AND failed_at IS NULL
       AND next_attempt_at <= now()
       AND (leased_until IS NULL OR leased_until <= now())
+      AND org_email_outbox.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY created_at, org_email_outbox_id
     LIMIT 1
     FOR UPDATE SKIP LOCKED
@@ -18,7 +19,8 @@ WITH candidate AS (
         SELECT org_email_outbox_id FROM candidate
     )
     RETURNING org_email_outbox_id, kind, recipient_email_address,
-        preferred_language, payload_ciphertext, attempt_count
+        preferred_language, payload_ciphertext, attempt_count,
+        country_shard_id
 ), audit AS (
     INSERT INTO vetchium.audit_events (
         tenant_id, action, entity_type, entity_id, actor_type, actor_id,
@@ -41,7 +43,8 @@ SELECT
     recipient_email_address,
     preferred_language,
     payload_ciphertext,
-    attempt_count
+    attempt_count,
+    country_shard_id
 FROM claimed;
 
 -- name: MarkOrgEmailSent :one
@@ -133,3 +136,11 @@ WITH updated AS (
     RETURNING audit_event_id
 )
 SELECT EXISTS (SELECT 1 FROM audit) AS marked;
+
+-- name: ListDueOrgEmailShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_email_outbox
+WHERE sent_at IS NULL
+  AND failed_at IS NULL
+  AND next_attempt_at <= now()
+  AND (leased_until IS NULL OR leased_until <= now());

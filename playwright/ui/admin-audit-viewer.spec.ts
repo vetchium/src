@@ -13,6 +13,7 @@ import {
   SEEDED_ADMIN_PASSWORD,
   test,
 } from "../lib/admin-fixtures.ts";
+import { hubShardSQL } from "../lib/country-shard-sql.ts";
 import { uniqueTestEmail } from "../lib/test-id.ts";
 
 test.use({ timezoneId: "Asia/Kolkata" });
@@ -146,8 +147,8 @@ test("audit viewer displays local times and safe details with next and previous 
   const ids = Array.from({ length: 26 }, () => randomUUID());
   try {
     const hub = seedActiveHubUser("sgp", email, "Audit Display Name");
-    sqlScalar(`INSERT INTO vetchium.audit_events (audit_event_id,tenant_id,action,entity_type,entity_id,actor_type,actor_id,source,payload,created_at)
-    SELECT id,'sgp','hub.profile.public-fields-set','hub_user',${sqlLiteral(hub.hubUserDID)},'hub_user',${sqlLiteral(hub.hubUserDID)},'hub-api','{"display_name":"Visible Name","email_address":"hidden@example.test","date_of_birth":"1990-01-01"}'::jsonb,'2026-01-15T12:00:00Z'::timestamptz FROM unnest(ARRAY[${ids.map(sqlLiteral).join(",")}]::uuid[]) AS id;`);
+    sqlScalar(`INSERT INTO vetchium.audit_events (audit_event_id,tenant_id,action,entity_type,entity_id,actor_type,actor_id,source,payload,created_at,country_shard_id)
+    SELECT id,'sgp','hub.profile.public-fields-set','hub_user',${sqlLiteral(hub.hubUserDID)},'hub_user',${sqlLiteral(hub.hubUserDID)},'hub-api','{"display_name":"Visible Name","email_address":"hidden@example.test","date_of_birth":"1990-01-01"}'::jsonb,'2026-01-15T12:00:00Z'::timestamptz,${hubShardSQL(`${sqlLiteral(hub.hubUserDID)}::uuid`)} FROM unnest(ARRAY[${ids.map(sqlLiteral).join(",")}]::uuid[]) AS id;`);
     await page.goto("/login?returnTo=%2Faudit-logs");
     await page
       .getByRole("textbox", { name: "Email address" })

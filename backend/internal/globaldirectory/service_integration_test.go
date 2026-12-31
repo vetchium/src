@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
@@ -26,6 +28,7 @@ func TestDirectoryCommandProtocolIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
+	seedShards(t, pool)
 	reset := func() {
 		t.Helper()
 		_, err := pool.Exec(ctx, `TRUNCATE
@@ -49,7 +52,7 @@ func TestDirectoryCommandProtocolIntegration(t *testing.T) {
 	first := directoryspec.ReserveHubPrincipalRequest{
 		CommandID:  "4569b853-4778-4e67-a635-5f41b06585f5",
 		HubUserDID: "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
-		Handle:     "abcde000-0123456789a", HomeTenantID: "ind1",
+		Handle:     "abcde000-0123456789a", CountryShardID: directorytest.ShardOf("ind1"),
 		ProvisioningExpiresAt: time.Now().UTC().Add(time.Hour),
 		AccountEmailDigest:    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
 		DigestKeyID:           "909577e87ebd5395",
@@ -79,7 +82,7 @@ func TestDirectoryCommandProtocolIntegration(t *testing.T) {
 	activated, err := service.ActivateHubPrincipal(ctx, "ind1", activation)
 	assertSuccess(t, activated, err, directoryspec.PrincipalActive)
 	resolved, err := service.ResolveProfileSlug(ctx, string(first.Handle))
-	if err != nil || resolved.HomeTenantID != "ind1" ||
+	if err != nil || resolved.CountryShardID != directorytest.ShardOf("ind1") ||
 		resolved.Kind != directoryspec.ProfileSlugKindHandle {
 		t.Fatalf("resolved handle = %+v, err = %v", resolved, err)
 	}
@@ -125,7 +128,7 @@ func TestDirectoryCommandProtocolIntegration(t *testing.T) {
 	second := directoryspec.ReserveHubPrincipalRequest{
 		CommandID:  "905c6bd6-6b12-4192-a16c-76f0bf00403e",
 		HubUserDID: "018f7e32-7b5a-7d31-8fd0-f7e2a852f145",
-		Handle:     "klmno000-0123456789c", HomeTenantID: "sgp",
+		Handle:     "klmno000-0123456789c", CountryShardID: directorytest.ShardOf("sgp"),
 		ProvisioningExpiresAt: time.Now().UTC().Add(time.Hour),
 		AccountEmailDigest:    "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
 		DigestKeyID:           "909577e87ebd5395",
@@ -170,7 +173,7 @@ func TestDirectoryCommandProtocolIntegration(t *testing.T) {
 	expired := directoryspec.ReserveHubPrincipalRequest{
 		CommandID:  "3129fe10-9132-431c-afaf-a60bd3767294",
 		HubUserDID: "018f7e32-7b5a-7d31-8fd0-f7e2a852f146",
-		Handle:     "pqrst000-0123456789d", HomeTenantID: "deu",
+		Handle:     "pqrst000-0123456789d", CountryShardID: directorytest.ShardOf("deu"),
 		ProvisioningExpiresAt: time.Now().UTC().Add(-time.Minute),
 		AccountEmailDigest:    "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
 		DigestKeyID:           "909577e87ebd5395",
@@ -180,7 +183,8 @@ func TestDirectoryCommandProtocolIntegration(t *testing.T) {
 		t, expiredOutcome, err,
 		"vetchium-problem-details/directory-state-conflict",
 	)
-	assertCounts(t, pool, 10, 5, 5)
+	// The wrong-tenant command above left no ledger row (CS-DIR-004).
+	assertCounts(t, pool, 9, 5, 5)
 
 	rows, err := pool.Query(ctx, `
         SELECT aggregate_version
@@ -316,10 +320,10 @@ func TestPrincipalResponse(t *testing.T) {
 	}
 	response := principalResponse(
 		did, "abcde000-0123456789a", dbvalue.Text("mary-jane"),
-		"ind1", 2, "active",
+		104, 2, "active",
 	)
 	if response.ProfileAlias == nil || *response.ProfileAlias != "mary-jane" ||
-		response.RoutingVersion != 2 {
+		response.CountryShardVersion != 2 {
 		t.Fatalf("response = %+v", response)
 	}
 }

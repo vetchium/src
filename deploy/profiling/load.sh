@@ -79,9 +79,9 @@ trap 'exit 129' HUP
 : "${PROFILING_REMOTE_DIR:?}" "${STATE:?}" "${REPORTS:?}"
 : "${MONITORING_NETWORK:?}"
 
-case "$SCENARIO" in mixed | seed-orgs | seed-hub | seed-pipeline) ;;
+case "$SCENARIO" in mixed | contention | seed-orgs | seed-hub | seed-pipeline) ;;
 *)
-	echo "SCENARIO must be mixed, seed-orgs, seed-hub, or seed-pipeline"
+	echo "SCENARIO must be mixed, contention, seed-orgs, seed-hub, or seed-pipeline"
 	exit 1
 	;;
 esac
@@ -112,7 +112,8 @@ ssh_to() {
 # changing the remote command line.
 env_args=()
 for name in RATE WARMUP HOLD SEED_VUS PREV_HUB_USERS PREV_ORGS \
-	OPENINGS_PER_ORG POSTS_PER_USER FOLLOWS_PER_USER APPLICATIONS_PER_USER; do
+	OPENINGS_PER_ORG POSTS_PER_USER FOLLOWS_PER_USER APPLICATIONS_PER_USER \
+	CONTENTION_REGION; do
 	value=${!name:-}
 	if [ -z "$value" ]; then continue; fi
 	if ! [[ $value =~ ^[A-Za-z0-9.]+$ ]]; then

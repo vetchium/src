@@ -4,7 +4,6 @@ import { HubAPI } from "../lib/hub-api.ts";
 import { login } from "../lib/hub-signup.ts";
 import { HUB_PORTAL } from "../lib/portals.ts";
 import {
-  chooseRegion,
   cleanupBrowserIdempotency,
   expect,
   type HubTestUser,
@@ -36,10 +35,9 @@ const heading = (page: Page, name: string) =>
   page.getByRole("heading", { name, exact: true });
 
 async function signIn(page: Page, user: HubTestUser) {
-  await page.goto(`${HUB_PORTAL}/login?region=sgp`);
+  await page.goto(`${HUB_PORTAL}/login`);
   await page.getByLabel("Email address").fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
-  await chooseRegion(page, "sgp");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();

@@ -23,7 +23,6 @@ const blockedLine = "You can't follow, reply to, or quote this user";
 async function signIn(page: Page, user: HubTestUser): Promise<void> {
   await routeTestKeys(page, user, /\/api\/hub\/follows\/follow$/);
   await page.goto(`${HUB_PORTAL}/login`);
-  await chooseRegion(page, user.tenant);
   await page.getByLabel("Email address").fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
   await page.getByRole("button", { name: "Sign in" }).click();

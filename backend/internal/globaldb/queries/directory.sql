@@ -3,26 +3,43 @@ SELECT
     p.hub_user_did,
     s.slug,
     s.kind,
-    p.home_tenant_id,
-    p.routing_version
+    p.country_shard_id,
+    c.version AS country_shard_version
 FROM vetchium.hub_profile_slugs AS s
 INNER JOIN vetchium.hub_principals AS p
     ON p.hub_user_did = s.hub_user_did
+INNER JOIN vetchium.country_shards AS c
+    ON c.country_shard_id = p.country_shard_id
 WHERE s.slug = sqlc.arg(slug)
   AND p.state = 'active';
 
 -- name: ResolveHubPrincipal :one
-SELECT hub_user_did, home_tenant_id, routing_version
-FROM vetchium.hub_principals
-WHERE hub_user_did = sqlc.arg(hub_user_did)
-  AND state = 'active';
+SELECT p.hub_user_did, p.country_shard_id, c.version AS country_shard_version
+FROM vetchium.hub_principals AS p
+INNER JOIN vetchium.country_shards AS c
+    ON c.country_shard_id = p.country_shard_id
+WHERE p.hub_user_did = sqlc.arg(hub_user_did)
+  AND p.state = 'active';
+
+-- The country_shard of an account and the tenant that holds it, which decides
+-- who may command the account.
+-- name: GetHubPrincipalShard :one
+SELECT p.country_shard_id, c.tenant_id
+FROM vetchium.hub_principals AS p
+INNER JOIN vetchium.country_shards AS c
+    ON c.country_shard_id = p.country_shard_id
+WHERE p.hub_user_did = sqlc.arg(hub_user_did);
+
+-- name: GetCountryShard :one
+SELECT country_shard_id, tenant_id
+FROM vetchium.country_shards
+WHERE country_shard_id = sqlc.arg(country_shard_id);
 
 -- name: GetPrincipal :one
 SELECT
     hub_user_did,
-    home_tenant_id,
+    country_shard_id,
     state,
-    routing_version,
     directory_version,
     provisioning_operation_id,
     provisioning_expires_at,
@@ -38,7 +55,7 @@ WHERE hub_user_did = sqlc.arg(hub_user_did);
 -- event names that tenant, whose signup the reservation belonged to.
 -- name: ReapExpiredHubPrincipalReservations :one
 WITH candidates AS MATERIALIZED (
-    SELECT hub_user_did, home_tenant_id, provisioning_operation_id
+    SELECT hub_user_did, country_shard_id, provisioning_operation_id
     FROM vetchium.hub_principals
     WHERE state = 'provisioning'
       AND provisioning_expires_at <= now()
@@ -72,7 +89,7 @@ WITH candidates AS MATERIALIZED (
         'global_directory.hub_principal_reservation_expired',
         'hub_principal',
         c.hub_user_did::text,
-        c.home_tenant_id,
+        shard.tenant_id,
         c.provisioning_operation_id,
         jsonb_build_object(
             'schema_version', 1,
@@ -84,6 +101,8 @@ WITH candidates AS MATERIALIZED (
         )
     FROM candidates AS c
     INNER JOIN deleted AS removed ON removed.hub_user_did = c.hub_user_did
+    INNER JOIN vetchium.country_shards AS shard
+        ON shard.country_shard_id = c.country_shard_id
 )
 SELECT count(*) FROM deleted;
 
@@ -91,7 +110,7 @@ SELECT count(*) FROM deleted;
 SELECT
     command_id,
     operation,
-    caller_tenant_id,
+    caller_country_shard_id,
     request_digest,
     response_status,
     response_body,
@@ -110,14 +129,13 @@ SELECT pg_advisory_xact_lock(
 -- name: ReserveHubPrincipal :one
 WITH principal AS (
     INSERT INTO vetchium.hub_principals (
-        hub_user_did, home_tenant_id, state, provisioning_operation_id,
+        hub_user_did, country_shard_id, state, provisioning_operation_id,
         provisioning_expires_at
     ) VALUES (
-        sqlc.arg(hub_user_did), sqlc.arg(home_tenant_id), 'provisioning',
+        sqlc.arg(hub_user_did), sqlc.arg(country_shard_id), 'provisioning',
         sqlc.arg(command_id), sqlc.arg(provisioning_expires_at)
     )
-    RETURNING hub_user_did, home_tenant_id, routing_version,
-        directory_version, state
+    RETURNING hub_user_did, country_shard_id, directory_version, state
 ), claim AS (
     INSERT INTO vetchium.hub_account_email_claims (
         email_digest, hub_user_did, state, command_id
@@ -135,8 +153,11 @@ WITH principal AS (
 )
 SELECT
     p.hub_user_did, h.slug AS handle, NULL::text AS profile_alias,
-    p.home_tenant_id, p.routing_version, p.directory_version, p.state
+    p.country_shard_id, c.version AS country_shard_version,
+    p.directory_version, p.state
 FROM principal AS p
+INNER JOIN vetchium.country_shards AS c
+    ON c.country_shard_id = p.country_shard_id
 CROSS JOIN handle AS h;
 
 -- Activates the principal and, in the same statement, its provisioning
@@ -150,7 +171,6 @@ WITH activated_principal AS (
         activated_at = now(), updated_at = now(),
         directory_version = directory_version + 1
     WHERE hub_principals.hub_user_did = sqlc.arg(hub_user_did)
-      AND home_tenant_id = sqlc.arg(caller_tenant_id)
       AND state = 'provisioning'
       AND provisioning_expires_at > now()
     RETURNING hub_user_did, directory_version
@@ -171,7 +191,6 @@ FROM activated_principal AS p;
 -- name: LockPrincipalForAlias :one
 SELECT
     p.hub_user_did,
-    p.home_tenant_id,
     p.state,
     p.alias_changed_at,
     p.directory_version,
@@ -210,11 +229,13 @@ SELECT
     p.hub_user_did,
     h.slug AS handle,
     a.slug AS profile_alias,
-    p.home_tenant_id,
-    p.routing_version,
+    p.country_shard_id,
+    c.version AS country_shard_version,
     p.directory_version,
     p.state
 FROM vetchium.hub_principals AS p
+INNER JOIN vetchium.country_shards AS c
+    ON c.country_shard_id = p.country_shard_id
 INNER JOIN vetchium.hub_profile_slugs AS h
     ON h.hub_user_did = p.hub_user_did AND h.kind = 'handle'
 LEFT JOIN vetchium.hub_profile_slugs AS a
@@ -223,10 +244,10 @@ WHERE p.hub_user_did = sqlc.arg(hub_user_did);
 
 -- name: InsertCommandResult :exec
 INSERT INTO vetchium.global_command_ledger (
-    command_id, operation, caller_tenant_id, request_digest,
+    command_id, operation, caller_country_shard_id, request_digest,
     response_status, response_body
 ) VALUES (
-    sqlc.arg(command_id), sqlc.arg(operation), sqlc.arg(caller_tenant_id),
+    sqlc.arg(command_id), sqlc.arg(operation), sqlc.arg(caller_country_shard_id),
     sqlc.arg(request_digest), sqlc.arg(response_status), sqlc.arg(response_body)
 );
 

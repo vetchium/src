@@ -28,9 +28,15 @@ import (
 // origin is the quoter, so only the quoter's home tenant reports on a quote.
 func RegisterEvents(registry *events.Registry) {
 	registry.Register(federationspec.HubPostQuotedKind, applyQuoted,
-		hubreplies.PayloadOrigin("quoter_hub_user_did"))
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubPostQuotedPayload) string {
+				return string(p.QuoterHubUserDID)
+			}))
 	registry.Register(federationspec.HubPostUnquotedKind, applyUnquoted,
-		hubreplies.PayloadOrigin("quoter_hub_user_did"))
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubPostUnquotedPayload) string {
+				return string(p.QuoterHubUserDID)
+			}))
 	// A quoted event delayed past an unquoted one must not record the quote
 	// again (PST-QTE-007).
 	registry.ShareWatermark(federationspec.HubPostUnquotedKind,
@@ -77,8 +83,9 @@ func applyQuoted(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	}
 	inserted, err := q.InsertHubPostQuote(ctx, sqlc.InsertHubPostQuoteParams{
 		TargetPostID: string(payload.TargetPostID), QuoterHubUserDid: quoter,
-		QuoterHandle: string(payload.QuoterHandle), QuoterTenantID: event.SourceTenantID,
-		QuotePostID: string(payload.QuotePostID),
+		QuoterHandle:         string(payload.QuoterHandle),
+		QuoterCountryShardID: event.SourceCountryShardID,
+		QuotePostID:          string(payload.QuotePostID),
 	})
 	if err != nil {
 		return fmt.Errorf("insert quote: %w", err)

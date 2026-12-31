@@ -33,6 +33,7 @@ import (
 	"backend/internal/handlerauth"
 	hubruntime "backend/internal/hub"
 	"backend/internal/middleware"
+	"backend/internal/shardtx"
 )
 
 const requestsPurpose = "hub:chat-requests:list"
@@ -278,6 +279,7 @@ func answerChatRequest(
 		AggregateID: federationspec.ContactAggregateID(answer.AgencyOrgDID, answer.HubUserDID),
 		Owner: commands.Owner{
 			Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(identity.UserDID),
+			CountryShardID: identity.CountryShardID,
 		},
 		IdempotencyKey: key,
 		RequestDigest:  digest,
@@ -305,13 +307,16 @@ func answerChatRequest(
 		}
 		// A replay, or the agency's event arriving first, finds nothing to
 		// change.
-		if _, err := s.Queries.SetHubAgencyPointerAnsweredRequest(r.Context(),
-			sqlc.SetHubAgencyPointerAnsweredRequestParams{
-				Request:      stored,
-				Accepted:     answered.State == contacts.ChatRequestAccepted,
-				HubUserDid:   identity.UserDID,
-				AgencyOrgDid: pointer.AgencyOrgDid,
-				TenantID:     s.TenantID,
+		if _, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+			func(q sqlc.Querier) (int64, error) {
+				return q.SetHubAgencyPointerAnsweredRequest(r.Context(),
+					sqlc.SetHubAgencyPointerAnsweredRequestParams{
+						Request:      stored,
+						Accepted:     answered.State == contacts.ChatRequestAccepted,
+						HubUserDid:   identity.UserDID,
+						AgencyOrgDid: pointer.AgencyOrgDid,
+						TenantID:     s.TenantID,
+					})
 			}); err != nil {
 			s.InternalError(r.Context(), w, "record answered request", err)
 			return federationspec.AgencyPointerRequest{}, false
@@ -523,7 +528,8 @@ func SendChatRequest(s *hubruntime.Server) http.HandlerFunc {
 				s.Problem(r.Context(), w, *refusal)
 				return
 			}
-			allowed, err := countChatRequestSend(r.Context(), s.DB, s.TenantID,
+			allowed, err := countChatRequestSend(r.Context(), s.DB,
+				identity.CountryShardID, s.TenantID,
 				identity.UserDID, key, now)
 			if err != nil {
 				s.InternalError(r.Context(), w, "count chat request", err)
@@ -558,6 +564,7 @@ func SendChatRequest(s *hubruntime.Server) http.HandlerFunc {
 			AggregateID: aggregate,
 			Owner: commands.Owner{
 				Type: commands.OwnerHubUser, ID: dbvalue.FormatUUID(identity.UserDID),
+				CountryShardID: identity.CountryShardID,
 			},
 			IdempotencyKey: key,
 			RequestDigest:  digest,
@@ -595,13 +602,16 @@ func SendChatRequest(s *hubruntime.Server) http.HandlerFunc {
 				s.InternalError(r.Context(), w, "encode sent request", err)
 				return
 			}
-			if _, err := s.Queries.RecordHubSentChatRequest(r.Context(),
-				sqlc.RecordHubSentChatRequestParams{
-					HubUserDid:        identity.UserDID,
-					AgencyOrgDid:      agencyDID,
-					AgencyDisplayName: agency.AgencyDisplayName,
-					AgencyDomain:      string(agency.AgencyDomain),
-					Request:           stored, TenantID: s.TenantID,
+			if _, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+				func(q sqlc.Querier) (int64, error) {
+					return q.RecordHubSentChatRequest(r.Context(),
+						sqlc.RecordHubSentChatRequestParams{
+							HubUserDid:        identity.UserDID,
+							AgencyOrgDid:      agencyDID,
+							AgencyDisplayName: agency.AgencyDisplayName,
+							AgencyDomain:      string(agency.AgencyDomain),
+							Request:           stored, TenantID: s.TenantID,
+						})
 				}); err != nil {
 				s.InternalError(r.Context(), w, "record sent request", err)
 				return
@@ -627,12 +637,13 @@ func SendChatRequest(s *hubruntime.Server) http.HandlerFunc {
 // again, so a retry after a failure that left no operation behind does not
 // spend the limit twice. It reports false once the day is full.
 func countChatRequestSend(
-	ctx context.Context, db *pgxpool.Pool, tenantID string, hubDID pgtype.UUID,
+	ctx context.Context, db *pgxpool.Pool, countryShardID int32,
+	tenantID string, hubDID pgtype.UUID,
 	key common.IdempotencyKey, now time.Time,
 ) (bool, error) {
 	year, month, date := now.UTC().Date()
 	day := pgtype.Date{Time: time.Date(year, month, date, 0, 0, 0, 0, time.UTC), Valid: true}
-	tx, err := db.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, db, countryShardID)
 	if err != nil {
 		return false, err
 	}

@@ -22,7 +22,7 @@ func RemovePicture(s *hubruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:profile:remove-picture",
+			s, w, r, identity.CountryShardID, "hub:profile:remove-picture",
 			dbvalue.FormatUUID(identity.UserDID), key, struct{}{},
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (

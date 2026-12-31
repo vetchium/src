@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import {
   IdempotencyKeyConflictError,
   RateLimitExceededError,
+  SignupCountryNotAvailableError,
 } from "typespec/problem/common";
 import {
   ApplicationExistsError,
@@ -92,6 +93,7 @@ import {
 // falling back to the generic message.
 export const problemKeys: Record<string, string> = {
   [SignupUnavailableError.type]: "errors.signupUnavailable",
+  [SignupCountryNotAvailableError.type]: "errors.signupCountryNotAvailable",
   [InvalidCredentialsError.type]: "errors.invalidCredentials",
   [HubUserDisabledError.type]: "errors.userDisabled",
   [SignupDomainNotAllowedError.type]: "errors.signupDomainNotAllowed",
@@ -171,6 +173,11 @@ export function APIErrorAlert({ error }: { error: unknown }) {
         )}
       />
     );
+  }
+  // The ingress rate limit answers without a problem body. Other 429s, such as
+  // a daily limit, name their problem.
+  if (error instanceof APIError && error.status === 429 && !error.problem) {
+    return <Alert type="error" showIcon title={t("errors.rateLimited")} />;
   }
   return (
     <SharedAPIErrorAlert

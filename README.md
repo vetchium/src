@@ -10,7 +10,8 @@
 A professional networking and jobs platform. Each region (`sgp`, `usa1`, `deu`,
 `ind1`) runs an isolated stack: database, object store, APIs, workers, and the
 Admin portal. The Hub and Orgs portals are one static site each, shared by all
-regions; the user picks the region at sign-in.
+regions. Sign-in finds the region from the Hub email address or the Org
+domain.
 
 ## Requirements
 
@@ -114,6 +115,16 @@ If a draft fails, `docker model logs` shows Model Runner's reason. Rerun
 read back from each region's database, so the list always matches what was
 seeded. `make dev-accounts` prints it again on a running stack. Every account
 uses the password `DevPassword123$`.
+
+Each Hub user and Org has a data country, which the printed list shows. A
+region's seeded accounts use two of them: `SG` and `MY` in `sgp`, `US` and `MX`
+in `usa1`, `DE` and `AT` in `deu`, `IN` and `NP` in `ind1`. Hub users 5 and 7 of each
+region's fixture and its second hiring company (`org2`) are in the second one.
+
+`config/country-table.json` (`config/ci/` for the tests) lists each data
+country with its location and region. The stack adds the rows to the global
+directory with `global-coordinator country-shards apply`, which only adds rows.
+`country-shards check` compares the two.
 
 The seeds give each region (`sgp`, `usa1`, `deu`, `ind1`) Admin users with
 each combination of access and state, eight Hub users

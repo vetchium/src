@@ -55,7 +55,7 @@ WITH previous AS (
     SELECT sqlc.arg(engagement_id), sqlc.arg(opening_number)::integer,
         sqlc.arg(org_did), sqlc.narg(owner_org_user_id)::uuid, 1
     WHERE sqlc.arg(expected_version)::integer = 0
-    ON CONFLICT (engagement_id, opening_number) DO NOTHING
+    ON CONFLICT (engagement_id, opening_number, country_shard_id) DO NOTHING
     RETURNING j.version, j.owner_org_user_id
 ), updated AS (
     UPDATE vetchium.org_job_owners AS j

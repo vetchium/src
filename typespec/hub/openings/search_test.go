@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/vetchium/src/typespec/common"
-	"github.com/vetchium/src/typespec/directory"
 	"github.com/vetchium/src/typespec/hub"
 	"github.com/vetchium/src/typespec/orgs"
 )
@@ -54,8 +53,10 @@ func TestSearchOpeningsRequestValidate(t *testing.T) {
 		{"limit 50", SearchOpeningsRequest{Limit: new(OpeningSearchPageSize(50))}, []string{}},
 		{"limit 0", SearchOpeningsRequest{Limit: new(OpeningSearchPageSize(0))}, []string{"limit"}},
 		{"limit 51", SearchOpeningsRequest{Limit: new(OpeningSearchPageSize(51))}, []string{"limit"}},
-		{"region", SearchOpeningsRequest{Region: new(directory.TenantID("usa1"))}, []string{}},
-		{"malformed region", SearchOpeningsRequest{Region: new(directory.TenantID("USA 1"))}, []string{"region"}},
+		{"home scope", SearchOpeningsRequest{Scope: new(ScopeHome)}, []string{}},
+		{"unknown scope", SearchOpeningsRequest{Scope: new(OpeningSearchScope("usa1"))}, []string{"scope"}},
+		{"long pagination key", SearchOpeningsRequest{PaginationKey: new(common.PaginationKey(strings.Repeat("k", 8192)))}, []string{}},
+		{"too long pagination key", SearchOpeningsRequest{PaginationKey: new(common.PaginationKey(strings.Repeat("k", 8193)))}, []string{"pagination_key"}},
 		{"sort newest", SearchOpeningsRequest{Sort: new(SortNewest)}, []string{}},
 		{"sort ideal job match", SearchOpeningsRequest{Sort: new(SortIdealJobMatch)}, []string{}},
 		{"unknown sort", SearchOpeningsRequest{Sort: new(OpeningSearchSort("relevance"))}, []string{"sort"}},
@@ -63,9 +64,9 @@ func TestSearchOpeningsRequestValidate(t *testing.T) {
 			"several fields at once",
 			SearchOpeningsRequest{
 				Keyword: new(OpeningSearchKeyword("g")), Limit: new(OpeningSearchPageSize(0)),
-				Region: new(directory.TenantID("X")),
+				Scope: new(OpeningSearchScope("x")),
 			},
-			[]string{"keyword", "limit", "region"},
+			[]string{"keyword", "limit", "scope"},
 		},
 	}
 	for _, test := range tests {
@@ -122,7 +123,7 @@ func TestSuggestOpeningOrgsRequest(t *testing.T) {
 		{"query 100 code points", SuggestOpeningOrgsRequest{Query: OrgSuggestionQuery(strings.Repeat("é", 100))}, []string{}},
 		{"query 101 code points", SuggestOpeningOrgsRequest{Query: OrgSuggestionQuery(strings.Repeat("é", 101))}, []string{"query"}},
 		{"query with NUL", SuggestOpeningOrgsRequest{Query: "ab\x00"}, []string{"query"}},
-		{"malformed region", SuggestOpeningOrgsRequest{Query: "ab", Region: new(directory.TenantID("1x"))}, []string{"region"}},
+		{"unknown scope", SuggestOpeningOrgsRequest{Query: "ab", Scope: new(OpeningSearchScope("1x"))}, []string{"scope"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -171,12 +172,12 @@ func TestSearchResponsesEncodeEmptyListsAsArrays(t *testing.T) {
 func TestSearchOpeningsRequestDecodesFlatFields(t *testing.T) {
 	t.Parallel()
 	var request SearchOpeningsRequest
-	body := `{"keyword":"go","region":"usa1","posted_within_days":7,"limit":5}`
+	body := `{"keyword":"go","scope":"home","posted_within_days":7,"limit":5}`
 	if err := json.Unmarshal([]byte(body), &request); err != nil {
 		t.Fatal(err)
 	}
-	if request.Keyword == nil || *request.Keyword != "go" || request.Region == nil ||
-		*request.Region != "usa1" || *request.PostedWithinDays != PostedWithinWeek ||
+	if request.Keyword == nil || *request.Keyword != "go" || request.Scope == nil ||
+		*request.Scope != ScopeHome || *request.PostedWithinDays != PostedWithinWeek ||
 		request.EffectiveLimit() != 5 {
 		t.Fatalf("decoded %+v", request)
 	}

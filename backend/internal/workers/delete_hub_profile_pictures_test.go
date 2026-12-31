@@ -21,12 +21,26 @@ type pictureQueriesStub struct {
 	retryErr  string
 }
 
-func (s *pictureQueriesStub) QueueExpiredHubProfilePictureUploads(_ context.Context, tenantID string) (int32, error) {
-	if tenantID != "sgp" {
+func (s *pictureQueriesStub) QueueExpiredHubProfilePictureUploads(
+	_ context.Context, arg sqlc.QueueExpiredHubProfilePictureUploadsParams,
+) (int32, error) {
+	if arg.TenantID != "sgp" || arg.CountryShardID != testShard {
 		return 0, errors.New("wrong tenant")
 	}
 	s.queued++
 	return 1, nil
+}
+
+func (s *pictureQueriesStub) ListExpiredHubProfilePictureUploadShards(
+	context.Context,
+) ([]int32, error) {
+	return []int32{testShard}, nil
+}
+
+func (s *pictureQueriesStub) ListDueHubProfilePictureDeletionShards(
+	context.Context,
+) ([]int32, error) {
+	return []int32{testShard}, nil
 }
 
 func (s *pictureQueriesStub) ClaimHubProfilePictureDeletion(
@@ -86,7 +100,8 @@ func TestPictureDeletionCompletesAndRetriesSafely(t *testing.T) {
 			store := &pictureStoreStub{err: tc.storeErr}
 			worker := &Worker{
 				pictureQueries: queries, pictureStore: store, tenantID: "sgp",
-				log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+				pictureWrite: directWrite[pictureDeletionQueries](queries),
+				log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 			}
 			if err := worker.deleteHubProfilePictures(context.Background()); err != nil {
 				t.Fatal(err)

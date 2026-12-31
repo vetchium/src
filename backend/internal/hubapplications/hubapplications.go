@@ -6,12 +6,10 @@
 package hubapplications
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -340,32 +338,26 @@ func ReadForApplicant(
 	return detail, nil
 }
 
+// OrgOrigin is the origin of hub-application-changed: the Org whose
+// application changed, which only its home tenant may report on.
+var OrgOrigin = events.PayloadOrigin(directoryspec.PrincipalOrg,
+	func(p *federationspec.HubApplicationChangedPayload) string {
+		return string(p.OrgDID)
+	})
+
 // Register adds the projection receiver to registry.
 func Register(registry *events.Registry) {
 	registry.Register(federationspec.HubApplicationChangedKind, Project,
 		OrgOrigin)
 	registry.Register(federationspec.HubApplicationRemovedKind, ProjectRemoval,
-		OrgOrigin)
+		events.PayloadOrigin(directoryspec.PrincipalOrg,
+			func(p *federationspec.HubApplicationRemovedPayload) string {
+				return string(p.OrgDID)
+			}))
 	// Removal carries a version after every change, so a change delayed past
 	// it is superseded instead of recreating the deleted row.
 	registry.ShareWatermark(federationspec.HubApplicationRemovedKind,
 		federationspec.HubApplicationChangedKind)
-}
-
-// OrgOrigin is the origin of hub-application-changed: the Org whose
-// application changed, which only its home tenant may report on.
-func OrgOrigin(event events.Event) (events.Principal, bool) {
-	var payload struct {
-		OrgDID string `json:"org_did"`
-	}
-	if json.Unmarshal(event.Payload, &payload) != nil {
-		return events.Principal{}, false
-	}
-	did, err := dbvalue.ParseUUID(payload.OrgDID)
-	if err != nil {
-		return events.Principal{}, false
-	}
-	return events.Principal{Type: directoryspec.PrincipalOrg, DID: did}, true
 }
 
 // Project writes the applicant's projection row. The receiver calls it only
@@ -378,11 +370,8 @@ func Project(ctx context.Context, tx pgx.Tx, event events.Event) error {
 			event.Destination.Type, event.AggregateType)
 	}
 	var payload federationspec.HubApplicationChangedPayload
-	decoder := json.NewDecoder(bytes.NewReader(event.Payload))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&payload); err != nil ||
-		decoder.Decode(&struct{}{}) != io.EOF {
-		return fmt.Errorf("decode hub-application-changed payload: %v", err)
+	if err := events.DecodePayload(event, &payload); err != nil {
+		return err
 	}
 	if fields := payload.Validate(); len(fields) > 0 {
 		return fmt.Errorf("invalid hub-application-changed payload: %v", fields)
@@ -411,8 +400,13 @@ func Project(ctx context.Context, tx pgx.Tx, event events.Event) error {
 			OpeningNumber:     int32(payload.OpeningNumber),
 			ApplicationNumber: int32(payload.ApplicationNumber),
 		})
-	known := err == nil
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Every application starts as applied. Events are delivered in
+		// parallel, so a later change can overtake the first one, which is
+		// then superseded; the applicant must still hear of the change.
+		previous, err = string(hubspec.Applied), nil
+	}
+	if err != nil {
 		return fmt.Errorf("read application projection: %w", err)
 	}
 	if err := q.UpsertHubApplicationProjection(ctx,
@@ -430,7 +424,7 @@ func Project(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		}); err != nil {
 		return err
 	}
-	if !notifies(payload, known, previous) {
+	if !notifies(payload, previous) {
 		return nil
 	}
 	return q.InsertHubApplicationNotice(ctx,
@@ -442,17 +436,16 @@ func Project(ctx context.Context, tx pgx.Tx, event events.Event) error {
 }
 
 // notifies decides whether the event emails the applicant. A status_changed
-// notice emails only a real change of an application the applicant already
-// has, and never the applicant's own withdrawal.
+// notice emails only a real change from the previous status, and never the
+// applicant's own withdrawal.
 func notifies(
-	payload federationspec.HubApplicationChangedPayload, known bool,
-	previous string,
+	payload federationspec.HubApplicationChangedPayload, previous string,
 ) bool {
 	switch payload.Notice {
 	case "":
 		return false
 	case federationspec.NoticeStatusChanged:
-		return known && previous != string(payload.Status) &&
+		return previous != string(payload.Status) &&
 			payload.Status != hubspec.Withdrawn
 	default:
 		return true
@@ -468,11 +461,8 @@ func ProjectRemoval(ctx context.Context, tx pgx.Tx, event events.Event) error {
 			event.Destination.Type, event.AggregateType)
 	}
 	var payload federationspec.HubApplicationRemovedPayload
-	decoder := json.NewDecoder(bytes.NewReader(event.Payload))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&payload); err != nil ||
-		decoder.Decode(&struct{}{}) != io.EOF {
-		return fmt.Errorf("decode hub-application-removed payload: %v", err)
+	if err := events.DecodePayload(event, &payload); err != nil {
+		return err
 	}
 	if fields := payload.Validate(); len(fields) > 0 {
 		return fmt.Errorf("invalid hub-application-removed payload: %v", fields)

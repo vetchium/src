@@ -41,7 +41,7 @@ const (
 )
 
 var signupTokenPattern = regexp.MustCompile(
-	`complete-signup\?region=[a-z0-9-]+&token=([0-9a-f]{64})`,
+	`complete-signup\?country=[A-Z]{2}&location=[a-z0-9-]+&token=([0-9a-f]{64})`,
 )
 
 type hubProfileSettings struct {
@@ -189,7 +189,7 @@ func (c *hubProfileClient) requestSignup(
 		EmailAddress:      common.EmailAddress(user.Email),
 		DisplayName:       common.DisplayName(user.DisplayName),
 		PreferredLanguage: hub.FrontendLocale(user.PreferredLanguage),
-		ResidentCountry:   common.CountryCode(user.ResidentCountry),
+		DataCountry:       common.CountryCode(user.ResidentCountry),
 	}
 	status, body, err := c.post(
 		ctx, "/api/hub/request-signup", "", newIdempotencyKey(), request,
@@ -213,7 +213,7 @@ func (c *hubProfileClient) awaitSignupToken(
 		"%s/view/latest.txt?query=%s",
 		c.mailpitOrigin, url.QueryEscape("to:"+email),
 	)
-	expectedLink := "/complete-signup?region="
+	expectedLink := "/complete-signup?country="
 	deadline := time.Now().Add(mailpitPollTimeout)
 	for {
 		if body, ok := c.fetchMailbox(ctx, mailbox); ok &&

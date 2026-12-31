@@ -62,7 +62,7 @@ func CreateOpening(s *orgsruntime.Server) http.HandlerFunc {
 		now := s.CurrentTime()
 		type result = handlerauth.Result[openings.OrgOpening]
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:create-opening", dbvalue.FormatUUID(identity.UserID),
+			s, w, r, identity.CountryShardID, "orgs:create-opening", dbvalue.FormatUUID(identity.UserID),
 			key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				policy, err := q.LockOrgOpeningPolicy(r.Context(), identity.OrgDID)
@@ -190,7 +190,7 @@ func DuplicateOpening(s *orgsruntime.Server) http.HandlerFunc {
 		now := s.CurrentTime()
 		type result = handlerauth.Result[openings.OrgOpening]
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:duplicate-opening", dbvalue.FormatUUID(identity.UserID),
+			s, w, r, identity.CountryShardID, "orgs:duplicate-opening", dbvalue.FormatUUID(identity.UserID),
 			key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				policy, err := q.LockOrgOpeningPolicy(r.Context(), identity.OrgDID)

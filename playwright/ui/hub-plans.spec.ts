@@ -9,6 +9,11 @@ const sessionKey = "vetchium.hub.session";
 const sessionToken = "s".repeat(64);
 const handle = "perso000-00000000001";
 
+// The page shows dates in the browser's time zone, and the browser can run in
+// another zone than this process. Name one zone for both.
+const timeZone = "Asia/Kolkata";
+test.use({ timezoneId: timeZone });
+
 function myInfo(preferredLanguage = "en-US") {
   return {
     handle,
@@ -378,6 +383,7 @@ test("a downgrade confirms before sending and shows the scheduled change", async
   await expect.poll(() => requestCount).toBe(1);
   const expectedDate = new Intl.DateTimeFormat("en-US", {
     dateStyle: "long",
+    timeZone,
   }).format(periodEnd);
   await expect(
     page.getByText(`Cancels at the end of the period, on ${expectedDate}.`),
@@ -443,6 +449,7 @@ test("the current subscription card shows the billing interval and a scheduled a
   ).toBeVisible();
   const expectedDate = new Intl.DateTimeFormat("en-US", {
     dateStyle: "long",
+    timeZone,
   }).format(periodEnd);
   await expect(
     page.getByText(`Switches to Silver (Monthly) on ${expectedDate}.`),

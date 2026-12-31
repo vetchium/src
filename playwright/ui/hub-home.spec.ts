@@ -111,7 +111,12 @@ test("everyday Home previews the first three matches of the home region", async 
   const searches: SearchOpeningsRequest[] = [];
   await page.route("**/api/hub/search-openings", async (route) => {
     searches.push(route.request().postDataJSON() as SearchOpeningsRequest);
-    await route.fulfill({ json: { openings: [1, 2, 3, 4].map(match) } });
+    await route.fulfill({
+      json: {
+        openings: [1, 2, 3, 4].map(match),
+        unavailable_locations: [],
+      },
+    });
   });
   await page.goto(HUB_PORTAL);
   await expect(
@@ -127,7 +132,7 @@ test("everyday Home previews the first three matches of the home region", async 
     page.getByText("Northwind · Singapore · Remote").first(),
   ).toBeVisible();
   // The home region, and never the ideal job's text.
-  expect(searches).toEqual([{ sort: "ideal_job_match" }]);
+  expect(searches).toEqual([{ sort: "ideal_job_match", scope: "home" }]);
   await page.getByRole("link", { name: "See all" }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/openings?sort=match`);
 });
@@ -135,7 +140,7 @@ test("everyday Home previews the first three matches of the home region", async 
 test("everyday Home says when nothing matches", async ({ page }) => {
   await stubHome(page, { idealJob: "Platform engineer" });
   await page.route("**/api/hub/search-openings", (route) =>
-    route.fulfill({ json: { openings: [] } }),
+    route.fulfill({ json: { openings: [], unavailable_locations: [] } }),
   );
   await page.goto(HUB_PORTAL);
   await expect(
@@ -153,7 +158,9 @@ test("failed matches can be retried", async ({ page }) => {
   await page.route("**/api/hub/search-openings", (route) =>
     fail
       ? route.fulfill({ status: 500 })
-      : route.fulfill({ json: { openings: [match(1)] } }),
+      : route.fulfill({
+          json: { openings: [match(1)], unavailable_locations: [] },
+        }),
   );
   await page.goto(HUB_PORTAL);
   await expect(page.getByRole("alert")).toContainText(
@@ -186,7 +193,9 @@ test("without an ideal job Home asks for one and searches nothing", async ({
   let searches = 0;
   await page.route("**/api/hub/search-openings", async (route) => {
     searches += 1;
-    await route.fulfill({ json: { openings: [] } });
+    await route.fulfill({
+      json: { openings: [], unavailable_locations: [] },
+    });
   });
   await page.goto(HUB_PORTAL);
   await expect(

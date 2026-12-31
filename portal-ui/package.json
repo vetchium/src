@@ -7,11 +7,15 @@
     "node": ">=22.13.0"
   },
   "exports": {
+    "./account-lookup": "./src/account-lookup.ts",
     "./api": "./src/api.ts",
     "./auth": "./src/auth.tsx",
+    "./check-email": "./src/check-email.tsx",
+    "./data-location": "./src/data-location.tsx",
     "./date-time": "./src/date-time.ts",
     "./document-title": "./src/document-title.ts",
     "./errors": "./src/errors.tsx",
+    "./home-country-fields": "./src/home-country-fields.tsx",
     "./idempotency": "./src/idempotency.ts",
     "./inbox": "./src/inbox.tsx",
     "./localization": "./src/localization.ts",
@@ -25,7 +29,6 @@
     "./preferences": "./src/preferences.tsx",
     "./providers": "./src/providers.tsx",
     "./recovery-codes": "./src/recovery-codes.tsx",
-    "./region-picker": "./src/region-picker.tsx",
     "./region-selection": "./src/region-selection.ts",
     "./regions": "./src/regions.ts",
     "./regions/*.json": "./src/regions/*.json",

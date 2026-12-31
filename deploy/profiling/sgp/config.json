@@ -1,5 +1,5 @@
 {
-  "signupRegionsFile": "/etc/vetchium/signup-regions.json",
+  "countryTableFile": "/etc/vetchium/country-table.json",
   "tenantId": "sgp",
   "env": "profiling",
   "database": {
@@ -17,6 +17,9 @@
       "mcpServer": 5,
       "workers": 10
     }
+  },
+  "countryShards": {
+    "refreshTimer": "5m"
   },
   "workers": {
     "retryBackoffLimit": "5m",

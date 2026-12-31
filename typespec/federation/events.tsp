@@ -24,19 +24,17 @@ scalar EventID extends string;
 @maxLength(100)
 scalar AggregateType extends string;
 
-/** An effect of a committed change at the source tenant, for the home tenant
- * of its destination principal, or for the tenant it names. Every delivery of
- * one event carries identical values. Exactly one destination is set:
- * `destination_tenant_id`, or both `destination_principal_type` and
- * `destination_principal_did`. The relay sends a tenant destination to that
- * tenant without a directory lookup, and a tenant accepts one only when it
- * names itself. */
-model DeliverEventRequest {
+/** An effect of a committed change at the source tenant. Every delivery of one
+ * event carries identical values. */
+model EventEnvelope {
   event_id: EventID;
   kind: EventKind;
+
+  /** The number of the account whose change the event reports. */
+  source_country_shard_id: Vetchium.Directory.CountryShardID;
+
   destination_principal_type?: Vetchium.Directory.PrincipalType;
   destination_principal_did?: Vetchium.Directory.PrincipalDID;
-  destination_tenant_id?: Vetchium.Directory.TenantID;
   aggregate_type: AggregateType;
 
   @minLength(1)
@@ -52,6 +50,22 @@ model DeliverEventRequest {
   payload: Record<unknown>;
 }
 
+/** An event as a worker hands it to its tenant's relay. Exactly one destination
+ * is set: `destination_country_shard_id`, or both
+ * `destination_principal_type` and `destination_principal_did`, for which the
+ * relay finds the number. */
+model RelayEventRequest extends EventEnvelope {
+  destination_country_shard_id?: Vetchium.Directory.CountryShardID;
+}
+
+/** An event as it reaches the tenant of its destination. It always names the
+ * destination number; the principal fields are both set for an event to one
+ * account and both absent for an event to every account of the number that it
+ * concerns. A tenant accepts an event only when it holds the number. */
+model DeliverEventRequest extends EventEnvelope {
+  destination_country_shard_id: Vetchium.Directory.CountryShardID;
+}
+
 enum EventDeliveryOutcome {
   /** The receiver applied the event. */
   Applied: "applied",
@@ -61,6 +75,13 @@ enum EventDeliveryOutcome {
 
   /** The event was received before; nothing changed. */
   Duplicate: "duplicate",
+}
+
+/** Events of one source tenant for the relay. */
+model RelayEventsRequest {
+  @minItems(1)
+  @maxItems(100)
+  events: RelayEventRequest[];
 }
 
 /** Events of one source tenant. Each is received in a transaction of its own,
@@ -101,16 +122,16 @@ alias DeliveryErrors =
   | Vetchium.Problem.ValidationFailedErrorResponse
   | Vetchium.Problem.InternalServerErrorResponse;
 
-/** Resolves each distinct destination principal's home tenant once, then
- * delivers the events there: in mesh-api for this tenant, otherwise in one
- * call to each other tenant's peer. */
+/** Resolves each distinct destination principal's number once, then delivers
+ * the events to the tenant that holds each number: in mesh-api for this tenant,
+ * otherwise in one call to each other tenant's peer. */
 @route("/mesh/events")
 @tag("Tenant-local outbox event relay")
 @useAuth(BearerAuth)
 interface EventRelayOperations {
   @route("/deliver-batch")
   @post
-  deliverBatch(@body request: DeliverEventsRequest):
+  deliverBatch(@body request: RelayEventsRequest):
     | DeliveredResponse
     | DeliveryErrors
     | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse;

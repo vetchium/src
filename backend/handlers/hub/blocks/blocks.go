@@ -26,9 +26,11 @@ import (
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/directoryclient"
 	hubruntime "backend/internal/hub"
 	"backend/internal/hubfollows"
 	"backend/internal/middleware"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -39,9 +41,9 @@ const (
 // target is the other user: the DID and permanent handle the row keeps, and
 // the home tenant as the routing hint.
 type target struct {
-	did      pgtype.UUID
-	handle   string
-	tenantID string
+	did            pgtype.UUID
+	handle         string
+	countryShardID int32
 }
 
 // Failure tells why an address did not resolve.
@@ -57,7 +59,7 @@ const (
 // (PST-OWN-004).
 func Lookup(
 	ctx context.Context, s *hubruntime.Server, address profilespec.ProfileAddress,
-) (directoryspec.ResolveProfileSlugResponse, Failure) {
+) (directoryclient.ProfileSlugRoute, Failure) {
 	resolved, details, err := s.Directory.ResolveProfileSlug(
 		ctx, directoryspec.ResolveProfileSlugRequest{Slug: string(address)},
 	)
@@ -108,7 +110,8 @@ func resolve(
 		}
 	}
 	return target{
-		did: did, handle: handle, tenantID: string(resolved.HomeTenantID),
+		did: did, handle: handle,
+		countryShardID: int32(resolved.CountryShardID),
 	}, true
 }
 
@@ -156,7 +159,8 @@ func Resolve(
 ) (hubfollows.User, bool) {
 	other, ok := resolve(s, w, r, address)
 	return hubfollows.User{
-		DID: other.did, Handle: other.handle, TenantID: other.tenantID,
+		DID: other.did, Handle: other.handle,
+		CountryShardID: other.countryShardID,
 	}, ok
 }
 
@@ -170,10 +174,10 @@ func OwnHandle(
 // inTx runs one change in one transaction, so a block or mute and the follow
 // it ends commit together.
 func inTx(
-	ctx context.Context, s *hubruntime.Server,
+	ctx context.Context, s *hubruntime.Server, countryShardID int32,
 	run func(*sqlc.Queries) error,
 ) error {
-	tx, err := s.DB.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.DB, countryShardID)
 	if err != nil {
 		return err
 	}
@@ -207,9 +211,10 @@ func change(
 			return
 		}
 		me := hubfollows.User{
-			DID: identity.UserDID, Handle: handle, TenantID: s.TenantID,
+			DID: identity.UserDID, Handle: handle,
+			CountryShardID: identity.CountryShardID,
 		}
-		if err := inTx(ctx, s, func(q *sqlc.Queries) error {
+		if err := inTx(ctx, s, identity.CountryShardID, func(q *sqlc.Queries) error {
 			return run(ctx, q, me, other)
 		}); err != nil {
 			s.InternalError(ctx, w, "change Hub user block", err)
@@ -220,7 +225,9 @@ func change(
 }
 
 func (t target) user() hubfollows.User {
-	return hubfollows.User{DID: t.did, Handle: t.handle, TenantID: t.tenantID}
+	return hubfollows.User{
+		DID: t.did, Handle: t.handle, CountryShardID: t.countryShardID,
+	}
 }
 
 // Block blocks a user and ends the follows between the two (PST-REL-005).
@@ -309,9 +316,10 @@ func removal(
 			return
 		}
 		me := hubfollows.User{
-			DID: identity.UserDID, Handle: handle, TenantID: s.TenantID,
+			DID: identity.UserDID, Handle: handle,
+			CountryShardID: identity.CountryShardID,
 		}
-		if err := inTx(ctx, s, func(q *sqlc.Queries) error {
+		if err := inTx(ctx, s, identity.CountryShardID, func(q *sqlc.Queries) error {
 			return run(ctx, q, me, other)
 		}); err != nil {
 			s.InternalError(ctx, w, "change Hub user block", err)

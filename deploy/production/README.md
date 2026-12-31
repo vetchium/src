@@ -7,8 +7,9 @@ SeaweedFS (one container: master, volume, filer, S3 gateway), Traefik, the Admin
 PostgreSQL. The Hub and Orgs portals are static sites on a static-file host
 ([Global portals](#global-portals)).
 
-Images come from the registry; nothing is built here. `signup-regions.json` is
-the region catalog, mounted into `hub-api` and `orgs-api` for signup admission.
+Images come from the registry; nothing is built here. `country-table.json` is
+the country table, mounted into `global-coordinator`, `hub-api`, `orgs-api`,
+and `workers`.
 
 ## Layout
 
@@ -17,13 +18,24 @@ Run every command in this directory, `deploy/production/`.
 | Path | Holds |
 | --- | --- |
 | `Makefile`, `.env.example` | the deploy targets and the host's settings |
-| `signup-regions.json` | the region catalog |
+| `country-table.json` | the country table |
 | `<region>/` | one region's Swarm stack, `config.json`, and `traefik.json` |
 | `global-coordinator/` | the coordinator's Swarm stack and `config.json` |
 
 Staging is in [`../staging/`](../staging/README.md). Development and CI use
 `docker-compose.json`, `docker-compose-ci.json`, and `config/` at the
 repository root.
+
+## Order of a first deployment
+
+1. [Deploy the coordinator](#deploy-the-coordinator). On an empty directory the
+   deploy ends with a failed `check`; this is expected.
+2. On the coordinator host, run `make country-shards-apply`, then
+   `make country-shards-check`.
+3. [Deploy each region](#deploy-a-region). `hub-api`, `orgs-api`, and
+   `mesh-api` stay unhealthy until they have read the `country_shards` from the
+   coordinator, so without steps 1 and 2 the deploy does not finish.
+4. Publish the [global portals](#global-portals).
 
 ## Deploy a region
 
@@ -36,10 +48,11 @@ make deploy REGION=sgp TAG=v1.2.3 IDENTITY_DIGEST_KEY_FILE=/path/to/identity_dig
 
 The Makefile initializes Swarm and creates missing secrets: database
 passwords, `<region>_admin_credential_key`, `<region>_orgs_credential_key`,
-`<region>_mesh_credential`, and the three SeaweedFS S3 secrets. It runs
-migrations before `docker stack deploy`; a failed migration leaves the running
-stack untouched. Changing `config.json` or `traefik.json` rolls the services
-that mount it.
+`<region>_mesh_credential`, and the three SeaweedFS S3 secrets. For a running
+region it runs migrations before `docker stack deploy`; a failed migration
+leaves the running stack untouched. A first deploy starts the stack and then
+migrates it. Changing `config.json`, `traefik.json`, or `country-table.json`
+rolls the services that mount it.
 
 | Variable | Notes |
 | --- | --- |
@@ -59,12 +72,59 @@ them from `.env`.
 
 ## Deploy the coordinator
 
-Once, on its own host:
+On its own host, for the first deployment, each new release, and each change of
+`country-table.json`:
 
 ```bash
 make deploy-global-coordinator TAG=v1.2.3 \
   GLOBAL_POSTGRES_USER=global_admin GLOBAL_POSTGRES_DB=global_db
 ```
+
+The deploy ends by comparing the coordinator's country_shards with
+`country-table.json` and fails when they differ. On a first deploy, and after
+adding a country or a region to the table, add the missing rows, on the
+coordinator host:
+
+```bash
+make country-shards-apply
+make country-shards-check
+```
+
+`apply` only adds rows; it never changes or removes one, and the numbers it
+assigns are permanent. A row that `check` reports as not in the table is not
+removed by any command.
+
+## Add a country or a region
+
+A change to `country-table.json` adds a country, another tenant for a country,
+or a region. Never remove a (country, tenant) pair or move it to another tenant:
+no command changes or removes a row of the directory.
+
+1. Make the same change in `portal-ui/src/regions/production.json`. A new region
+   also needs its directory here, its entries in the Hub and Orgs portal region
+   tables, a display name for its `location` in every portal and email locale,
+   and its [mesh network](#mesh-network) items.
+2. From the repository root, run the repository test:
+   `(cd backend && go test ./internal/appconfig)`.
+3. Deploy the coordinator with the new table. Its `check` fails on the missing
+   rows.
+4. On the coordinator host, run `make country-shards-apply`, then
+   `make country-shards-check`.
+5. Deploy every region, a new one included.
+6. Publish the portals.
+
+## Data countries
+
+Each Hub user and Org has a data country, which decides the region that stores
+the account.
+
+- A region holds one `country_shard` for each country that the table gives it.
+- Each region's `config.json` names the table (`countryTableFile`) and how often
+  the APIs and workers read the numbers again (`countryShards.refreshTimer`).
+- Each `traefik.json` limits the two account lookups that run before sign-in
+  (`account-lookup-limit`). Keep the limit.
+- A region's standby databases, PostgreSQL backups, and object backups stay in
+  the country where the region is. The signup pages show that country.
 
 ## Mesh network
 
@@ -112,12 +172,13 @@ TLS; there is no VPN. The deploy targets do not check the items below.
 
 ## Configuration that must agree
 
-- `hubAPIServer.signup.enabled` with the region's `signupEnabled` in
-  `signup-regions.json`, and `orgsAPIServer.signup.enabled` with
+- `hubAPIServer.signup.enabled` with the region's `hubSignupEnabled` in
+  `country-table.json`, and `orgsAPIServer.signup.enabled` with
   `orgSignupEnabled`. The APIs refuse to start on a mismatch. Change both, and
   republish the portals, whose region table carries the same flags.
 - `hubAPIServer.offeredPlans` and `objectStorage.mediaBaseURL` with the
-  region's entry in `hub-ui/src/app/regions/production.json`; the catalog with
+  region's entry in `hub-ui/src/app/regions/production.json`; the country
+  table with
   `portal-ui/src/regions/production.json`. The repository test
   `TestPortalRegionTablesMatchCheckedInConfiguration` checks this.
 - `hubAPIServer.publicBaseURL` is `https://vetchium.com` and
@@ -186,7 +247,8 @@ Logs are structured JSON. `event=request_error`, `event=worker_job_error`, and
   roll stop-first.
 - Never scale `workers` beyond one replica; there is no task locking.
 - PostgreSQL and SeaweedFS are single instances on node-local storage: set up
-  tested, encrypted, off-host backups before production use.
+  tested, encrypted, off-host backups before production use, in the region's
+  country.
 - A PostgreSQL major-version change needs a dump and restore, or
   `pg_upgrade`: the new image refuses an older data directory.
 - MCP has no public route. Publishing it needs OAuth, TLS, and request limits

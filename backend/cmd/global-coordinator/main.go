@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"backend/internal/apiserver"
@@ -18,6 +19,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == countryShardsCommand {
+		os.Exit(runCountryShards(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	service.MainWithHealthCheck(
 		"global-coordinator", run, globalCoordinatorHealthCheck,
 	)

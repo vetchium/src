@@ -11,15 +11,21 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/vetchium/src/typespec/common"
+	directoryspec "github.com/vetchium/src/typespec/directory"
+
+	"backend/internal/countryshards"
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/email"
+	"backend/internal/shardkeys"
 )
 
 const maxHubEmailBatchSize = 100
 
 type hubEmailQueries interface {
+	ListDueHubEmailShards(context.Context) ([]int32, error)
 	ClaimHubEmail(context.Context, sqlc.ClaimHubEmailParams) (
 		sqlc.ClaimHubEmailRow, error,
 	)
@@ -38,13 +44,30 @@ type HubEmailDelivery struct {
 	TenantID    string
 	Renderer    *email.Renderer
 	Sender      email.Sender
-	OutboxKey   [32]byte
+	Keys        shardkeys.Source
 	LeaseTTL    time.Duration
 	MaxAttempts int
 	Now         func() time.Time
 	// PublicBaseURL is the Hub portal's origin, which application notices
 	// link to.
 	PublicBaseURL string
+	// Location is this tenant's name in links, and Shards gives the data
+	// country of a number.
+	Location string
+	Shards   CountryShards
+}
+
+// CountryShards is the stored country_shards table.
+type CountryShards interface {
+	Info(countryshards.ID) (directoryspec.CountryShard, bool)
+}
+
+func (d *HubEmailDelivery) dataCountry(number int32) (common.CountryCode, error) {
+	shard, known := d.Shards.Info(countryshards.ID(number))
+	if !known {
+		return "", fmt.Errorf("unknown country_shard %d", number)
+	}
+	return shard.DataCountry, nil
 }
 
 type hubEmailPayload struct {
@@ -56,10 +79,11 @@ type hubEmailPayload struct {
 	// LeadDays carries the subscription-ending warning's lead time (7 or 1).
 	// Unused by every other kind.
 	LeadDays int `json:"lead_days"`
-	// HomeTenant and SignInURL carry a signup-registered-elsewhere notice's
-	// destination; unused by every other kind.
-	HomeTenant string `json:"home_tenant"`
-	SignInURL  string `json:"sign_in_url"`
+	// DataCountry, Location, and SignInURL carry the account that a
+	// signup-already-registered notice is about; unused by every other kind.
+	DataCountry common.CountryCode `json:"data_country"`
+	Location    string             `json:"location"`
+	SignInURL   string             `json:"sign_in_url"`
 	// OrgName, OpeningTitle, and ApplicationURL carry an application
 	// notice's subject and link; unused by every other kind.
 	OrgName        string `json:"org_name"`
@@ -72,32 +96,35 @@ type hubEmailPayload struct {
 }
 
 func (w *Worker) deliverHubEmail(ctx context.Context) error {
-	for range maxHubEmailBatchSize {
-		delivered, err := w.deliverNextHubEmail(ctx)
-		if err != nil {
-			return err
-		}
-		if !delivered {
-			return nil
-		}
+	numbers, err := w.hubEmailQueries.ListDueHubEmailShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards with due Hub email: %w", err)
 	}
-	return nil
+	return eachCountryShard(ctx, numbers, maxHubEmailBatchSize,
+		func(number int32) (bool, error) {
+			return w.deliverNextHubEmail(ctx, number)
+		})
 }
 
-func (w *Worker) deliverNextHubEmail(ctx context.Context) (bool, error) {
+func (w *Worker) deliverNextHubEmail(
+	ctx context.Context, number int32,
+) (bool, error) {
 	delivery := w.hubEmailDelivery
 	leaseToken, err := dbvalue.NewUUID()
 	if err != nil {
 		return false, err
 	}
 	now := delivery.currentTime()
-	row, err := w.hubEmailQueries.ClaimHubEmail(
-		ctx, sqlc.ClaimHubEmailParams{
-			LeaseToken:  leaseToken,
-			LeasedUntil: dbvalue.Timestamp(now.Add(delivery.LeaseTTL)),
-			TenantID:    delivery.TenantID,
-		},
-	)
+	var row sqlc.ClaimHubEmailRow
+	err = w.hubEmailWrite(ctx, number, func(q hubEmailQueries) (err error) {
+		row, err = q.ClaimHubEmail(ctx, sqlc.ClaimHubEmailParams{
+			CountryShardID: number,
+			LeaseToken:     leaseToken,
+			LeasedUntil:    dbvalue.Timestamp(now.Add(delivery.LeaseTTL)),
+			TenantID:       delivery.TenantID,
+		})
+		return err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -114,19 +141,21 @@ func (w *Worker) deliverNextHubEmail(ctx context.Context) (bool, error) {
 			"error", err,
 		)
 		if markErr := w.recordHubEmailFailure(
-			ctx, row, leaseToken, now,
+			ctx, number, row, leaseToken, now,
 		); markErr != nil {
 			return true, errors.Join(err, markErr)
 		}
 		return true, nil
 	}
-	marked, err := w.hubEmailQueries.MarkHubEmailSent(
-		ctx, sqlc.MarkHubEmailSentParams{
+	var marked bool
+	err = w.hubEmailWrite(ctx, number, func(q hubEmailQueries) (err error) {
+		marked, err = q.MarkHubEmailSent(ctx, sqlc.MarkHubEmailSentParams{
 			HubEmailOutboxID: row.HubEmailOutboxID,
 			LeaseToken:       leaseToken,
 			TenantID:         delivery.TenantID,
-		},
-	)
+		})
+		return err
+	})
 	if err != nil {
 		return true, fmt.Errorf("mark Hub email sent: %w", err)
 	}
@@ -140,7 +169,11 @@ func (w *Worker) sendClaimedHubEmail(
 	ctx context.Context, row sqlc.ClaimHubEmailRow,
 ) error {
 	delivery := w.hubEmailDelivery
-	plaintext, err := credentials.Decrypt(delivery.OutboxKey, row.PayloadCiphertext)
+	key, err := delivery.Keys.StoredSubkey(ctx, row.CountryShardID, "outbox")
+	if err != nil {
+		return err
+	}
+	plaintext, err := credentials.Decrypt(key, row.PayloadCiphertext)
 	if err != nil {
 		return fmt.Errorf("decrypt email payload: %w", err)
 	}
@@ -161,7 +194,8 @@ func (w *Worker) sendClaimedHubEmail(
 			ExpiresAt:    payload.ExpiresAt,
 			Code:         payload.Code,
 			LeadDays:     payload.LeadDays,
-			RegionLabel:  payload.HomeTenant,
+			DataCountry:  payload.DataCountry,
+			Location:     payload.Location,
 			OrgName:      payload.OrgName,
 			OpeningTitle: payload.OpeningTitle,
 			AgencyName:   payload.AgencyName,
@@ -178,19 +212,23 @@ func (w *Worker) sendClaimedHubEmail(
 
 func (w *Worker) recordHubEmailFailure(
 	ctx context.Context,
+	number int32,
 	row sqlc.ClaimHubEmailRow,
 	leaseToken pgtype.UUID,
 	now time.Time,
 ) error {
 	delivery := w.hubEmailDelivery
 	if int(row.AttemptCount) >= delivery.MaxAttempts {
-		marked, err := w.hubEmailQueries.MarkHubEmailFailed(
-			ctx, sqlc.MarkHubEmailFailedParams{
-				HubEmailOutboxID: row.HubEmailOutboxID,
-				LeaseToken:       leaseToken,
-				TenantID:         delivery.TenantID,
-			},
-		)
+		var marked bool
+		err := w.hubEmailWrite(ctx, number, func(q hubEmailQueries) (err error) {
+			marked, err = q.MarkHubEmailFailed(ctx,
+				sqlc.MarkHubEmailFailedParams{
+					HubEmailOutboxID: row.HubEmailOutboxID,
+					LeaseToken:       leaseToken,
+					TenantID:         delivery.TenantID,
+				})
+			return err
+		})
 		if err != nil {
 			return fmt.Errorf("mark Hub email failed: %w", err)
 		}
@@ -200,14 +238,17 @@ func (w *Worker) recordHubEmailFailure(
 		return nil
 	}
 	retryDelay := time.Minute << min(row.AttemptCount-1, 10)
-	marked, err := w.hubEmailQueries.ScheduleHubEmailRetry(
-		ctx, sqlc.ScheduleHubEmailRetryParams{
-			NextAttemptAt:    dbvalue.Timestamp(now.Add(retryDelay)),
-			HubEmailOutboxID: row.HubEmailOutboxID,
-			LeaseToken:       leaseToken,
-			TenantID:         delivery.TenantID,
-		},
-	)
+	var marked bool
+	err := w.hubEmailWrite(ctx, number, func(q hubEmailQueries) (err error) {
+		marked, err = q.ScheduleHubEmailRetry(ctx,
+			sqlc.ScheduleHubEmailRetryParams{
+				NextAttemptAt:    dbvalue.Timestamp(now.Add(retryDelay)),
+				HubEmailOutboxID: row.HubEmailOutboxID,
+				LeaseToken:       leaseToken,
+				TenantID:         delivery.TenantID,
+			})
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("schedule Hub email retry: %w", err)
 	}
@@ -226,13 +267,14 @@ func hubEmailKind(
 			return "", "", fmt.Errorf("signup email has no verification URL")
 		}
 		return email.Signup, payload.VerificationURL, nil
-	case email.SignupRegisteredElsewhere:
-		if payload.SignInURL == "" || payload.HomeTenant == "" {
+	case email.SignupAlreadyRegistered:
+		if payload.SignInURL == "" || payload.DataCountry == "" ||
+			payload.Location == "" {
 			return "", "", fmt.Errorf(
-				"signup-registered-elsewhere email is missing its destination",
+				"signup-already-registered email is missing its account",
 			)
 		}
-		return email.SignupRegisteredElsewhere, payload.SignInURL, nil
+		return email.SignupAlreadyRegistered, payload.SignInURL, nil
 	case email.PasswordReset:
 		if payload.ResetURL == "" {
 			return "", "", fmt.Errorf("password reset email has no reset URL")

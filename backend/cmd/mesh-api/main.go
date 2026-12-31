@@ -4,7 +4,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	directoryspec "github.com/vetchium/src/typespec/directory"
 	subscriptionspec "github.com/vetchium/src/typespec/orgs/subscriptions"
 
 	"backend/internal/apiserver"
@@ -125,6 +124,9 @@ func run(log *slog.Logger, address string) error {
 	}
 	defer pool.Close()
 
+	shards := directory.UseTenantCopy(pool, cfg.TenantID, "mesh-api", log)
+	shards.Start(ctx, log, cfg.CountryShards.RefreshTimer, shards.Load)
+
 	s := &meshapi.Server{
 		Runtime:      apiserver.New(pool, log),
 		TenantID:     cfg.TenantID,
@@ -139,7 +141,6 @@ func run(log *slog.Logger, address string) error {
 		},
 		OpeningSearch: openingsearch.Reader{
 			Queries: sqlc.New(pool), Logos: pictures,
-			TenantID: directoryspec.TenantID(cfg.TenantID),
 		},
 		ListingPeers:      listingPeers,
 		WorkPeers:         workPeers,
@@ -157,6 +158,7 @@ func run(log *slog.Logger, address string) error {
 		Commands: commands.NewExecutor(commands.ExecutorConfig{
 			Pool: pool, TenantID: cfg.TenantID,
 			Registry: commandkinds.Registry(), Directory: directory,
+			Shards: shards,
 		}),
 		CommandPeers: commands.NewPeer(
 			coordinatorTLS, cfg.GlobalCoordinator.RequestTimeout,
@@ -164,7 +166,9 @@ func run(log *slog.Logger, address string) error {
 		Events: events.NewReceiver(events.ReceiverConfig{
 			Pool: pool, TenantID: cfg.TenantID, Source: "mesh-api",
 			Registry: eventkinds.Registry(), Directory: directory,
+			Shards: shards,
 		}),
+		Shards: shards,
 		EventPeers: events.NewPeer(
 			coordinatorTLS, cfg.MeshAPIServer.EventPeerTimeout,
 		),
@@ -178,9 +182,9 @@ func run(log *slog.Logger, address string) error {
 		ctx, log,
 		service.Endpoint{
 			Name: "local-relay", Address: address,
-			Handler: metrics.Instrument(
+			Handler: shards.HealthGate(metrics.Instrument(
 				mux, middleware.RequestLogger(s.Runtime)(mux),
-			),
+			)),
 		},
 		service.Endpoint{
 			Name: "mesh-peer", Address: cfg.MeshAPIServer.PeerAddress,

@@ -19,7 +19,7 @@ namespace Vetchium.Hub.Follows;
 
 /** Finds Hub users in one region (PST-SRC-001). */
 model SearchUsersRequest {
-  /** A tenant in the region catalog. */
+  /** A tenant in the country table. */
   region: Vetchium.Directory.TenantID;
 
   /** 2 to 64 Unicode code points after trimming, without U+0000. */
@@ -74,7 +74,8 @@ model UserSearchPosition {
   handle: Vetchium.Hub.HubHandle;
 }
 
-/** The receiver verifies the viewer as for `/api/mesh/profile/read`. */
+/** The peer receiver verifies that the caller tenant homes the viewer's DID;
+ * it does not check the handle (PST-RD-003). */
 model PeerSearchUsersRequest {
   viewer_hub_user_did: Vetchium.Hub.HubUserDID;
   viewer_handle: Vetchium.Hub.HubHandle;

@@ -19,12 +19,43 @@ import (
 	hubauthn "backend/internal/hub/auth"
 )
 
+func testEmailOutboxKey() [32]byte {
+	return hubauthn.DeriveCredentialSubkey(
+		hubauthn.DeriveCredentialKey("test", "secret"), "outbox",
+	)
+}
+
+// rowKeys answers only the key of the claimed row's number and use, so a
+// delivery that asks for another one fails.
+type rowKeys struct{ key [32]byte }
+
+func (k rowKeys) Subkey(
+	_ context.Context, number int32, purpose string,
+) ([32]byte, error) {
+	if number != testShard || purpose != "outbox" {
+		return [32]byte{}, errors.New("no such key")
+	}
+	return k.key, nil
+}
+
+func (k rowKeys) StoredSubkey(
+	ctx context.Context, number int32, purpose string,
+) ([32]byte, error) {
+	return k.Subkey(ctx, number, purpose)
+}
+
 type hubEmailQueryStub struct {
 	claims    []sqlc.ClaimHubEmailRow
 	sent      int
 	failed    int
 	retry     int
 	retryTime time.Time
+}
+
+func (s *hubEmailQueryStub) ListDueHubEmailShards(
+	context.Context,
+) ([]int32, error) {
+	return []int32{testShard}, nil
 }
 
 func (s *hubEmailQueryStub) ClaimHubEmail(
@@ -94,7 +125,7 @@ func TestDeliverExplicitProfessionalCodeEmail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ciphertext, err := credentials.Encrypt(worker.hubEmailDelivery.OutboxKey, payload)
+	ciphertext, err := credentials.Encrypt(testEmailOutboxKey(), payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,9 +173,7 @@ func TestDeliverEmailChangeMessages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ciphertext, err := credentials.Encrypt(
-			worker.hubEmailDelivery.OutboxKey, payload,
-		)
+		ciphertext, err := credentials.Encrypt(testEmailOutboxKey(), payload)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,8 +221,7 @@ func testEmailWorker(
 	t *testing.T, now time.Time, attempt int32, sendErr error,
 ) (*Worker, *hubEmailQueryStub, *emailSenderStub) {
 	t.Helper()
-	rootKey := hubauthn.DeriveCredentialKey("test", "secret")
-	outboxKey := hubauthn.DeriveCredentialSubkey(rootKey, "outbox")
+	outboxKey := testEmailOutboxKey()
 	payload, err := json.Marshal(hubEmailPayload{
 		DisplayName: "Person", VerificationURL: "https://hub.test/verify",
 		ExpiresAt: now.Add(time.Hour),
@@ -213,17 +241,18 @@ func testEmailWorker(
 		HubEmailOutboxID: hubTestEmailUUID(), Kind: string(email.Signup),
 		RecipientEmailAddress: "person@example.com",
 		PreferredLanguage:     "en-US", PayloadCiphertext: ciphertext,
-		AttemptCount: attempt,
+		AttemptCount: attempt, CountryShardID: testShard,
 	}}}
 	sender := &emailSenderStub{err: sendErr}
 	delivery := &HubEmailDelivery{
 		TenantID: "test", Renderer: renderer, Sender: sender,
-		OutboxKey: outboxKey, LeaseTTL: time.Minute, MaxAttempts: 3,
+		Keys: rowKeys{outboxKey}, LeaseTTL: time.Minute, MaxAttempts: 3,
 		Now: func() time.Time { return now },
 	}
 	worker := &Worker{
 		hubEmailQueries: queries, hubEmailDelivery: delivery,
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		hubEmailWrite: directWrite[hubEmailQueries](queries),
+		log:           slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	return worker, queries, sender
 }

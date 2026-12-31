@@ -24,6 +24,10 @@ scalar OrgSignupToken extends Vetchium.Authentication.OpaqueToken;
 model RequestSignupRequest {
   email_address: EmailAddress;
   preferred_language: FrontendLocale;
+
+  /** Where the Org's data is stored. The Org's country starts with it, and a
+   * later edit moves no data. */
+  data_country: Vetchium.CountryCode;
 }
 
 model GetSignupDetailsRequest {
@@ -49,9 +53,6 @@ enum OrgTermsVersion {
 model CompleteSignupRequest {
   signup_token: OrgSignupToken;
   org_display_name: DisplayName;
-
-  /** Where the Org is based, which is not necessarily its region. */
-  org_country: Vetchium.CountryCode;
 
   /** The terms version the requester accepted; any other value is invalid. */
   accepted_terms_version: OrgTermsVersion;
@@ -95,6 +96,7 @@ interface SignupOperations {
     | Vetchium.Problem.InvalidJSONErrorResponse
     | Vetchium.Problem.ValidationFailedErrorResponse
     | Vetchium.Problem.OrgSignupUnavailableErrorResponse
+    | Vetchium.Problem.SignupCountryNotAvailableErrorResponse
     | Vetchium.Problem.OrgSignupDomainBlockedErrorResponse
     | Vetchium.Problem.OrgDomainAlreadyOwnedErrorResponse
     | Vetchium.Problem.IdempotencyKeyConflictErrorResponse

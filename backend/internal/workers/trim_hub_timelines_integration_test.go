@@ -19,8 +19,8 @@ func TestTrimHubTimelinesDeletesOldRowsInBoundedCommitsIntegration(t *testing.T)
 	insert := func(count int, age string) {
 		f.exec(`INSERT INTO vetchium.hub_timeline_entries
             (reader_hub_user_did, author_hub_user_did, author_handle,
-             author_tenant_id, post_id, entry_at)
-            SELECT $1, $2, 'author', 'sgp',
+             author_country_shard_id, post_id, entry_at)
+            SELECT $1, $2, 'author', 103,
                 substr(md5(g::text || $3::text) || md5($3::text || g::text), 1, 40),
                 now() - ($3::text)::interval + g * interval '1 millisecond'
             FROM generate_series(1, $4::int) AS g`, reader, author, age, count)
@@ -60,10 +60,10 @@ func TestTrimHubTimelinesTrimsRepeatEntriesByEntryAtIntegration(t *testing.T) {
 	insert := func(postID, age string) {
 		f.exec(`INSERT INTO vetchium.hub_timeline_entries
             (reader_hub_user_did, author_hub_user_did, author_handle,
-             author_tenant_id, post_id, entry_at, repeater_hub_user_did,
-             repeater_handle, repeater_tenant_id)
-            VALUES ($1, $2, 'owner', 'sgp', $3, now() - $4::interval, $5,
-                'repeater', 'sgp')`, reader, owner, postID, age, repeater)
+             author_country_shard_id, post_id, entry_at, repeater_hub_user_did,
+             repeater_handle, repeater_country_shard_id)
+            VALUES ($1, $2, 'owner', 103, $3, now() - $4::interval, $5,
+                'repeater', 103)`, reader, owner, postID, age, repeater)
 	}
 	oldRepeat := strings.Repeat("a", 40)
 	newRepeat := strings.Repeat("b", 40)
@@ -90,8 +90,8 @@ func TestTrimHubTimelinesKeepsTheNewest1000OfEachReaderIntegration(t *testing.T)
 	insert := func(reader any, count int) {
 		f.exec(`INSERT INTO vetchium.hub_timeline_entries
             (reader_hub_user_did, author_hub_user_did, author_handle,
-             author_tenant_id, post_id, entry_at)
-            SELECT $1, $2, 'author', 'sgp',
+             author_country_shard_id, post_id, entry_at)
+            SELECT $1, $2, 'author', 103,
                 substr(md5(g::text || $1::uuid::text) || md5($1::uuid::text || g::text), 1, 40),
                 now() - interval '1 day' + g * interval '1 millisecond'
             FROM generate_series(1, $3::int) AS g`, reader, author, count)
@@ -112,7 +112,10 @@ func TestTrimHubTimelinesKeepsTheNewest1000OfEachReaderIntegration(t *testing.T)
 	}
 	bigNewest, bigKeptOldest := newestOf(big), oldestOf(big)
 
-	if err := f.worker().trimHubTimelines(f.ctx); err != nil {
+	// A page of one reader: the second over-limit reader is on the next page.
+	worker := f.worker()
+	worker.timelineReaderPage = 1
+	if err := worker.trimHubTimelines(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	count := func(reader any) string {

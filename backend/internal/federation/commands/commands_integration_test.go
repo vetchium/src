@@ -13,6 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient"
+	"backend/internal/shardkeys"
+	"backend/internal/shardtest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -40,11 +44,7 @@ func integrationPools(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +65,12 @@ func integrationPools(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
 // operations, command results, and audit events afterwards.
 func seedHubUser(t *testing.T, owner *pgxpool.Pool) Principal {
 	t.Helper()
+	return seedHubUserIn(t, owner, 1)
+}
+
+// seedHubUserIn is seedHubUser for a user of the country_shard number.
+func seedHubUserIn(t *testing.T, owner *pgxpool.Pool, number int32) Principal {
+	t.Helper()
 	ctx := context.Background()
 	did, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
@@ -74,10 +80,10 @@ func seedHubUser(t *testing.T, owner *pgxpool.Pool) Principal {
 	raw := hex.EncodeToString(did.Bytes[10:])
 	_, err = owner.Exec(ctx, `INSERT INTO vetchium.hub_users
         (hub_user_did, handle, email_address, email_digest, display_name,
-         password_hash, resident_country, hub_plan_oid)
+         password_hash, resident_country, hub_plan_oid, country_shard_id)
         VALUES ($1, $2, $3, sha256(convert_to($3, 'UTF8')), 'Before',
-                'test-hash', 'SG', 'hub-free-tier')`,
-		did, raw[:8]+"-"+raw[:11], "commands-"+text+"@example.com")
+                'test-hash', 'SG', 'hub-free-tier', $4)`,
+		did, raw[:8]+"-"+raw[:11], "commands-"+text+"@example.com", number)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +157,7 @@ func authorityInitiator(command Command) (Principal, bool) {
 // fixedDirectory homes every principal at home, or answers notFound or err.
 type fixedDirectory struct {
 	home     directoryspec.TenantID
+	number   directoryspec.CountryShardID
 	notFound bool
 	err      error
 	calls    *atomic.Int32
@@ -158,30 +165,36 @@ type fixedDirectory struct {
 
 func (d fixedDirectory) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	if d.calls != nil {
 		d.calls.Add(1)
 	}
 	if d.err != nil {
-		return directoryspec.ResolvePrincipalResponse{}, nil, d.err
+		return directoryclient.PrincipalRoute{}, nil, d.err
 	}
 	if d.notFound {
 		details := coordinatorproblem.DirectoryEntryNotFoundError
-		return directoryspec.ResolvePrincipalResponse{}, &details, nil
+		return directoryclient.PrincipalRoute{}, &details, nil
 	}
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID,
-		HomeTenantID:  d.home, RoutingVersion: 1,
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType:  request.PrincipalType,
+			PrincipalDID:   request.PrincipalDID,
+			CountryShardID: d.number,
+		},
+		HomeTenantID: d.home,
 	}, nil, nil
 }
 
 type fixedLocator bool
 
-func (l fixedLocator) IsLocal(
+func (l fixedLocator) CountryShard(
 	context.Context, *sqlc.Queries, Principal,
-) (bool, error) {
-	return bool(l), nil
+) (int32, error) {
+	if l {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 // scriptedRelay answers with responses in order, then with fallback.
@@ -189,11 +202,11 @@ type scriptedRelay struct {
 	mu        sync.Mutex
 	responses []func() (Response, error)
 	fallback  func() (Response, error)
-	requests  []federationspec.ExecuteCommandRequest
+	requests  []federationspec.RelayCommandRequest
 }
 
 func (r *scriptedRelay) Execute(
-	_ context.Context, request federationspec.ExecuteCommandRequest,
+	_ context.Context, request federationspec.RelayCommandRequest,
 ) (Response, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -207,10 +220,10 @@ func (r *scriptedRelay) Execute(
 	return Response{}, fmt.Errorf("%w: unscripted call", ErrOutcomeUnknown)
 }
 
-func (r *scriptedRelay) sent() []federationspec.ExecuteCommandRequest {
+func (r *scriptedRelay) sent() []federationspec.RelayCommandRequest {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]federationspec.ExecuteCommandRequest(nil), r.requests...)
+	return append([]federationspec.RelayCommandRequest(nil), r.requests...)
 }
 
 func testKey() [32]byte { return sha256.Sum256([]byte("federation-test")) }
@@ -221,7 +234,9 @@ func newTestSender(
 	return NewSender(SenderConfig{
 		Pool: app, TenantID: "sgp", Source: "hub-api",
 		Executor: executor, Relay: relay,
-		ResultKeys: map[OwnerType][32]byte{OwnerHubUser: testKey()},
+		ResultKeys: map[OwnerType]shardkeys.Source{
+			OwnerHubUser: shardtest.Keys(testKey()),
+		},
 	})
 }
 
@@ -231,7 +246,8 @@ func renameRequest(principal Principal, name, key string) Request {
 		Kind: testKind, Authority: principal,
 		AggregateID: dbvalue.FormatUUID(principal.DID),
 		Owner: Owner{
-			Type: OwnerHubUser, ID: dbvalue.FormatUUID(principal.DID),
+			CountryShardID: shardtest.Number,
+			Type:           OwnerHubUser, ID: dbvalue.FormatUUID(principal.DID),
 		},
 		IdempotencyKey: common.IdempotencyKey(key),
 		RequestDigest:  digest[:],
@@ -275,13 +291,16 @@ func operationRow(
 
 func TestLocalCommandExecutesInProcessAndReplays(t *testing.T) {
 	owner, app := integrationPools(t)
-	principal := seedHubUser(t, owner)
+	// The user renames their own account, so the number is the operation
+	// owner's.
+	principal := seedHubUserIn(t, owner, shardtest.Number)
 	var calls atomic.Int32
 	registry := NewRegistry()
 	registry.Register(testKind, renameHandler(&calls), authorityInitiator)
 	relay := &scriptedRelay{}
 	sender := newTestSender(app, NewExecutor(ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry,
+		Shards: shardtest.All("sgp"),
 	}), relay)
 	ctx := context.Background()
 	request := renameRequest(principal, "After", "local-command-idempotency-key-1")
@@ -305,8 +324,9 @@ func TestLocalCommandExecutesInProcessAndReplays(t *testing.T) {
 	}
 	if count := countRows(t, owner, `SELECT count(*)
         FROM vetchium.federation_command_ledger
-        WHERE command_id = $1 AND source_tenant_id = 'sgp'
-          AND response_status = 201`, operation.CommandID); count != 1 {
+        WHERE command_id = $1 AND source_country_shard_id = $2
+          AND response_status = 201`,
+		operation.CommandID, shardtest.Number); count != 1 {
 		t.Fatalf("ledger rows = %d", count)
 	}
 
@@ -342,7 +362,8 @@ func TestExecutorReplaysRejectsConflictsAndRollsBackRejections(t *testing.T) {
 	registry.Register(testKind, renameHandler(&calls), authorityInitiator)
 	executor := NewExecutor(ExecutorConfig{
 		Pool: app, TenantID: "usa1", Registry: registry,
-		Directory: fixedDirectory{home: "sgp"},
+		Directory: fixedDirectory{number: 101},
+		Shards:    shardtest.Holders{1: "usa1", 3: "usa1", 101: "sgp"},
 	})
 	ctx := context.Background()
 	commandID, _ := dbvalue.NewUUID()
@@ -350,6 +371,7 @@ func TestExecutorReplaysRejectsConflictsAndRollsBackRejections(t *testing.T) {
 	command := Command{
 		CommandID: commandID, CorrelationID: correlationID,
 		SourceTenantID: "sgp", Kind: testKind, Authority: principal,
+		InitiatorCountryShardID: 101, AuthorityCountryShardID: 1,
 		AggregateID: dbvalue.FormatUUID(principal.DID),
 		Payload:     json.RawMessage(`{"display_name":"Rejected","reject":true}`),
 	}
@@ -377,8 +399,8 @@ func TestExecutorReplaysRejectsConflictsAndRollsBackRejections(t *testing.T) {
 		"payload": func(c *Command) {
 			c.Payload = json.RawMessage(`{"display_name":"Other"}`)
 		},
-		"source tenant": func(c *Command) { c.SourceTenantID = "deu" },
-		"kind":          func(c *Command) { c.Kind = "test-other" },
+		"destination number": func(c *Command) { c.AuthorityCountryShardID = 3 },
+		"kind":               func(c *Command) { c.Kind = "test-other" },
 	} {
 		conflicting := command
 		change(&conflicting)
@@ -418,7 +440,7 @@ func TestRemoteCommandOutcomesAndRecovery(t *testing.T) {
 	registry.Register(testKind, renameHandler(&calls), authorityInitiator)
 	executor := NewExecutor(ExecutorConfig{
 		Pool: app, TenantID: "sgp", Registry: registry,
-		Locator: fixedLocator(false),
+		Locator: fixedLocator(false), Shards: shardtest.All("sgp"),
 	})
 	ctx := context.Background()
 	recoverDue := func(sender *Sender, operationID pgtype.UUID) {
@@ -653,8 +675,54 @@ func TestRemoteCommandOutcomesAndRecovery(t *testing.T) {
 	})
 }
 
-// A command runs only for an initiator the sending tenant homes: the
-// directory decides for another tenant, this tenant's database for itself.
+// A handler sees the initiator's number: the directory's answer for another
+// tenant, this tenant's row for itself.
+func TestExecutorGivesTheHandlerTheInitiatorsNumber(t *testing.T) {
+	owner, app := integrationPools(t)
+	principal := seedHubUser(t, owner)
+	var number, calls atomic.Int32
+	rename := renameHandler(&calls)
+	registry := NewRegistry()
+	registry.Register(testKind,
+		func(ctx context.Context, tx pgx.Tx, command Command) (Result, error) {
+			number.Store(command.InitiatorCountryShardID)
+			return rename(ctx, tx, command)
+		}, authorityInitiator)
+	for name, test := range map[string]struct {
+		source string
+		want   int32
+	}{
+		"another tenant": {"usa1", 107},
+		"this tenant":    {"sgp", 1},
+	} {
+		executor := NewExecutor(ExecutorConfig{
+			Pool: app, TenantID: "sgp", Registry: registry,
+			Locator:   fixedLocator(true),
+			Directory: fixedDirectory{number: 107},
+			Shards:    shardtest.Holders{1: "sgp", 107: "usa1"},
+		})
+		commandID, err := dbvalue.NewUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := executor.Execute(context.Background(), Command{
+			CommandID: commandID, CorrelationID: commandID,
+			SourceTenantID: test.source, Kind: testKind, Authority: principal,
+			InitiatorCountryShardID: test.want, AuthorityCountryShardID: 1,
+			AggregateID: dbvalue.FormatUUID(principal.DID),
+			Payload:     json.RawMessage(`{"display_name":"Numbered"}`),
+		}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := number.Load(); got != test.want {
+			t.Errorf("%s: number = %d, want %d", name, got, test.want)
+		}
+	}
+}
+
+// A command runs only for an initiator that has the number in the command, in
+// the sending tenant: the table and the directory decide for another tenant,
+// this tenant's database for itself.
 // Every refusal is stored, so a replay returns it without asking again.
 func TestExecutorRefusesInitiatorsNotHomedAtTheSource(t *testing.T) {
 	owner, app := integrationPools(t)
@@ -678,6 +746,7 @@ func TestExecutorRefusesInitiatorsNotHomedAtTheSource(t *testing.T) {
 		return Command{
 			CommandID: commandID, CorrelationID: commandID,
 			SourceTenantID: source, Kind: kind, Authority: principal,
+			InitiatorCountryShardID: 101, AuthorityCountryShardID: 1,
 			AggregateID: dbvalue.FormatUUID(principal.DID),
 			Payload:     json.RawMessage(`{"display_name":"Refused"}`),
 		}
@@ -701,11 +770,12 @@ func TestExecutorRefusesInitiatorsNotHomedAtTheSource(t *testing.T) {
 		}
 	}
 
-	t.Run("directory homes the initiator elsewhere", func(t *testing.T) {
+	holders := shardtest.Holders{1: "usa1", 101: "sgp"}
+	t.Run("the account has another number", func(t *testing.T) {
 		var lookups atomic.Int32
 		executor := NewExecutor(ExecutorConfig{
-			Pool: app, TenantID: "usa1", Registry: registry,
-			Directory: fixedDirectory{home: "deu", calls: &lookups},
+			Pool: app, TenantID: "usa1", Registry: registry, Shards: holders,
+			Directory: fixedDirectory{number: 103, calls: &lookups},
 		})
 		sent := command(testKind, "sgp")
 		expectMismatch(t, executor, sent)
@@ -719,14 +789,14 @@ func TestExecutorRefusesInitiatorsNotHomedAtTheSource(t *testing.T) {
 	})
 	t.Run("directory does not know the initiator", func(t *testing.T) {
 		executor := NewExecutor(ExecutorConfig{
-			Pool: app, TenantID: "usa1", Registry: registry,
+			Pool: app, TenantID: "usa1", Registry: registry, Shards: holders,
 			Directory: fixedDirectory{notFound: true},
 		})
 		expectMismatch(t, executor, command(testKind, "sgp"))
 	})
 	t.Run("an unreachable directory stores nothing", func(t *testing.T) {
 		executor := NewExecutor(ExecutorConfig{
-			Pool: app, TenantID: "usa1", Registry: registry,
+			Pool: app, TenantID: "usa1", Registry: registry, Shards: holders,
 			Directory: fixedDirectory{err: errors.New("directory down")},
 		})
 		sent := command(testKind, "sgp")
@@ -734,7 +804,7 @@ func TestExecutorRefusesInitiatorsNotHomedAtTheSource(t *testing.T) {
 			t.Fatal("expected an error")
 		}
 		withoutDirectory := NewExecutor(ExecutorConfig{
-			Pool: app, TenantID: "usa1", Registry: registry,
+			Pool: app, TenantID: "usa1", Registry: registry, Shards: holders,
 		})
 		if _, err := withoutDirectory.Execute(ctx, sent); err == nil {
 			t.Fatal("expected an error without a directory")
@@ -748,12 +818,16 @@ func TestExecutorRefusesInitiatorsNotHomedAtTheSource(t *testing.T) {
 	t.Run("a local initiator must be in this tenant", func(t *testing.T) {
 		executor := NewExecutor(ExecutorConfig{
 			Pool: app, TenantID: "sgp", Registry: registry,
+			Shards: shardtest.All("sgp"),
 		})
 		expectMismatch(t, executor, command("test-rename-for-stranger", "sgp"))
+		// The initiator is here, with number 1, not 101.
+		expectMismatch(t, executor, command(testKind, "sgp"))
 	})
 	t.Run("a command naming no initiator is invalid", func(t *testing.T) {
 		executor := NewExecutor(ExecutorConfig{
 			Pool: app, TenantID: "sgp", Registry: registry,
+			Shards: shardtest.All("sgp"),
 		})
 		response, err := executor.Execute(ctx,
 			command("test-rename-without-initiator", "sgp"))
@@ -766,5 +840,63 @@ func TestExecutorRefusesInitiatorsNotHomedAtTheSource(t *testing.T) {
 	}
 	if name := displayName(t, owner, principal); name != "Before" {
 		t.Fatalf("display name = %q", name)
+	}
+}
+
+// rowNumbers lists the distinct numbers of the rows that query selects.
+func rowNumbers(t *testing.T, owner *pgxpool.Pool, query string, args ...any) string {
+	t.Helper()
+	var numbers string
+	if err := owner.QueryRow(context.Background(),
+		`SELECT COALESCE(string_agg(DISTINCT country_shard_id::text, ','), '')
+        FROM (`+query+`) AS selected`, args...).Scan(&numbers); err != nil {
+		t.Fatal(err)
+	}
+	return numbers
+}
+
+// A local command between two numbers writes the rows of each account in
+// transactions of its own, with that account's number.
+func TestLocalCommandBetweenTwoNumbers(t *testing.T) {
+	owner, app := integrationPools(t)
+	initiator := seedHubUserIn(t, owner, 2)
+	authority := seedHubUserIn(t, owner, 3)
+	var calls atomic.Int32
+	registry := NewRegistry()
+	registry.Register(testKind, renameHandler(&calls),
+		func(Command) (Principal, bool) { return initiator, true })
+	sender := newTestSender(app, NewExecutor(ExecutorConfig{
+		Pool: app, TenantID: "sgp", Registry: registry,
+		Shards: shardtest.All("sgp"),
+	}), &scriptedRelay{})
+	request := renameRequest(authority, "After", "local-command-two-numbers-key-1")
+	request.Owner = Owner{
+		Type: OwnerHubUser, ID: dbvalue.FormatUUID(initiator.DID),
+		CountryShardID: 2,
+	}
+	outcome, err := sender.Send(context.Background(), request)
+	if err != nil || outcome.State != StateSucceeded {
+		t.Fatalf("outcome = %+v, err = %v", outcome, err)
+	}
+	operation := operationRow(t, owner, outcome.OperationID)
+	operationID := dbvalue.FormatUUID(outcome.OperationID)
+	for name, check := range map[string]struct{ want, query, argument string }{
+		"operation": {"2", `SELECT country_shard_id
+            FROM vetchium.federation_operations
+            WHERE operation_id::text = $1`, operationID},
+		"operation audit": {"2", `SELECT country_shard_id
+            FROM vetchium.audit_events WHERE entity_id = $1`, operationID},
+		"command ledger": {"3", `SELECT country_shard_id
+            FROM vetchium.federation_command_ledger
+            WHERE command_id::text = $1`,
+			dbvalue.FormatUUID(operation.CommandID)},
+		"handler audit": {"3", `SELECT country_shard_id
+            FROM vetchium.audit_events
+            WHERE action = 'test.hub-user.renamed' AND entity_id = $1`,
+			dbvalue.FormatUUID(authority.DID)},
+	} {
+		if got := rowNumbers(t, owner, check.query, check.argument); got != check.want {
+			t.Errorf("%s has number %q, want %s", name, got, check.want)
+		}
 	}
 }

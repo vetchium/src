@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+	"backend/internal/shardtx"
+
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -89,7 +92,7 @@ func TestCreateOrgChatRequestCountsOnlyAgencySendsIntegration(t *testing.T) {
 	day := pgtype.Date{Time: time.Now().UTC().Truncate(24 * time.Hour), Valid: true}
 	create := func(c pair, direction contacts.ChatRequestDirection) (sqlc.CreateOrgChatRequestRow, error) {
 		t.Helper()
-		tx, err := f.app.Begin(ctx)
+		tx, err := shardtx.Begin(ctx, f.app, shardtest.Number)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -170,7 +173,7 @@ func TestSyncPointerCarriesTheRequestWithoutItsNoteIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(payload.Validate()) != 0 || payload.HasConversation ||
-		!payload.NewAgencyRequest || payload.NewAgencyMessage ||
+		!payload.NewAgencyRequest || payload.AgencyMessageCount != 0 ||
 		payload.AgencyDisplayName != "Talent Scouts" || payload.AgencyDomain == "" ||
 		payload.LastActivityAt == nil || payload.Request == nil ||
 		payload.Request.RequestNumber != contacts.ChatRequestNumber(number) ||
@@ -188,7 +191,7 @@ func TestAnswerRequestToTheAgencyMakesTheAgencyActiveIntegration(t *testing.T) {
 	number := f.request(t, c, contacts.ToAgency)
 
 	ctx := context.Background()
-	tx, err := f.app.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, f.app, shardtest.Number)
 	if err != nil {
 		t.Fatal(err)
 	}

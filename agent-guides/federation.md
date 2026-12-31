@@ -2,8 +2,8 @@
 
 Applies to global identity and routing, the global directory and its claims,
 the identity digest key, tenant-to-tenant commands, cross-tenant projections,
-principal migration, and every workflow whose authoritative data lives outside
-the caller's tenant. Deployment, certificates, and networks are in
+`country_shard` migration, and every workflow whose authoritative data lives
+outside the caller's tenant. Deployment, certificates, and networks are in
 [`mesh-topology.md`](mesh-topology.md); Hub signup and account email changes
 are in [`hub-signup.md`](hub-signup.md).
 
@@ -28,9 +28,11 @@ are in [`hub-signup.md`](hub-signup.md).
   certificate and applies certificate-derived identity middleware to every
   route. Never register a peer endpoint on the relay mux or expose a relay
   credential to a peer.
-- The browser talks only to its authenticated home tenant. Browser-facing
-  APIs and portals never receive mesh or coordinator credentials, and
-  directory endpoints never appear on portal ingress. Tenant Hub APIs and
+- A signed-in browser talks only to its home tenant. Before sign-in it also
+  calls the account lookups ([`country-shards.md`](country-shards.md),
+  CS-LOG-002). Browser-facing APIs and portals never receive mesh or
+  coordinator credentials, and directory endpoints never appear on portal
+  ingress. Tenant Hub APIs and
   workers call their local mesh API with the relay credential; only the mesh
   API calls the coordinator, with the tenant's mTLS identity.
 - The coordinator and its database are mesh-internal.
@@ -44,10 +46,11 @@ are in [`hub-signup.md`](hub-signup.md).
 
 - One global PostgreSQL database owns principal routing and global uniqueness.
   For a Hub user it stores only the DID, permanent handle, optional paid alias,
-  home tenant, routing version, lifecycle state, account-email digest claims,
-  and the timestamps those invariants need. For an Org it stores only the DID,
-  home tenant, routing version, lifecycle state, and owned domains
-  ([`orgs.md`](orgs.md)).
+  country_shard number, lifecycle state, account-email digest claims, and the
+  timestamps those invariants need. For an Org it stores only the DID,
+  country_shard number, lifecycle state, and owned domains
+  ([`orgs.md`](orgs.md)). The number's tenant is in `country_shards`
+  ([`country-shards.md`](country-shards.md)).
 - Never store credentials, raw email addresses, profile fields, work-email
   evidence, subscription state, hiring data, or other tenant-owned business
   data there.
@@ -55,24 +58,27 @@ are in [`hub-signup.md`](hub-signup.md).
   separate global claim that may be released and immediately reassigned.
   Handle and alias syntax are disjoint so one `/u/<slug>` lookup is
   unambiguous.
-- A global route is versioned. A cache may choose a destination but never
-  authorizes a caller. Re-resolve on expiry, on relocation responses, and
-  before a security-sensitive homing decision.
-- Local authoritative reads continue during a global outage. A remote read may
-  use an unexpired cached route, otherwise it fails within a configured
-  timeout. Every uniqueness decision fails closed when the directory is
-  unavailable.
+- An account's number and the tenant's copy of the table choose a destination
+  (CS-CPY, CS-MSG-001 and CS-MSG-002 in
+  [`country-shards.md`](country-shards.md)). A stored number never authorizes
+  a caller. A receiver proves the sender by the mTLS certificate and
+  CS-MSG-003, in `backend/internal/federation/msgcheck`.
+- Local authoritative reads continue during a global outage. CS-CPY-003 lists
+  the remote work that continues. Every uniqueness decision fails closed when
+  the directory is unavailable.
 - Every directory mutation runs inside `runCommand`
   (`backend/internal/globaldirectory`), which writes the command ledger,
   `global_audit_events`, and `global_outbox_events` in the same transaction.
   Only the reaper and prune jobs write outside a command, and they audit in the
   same statement.
-- Every command checks the caller tenant against the principal's
-  `home_tenant_id` (`directory-caller-tenant-mismatch`) and requires an active
-  principal, unless its rule says otherwise.
+- Every command checks that the caller's tenant holds the principal's
+  country_shard (`directory-caller-tenant-mismatch`), before the command
+  ledger, and requires an active principal, unless its rule says otherwise.
 - `resolve-principal` (`{principal_type, principal_did}`, `hub_user` or
-  `org`) returns the home tenant and routing version of an active principal,
+  `org`) returns the country_shard number and version of an active principal,
   else `directory-entry-not-found`. It routes durable commands.
+- `list-country-shards` (`{}`) returns every country_shard with its data
+  country, tenant, and version, to any tenant.
 
 ## Identity digest key
 
@@ -84,6 +90,9 @@ are in [`hub-signup.md`](hub-signup.md).
   digest is `HMAC-SHA256(root, "vetchium/identity-digest/v1/" + namespace + "\x00" + Normalize(address))`;
   the only namespace is `hub-account-email`. Give any future purpose its own
   namespace so its digests never correlate with account emails.
+  The made-up tenant of `find-hub-account` (CS-LOG-003) is another purpose:
+  `HMAC-SHA256(root, "vetchium/identity-digest/made-up-hub-tenant/v1\x00" + account digest)`,
+  its first 8 bytes modulo the number of tenants in the country table.
 - `Normalize` is `lower(btrim(address))` exactly as the database `CHECK`s
   enforce it: trim only ASCII space, no Gmail dot or plus folding. Keep Go
   byte-identical to the database.
@@ -145,8 +154,18 @@ are in [`hub-signup.md`](hub-signup.md).
 | `directory-reservation-cancelled` | 409 | Reserve for an abandoned change id; no side effects |
 
 - **GU-DIR-001** `resolve-hub-account-email` takes `{email_digest,
-  digest_key_id}` and returns only `home_tenant_id` for a `provisioning` or
-  `active` claim, else 404. Never return the DID.
+  digest_key_id}` and returns only the country_shard number and version for a
+  claim in any state, else 404. The `pending_change` claim of an unfinished
+  email change counts like the current one. Never return the DID.
+- **GU-DIR-011** `org_domains` holds one row for each Org. A release sets
+  `released_at`; a domain has at most one unreleased row and one released row.
+  `resolve-org-domain` ignores a released row. `resolve-org-sign-in-domain`
+  answers with the unreleased active owner, else the released one (CS-LOG-004),
+  and serves only sign-in lookups. The activation of another Org on the domain,
+  and a claim by another active Org, delete the released row in the same
+  statement; a reservation and its expiry leave it. The Org's own reclaim
+  clears `released_at`. A claim and a release first take the domain's advisory
+  lock (`LockOrgDomain`), after the `org_principals` row lock.
 - **GU-DIR-002** `reserve-hub-principal` carries `account_email_digest` and
   `digest_key_id` and inserts a `provisioning` claim in the same statement as
   the principal and handle. Insert the claim before the handle so an email
@@ -213,8 +232,8 @@ command-result ledger at the authority; no per-feature reliability protocol.
    authorization), a canonical request digest, and the replayable logical
    payload. Never store a bearer secret in the payload. The initiating
    principal need not own the aggregate.
-3. Resolve the authoritative tenant, then send the command with the same
-   command id and correlation id on every attempt.
+3. Resolve the authoritative number and its tenant, then send the command with
+   the same command id and correlation id on every attempt.
 4. The authority rejects a reused command id with a different digest and
    replays the stored result for the same digest. When a command names a
    sub-resource by a caller-minted id (a reservation or change id), check that
@@ -243,22 +262,44 @@ command-result ledger at the authority; no per-feature reliability protocol.
   `backend/internal/federation/commandkinds`, which hub-api, orgs-api,
   mesh-api, and workers all use, and initiate with `Sender.Send` after
   authorizing the caller's own user.
+  - `Request.Owner.CountryShardID` is the initiator's number
+    ([`country-shards.md`](country-shards.md)): the operation's rows carry it,
+    the command carries it as `source_country_shard_id`, and the executor's
+    rows carry the authority's.
   - `Request.AggregateID`, kind, and idempotency key identify the operation;
     `RequestDigest` covers the caller's request, not ids minted into the
     payload.
-  - A local authority runs in process, in the transaction that creates and
-    resolves the operation. Otherwise the sender commits the pending operation
-    and posts to the relay `POST /mesh/commands/execute`, which resolves the
-    authority principal and executes in mesh-api for its own tenant or forwards
-    to that tenant's peer `POST /api/mesh/commands/execute`.
-  - A `Handler` gets the transaction; its writes, audit, and outbox events
-    commit with the command result. `Rejected` rolls back its writes and stores
-    the problem as the deterministic outcome.
+  - A principal is local when this tenant has its row and its copy of the table
+    gives it the row's number. A sender runs a command in process only when the
+    authority is local and the copy gives it the initiator's number. It never
+    loads the table to decide. Every other command goes to the relay. The
+    executor checks both numbers of a command of its own tenant too, and loads
+    the table before it refuses the initiator. Every process that has an
+    executor gives it the table (`ExecutorConfig.Shards`).
+  - A local authority with the initiator's number runs in the transaction that
+    creates and resolves the operation. For every other authority the sender
+    commits the pending operation first and records the outcome after the
+    execution, both with the initiator's number: a local authority with another
+    number runs in process (CS-MSG-005); else the sender posts to the relay
+    `POST /mesh/commands/execute`, which resolves the authority principal to
+    `destination_country_shard_id` and its tenant, and executes in mesh-api for
+    its own tenant or forwards to that tenant's peer
+    `POST /api/mesh/commands/execute`. On `421` the relay loads the table again
+    and repeats once; after that the normal retry applies. In-process and relay
+    execution share the states, recovery, and abandon rules.
+  - A `Handler` gets the transaction, which names the authority's number; its
+    writes, audit, and outbox events commit with the command result. It writes
+    no row of another account. `Rejected` rolls back its writes and stores the
+    problem as the deterministic outcome.
   - Register each kind with an `Initiator`: the acting Hub user, or the acting
-    Org user's Org. The handler runs only when the source tenant homes it —
-    this tenant's database for an in-process or relay-local command,
-    `resolve-principal` before the transaction for a peer's — else the stored
-    outcome is `403 federation-initiator-mismatch`.
+    Org user's Org. The handler runs only when it has the source number — for
+    an in-process or relay-local command by this tenant's database, for a
+    peer's by the CS-MSG-003 checks, before the transaction — else the stored
+    outcome is `403 federation-initiator-mismatch`. A check that cannot be made
+    is a temporary error and stores nothing. A refusal of a tenant that does
+    not hold the source number is answered and not stored, so the holder of the
+    number can still run the command. A stored outcome is not replayed
+    to a tenant that fails the checks.
   - `Request.Prepare` runs in the transaction that inserts a new pending
     operation, never on a replay. A problem it returns rolls back and answers
     `StateFailed`; no operation remains, so the same key may be sent again.
@@ -276,10 +317,12 @@ command-result ledger at the authority; no per-feature reliability protocol.
   - An operation past `expires_at` is no longer recovered, and its key is free
     like any expired idempotency key: the next request with it deletes the
     expired row in the transaction that creates a new operation.
-  - The authority refuses an unknown kind (`400`), a principal it does not
-    home (`421 federation-authority-misdirected`, re-resolve and resend), and a
-    command id reused with another source tenant, kind, aggregate, or digest
-    (`409 federation-command-conflict`). The relay adds
+  - The authority refuses an unknown kind (`400`), a destination number that it
+    does not hold or that the authority principal does not have
+    (`421 federation-authority-misdirected`), and a command id reused with
+    another source number, kind, aggregate, or digest
+    (`409 federation-command-conflict`). The ledger and the digest hold
+    numbers, never a tenant id. The relay adds
     `federation-authority-not-found` (`404`, deterministic),
     `federation-authority-unavailable` (`503`, not sent), and
     `federation-command-outcome-unknown` (`504`).
@@ -320,13 +363,14 @@ command-result ledger at the authority; no per-feature reliability protocol.
   features add no outbox, routing, transport, or inbox code.
   - Enqueue with `events.Enqueue(ctx, tx, Outgoing{...})` inside the write
     transaction, beside that change's own audit event. An event names a
-    destination principal (Hub user or Org), whose home tenant is re-resolved
-    on every attempt, an aggregate type, id, and version, and a JSON-object
-    payload with no secret. Set `Outgoing.DestinationTenantID` instead for a
-    tenant destination: one event for every local principal of a tenant that
-    the payload concerns (`hub-timeline-post-added`, PST-TL-003). Exactly one
-    form is set; the outbox stores type `tenant` with `destination_tenant_id`
-    and no DID.
+    destination principal (Hub user or Org), whose number and tenant are
+    re-resolved on every attempt, an aggregate type, id, and version, and a
+    JSON-object
+    payload with no secret. Set `Outgoing.DestinationCountryShardID` instead
+    for a number destination: one event for every principal of a
+    `country_shard` that the payload concerns (`hub-timeline-post-added`,
+    PST-TL-003). Exactly one form is set; the outbox stores type
+    `country_shard` with `destination_country_shard_id` and no DID.
   - Register each kind's receiver `Handler` in
     `backend/internal/federation/eventkinds` (mesh-api and workers). It gets
     the receiving transaction and runs only for an event newer than the
@@ -334,27 +378,42 @@ command-result ledger at the authority; no per-feature reliability protocol.
     `federation.event.received` audit event covers them. An error rolls back
     and the event is redelivered.
   - The workers' `deliver-federation-events` jobs claim up to 100 due events
-    in one statement (`FOR UPDATE SKIP LOCKED`, one lease for the batch).
+    (`FOR UPDATE SKIP LOCKED`, one lease for the batch), one statement for
+    each sender country_shard. Completion, retry, and failure also use one
+    transaction for each sender number.
     `workers.deliverFederationEventsConcurrency` (1 to 16, 4 in the shipped
-    configs) loops run at once; each repeats without a pause while its batch
-    is full. A local destination is applied in process, each event in a
-    transaction of its own that also moves its outbox row to the history, so
-    one failing event never blocks another. The rest go in one relay
+    configs) loops run at once. Each run reads the sender numbers once, the
+    longest waiting first, and claims only events due at that time. It repeats
+    without a pause; a number that filled a batch goes to the end of the turns,
+    and the run ends when no number has more. A local destination is applied in process, each event in a
+    transaction of its own that names the destination's number, so one failing
+    event never blocks another. The delivered rows then move to the history in
+    one transaction for each sender number; a stop between the two redelivers
+    the event, and the receipt makes it a no-op. A handler writes the rows of
+    the destination's number only, also when another account it concerns is in
+    this tenant. The rest go in one relay
     `POST /mesh/events/deliver-batch` (at most 100 events, answering one
     result for each, in order). The relay resolves each distinct destination
-    principal once, and no tenant destination, which it routes to the tenant it
-    names. It applies the events its tenant homes in process and sends
-    each other home tenant's events in one peer `POST
+    principal once, adds its number to the event, and resolves no number
+    destination. A principal's number is its stored entry, else the
+    directory's answer (CS-CPY-002). It groups the events by the tenant that
+    its `country_shards` table gives the number at this attempt. It applies
+    the events its tenant
+    holds in process and sends each other tenant's events in one peer `POST
     /api/mesh/events/deliver-batch`, in parallel, at most 8 calls at a time.
-    The peer resolves each distinct origin principal once, then applies each
-    event in its own transaction, so one bad event never fails the batch.
+    Events that a destination refused as `federation-destination-misdirected`
+    are routed again once, after one reload of the table (CS-MSG-002).
+    The peer checks every event before it opens a transaction, with one
+    `msgcheck.Checker` for the batch, which loads the table at most once and
+    looks up each distinct origin principal once. It then applies each event
+    in its own transaction, so one bad event never fails the batch.
     The batch calls have their own timeouts, nested inside the 60 s lease:
     `meshAPIServer.eventBatchTimeout` (30s) for the workers' relay call and
     `meshAPIServer.eventPeerTimeout` (20s) for each peer call; the loader
     refuses a peer timeout that is not shorter than the batch timeout, or a
     batch timeout of 60s or more. The deliverer applies local events only
     during the first third of the lease and leaves the rest for a later claim.
-    Never cache a directory answer. A result holds an outcome or a problem:
+    A result holds an outcome or a problem:
     `federation-event-conflict`, `federation-destination-not-found`, and
     `federation-event-origin-mismatch` fail that event, with an error log;
     everything else, including a whole-call failure, retries only the events
@@ -384,32 +443,60 @@ command-result ledger at the authority; no per-feature reliability protocol.
     metrics. A permanent failure writes `federation.event.delivery-failed`;
     the receiver's `federation.event.received` stays.
   - A delivered row leaves `federation_outbox` for
-    `federation_outbox_history` in one statement per batch, so the outbox
+    `federation_outbox_history` in one statement per batch and sender number,
+    so the outbox
     holds only pending and failed rows. The history, partitioned by month
     on `delivered_at`, keeps the event id, kind, destination principal,
     aggregate type, id, and version, attempt count, enqueue and delivery
     times, and the receiver's outcome; it keeps no payload.
+  - Every envelope names the sender's number
+    (`source_country_shard_id`) and, on the peer leg, one destination number;
+    no envelope, inbox, outbox, history, or watermark row holds a tenant id
+    (the receipt's audit event names the certificate's tenant as actor).
   - Register a kind for principal destinations with `Registry.Register`, and
-    one for tenant destinations with `Registry.RegisterTenantDestination`; an
+    one for number destinations with `Registry.RegisterShardDestination`; an
     event of the other form is refused (`validation-failed` on `kind`). A
-    tenant accepts a tenant destination only when it names itself
-    (`federation-destination-misdirected` otherwise). The handler of a tenant
-    kind reads the local principals it applies to; it gets no destination
-    principal.
+    tenant accepts a number destination only when it holds the number, and a
+    principal destination only when it holds the number and the account has it
+    here (`federation-destination-misdirected` otherwise). A table that cannot
+    answer is a temporary failure. In-process delivery applies only a number
+    that the tenant's copy gives it and relays every other one, a local row of
+    a number that left this tenant included, without loading the table: the
+    delivery must not depend on the directory. The handler of a number
+    kind reads the principals of the number that it applies to; it gets no
+    destination principal.
   - Register each kind with an `Origin`: the principal the event reports on
-    (an Org for `hub-application-changed` and `hub-application-removed`). The
-    handler runs only when the source tenant homes it — this tenant's
-    database for an in-process or relay-local event, `resolve-principal`
-    before the transaction for a peer's — else the receiver records nothing and answers
-    `federation-event-origin-mismatch` for that event, which fails it.
-  - The watermark key is (kind, destination principal, aggregate type, id):
-    one change may feed several projections. A tenant destination keeps its
-    watermark in `federation_tenant_event_watermarks`, keyed (kind,
-    destination tenant, aggregate type, id): one row for each change and
-    tenant, never one for each principal. An event at or below it is
+    (an Org for `hub-application-changed` and `hub-application-removed`). Build
+    it with `events.PayloadOrigin` over the payload type that the handler
+    decodes with `events.DecodePayload`, which refuses unknown fields: a
+    second reading of the payload could name another account than the handler
+    acts on. The handler runs only when the origin has the source number and
+    the sending tenant holds that number (CS-MSG-003). This tenant's database
+    proves an in-process or relay-local origin; `msgcheck` proves a peer's
+    from the stored entry, else the directory, before the transaction. A kind
+    that reports a deleted account (`hub-account-deleted`) also registers
+    `Registry.AllowLocalOriginGone`: its local notice is proven when the
+    account has no row and this tenant holds the source number. A number that
+    the certificate's tenant does not hold, or an origin of another number,
+    records nothing and answers `federation-event-origin-mismatch`, which
+    fails the event. When the directory does not answer, nothing is recorded
+    and the event is retried.
+  - An origin does not prove that the sender owns the row that the event
+    changes. A handler whose row can belong to another account compares the
+    row's owner before it writes.
+  - The watermark key is (kind, destination principal, origin principal,
+    aggregate type, id): one change may feed several projections, and no
+    sender's version supersedes another's. A number destination keeps its
+    watermark in `federation_shard_event_watermarks`, keyed (kind, origin
+    principal, aggregate type, id, number): one row for each change and
+    number, never one for each destination principal. Kinds that share a
+    watermark have the same origin. An event at or below it is
     recorded `superseded` and not applied; a redelivered id is `duplicate`,
-    even after its kind is withdrawn; the same id with any other field or
-    payload digest is `federation-event-conflict`.
+    even after its kind is withdrawn; the same id with any other field,
+    either number included, or payload digest is `federation-event-conflict`.
+    A receipt stores the source number, so the tenant that holds the number
+    now may repeat what an earlier holder sent; only that tenant learns of
+    the receipt.
   - A kind that ends what another projects (a removal ends a change) joins its
     watermark with `Registry.ShareWatermark` and carries a later version, so a
     delayed change never recreates what the removal deleted.
@@ -423,9 +510,9 @@ Global uniqueness is a directory invariant, so signup, slug, and account-email
 changes use reservation/finalization state machines, not outbox-only writes.
 
 - Signup atomically reserves a provisioning DID, permanent handle, account
-  email digest, and home tenant. The tenant then creates a non-loginable local
-  account. A conditional global transition activates the route; only then may
-  the local account become active and mint a session.
+  email digest, and `country_shard` number. The tenant then creates a
+  non-loginable local account. A conditional global transition activates the
+  route; only then may the local account become active and mint a session.
 - Persist signup completion before contacting the directory: its encrypted
   provisioning payload, request digest, account email digest, DID, handle, and
   stable reserve and activate command ids live in the tenant operation row.
@@ -467,21 +554,30 @@ changes use reservation/finalization state machines, not outbox-only writes.
     conditional release of the new alias in one transaction — never leave a
     paid slug on a downgraded profile. Downgrade cleanup and this compensation
     are both release requests on the same retryable protocol.
-- Principal migration freezes source writes, copies authoritative state and
-  both sides of the reliability ledgers, verifies the copy, performs one
-  versioned global routing flip, and keeps forwarding evidence for stale
-  callers. Never reuse account-deletion cascades for migration cleanup.
+- Migration moves a whole `country_shard`, never one account, and is not built
+  ([design, section 10](../docs/shard-design/README.md)). It stops writes to
+  the number, copies its rows, reliability ledgers, and files, verifies the
+  copy, and changes the tenant of the number in the directory. A stale caller
+  then gets CS-MSG-002. Never reuse account-deletion cascades for migration
+  cleanup.
 
 ## Reads and privacy
 
-- A tenant resolves a profile slug locally first. For a remote result it uses
-  the global directory and requests the permitted read-only representation
-  from the home tenant over the mesh.
+- A tenant resolves a handle, alias, or Org domain in the global directory,
+  and from its own rows when the directory does not answer, so work inside one
+  tenant continues. For a remote result it requests the permitted read-only
+  representation from the home tenant over the mesh.
 - Before returning an authenticated-only representation, the home tenant
-  verifies the asserted viewer is homed by the calling tenant. The local Hub
-  API sends the viewer DID and permanent handle from its session; the home
-  tenant resolves the handle in the global directory to match the DID and the
-  caller's mTLS tenant.
+  verifies that the calling tenant of the mTLS certificate homes the viewer.
+  It takes the number of the viewer's DID from the stored entry, else from the
+  directory, and the caller must hold that number. A directory that does not
+  answer then costs none of the caller's deadline (CS-CPY-003). The local Hub
+  API sends the viewer DID and permanent handle from its session. The relay
+  compares the handle with its own user; no peer read uses or checks it.
+- Every peer read that only one account's tenant may make checks the caller the
+  same way, for a Hub user or an Org (`callerHolds` in
+  `backend/handlers/mesh`). It loads the table before a refusal (CS-MSG-003).
+  When it cannot tell, it answers that the tenant is unavailable.
 - Return only fields allowed for that audience. Complete work email addresses,
   exact verification instants, credentials, security state, and private
   account settings never cross the mesh.
@@ -491,11 +587,12 @@ changes use reservation/finalization state machines, not outbox-only writes.
 ## Verification
 
 - Test command loss before and after send, lost responses, duplicate and
-  changed-digest delivery, recovery-worker replay, stale routing, migration
-  during retry, out-of-order events, directory outage, and receiver outage.
+  changed-digest delivery, recovery-worker replay, a stale table, a number
+  that moves during a retry, out-of-order events, directory outage, and
+  receiver outage.
 - Assert every committed mutation has exactly one audit event and one
   replayable outcome, and retries create no duplicate business rows or audit
   events.
-- Exercise certificate rejection, tenant-identity mismatch, expired routes,
-  unauthorized homing claims, and the absence of private fields on every mesh
+- Exercise certificate rejection, tenant-identity mismatch, a number that the
+  caller does not hold, and the absence of private fields on every mesh
   response.

@@ -15,19 +15,20 @@ WITH prev AS (
 ), changed AS (
     INSERT INTO vetchium.hub_relationships AS r (
         local_hub_user_did, remote_hub_user_did, remote_handle,
-        remote_tenant_id, is_blocked, blocked_at
+        remote_country_shard_id, is_blocked, blocked_at
     )
     VALUES (
         sqlc.arg(blocker_hub_user_did), sqlc.arg(blocked_hub_user_did),
-        sqlc.arg(blocked_handle), sqlc.arg(blocked_tenant_id), true, now()
+        sqlc.arg(blocked_handle), sqlc.arg(blocked_country_shard_id), true,
+        now()
     )
-    ON CONFLICT (local_hub_user_did, remote_hub_user_did) DO UPDATE
+    ON CONFLICT (local_hub_user_did, remote_hub_user_did, country_shard_id) DO UPDATE
     SET is_blocked = true,
         blocked_at = now(),
         is_follower = false,
         followed_at = NULL,
         remote_handle = excluded.remote_handle,
-        remote_tenant_id = excluded.remote_tenant_id,
+        remote_country_shard_id = excluded.remote_country_shard_id,
         version = r.version + 1
     WHERE NOT r.is_blocked
     RETURNING r.local_hub_user_did, r.remote_hub_user_did, r.version
@@ -78,7 +79,7 @@ SELECT (SELECT count(*) FROM changed)::bigint AS deleted_rows,
 -- name: ListHubUserBlocks :many
 SELECT r.remote_hub_user_did AS blocked_hub_user_did,
     r.remote_handle AS blocked_handle,
-    r.remote_tenant_id AS blocked_tenant_id,
+    r.remote_country_shard_id AS blocked_country_shard_id,
     r.blocked_at AS created_at
 FROM vetchium.hub_relationships AS r
 WHERE r.local_hub_user_did = sqlc.arg(blocker_hub_user_did)
@@ -112,13 +113,13 @@ WHERE r.local_hub_user_did = sqlc.arg(blocker_hub_user_did)
 WITH inserted AS (
     INSERT INTO vetchium.hub_user_mutes (
         muter_hub_user_did, muted_hub_user_did, muted_handle,
-        muted_tenant_id
+        muted_country_shard_id
     )
     VALUES (
         sqlc.arg(muter_hub_user_did), sqlc.arg(muted_hub_user_did),
-        sqlc.arg(muted_handle), sqlc.arg(muted_tenant_id)
+        sqlc.arg(muted_handle), sqlc.arg(muted_country_shard_id)
     )
-    ON CONFLICT (muter_hub_user_did, muted_hub_user_did) DO NOTHING
+    ON CONFLICT (muter_hub_user_did, muted_hub_user_did, country_shard_id) DO NOTHING
     RETURNING muter_hub_user_did, muted_hub_user_did
 ), audit AS (
     INSERT INTO vetchium.audit_events (
@@ -159,7 +160,7 @@ SELECT (SELECT count(*) FROM deleted)::bigint AS deleted_rows,
     (SELECT count(*) FROM audit)::bigint AS audit_rows;
 
 -- name: ListHubUserMutes :many
-SELECT r.muted_hub_user_did, r.muted_handle, r.muted_tenant_id,
+SELECT r.muted_hub_user_did, r.muted_handle, r.muted_country_shard_id,
     r.created_at
 FROM vetchium.hub_user_mutes AS r
 WHERE r.muter_hub_user_did = sqlc.arg(muter_hub_user_did)

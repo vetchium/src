@@ -9,6 +9,8 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/postid"
+
+	"backend/internal/shardtest"
 )
 
 type repliesHarness struct {
@@ -44,7 +46,7 @@ func (h *repliesHarness) pending(author, owner pgtype.UUID, postID, parent strin
 	}
 	if n, err := h.q.InsertPendingHubReplyText(h.ctx, sqlc.InsertPendingHubReplyTextParams{
 		ReplyID: id, AuthorHubUserDid: author, PostOwnerHubUserDid: owner,
-		PostOwnerHandle: "owner", PostOwnerTenantID: "tenant-a", PostID: postID,
+		PostOwnerHandle: "owner", PostOwnerCountryShardID: 101, PostID: postID,
 		ParentReplyID: p, ParentAuthorHubUserDid: parentAuthor, OperationID: op, Body: pgtype.Text{String: "hello", Valid: true},
 		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
 		CapLimit: 500,
@@ -62,7 +64,7 @@ func (h *repliesHarness) copyRow(postID, replyID, parent string, author pgtype.U
 	}
 	row, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
 		PostID: postID, ReplyID: replyID, ParentReplyID: p,
-		AuthorHubUserDid: author, AuthorHandle: "replier", AuthorTenantID: "tenant-a",
+		AuthorHubUserDid: author, AuthorHandle: "replier", AuthorCountryShardID: 101,
 		Body: pgtype.Text{String: "copy", Valid: true},
 	})
 	if err != nil || row.Inserted != 1 {
@@ -131,7 +133,7 @@ func TestHubReplyTextEditRemoveAndCap(t *testing.T) {
 	// The cap is counted inside the insert, with no lock (PST-RPL-001).
 	capped, err := h.q.InsertPendingHubReplyText(h.ctx, sqlc.InsertPendingHubReplyTextParams{
 		ReplyID: h.newID(), AuthorHubUserDid: author, PostOwnerHubUserDid: owner,
-		PostOwnerHandle: "owner", PostOwnerTenantID: "tenant-a", PostID: postID,
+		PostOwnerHandle: "owner", PostOwnerCountryShardID: 101, PostID: postID,
 		OperationID: op, Body: pgtype.Text{String: "again", Valid: true},
 		Since:    pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
 		CapLimit: 1,
@@ -187,7 +189,7 @@ func TestHubRepliesParentMustShareThePost(t *testing.T) {
 
 	row, err := h.q.InsertHubPostReply(h.ctx, sqlc.InsertHubPostReplyParams{
 		PostID: postB, ReplyID: h.newID(), ParentReplyID: pgtype.Text{String: parent, Valid: true},
-		AuthorHubUserDid: replier, AuthorHandle: "replier", AuthorTenantID: "tenant-a",
+		AuthorHubUserDid: replier, AuthorHandle: "replier", AuthorCountryShardID: 101,
 		Body: pgtype.Text{String: "x", Valid: true},
 	})
 	if err != nil || row.Inserted != 0 || row.ParentLive || !row.PostLive {
@@ -285,7 +287,8 @@ func TestHubPostReplyCountRuleAndCopy(t *testing.T) {
 		t.Fatalf("repeat hide = %+v, %v", again, err)
 	}
 	adjust(-1, -1, -1)
-	if _, err := h.q.ApplyHubPostCountDeltas(h.ctx, 1000); err != nil {
+	if _, err := h.q.ApplyHubPostCountDeltas(h.ctx,
+		sqlc.ApplyHubPostCountDeltasParams{CountryShardID: shardtest.Number, Batch: 1000}); err != nil {
 		t.Fatal(err)
 	}
 	var postCount, child, rows int32
@@ -395,7 +398,8 @@ func TestHubReplyReaperDeletesExpiredPending(t *testing.T) {
                 'hub_user', $5)`, op, cmd, id, dbvalue.FormatUUID(author), owner); err != nil {
 		t.Fatal(err)
 	}
-	expired, err := h.q.ListExpiredPendingHubReplyTexts(h.ctx, 10)
+	expired, err := h.q.ListExpiredPendingHubReplyTexts(h.ctx,
+		sqlc.ListExpiredPendingHubReplyTextsParams{CountryShardID: shardtest.Number, PageLimit: 10})
 	if err != nil || len(expired) != 1 || expired[0].ReplyID != id {
 		t.Fatalf("expired = %+v, %v", expired, err)
 	}
@@ -435,7 +439,8 @@ func TestHubPostCleanupAuthorKeyset(t *testing.T) {
 	h.copyRow(postID, mid, top, chainAuthor, time.Now())
 	h.copyRow(postID, h.newID(), mid, chainAuthor, time.Now())
 
-	if got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx, 10); err != nil || len(got) != 0 {
+	if got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx,
+		sqlc.ListRemovedHubPostsForCleanupParams{CountryShardID: shardtest.Number, PageLimit: 10}); err != nil || len(got) != 0 {
 		t.Fatalf("cleanup list before removal = %d, %v", len(got), err)
 	}
 	if _, err := h.tx.Exec(h.ctx,
@@ -444,7 +449,8 @@ func TestHubPostCleanupAuthorKeyset(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Cleanup waits longer than the statement timeout (PST-RPL-013).
-	if got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx, 10); err != nil || len(got) != 0 {
+	if got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx,
+		sqlc.ListRemovedHubPostsForCleanupParams{CountryShardID: shardtest.Number, PageLimit: 10}); err != nil || len(got) != 0 {
 		t.Fatalf("cleanup list right after removal = %d, %v", len(got), err)
 	}
 	if _, err := h.tx.Exec(h.ctx,
@@ -452,7 +458,8 @@ func TestHubPostCleanupAuthorKeyset(t *testing.T) {
 		postID); err != nil {
 		t.Fatal(err)
 	}
-	got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx, 10)
+	got, err := h.q.ListRemovedHubPostsForCleanup(h.ctx,
+		sqlc.ListRemovedHubPostsForCleanupParams{CountryShardID: shardtest.Number, PageLimit: 10})
 	if err != nil || len(got) != 1 || got[0].PostID != postID {
 		t.Fatalf("cleanup list = %+v, %v", got, err)
 	}
@@ -509,7 +516,8 @@ func TestHubPostCleanupAuthorKeyset(t *testing.T) {
 	if n, err := h.q.MarkHubPostCleanupDone(h.ctx, postID); err != nil || n != 1 {
 		t.Fatalf("mark done = %d, %v", n, err)
 	}
-	if got, _ := h.q.ListRemovedHubPostsForCleanup(h.ctx, 10); len(got) != 0 {
+	if got, _ := h.q.ListRemovedHubPostsForCleanup(h.ctx,
+		sqlc.ListRemovedHubPostsForCleanupParams{CountryShardID: shardtest.Number, PageLimit: 10}); len(got) != 0 {
 		t.Fatalf("cleanup list after done = %d", len(got))
 	}
 }
@@ -720,7 +728,7 @@ func TestHubPostReplyTargetIsStoredWithTheHandle(t *testing.T) {
 		ParentReplyID:    pgtype.Text{String: top, Valid: true},
 		ReplyToReplyID:   pgtype.Text{String: sub, Valid: true},
 		ReplyToHandle:    pgtype.Text{String: "replier", Valid: true},
-		AuthorHubUserDid: owner, AuthorHandle: "owner", AuthorTenantID: "tenant-a",
+		AuthorHubUserDid: owner, AuthorHandle: "owner", AuthorCountryShardID: 101,
 		Body: pgtype.Text{String: "answer", Valid: true},
 	})
 	if err != nil || row.Inserted != 1 {

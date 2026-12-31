@@ -11,8 +11,14 @@ type idempotencyStubQuerier struct {
 	*ephemeralStubQuerier
 }
 
-func (s *idempotencyStubQuerier) PruneExpiredIdempotency(
+func (s *idempotencyStubQuerier) ListExpiredIdempotencyShards(
 	context.Context,
+) ([]int32, error) {
+	return []int32{testShard}, nil
+}
+
+func (s *idempotencyStubQuerier) PruneExpiredIdempotency(
+	context.Context, int32,
 ) (int64, error) {
 	return s.result("idempotency")
 }
@@ -40,7 +46,8 @@ func TestPruneIdempotencyWrapsErrors(t *testing.T) {
 
 	err := worker.pruneIdempotency(context.Background())
 	if err == nil || err.Error() !=
-		"prune expired idempotency rows: database unavailable" {
+		"country shard 2: "+
+			"prune expired idempotency rows: database unavailable" {
 		t.Fatalf("pruneIdempotency() = %v", err)
 	}
 }

@@ -29,7 +29,7 @@ import type { OpeningPipeline } from "typespec/orgs/openings/pipeline";
 import type { OrgOpening } from "typespec/orgs/openings/types";
 import { expectProblem } from "../lib/admin-api.ts";
 import {
-  globalSQLScalar,
+  moveGlobalPrincipal,
   sqlLiteral,
   type TestTenant,
 } from "../lib/admin-db.ts";
@@ -2197,12 +2197,7 @@ for (const verb of ["accept", "reschedule"] as const) {
       await schedule(world, opening, reference.application_number);
       // A stale route sends the command to deu, which does not home the Org.
       const setHome = (tenant: TestTenant) =>
-        globalSQLScalar(
-          `UPDATE vetchium.org_principals
-         SET home_tenant_id = ${sqlLiteral(tenant)},
-           routing_version = routing_version + 1
-         WHERE org_did = ${sqlLiteral(world.did)}::uuid`,
-        );
+        moveGlobalPrincipal("org", world.did, tenant);
       const answer = (key: string) =>
         verb === "accept"
           ? accept(applicant, reference, 1, key)

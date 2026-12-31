@@ -11,6 +11,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/hubapplications"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -22,39 +23,46 @@ const (
 // retention period passed (HP-RET-001), one transaction per application.
 func (w *Worker) retainApplications(ctx context.Context) error {
 	removed := 0
-	for range maxRetentionBatches {
-		ids, err := w.queries.ListOrgApplicationsDueForRetention(
-			ctx, retentionBatchSize)
-		if err != nil {
-			return fmt.Errorf("list applications due for retention: %w", err)
-		}
-		for _, id := range ids {
-			done, err := retainApplication(ctx, w.applicationDB, w.tenantID, id)
-			if err != nil {
-				return fmt.Errorf("retain application: %w", err)
-			}
-			if done {
-				removed++
-			}
-		}
-		if len(ids) < retentionBatchSize {
-			break
-		}
+	numbers, err := w.queries.ListOrgApplicationRetentionShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards due for retention: %w", err)
 	}
+	err = eachCountryShard(ctx, numbers, maxRetentionBatches,
+		func(number int32) (bool, error) {
+			due, err := w.queries.ListOrgApplicationsDueForRetention(ctx,
+				sqlc.ListOrgApplicationsDueForRetentionParams{
+					CountryShardID: number, BatchSize: retentionBatchSize,
+				})
+			if err != nil {
+				return false, fmt.Errorf("list applications due for retention: %w", err)
+			}
+			for _, row := range due {
+				done, err := retainApplication(ctx, w.applicationDB,
+					w.tenantID, number, row.OrgApplicationID)
+				if err != nil {
+					return false, fmt.Errorf("retain application: %w", err)
+				}
+				if done {
+					removed++
+				}
+			}
+			return len(due) >= retentionBatchSize, nil
+		})
 	if removed > 0 {
 		w.log.Info("applications removed", "event", "applications_retained",
 			"count", removed)
 	}
-	return nil
+	return err
 }
 
 // retainApplication runs the state-guarded removal and enqueues the Hub
 // projection's deletion in the same transaction. It reports false when the
 // application is no longer due, which a concurrent run may cause.
 func retainApplication(
-	ctx context.Context, db *pgxpool.Pool, tenantID string, id pgtype.UUID,
+	ctx context.Context, db *pgxpool.Pool, tenantID string, number int32,
+	id pgtype.UUID,
 ) (bool, error) {
-	tx, err := db.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, db, number)
 	if err != nil {
 		return false, err
 	}

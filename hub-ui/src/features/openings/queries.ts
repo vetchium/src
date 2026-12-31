@@ -3,7 +3,7 @@ import {
   type OpeningTagCatalogState,
   useOpeningTagCatalog,
 } from "@vetchium/portal-ui/opening-tags";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ListOrgOpeningsRequest } from "typespec/hub/openings/public";
 import type {
   SearchOpeningsRequest,
@@ -54,12 +54,26 @@ export function useOpeningSearchQuery(
   request: SearchOpeningsRequest,
   enabled = true,
 ) {
-  return useQuery({
+  const retryUnavailable = useRef(false);
+  const query = useQuery({
     queryKey: [...openingSearchQueryKey, request],
-    queryFn: () => hubAPI.searchOpenings(request),
+    queryFn: () => {
+      const retry = retryUnavailable.current;
+      retryUnavailable.current = false;
+      return hubAPI.searchOpenings(
+        retry ? { ...request, retry_unavailable: true } : request,
+      );
+    },
     retry: false,
     enabled,
   });
+  /** Reads the same page again and asks the locations that did not answer,
+   * paused ones too. */
+  const tryMissingLocations = () => {
+    retryUnavailable.current = true;
+    return query.refetch();
+  };
+  return { ...query, tryMissingLocations };
 }
 
 const suggestionDelayMs = 300;
@@ -69,20 +83,14 @@ const suggestionDelayMs = 300;
  * outside the API's 2–100 character query. `settled` is false while typing
  * has not paused, so no answer yet reflects the text.
  */
-export function useOpeningOrgSuggestions(
-  region: SuggestOpeningOrgsRequest["region"],
-  typed: string,
-) {
+export function useOpeningOrgSuggestions(typed: string) {
   const [query, setQuery] = useState(typed.trim());
   useEffect(() => {
     const timer = setTimeout(() => setQuery(typed.trim()), suggestionDelayMs);
     return () => clearTimeout(timer);
   }, [typed]);
   const size = [...query].length;
-  const request: SuggestOpeningOrgsRequest = {
-    query,
-    ...(region !== undefined && { region }),
-  };
+  const request: SuggestOpeningOrgsRequest = { query };
   const suggestions = useQuery({
     queryKey: ["hub", "opening-org-suggestions", request],
     queryFn: () => hubAPI.suggestOpeningOrgs(request),

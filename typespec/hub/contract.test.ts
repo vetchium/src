@@ -77,7 +77,7 @@ test("Hub signup validates locale and ISO country", () => {
       email_address: "person@example.com",
       display_name: "Person",
       preferred_language: "de-DE",
-      resident_country: "DE",
+      data_country: "DE",
     }),
     [],
   );
@@ -86,9 +86,9 @@ test("Hub signup validates locale and ISO country", () => {
       email_address: "invalid",
       display_name: " ",
       preferred_language: "fr-FR" as "en-US",
-      resident_country: "ZZ",
+      data_country: "ZZ",
     }),
-    ["email_address", "display_name", "preferred_language", "resident_country"],
+    ["email_address", "display_name", "preferred_language", "data_country"],
   );
 });
 
@@ -248,20 +248,20 @@ test("Hub email change normalizes without mutating and validates each field", ()
 test("the homed-elsewhere guard requires every extension member", () => {
   const problem = {
     type: "vetchium-problem-details/hub-account-homed-elsewhere",
-    title: "Hub account homed in another region",
+    title: "Hub account stored in another location",
     status: 409,
-    detail: "This Hub account signs in at another region",
-    tenant_id: "usa1",
-    hosting_country: "US",
+    detail: "This email address has a Hub account in another location",
+    data_country: "US",
+    location: "us-east",
   };
   assert.equal(isHubAccountHomedElsewhereProblem(problem), true);
-  for (const field of ["tenant_id", "hosting_country"] as const) {
+  for (const field of ["data_country", "location"] as const) {
     const missing: Record<string, unknown> = { ...problem };
     delete missing[field];
     assert.equal(isHubAccountHomedElsewhereProblem(missing), false, field);
   }
   assert.equal(
-    isHubAccountHomedElsewhereProblem({ ...problem, hosting_country: "us" }),
+    isHubAccountHomedElsewhereProblem({ ...problem, data_country: "us" }),
     false,
   );
   assert.equal(isHubAccountHomedElsewhereProblem(null), false);
@@ -367,15 +367,21 @@ test("Opening search validation matches the Go companion", () => {
     ["limit 50", { limit: 50 }, []],
     ["limit 0", { limit: 0 }, ["limit"]],
     ["limit 51", { limit: 51 }, ["limit"]],
-    ["region", { region: "usa1" }, []],
-    ["malformed region", { region: "USA 1" }, ["region"]],
+    ["home scope", { scope: "home" }, []],
+    ["unknown scope", { scope: "usa1" as "home" }, ["scope"]],
+    ["long pagination key", { pagination_key: "k".repeat(8192) }, []],
+    [
+      "too long pagination key",
+      { pagination_key: "k".repeat(8193) },
+      ["pagination_key"],
+    ],
     ["sort newest", { sort: "newest" }, []],
     ["sort ideal job match", { sort: "ideal_job_match" }, []],
     ["unknown sort", { sort: "relevance" as OpeningSearchSort }, ["sort"]],
     [
       "several fields at once",
-      { keyword: "g", limit: 0, region: "X" },
-      ["keyword", "limit", "region"],
+      { keyword: "g", limit: 0, scope: "x" as "home" },
+      ["keyword", "limit", "scope"],
     ],
   ];
   for (const [name, request, want] of cases) {
@@ -461,7 +467,7 @@ test("Opening search query binds ideal-job text to the match sort", () => {
   );
 });
 
-test("Opening Org suggestions validate the query and region", () => {
+test("Opening Org suggestions validate the query and scope", () => {
   assert.deepEqual(validateSuggestOpeningOrgsRequest({ query: "a" }), [
     "query",
   ]);
@@ -478,8 +484,8 @@ test("Opening Org suggestions validate the query and region", () => {
     "query",
   ]);
   assert.deepEqual(
-    validateSuggestOpeningOrgsRequest({ query: "ab", region: "1x" }),
-    ["region"],
+    validateSuggestOpeningOrgsRequest({ query: "ab", scope: "1x" as "home" }),
+    ["scope"],
   );
   assert.equal(
     normalizeSuggestOpeningOrgsRequest({ query: "  ab " }).query,

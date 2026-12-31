@@ -140,18 +140,18 @@ func TestParentRefusal(t *testing.T) {
 		grandparent *postsspec.PostID,
 	) postsspec.MeshGetReplyResponse {
 		return postsspec.MeshGetReplyResponse{
-			AuthorHubUserDID: author, AuthorTenantID: "usa1", State: state,
+			AuthorHubUserDID: author, AuthorCountryShardID: 102, State: state,
 			ParentReplyID: grandparent,
 		}
 	}
-	never := func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error) {
+	never := func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error) {
 		t.Error("a block check ran for the owner or the replier")
 		return false, nil
 	}
 	grandparent := postsspec.PostID("g")
 	for name, tc := range map[string]struct {
 		parent  postsspec.MeshGetReplyResponse
-		blocked func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error)
+		blocked func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error)
 		want    *problem.Details
 	}{
 		"owner's reply skips check": {parent(owner, postsspec.ThreadReplyLive, nil), never, nil},
@@ -164,17 +164,17 @@ func TestParentRefusal(t *testing.T) {
 		},
 		"blocked": {
 			parent(other, postsspec.ThreadReplyLive, nil),
-			func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error) { return true, nil },
+			func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error) { return true, nil },
 			&hubproblem.HubPostReplyRefusedError,
 		},
 		"not blocked": {
 			parent(other, postsspec.ThreadReplyLive, nil),
-			func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error) { return false, nil },
+			func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error) { return false, nil },
 			nil,
 		},
 		"region down fails closed": {
 			parent(other, postsspec.ThreadReplyLive, nil),
-			func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error) {
+			func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error) {
 				return false, errors.New("unavailable")
 			},
 			&hubproblem.HubPostUnavailableError,
@@ -202,23 +202,23 @@ func TestAnswerRefusal(t *testing.T) {
 		under *postsspec.PostID,
 	) postsspec.MeshGetReplyResponse {
 		return postsspec.MeshGetReplyResponse{
-			AuthorHubUserDID: author, AuthorTenantID: "usa1", State: state,
+			AuthorHubUserDID: author, AuthorCountryShardID: 102, State: state,
 			ParentReplyID: under,
 		}
 	}
-	never := func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error) {
+	never := func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error) {
 		t.Error("a block check ran for the owner or the replier")
 		return false, nil
 	}
 	answer := func(blocked bool, err error) func(
-		hubspec.HubUserDID, directoryspec.TenantID) (bool, error) {
-		return func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error) {
+		hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error) {
+		return func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error) {
 			return blocked, err
 		}
 	}
 	for name, tc := range map[string]struct {
 		target  postsspec.MeshGetReplyResponse
-		blocked func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error)
+		blocked func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error)
 		want    *problem.Details
 	}{
 		"owner's sub-reply skips check": {target(owner, postsspec.ThreadReplyLive, &parent), never, nil},
@@ -371,13 +371,13 @@ func TestOnceForEachAuthorAsksOncePerAuthor(t *testing.T) {
 	t.Parallel()
 	calls := map[hubspec.HubUserDID]int{}
 	ask := onceForEachAuthor(func(
-		author hubspec.HubUserDID, _ directoryspec.TenantID,
+		author hubspec.HubUserDID, _ directoryspec.CountryShardID,
 	) (bool, error) {
 		calls[author]++
 		return author == "blocker", nil
 	})
 	for _, author := range []hubspec.HubUserDID{"blocker", "blocker", "other"} {
-		blocked, err := ask(author, "tenant")
+		blocked, err := ask(author, 101)
 		if err != nil || blocked != (author == "blocker") {
 			t.Fatalf("ask(%s) = %v, %v", author, blocked, err)
 		}
@@ -392,13 +392,13 @@ func TestOnceForEachAuthorKeepsAFailure(t *testing.T) {
 	calls := 0
 	failure := errors.New("mesh down")
 	ask := onceForEachAuthor(func(
-		hubspec.HubUserDID, directoryspec.TenantID,
+		hubspec.HubUserDID, directoryspec.CountryShardID,
 	) (bool, error) {
 		calls++
 		return false, failure
 	})
 	for range 2 {
-		if _, err := ask("author", "tenant"); !errors.Is(err, failure) {
+		if _, err := ask("author", 101); !errors.Is(err, failure) {
 			t.Fatalf("err = %v, want the failure", err)
 		}
 	}

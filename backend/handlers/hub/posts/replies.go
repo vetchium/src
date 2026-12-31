@@ -30,6 +30,7 @@ import (
 	"backend/internal/middleware"
 	"backend/internal/postid"
 	"backend/internal/postread"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -154,9 +155,16 @@ func checkReplies(
 		return parent.details, parent.found, answered.found, parent.err
 	}
 	blocked := onceForEachAuthor(func(
-		author hubspec.HubUserDID, tenant directoryspec.TenantID,
+		author hubspec.HubUserDID, number directoryspec.CountryShardID,
 	) (bool, error) {
-		return authorBlocked(ctx, s, author, tenant, replierDID, replierHandle)
+		// The number came in another tenant's answer, so an unknown one loads
+		// the table again (CS-CPY-001).
+		shard, err := s.Shards.Observe(ctx, number, 1)
+		if err != nil {
+			return false, err
+		}
+		return authorBlocked(ctx, s, author, shard.TenantID, replierDID,
+			replierHandle)
 	})
 	details, err := parentRefusal(parent.found, ownerDID, replierDID, blocked)
 	if details != nil || err != nil || answerID == nil {
@@ -173,20 +181,20 @@ func checkReplies(
 // onceForEachAuthor asks the block question once for each author, so a
 // parent and an answered sub-reply by the same user cost one check.
 func onceForEachAuthor(
-	blocked func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error),
-) func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error) {
+	blocked func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error),
+) func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error) {
 	type answer struct {
 		blocked bool
 		err     error
 	}
 	asked := map[hubspec.HubUserDID]answer{}
 	return func(
-		author hubspec.HubUserDID, tenant directoryspec.TenantID,
+		author hubspec.HubUserDID, number directoryspec.CountryShardID,
 	) (bool, error) {
 		if known, ok := asked[author]; ok {
 			return known.blocked, known.err
 		}
-		isBlocked, err := blocked(author, tenant)
+		isBlocked, err := blocked(author, number)
 		asked[author] = answer{blocked: isBlocked, err: err}
 		return isBlocked, err
 	}
@@ -196,7 +204,7 @@ func onceForEachAuthor(
 // tenant read. blocked asks whether that reply's author blocked the replier.
 type refusal func(
 	found postsspec.MeshGetReplyResponse, owner, replier hubspec.HubUserDID,
-	blocked func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error),
+	blocked func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error),
 ) (problem.Body, error)
 
 // parentRefusal decides whether a sub-reply may go on, given the parent as
@@ -205,7 +213,7 @@ type refusal func(
 // tenant checks) nor the replier.
 func parentRefusal(
 	parent postsspec.MeshGetReplyResponse, owner, replier hubspec.HubUserDID,
-	blocked func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error),
+	blocked func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error),
 ) (problem.Body, error) {
 	if parent.State != postsspec.ThreadReplyLive {
 		return hubproblem.HubReplyNotFoundError, nil
@@ -224,7 +232,7 @@ func parentRefusal(
 func answerRefusal(parent postsspec.PostID) refusal {
 	return func(
 		target postsspec.MeshGetReplyResponse, owner, replier hubspec.HubUserDID,
-		blocked func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error),
+		blocked func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error),
 	) (problem.Body, error) {
 		if target.State != postsspec.ThreadReplyLive ||
 			target.ParentReplyID == nil || *target.ParentReplyID != parent {
@@ -238,12 +246,12 @@ func answerRefusal(parent postsspec.PostID) refusal {
 // owner's tenant checks its own block, and a replier never blocks themselves.
 func authorRefusal(
 	found postsspec.MeshGetReplyResponse, owner, replier hubspec.HubUserDID,
-	blocked func(hubspec.HubUserDID, directoryspec.TenantID) (bool, error),
+	blocked func(hubspec.HubUserDID, directoryspec.CountryShardID) (bool, error),
 ) (problem.Body, error) {
 	if found.AuthorHubUserDID == owner || found.AuthorHubUserDID == replier {
 		return nil, nil
 	}
-	isBlocked, err := blocked(found.AuthorHubUserDID, found.AuthorTenantID)
+	isBlocked, err := blocked(found.AuthorHubUserDID, found.AuthorCountryShardID)
 	if err != nil {
 		return hubproblem.HubPostUnavailableError, nil
 	}
@@ -390,16 +398,17 @@ func Reply(s *hubruntime.Server) http.HandlerFunc {
 			},
 			AggregateID: string(request.PostID),
 			Owner: commands.Owner{
-				Type: commands.OwnerHubUser,
-				ID:   dbvalue.FormatUUID(identity.UserDID),
+				Type:           commands.OwnerHubUser,
+				ID:             dbvalue.FormatUUID(identity.UserDID),
+				CountryShardID: identity.CountryShardID,
 			},
 			IdempotencyKey: key, RequestDigest: digest, Payload: payload,
 			Prepare: hubreplies.Prepare(s.TenantID, now, hubreplies.NewReply{
 				ReplierDID: identity.UserDID, ReplyID: string(id),
 				Post: hubreplies.PostRef{
 					OwnerDID: target.did, OwnerHandle: target.handle,
-					OwnerTenantID: target.tenantID,
-					PostID:        string(request.PostID),
+					OwnerCountryShardID: target.countryShardID,
+					PostID:              string(request.PostID),
 				},
 				ParentReplyID: parent, ParentAuthorDID: parentAuthor,
 				ReplyToAuthorDID: targetAuthor,
@@ -530,7 +539,7 @@ func EditReply(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		tx, err := s.DB.Begin(ctx)
+		tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 		if err != nil {
 			s.InternalError(ctx, w, "begin reply edit", err)
 			return
@@ -605,7 +614,7 @@ func RemoveReply(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		tx, err := s.DB.Begin(ctx)
+		tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 		if err != nil {
 			s.InternalError(ctx, w, "begin reply removal", err)
 			return
@@ -683,7 +692,7 @@ func setReplyState(
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		tx, err := s.DB.Begin(ctx)
+		tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 		if err != nil {
 			s.InternalError(ctx, w, "begin reply state change", err)
 			return

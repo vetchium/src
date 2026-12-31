@@ -7,6 +7,7 @@
         "--providers.file.filename=/etc/traefik/dynamic.json",
         "--providers.file.watch=true",
         "--entrypoints.web.address=:80",
+        "--entrypoints.web.forwardedHeaders.trustedIPs=10.${VETCHIUM_STAGING_NETWORK_OCTET:-232}.2.0/24",
         "--ping=true",
         "--log.level=INFO",
         "--accesslog=true"
@@ -155,8 +156,8 @@
           "target": "/etc/vetchium/config.json"
         },
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -199,8 +200,8 @@
           "target": "/etc/vetchium/config.json"
         },
         {
-          "source": "signup_regions",
-          "target": "/etc/vetchium/signup-regions.json"
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -318,6 +319,10 @@
         {
           "source": "app_config",
           "target": "/etc/vetchium/config.json"
+        },
+        {
+          "source": "country_table",
+          "target": "/etc/vetchium/country-table.json"
         }
       ],
       "environment": {
@@ -465,8 +470,8 @@
     "traefik": {
       "file": "./${REGION:?set REGION}/traefik.json"
     },
-    "signup_regions": {
-      "file": "./signup-regions.json"
+    "country_table": {
+      "file": "./country-table.json"
     },
     "seaweedfs_entrypoint": {
       "file": "../../dev/seaweedfs-entrypoint.sh"

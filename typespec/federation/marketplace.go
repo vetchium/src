@@ -466,7 +466,10 @@ type AgencyPointerChangedPayload struct {
 	LastActivityAt    *time.Time                           `json:"last_activity_at,omitempty"`
 	ReadOnlyReason    *contacts.ConversationReadOnlyReason `json:"read_only_reason,omitempty"`
 	Suggestions       []AgencyPointerSuggestion            `json:"suggestions,omitempty"`
-	NewAgencyMessage  bool                                 `json:"new_agency_message,omitempty"`
+	// AgencyMessageCount is how many messages the agency has sent since the
+	// Contact was created. The Hub user's tenant adds the increase to its
+	// unread count, so an event that a later one supersedes loses no message.
+	AgencyMessageCount int32 `json:"agency_message_count,omitempty"`
 	// AgencyMayWriteUntil and HubMayWriteUntil are nil for a side that may
 	// not write (MKT-REQ-004).
 	AgencyMayWriteUntil *time.Time `json:"agency_may_write_until,omitempty"`
@@ -539,6 +542,9 @@ func (p AgencyPointerChangedPayload) Validate() []string {
 	}
 	if !hub.IsHubUserDID(p.HubUserDID) {
 		fields = append(fields, "hub_user_did")
+	}
+	if p.AgencyMessageCount < 0 {
+		fields = append(fields, "agency_message_count")
 	}
 	if p.Request != nil {
 		fields = append(fields, p.Request.Validate()...)

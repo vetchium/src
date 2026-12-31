@@ -8,6 +8,7 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/appconfig"
 	"backend/internal/chatmodel"
+	"backend/internal/countrytable"
 	"backend/internal/db"
 	dbsqlc "backend/internal/db/sqlc"
 	"backend/internal/directoryclient"
@@ -28,9 +29,9 @@ import (
 	"backend/internal/orgs/workfanout"
 	"backend/internal/profileclient"
 	"backend/internal/publicopeningclient"
-	"backend/internal/regions"
 	"backend/internal/routes"
 	"backend/internal/service"
+	"backend/internal/shardkeys"
 	"backend/internal/workclient"
 )
 
@@ -51,18 +52,18 @@ func run(log *slog.Logger, address string) error {
 	if err != nil {
 		return err
 	}
-	catalog, err := regions.Load(cfg.SignupRegionsFile)
+	countries, err := countrytable.Load(cfg.CountryTableFile)
 	if err != nil {
 		return err
 	}
-	// The portals' region table offers what the catalog says; this setting
+	// The portals offer what the country table says; this setting
 	// decides whether Org signup is served. Refuse to start when they
 	// disagree.
-	if catalog.OrgSignupEnabled(cfg.TenantID) !=
+	if countries.OrgSignupEnabled(cfg.TenantID) !=
 		cfg.OrgsAPIServer.Signup.Enabled {
 		return fmt.Errorf(
-			"signup catalog says orgSignupEnabled=%t for %q but orgsAPIServer.signup.enabled is %t",
-			catalog.OrgSignupEnabled(cfg.TenantID), cfg.TenantID,
+			"country table says orgSignupEnabled=%t for %q but orgsAPIServer.signup.enabled is %t",
+			countries.OrgSignupEnabled(cfg.TenantID), cfg.TenantID,
 			cfg.OrgsAPIServer.Signup.Enabled,
 		)
 	}
@@ -107,6 +108,19 @@ func run(log *slog.Logger, address string) error {
 		return err
 	}
 	defer pool.Close()
+	shards := globalDirectory.UseTenantCopy(pool, cfg.TenantID, "orgs-api", log)
+	credentialKey := orgsauthn.DeriveCredentialKey(
+		cfg.TenantID, credentialSecret,
+	)
+	keys := shardkeys.New(shardkeys.Config{
+		Database: pool, Portal: shardkeys.Orgs,
+		TenantSubkey: func(purpose string) [32]byte {
+			return orgsauthn.DeriveCredentialSubkey(credentialKey, purpose)
+		},
+		Shards: shards, TenantID: cfg.TenantID, Process: "orgs-api", Log: log,
+	})
+	shards.AfterUpdate(keys.Ensure)
+	shards.Start(ctx, log, cfg.CountryShards.RefreshTimer, shards.Load)
 
 	accessKey, secretKey, err := cfg.ObjectStorage.Credentials()
 	if err != nil {
@@ -123,24 +137,19 @@ func run(log *slog.Logger, address string) error {
 		return err
 	}
 
-	credentialKey := orgsauthn.DeriveCredentialKey(
-		cfg.TenantID, credentialSecret,
-	)
 	queries := dbsqlc.New(pool)
 	federationCommands := commands.NewSender(commands.SenderConfig{
 		Pool: pool, TenantID: cfg.TenantID, Source: "orgs-api",
 		Executor: commands.NewExecutor(commands.ExecutorConfig{
 			Pool: pool, TenantID: cfg.TenantID,
-			Registry: commandkinds.Registry(),
+			Registry: commandkinds.Registry(), Shards: shards,
 		}),
 		Relay: commands.NewRelay(
 			cfg.MeshAPIServer.BaseURL, meshCredential,
 			cfg.MeshAPIServer.RequestTimeout,
 		),
-		ResultKeys: map[commands.OwnerType][32]byte{
-			commands.OwnerOrgUser: orgsauthn.DeriveCredentialSubkey(
-				credentialKey, commands.ResultKeyPurpose,
-			),
+		ResultKeys: map[commands.OwnerType]shardkeys.Source{
+			commands.OwnerOrgUser: keys,
 		},
 		Log: log,
 	})
@@ -148,20 +157,16 @@ func run(log *slog.Logger, address string) error {
 		Runtime:   apiserver.New(pool, log),
 		Queries:   queries,
 		Directory: globalDirectory,
-		Regions:   catalog,
+		Countries: countries,
 		SignupCompletion: signupcompletion.New(
 			pool, globalDirectory, checker, cfg.TenantID,
-			cfg.OrgsAPIServer.AllowSpecialUseDomains,
-			orgsauthn.DeriveCredentialSubkey(
-				credentialKey, "signup-provisioning",
-			),
+			cfg.OrgsAPIServer.AllowSpecialUseDomains, keys,
 			verification.CheckInterval, nil,
 		),
 		Domains: domainverification.New(
-			queries, globalDirectory, checker,
+			queries, domainverification.ShardWriter(pool), globalDirectory, checker,
 			domainverification.PolicyFrom(verification),
-			cfg.TenantID,
-			orgsauthn.DeriveCredentialSubkey(credentialKey, "outbox"), log,
+			cfg.TenantID, keys, log,
 		),
 		Commands: federationCommands,
 		ListingRead: listingread.Reader{
@@ -169,7 +174,7 @@ func run(log *slog.Logger, address string) error {
 			TenantID: cfg.TenantID, Log: log,
 		},
 		ListingSearch: listingsearch.Searcher{
-			Peers: listings, Tenants: catalog.TenantIDs(),
+			Peers: listings, Tenants: countries.TenantIDs(),
 			Deadline: cfg.MeshAPIServer.RequestTimeout,
 		},
 		ListingDeadline: cfg.MeshAPIServer.RequestTimeout,
@@ -177,7 +182,7 @@ func run(log *slog.Logger, address string) error {
 		Profiles:        profiles,
 		Openings:        openings,
 		WorkFanout: workfanout.Fanout{
-			Peers: workRelay, Tenants: catalog.TenantIDs(),
+			Peers: workRelay, Tenants: countries.TenantIDs(),
 			Deadline: cfg.MeshAPIServer.RequestTimeout,
 		},
 		Signup:                 cfg.OrgsAPIServer.Signup,
@@ -188,6 +193,7 @@ func run(log *slog.Logger, address string) error {
 		InvitationTTL:          cfg.OrgsAPIServer.InvitationTTL,
 		PublicBaseURL:          cfg.OrgsAPIServer.PublicBaseURL,
 		CredentialKey:          credentialKey,
+		Keys:                   keys,
 		OfferedPlans:           cfg.OrgBilling.OfferedPlans,
 		Logos:                  logos,
 		OfferLetters:           logos,
@@ -202,6 +208,8 @@ func run(log *slog.Logger, address string) error {
 	routes.RegisterOrgsRoutes(mux, s)
 
 	return service.ListenAndServe(
-		ctx, log, address, metrics.Instrument(mux, middleware.RequestLogger(s.Runtime)(mux)),
+		ctx, log, address, shards.HealthGate(
+			metrics.Instrument(mux, middleware.RequestLogger(s.Runtime)(mux)),
+		),
 	)
 }

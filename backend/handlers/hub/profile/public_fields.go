@@ -38,7 +38,7 @@ func SetPublicFields(s *hubruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:profile:set-public-fields",
+			s, w, r, identity.CountryShardID, "hub:profile:set-public-fields",
 			dbvalue.FormatUUID(identity.UserDID), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (

@@ -25,6 +25,7 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/directoryclient"
+	"backend/internal/shardtest"
 )
 
 // fakeDigester lets the test compute the exact same digest the service
@@ -54,9 +55,8 @@ type fakeDirectory struct {
 	reserveAttempts int
 	lastHandle      string
 	lastDID         string
-	lastTenant      string
 
-	resolveResponse directoryspec.ResolveHubAccountEmailResponse
+	resolveResponse directoryclient.AccountEmailRoute
 	resolveProblem  *problem.Details
 	resolveErr      error
 }
@@ -85,13 +85,15 @@ func (f *fakeDirectory) ReserveHubPrincipal(
 	}
 	f.lastHandle = string(request.Handle)
 	f.lastDID = string(request.HubUserDID)
-	f.lastTenant = string(request.HomeTenantID)
 	return directoryclient.Outcome{
 		Status: 200,
-		Principal: &directoryspec.PrincipalCommandResponse{
-			HubUserDID: request.HubUserDID, Handle: request.Handle,
-			HomeTenantID: request.HomeTenantID, RoutingVersion: 1,
-			State: directoryspec.PrincipalProvisioning,
+		Principal: &directoryclient.HubPrincipal{
+			PrincipalCommandResponse: directoryspec.PrincipalCommandResponse{
+				HubUserDID: request.HubUserDID,
+				Handle:     request.Handle,
+				State:      directoryspec.PrincipalProvisioning,
+			},
+			HomeTenantID: "sgp",
 		},
 	}, nil
 }
@@ -101,18 +103,20 @@ func (f *fakeDirectory) ActivateHubPrincipal(
 ) (directoryclient.Outcome, error) {
 	return directoryclient.Outcome{
 		Status: 200,
-		Principal: &directoryspec.PrincipalCommandResponse{
-			HubUserDID:     request.HubUserDID,
-			Handle:         hubspec.HubHandle(f.lastHandle),
-			HomeTenantID:   directoryspec.TenantID(f.lastTenant),
-			RoutingVersion: 1, State: directoryspec.PrincipalActive,
+		Principal: &directoryclient.HubPrincipal{
+			PrincipalCommandResponse: directoryspec.PrincipalCommandResponse{
+				HubUserDID: request.HubUserDID,
+				Handle:     hubspec.HubHandle(f.lastHandle),
+				State:      directoryspec.PrincipalActive,
+			},
+			HomeTenantID: "sgp",
 		},
 	}, nil
 }
 
 func (f *fakeDirectory) ResolveHubAccountEmail(
 	context.Context, directoryspec.ResolveHubAccountEmailRequest,
-) (directoryspec.ResolveHubAccountEmailResponse, *problem.Details, error) {
+) (directoryclient.AccountEmailRoute, *problem.Details, error) {
 	return f.resolveResponse, f.resolveProblem, f.resolveErr
 }
 
@@ -122,13 +126,7 @@ func newTestPool(t *testing.T) *pgxpool.Pool {
 	if databaseURL == "" {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return shardtest.OwnerPool(t, databaseURL)
 }
 
 // seedSignupRequest inserts an active, unconsumed signup request (and its
@@ -154,7 +152,7 @@ func seedSignupRequest(
 	if _, err := pool.Exec(ctx, `
         INSERT INTO vetchium.hub_signup_requests (
             hub_signup_request_id, email_address, display_name,
-            preferred_language, resident_country, token_hash, expires_at
+            preferred_language, data_country, token_hash, expires_at
         ) VALUES (
             gen_random_uuid(), $1, 'Test User', 'en-US', 'US', $2,
             now() + interval '1 day'
@@ -192,7 +190,10 @@ func TestAdvanceFailsWithRegisteredElsewhereAndReplays(t *testing.T) {
 	)
 	directory := &fakeDirectory{
 		emailConflict: true,
-		resolveResponse: directoryspec.ResolveHubAccountEmailResponse{
+		resolveResponse: directoryclient.AccountEmailRoute{
+			ResolveHubAccountEmailResponse: directoryspec.ResolveHubAccountEmailResponse{
+				CountryShardID: 900003, CountryShardVersion: 1,
+			},
 			HomeTenantID: "usa1",
 		},
 	}
@@ -206,14 +207,14 @@ func TestAdvanceFailsWithRegisteredElsewhereAndReplays(t *testing.T) {
 
 	_, err := service.Start(context.Background(), request, key, eligible)
 	var elsewhere *ErrRegisteredElsewhere
-	if !errors.As(err, &elsewhere) || elsewhere.HomeTenantID != "usa1" {
-		t.Fatalf("Start() error = %v, want ErrRegisteredElsewhere{usa1}", err)
+	if !errors.As(err, &elsewhere) || elsewhere.CountryShardID != 900003 {
+		t.Fatalf("Start() error = %v, want ErrRegisteredElsewhere{900003}", err)
 	}
 
 	// A replay of the same request (same token, same idempotency key)
 	// returns the identical outcome without re-deriving it.
 	_, err = service.Start(context.Background(), request, key, eligible)
-	if !errors.As(err, &elsewhere) || elsewhere.HomeTenantID != "usa1" {
+	if !errors.As(err, &elsewhere) || elsewhere.CountryShardID != 900003 {
 		t.Fatalf("replayed Start() error = %v, want the same ErrRegisteredElsewhere", err)
 	}
 
@@ -274,13 +275,16 @@ func newTestService(
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return New(pool, directory, "sgp", testPayloadKey(), fakeDigester{}, log, nil)
+	return New(pool, directory, "sgp",
+		shardtest.Keys(testPayloadKey()), fakeDigester{}, log, nil)
 }
 
 // createSignupRequest runs the request-signup statement for email with a
-// fresh token, as the request-signup handler does, and returns the new
-// request id.
-func createSignupRequest(pool *pgxpool.Pool, email string) (pgtype.UUID, error) {
+// fresh token, as the request-signup handler does, requires its answer to be
+// want, and returns the new request id.
+func createSignupRequest(
+	pool *pgxpool.Pool, email, want string,
+) (pgtype.UUID, error) {
 	_, tokenHash, err := credentials.NewToken()
 	if err != nil {
 		return pgtype.UUID{}, err
@@ -293,26 +297,29 @@ func createSignupRequest(pool *pgxpool.Pool, email string) (pgtype.UUID, error) 
 		context.Background(), sqlc.CreateHubSignupRequestParams{
 			EmailDomain: "example.com", EmailAddress: email,
 			HubSignupRequestID: requestID, DisplayName: "Replacement User",
-			PreferredLanguage: "en-US", ResidentCountry: "US",
-			TokenHash:                  tokenHash,
-			ExpiresAt:                  dbvalue.Timestamp(time.Now().Add(24 * time.Hour)),
-			PayloadCiphertext:          []byte("signup"),
-			ElsewherePayloadCiphertext: []byte("elsewhere"),
-			TenantID:                   "sgp",
+			PreferredLanguage: "en-US", DataCountry: "US",
+			TokenHash:                   tokenHash,
+			ExpiresAt:                   dbvalue.Timestamp(time.Now().Add(24 * time.Hour)),
+			PayloadCiphertext:           []byte("signup"),
+			RegisteredPayloadCiphertext: []byte("elsewhere"),
+			TenantID:                    "sgp",
 		},
 	)
 	if err != nil {
 		return pgtype.UUID{}, err
 	}
-	if result != "accepted" {
-		return pgtype.UUID{}, fmt.Errorf("CreateHubSignupRequest() = %q, want accepted", result)
+	if result != want {
+		return pgtype.UUID{}, fmt.Errorf(
+			"CreateHubSignupRequest() = %q, want %q", result, want)
 	}
 	return requestID, nil
 }
 
-func requestSignup(t *testing.T, pool *pgxpool.Pool, email string) pgtype.UUID {
+func requestSignup(
+	t *testing.T, pool *pgxpool.Pool, email, want string,
+) pgtype.UUID {
 	t.Helper()
-	requestID, err := createSignupRequest(pool, email)
+	requestID, err := createSignupRequest(pool, email, want)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +386,7 @@ func TestSignupRequestDuringCompletionCannotStrandIt(t *testing.T) {
 	var replacementID pgtype.UUID
 	directory := &fakeDirectory{}
 	directory.duringReserve = func() {
-		replacementID = requestSignup(t, pool, email)
+		replacementID = requestSignup(t, pool, email, "not_stored")
 	}
 	service := newTestService(pool, directory, nil)
 
@@ -474,7 +481,7 @@ func TestSignupRequestWaitingOnPrepareDoesNotReplaceIt(t *testing.T) {
 
 	replaced := make(chan error, 1)
 	go func() {
-		_, err := createSignupRequest(pool, email)
+		_, err := createSignupRequest(pool, email, "not_stored")
 		replaced <- err
 	}()
 	select {
@@ -529,7 +536,7 @@ func TestAbandonedCompletionReleasesTheSignupRequest(t *testing.T) {
 		t.Fatalf("requests = %+v, want the abandoned request released", requests)
 	}
 
-	replacementID := requestSignup(t, pool, email)
+	replacementID := requestSignup(t, pool, email, "accepted")
 	requests := signupRequests(t, pool, email)
 	if len(requests) != 2 || requests[1].id != replacementID ||
 		!requests[1].active || requests[1].consumed {

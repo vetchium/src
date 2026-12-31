@@ -1,4 +1,3 @@
-import { createRegionStore } from "@vetchium/portal-ui/region-selection";
 import {
   type PortalEnvironment,
   parsePortalEnvironment,
@@ -34,14 +33,9 @@ const tables =
 
 export const regionTable = parseRegionTable(tables.regions, environment);
 
-export const regionStore = createRegionStore({
-  key: "vetchium.hub.region",
-  table: regionTable,
-});
-
 const hubSettings = parseHubRegionSettings(
   tables.hub,
-  regionTable.regions.map((region) => region.tenantId),
+  regionTable.tenants.map((region) => region.tenantId),
 );
 
 export function hubRegionSettings(tenantId: string): HubRegionSettings {

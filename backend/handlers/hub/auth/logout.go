@@ -6,6 +6,7 @@ import (
 
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
+	"backend/internal/handlerauth"
 	hubruntime "backend/internal/hub"
 )
 
@@ -14,12 +15,22 @@ func Logout(s *hubruntime.Server) http.HandlerFunc {
 		bearer := strings.Fields(r.Header.Get("Authorization"))
 		if len(bearer) == 2 &&
 			strings.EqualFold(bearer[0], "Bearer") {
-			err := s.Queries.DeleteHubSessionByTokenHash(
-				r.Context(), sqlc.DeleteHubSessionByTokenHashParams{
-					SessionTokenHash: credentials.TokenHash(bearer[1]),
-					TenantID:         s.TenantID,
-				},
+			tokenHash := credentials.TokenHash(bearer[1])
+			number, err := handlerauth.ShardOrZero(
+				s.Queries.GetHubSessionShard(r.Context(), tokenHash),
 			)
+			if err != nil {
+				s.InternalError(r.Context(), w, "find Hub session", err)
+				return
+			}
+			err = handlerauth.Exec(r.Context(), s, number,
+				func(q sqlc.Querier) error {
+					return q.DeleteHubSessionByTokenHash(r.Context(),
+						sqlc.DeleteHubSessionByTokenHashParams{
+							SessionTokenHash: tokenHash,
+							TenantID:         s.TenantID,
+						})
+				})
 			if err != nil {
 				s.InternalError(r.Context(), w, "delete Hub session", err)
 				return

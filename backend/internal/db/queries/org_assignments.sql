@@ -226,7 +226,7 @@ WITH changed AS (
         sqlc.narg(consent_disclosure), COALESCE(sqlc.arg(listing_check_types)::text[], '{}'),
         sqlc.arg(actor_id)::uuid
     FROM changed
-    ON CONFLICT (org_application_id) DO UPDATE
+    ON CONFLICT (org_application_id, country_shard_id) DO UPDATE
     SET route_id = EXCLUDED.route_id, assignment_id = EXCLUDED.assignment_id,
         consent_disclosure = EXCLUDED.consent_disclosure,
         listing_check_types = EXCLUDED.listing_check_types,

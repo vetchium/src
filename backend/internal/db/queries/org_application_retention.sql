@@ -4,21 +4,25 @@
 -- re-checks the same guard in RetainOrgApplication, so a stale list only
 -- costs a no-op.
 -- name: ListOrgApplicationsDueForRetention :many
-SELECT due.org_application_id
+SELECT due.org_application_id, due.country_shard_id
 FROM (
-    (SELECT a.org_application_id, a.updated_at AS due_at
+    (SELECT a.org_application_id, a.updated_at AS due_at,
+         a.country_shard_id
      FROM vetchium.org_applications AS a
      WHERE a.removed_at IS NULL
        AND a.application_state IN
            ('offer_declined', 'did_not_join', 'not_progressing', 'withdrawn')
        AND a.updated_at <= now() - interval '365 days'
+       AND a.country_shard_id = sqlc.arg(country_shard_id)
      ORDER BY a.updated_at
      LIMIT sqlc.arg(batch_size))
     UNION ALL
-    (SELECT a.org_application_id, a.joined_on::timestamptz AS due_at
+    (SELECT a.org_application_id, a.joined_on::timestamptz AS due_at,
+         a.country_shard_id
      FROM vetchium.org_applications AS a
      WHERE a.removed_at IS NULL AND a.application_state = 'joined'
        AND a.joined_on + 365 <= (now() AT TIME ZONE 'UTC')::date
+       AND a.country_shard_id = sqlc.arg(country_shard_id)
      ORDER BY a.joined_on
      LIMIT sqlc.arg(batch_size))
 ) AS due
@@ -157,3 +161,16 @@ FROM removed
 JOIN vetchium.org_openings AS o ON o.org_opening_id = removed.org_opening_id
 JOIN vetchium.org_applicants AS applicant
     ON applicant.org_applicant_id = removed.org_applicant_id;
+
+-- name: ListOrgApplicationRetentionShards :many
+SELECT country_shard_id
+FROM vetchium.org_applications
+WHERE removed_at IS NULL
+  AND application_state IN
+      ('offer_declined', 'did_not_join', 'not_progressing', 'withdrawn')
+  AND updated_at <= now() - interval '365 days'
+UNION
+SELECT country_shard_id
+FROM vetchium.org_applications
+WHERE removed_at IS NULL AND application_state = 'joined'
+  AND joined_on + 365 <= (now() AT TIME ZONE 'UTC')::date;

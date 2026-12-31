@@ -20,7 +20,7 @@ export interface RequestSignupRequest {
   email_address: EmailAddress;
   display_name: DisplayName;
   preferred_language: FrontendLocale;
-  resident_country: CountryCode;
+  data_country: CountryCode;
 }
 
 export function normalizeRequestSignupRequest(
@@ -43,8 +43,8 @@ export function validateRequestSignupRequest(
   if (!isFrontendLocale(normalized.preferred_language)) {
     fields.push("preferred_language");
   }
-  if (!isCountryCode(normalized.resident_country)) {
-    fields.push("resident_country");
+  if (!isCountryCode(normalized.data_country)) {
+    fields.push("data_country");
   }
   return fields;
 }

@@ -1,0 +1,19 @@
+{
+  "http": {
+    "middlewares": {
+      "account-lookup-limit": {
+        "rateLimit": {
+          "average": 1200,
+          "period": "1m",
+          "burst": 300,
+          "sourceCriterion": {
+            "ipStrategy": {
+              "depth": 1,
+              "ipv6Subnet": 64
+            }
+          }
+        }
+      }
+    }
+  }
+}

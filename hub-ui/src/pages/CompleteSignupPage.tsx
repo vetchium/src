@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { localized } from "@vetchium/portal-ui/localized";
 import {
   findRegion,
-  regionFromSearchParams,
+  regionFromEmailLink,
 } from "@vetchium/portal-ui/region-selection";
 import { Alert, Button, Card, Flex, Form, Input, Spin, Typography } from "antd";
 import { useEffect, useId, useState } from "react";
@@ -22,16 +22,20 @@ import { hubAPI } from "../api/hub";
 import { useIdempotencyKey } from "../api/idempotency";
 import { usePendingOperations } from "../app/PendingOperationContext";
 import { usePreferences } from "../app/PreferencesContext";
-import { regionStore, regionTable } from "../app/regions";
+import { regionTable } from "../app/regions";
 import { useAuth } from "../auth/AuthContext";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { FieldLabel } from "../components/common/FieldLabel";
-import { regionName } from "../features/regions/names";
 import { countryName } from "../i18n/countries";
 
 interface AccountValues {
   emailAddress: string;
   password: string;
+}
+
+interface PasswordValues {
+  password: string;
+  confirm_password: string;
 }
 
 function HomedElsewhere({ error }: { error: unknown }) {
@@ -45,19 +49,14 @@ function HomedElsewhere({ error }: { error: unknown }) {
         type="info"
         showIcon
         title={t("completeSignup.homedElsewhere.title", {
-          region: countryName(problem.hosting_country, preferences.language),
+          country: countryName(problem.data_country, preferences.language),
+          location: t(`location.${problem.location}`, {
+            defaultValue: problem.location,
+          }),
         })}
         description={t("completeSignup.homedElsewhere.description")}
         action={
-          <Link
-            to={
-              findRegion(regionTable, problem.tenant_id) === undefined
-                ? "/login"
-                : `/login?${new URLSearchParams({ region: problem.tenant_id })}`
-            }
-          >
-            {t("completeSignup.homedElsewhere.action")}
-          </Link>
+          <Link to="/login">{t("completeSignup.homedElsewhere.action")}</Link>
         }
       />
     </div>
@@ -66,17 +65,17 @@ function HomedElsewhere({ error }: { error: unknown }) {
 
 export function CompleteSignupPage() {
   const { t } = useTranslation();
-  const { language } = usePreferences();
   const auth = useAuth();
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const token = search.get("token") ?? "";
   const region =
-    findRegion(regionTable, regionFromSearchParams(regionTable, search)) ??
-    null;
+    findRegion(regionTable, regionFromEmailLink(regionTable, search)) ?? null;
   const key = useIdempotencyKey(`hub-complete-signup:${token}`);
   const { hold } = usePendingOperations();
+  const [form] = Form.useForm<PasswordValues>();
   const passwordID = useId();
+  const confirmationID = useId();
   // The link is spent once the account exists: from then on only sign in.
   const [created, setCreated] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -112,7 +111,6 @@ export function CompleteSignupPage() {
             return null;
           }
           key.rotate();
-          regionStore.remember(tenantId);
           setCreated(true);
         }
         setWaiting(false);
@@ -176,30 +174,20 @@ export function CompleteSignupPage() {
             )}
           </Typography.Title>
           {!linkComplete ||
-          region === null ||
           emailAddress === undefined ||
           spent ||
           homedElsewhere ? null : (
-            <Flex vertical gap={4}>
-              <Typography.Text style={{ overflowWrap: "anywhere" }}>
-                {created ? (
-                  <strong>{emailAddress}</strong>
-                ) : (
-                  <Trans
-                    i18nKey="completeSignup.creatingFor"
-                    values={{ email: emailAddress }}
-                    components={{ strong: <strong /> }}
-                  />
-                )}
-              </Typography.Text>
-              {created ? null : (
-                <Typography.Text type="secondary">
-                  {t("completeSignup.description", {
-                    region: regionName(t, region, language),
-                  })}
-                </Typography.Text>
+            <Typography.Text style={{ overflowWrap: "anywhere" }}>
+              {created ? (
+                <strong>{emailAddress}</strong>
+              ) : (
+                <Trans
+                  i18nKey="completeSignup.creatingFor"
+                  values={{ email: emailAddress }}
+                  components={{ strong: <strong /> }}
+                />
               )}
-            </Flex>
+            </Typography.Text>
           )}
         </div>
         {!linkComplete ? (
@@ -260,7 +248,8 @@ export function CompleteSignupPage() {
               <Link to="/signup">{t("completeSignup.startAgain")}</Link>
             ) : null}
             <div hidden={waiting}>
-              <Form<Pick<AccountValues, "password">>
+              <Form<PasswordValues>
+                form={form}
                 layout="vertical"
                 scrollToFirstError={{ focus: true }}
                 onFinish={(values) => {
@@ -300,6 +289,40 @@ export function CompleteSignupPage() {
                     autoComplete="new-password"
                   />
                 </Form.Item>
+                {created ? null : (
+                  <>
+                    <FieldLabel
+                      htmlFor={confirmationID}
+                      label={t("fields.confirmPassword")}
+                    />
+                    <Form.Item
+                      name="confirm_password"
+                      required
+                      validateTrigger="onSubmit"
+                      dependencies={["password"]}
+                      rules={[
+                        ({ getFieldValue }) => ({
+                          validator: async (_, value: string | undefined) => {
+                            if (value !== getFieldValue("password")) {
+                              throw localized("validation.passwordMatch");
+                            }
+                          },
+                        }),
+                      ]}
+                    >
+                      <Input.Password
+                        id={confirmationID}
+                        autoComplete="new-password"
+                        onChange={() => {
+                          // A mismatch is about the entry that was submitted.
+                          form.setFields([
+                            { name: "confirm_password", errors: [] },
+                          ]);
+                        }}
+                      />
+                    </Form.Item>
+                  </>
+                )}
                 <Button
                   type="primary"
                   htmlType="submit"

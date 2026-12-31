@@ -10,6 +10,7 @@ func TestRequestSignupClaimsTheEmailDomain(t *testing.T) {
 	t.Parallel()
 	request := RequestSignupRequest{
 		EmailAddress: " IT@Eu.Example.COM ", PreferredLanguage: "de-DE",
+		DataCountry: "DE",
 	}
 	original := request
 	normalized := request
@@ -29,16 +30,16 @@ func TestRequestSignupClaimsTheEmailDomain(t *testing.T) {
 		want    []string
 	}{
 		{
-			RequestSignupRequest{EmailAddress: "it@localhost", PreferredLanguage: "ta"},
+			RequestSignupRequest{EmailAddress: "it@localhost", PreferredLanguage: "ta", DataCountry: "IN"},
 			[]string{"email_address"},
 		},
 		{
-			RequestSignupRequest{EmailAddress: "it@10.0.0.1", PreferredLanguage: "ta"},
+			RequestSignupRequest{EmailAddress: "it@10.0.0.1", PreferredLanguage: "ta", DataCountry: "IN"},
 			[]string{"email_address"},
 		},
 		{
-			RequestSignupRequest{EmailAddress: "not-an-address", PreferredLanguage: "fr-FR"},
-			[]string{"email_address", "preferred_language"},
+			RequestSignupRequest{EmailAddress: "not-an-address", PreferredLanguage: "fr-FR", DataCountry: "de"},
+			[]string{"email_address", "preferred_language", "data_country"},
 		},
 	} {
 		if got := test.request.Validate(); !slices.Equal(got, test.want) {
@@ -51,7 +52,7 @@ func TestCompleteSignupValidation(t *testing.T) {
 	t.Parallel()
 	token := OrgSignupToken(strings.Repeat("a", 64))
 	request := CompleteSignupRequest{
-		SignupToken: token, OrgDisplayName: "  Acme Corp  ", OrgCountry: "DE",
+		SignupToken: token, OrgDisplayName: "  Acme Corp  ",
 		AcceptedTermsVersion: CurrentTermsVersion,
 		Password:             "a sufficiently long passphrase",
 	}
@@ -60,11 +61,11 @@ func TestCompleteSignupValidation(t *testing.T) {
 		t.Fatalf("valid completion rejected: %+v %v", request, request.Validate())
 	}
 	invalid := CompleteSignupRequest{
-		SignupToken: "short", OrgCountry: "de",
+		SignupToken:          "short",
 		AcceptedTermsVersion: "2020-01-01", Password: "short",
 	}
 	want := []string{
-		"signup_token", "org_display_name", "org_country",
+		"signup_token", "org_display_name",
 		"accepted_terms_version", "password",
 	}
 	if got := invalid.Validate(); !slices.Equal(got, want) {

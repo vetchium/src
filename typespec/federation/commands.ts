@@ -1,6 +1,8 @@
 import {
   type CommandID,
+  type CountryShardID,
   isCommandID,
+  isCountryShardID,
   isPrincipalDID,
   isPrincipalType,
   type PrincipalDID,
@@ -17,23 +19,41 @@ export function isCommandKind(value: unknown): value is CommandKind {
   );
 }
 
-export interface ExecuteCommandRequest {
+export interface RelayCommandRequest {
   command_id: CommandID;
   correlation_id: CommandID;
   kind: CommandKind;
+  source_country_shard_id: CountryShardID;
   authority_principal_type: PrincipalType;
   authority_principal_did: PrincipalDID;
   aggregate_id: string;
   payload: Record<string, unknown>;
 }
 
+export interface ExecuteCommandRequest extends RelayCommandRequest {
+  destination_country_shard_id: CountryShardID;
+}
+
 export function validateExecuteCommandRequest(
   request: ExecuteCommandRequest,
+): string[] {
+  const fields = validateRelayCommandRequest(request);
+  if (!isCountryShardID(request.destination_country_shard_id)) {
+    fields.push("destination_country_shard_id");
+  }
+  return fields;
+}
+
+export function validateRelayCommandRequest(
+  request: RelayCommandRequest,
 ): string[] {
   const fields: string[] = [];
   if (!isCommandID(request.command_id)) fields.push("command_id");
   if (!isCommandID(request.correlation_id)) fields.push("correlation_id");
   if (!isCommandKind(request.kind)) fields.push("kind");
+  if (!isCountryShardID(request.source_country_shard_id)) {
+    fields.push("source_country_shard_id");
+  }
   if (!isPrincipalType(request.authority_principal_type)) {
     fields.push("authority_principal_type");
   } else if (!isPrincipalDID(request.authority_principal_did)) {

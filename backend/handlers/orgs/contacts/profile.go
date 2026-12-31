@@ -16,6 +16,7 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/handlerauth"
 	"backend/internal/middleware"
 	orgsruntime "backend/internal/orgs"
 )
@@ -108,10 +109,12 @@ func refreshNames(
 	if row.DisplayName == name {
 		return false, nil
 	}
-	changed, err := s.Queries.RefreshOrgContactNames(r.Context(),
-		sqlc.RefreshOrgContactNamesParams{
-			DisplayName: name, HubUserDid: row.HubUserDid,
-			OrgDid: identity.OrgDID, TenantID: s.TenantID, ActorID: identity.UserID,
+	changed, err := handlerauth.Statement(r.Context(), s, identity.CountryShardID,
+		func(q sqlc.Querier) (sqlc.RefreshOrgContactNamesRow, error) {
+			return q.RefreshOrgContactNames(r.Context(), sqlc.RefreshOrgContactNamesParams{
+				DisplayName: name, HubUserDid: row.HubUserDid,
+				OrgDid: identity.OrgDID, TenantID: s.TenantID, ActorID: identity.UserID,
+			})
 		})
 	if err != nil {
 		return false, err

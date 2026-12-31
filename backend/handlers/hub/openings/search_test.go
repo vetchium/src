@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,17 +20,18 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/vetchium/src/typespec/directory"
 	openingsspec "github.com/vetchium/src/typespec/hub/openings"
 	"github.com/vetchium/src/typespec/problem"
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
 	"backend/internal/apiserver"
+	"backend/internal/countrytable"
 	"backend/internal/db/sqlc"
 	hubruntime "backend/internal/hub"
 	"backend/internal/middleware"
 	"backend/internal/openingsearch"
 	"backend/internal/publicopeningclient"
-	"backend/internal/regions"
 )
 
 type searchQueries struct {
@@ -69,29 +72,54 @@ func (*searchQueries) SuggestOpeningOrgs(
 	return nil, nil
 }
 
-// relay records each relay body and answers an empty page or Org list.
+// relay records each relay body and answers an empty page or Org list. It
+// answers a problem for the tenant named down.
 type relay struct {
 	server *httptest.Server
-	calls  atomic.Int32
-	body   atomic.Value
+	down   directory.TenantID
+	mu     sync.Mutex
+	bodies map[directory.TenantID]string
 }
 
 func newRelay(t *testing.T) *relay {
 	t.Helper()
-	r := &relay{}
+	r := &relay{bodies: map[directory.TenantID]string{}}
 	r.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		r.calls.Add(1)
 		data, _ := io.ReadAll(req.Body)
-		r.body.Store(string(data))
+		var request struct {
+			TenantID directory.TenantID `json:"tenant_id"`
+		}
+		_ = json.Unmarshal(data, &request)
+		r.mu.Lock()
+		r.bodies[request.TenantID] = string(data)
+		r.mu.Unlock()
+		if request.TenantID == r.down {
+			w.Header().Set("Content-Type", problem.MediaType)
+			w.WriteHeader(hubproblem.RegionUnavailableError.Status)
+			_ = json.NewEncoder(w).Encode(hubproblem.RegionUnavailableError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(req.URL.Path, "/suggest-orgs") {
 			_, _ = w.Write([]byte(`{"orgs":[]}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"openings":[]}`))
+		_, _ = w.Write([]byte(`{"results":[],"has_more":false}`))
 	}))
 	t.Cleanup(r.server.Close)
 	return r
+}
+
+// tenants lists the tenants that the relay was asked for.
+func (r *relay) tenants() []directory.TenantID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tenants := []directory.TenantID{}
+	for tenant := range r.bodies {
+		tenants = append(tenants, tenant)
+	}
+	slices.Sort(tenants)
+	return tenants
 }
 
 func callSearch(
@@ -106,19 +134,24 @@ func callHandler(
 	queries *searchQueries, relay *relay, body string, logs io.Writer,
 ) *httptest.ResponseRecorder {
 	t.Helper()
-	catalog, err := regions.Load(filepath.Join(
-		"..", "..", "..", "..", "config", "ci", "signup-regions.json"))
+	countries, err := countrytable.Load(filepath.Join(
+		"..", "..", "..", "..", "config", "ci", "country-table.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	log := slog.New(slog.NewJSONHandler(logs,
+		&slog.HandlerOptions{Level: slog.LevelDebug}))
 	s := &hubruntime.Server{
-		Runtime: apiserver.New(nil, slog.New(slog.NewJSONHandler(logs,
-			&slog.HandlerOptions{Level: slog.LevelDebug}))),
-		Queries:       queries,
-		Regions:       catalog,
-		TenantID:      "sgp",
-		OpeningSearch: openingsearch.Reader{Queries: queries, TenantID: "sgp"},
-		Openings:      publicopeningclient.NewRelay(relay.server.URL, "relay-secret", time.Second),
+		Runtime:   apiserver.New(nil, log),
+		Queries:   queries,
+		Countries: countries,
+		TenantID:  "sgp",
+		OpeningSearch: openingsearch.Searcher{
+			Local: openingsearch.Reader{Queries: queries},
+			Remote: openingsearch.Relay{Client: publicopeningclient.NewRelay(
+				relay.server.URL, "relay-secret", time.Second)},
+			Home: "sgp", Tenants: countries.TenantIDs(), Log: log,
+		},
 	}
 	request := httptest.NewRequest(http.MethodPost, "/api/hub/search-openings",
 		strings.NewReader(body))
@@ -129,62 +162,100 @@ func callHandler(
 	return response
 }
 
-func TestSearchWithoutIdealJobIsRefusedBeforeRouting(t *testing.T) {
+func TestSearchWithoutIdealJobIsRefusedBeforeAnyTenantIsAsked(t *testing.T) {
 	t.Parallel()
-	for _, body := range []string{
-		`{"sort":"ideal_job_match"}`,
-		`{"sort":"ideal_job_match","region":"usa1"}`,
-	} {
-		queries := &searchQueries{}
-		relay := newRelay(t)
-		response := callSearch(t, queries, relay, body)
-		var details problem.Details
-		if err := json.Unmarshal(response.Body.Bytes(), &details); err != nil ||
-			response.Code != http.StatusUnprocessableEntity ||
-			details.Type != hubproblem.IdealJobMissingError.Type {
-			t.Fatalf("%s: status=%d body=%s", body, response.Code, response.Body.String())
+	queries := &searchQueries{}
+	relay := newRelay(t)
+	response := callSearch(t, queries, relay, `{"sort":"ideal_job_match"}`)
+	var details problem.Details
+	if err := json.Unmarshal(response.Body.Bytes(), &details); err != nil ||
+		response.Code != http.StatusUnprocessableEntity ||
+		details.Type != hubproblem.IdealJobMissingError.Type {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	if queries.searches.Load() != 0 || len(relay.tenants()) != 0 {
+		t.Fatalf("searched locally %d times, asked %v",
+			queries.searches.Load(), relay.tenants())
+	}
+}
+
+func TestSearchAsksEveryTenantAndNamesNoViewer(t *testing.T) {
+	t.Parallel()
+	const text = "Go backend engineer"
+	saved := pgtype.Text{String: text, Valid: true}
+	others := []directory.TenantID{"deu", "ind1", "usa1"}
+
+	queries := &searchQueries{idealJob: saved}
+	relay := newRelay(t)
+	response := callSearch(t, queries, relay, `{"sort":"ideal_job_match"}`)
+	if response.Code != http.StatusOK ||
+		queries.searched.IdealJobText != (pgtype.Text{String: text, Valid: true}) ||
+		!slices.Equal(relay.tenants(), others) {
+		t.Fatalf("status=%d params=%+v asked %v", response.Code, queries.searched, relay.tenants())
+	}
+	for tenant, body := range relay.bodies {
+		var sent map[string]map[string]any
+		var request openingsspec.RelaySearchOpeningsRequest
+		if json.Unmarshal([]byte(body), &request) != nil ||
+			request.Query.IdealJobText == nil || *request.Query.IdealJobText != text {
+			t.Fatalf("%s: relay body %s", tenant, body)
 		}
-		if queries.searches.Load() != 0 || relay.calls.Load() != 0 {
-			t.Fatalf("%s: searched locally %d times, relayed %d times",
-				body, queries.searches.Load(), relay.calls.Load())
+		_ = json.Unmarshal([]byte(body), &sent)
+		for member := range sent["query"] {
+			if !slices.Contains([]string{"sort", "ideal_job_text", "limit"}, member) {
+				t.Fatalf("%s: relay body holds %q", tenant, member)
+			}
+		}
+	}
+
+	queries = &searchQueries{idealJob: saved}
+	relay = newRelay(t)
+	response = callSearch(t, queries, relay, `{}`)
+	if response.Code != http.StatusOK || queries.idealJobReads.Load() != 0 ||
+		queries.searched.IdealJobText.Valid {
+		t.Fatalf("newest: status=%d params=%+v", response.Code, queries.searched)
+	}
+	for tenant, body := range relay.bodies {
+		if strings.Contains(body, "ideal_job_text") {
+			t.Fatalf("%s: relay body %s", tenant, body)
+		}
+	}
+
+	for _, call := range []struct {
+		handler func(*hubruntime.Server) http.HandlerFunc
+		body    string
+	}{
+		{Search, `{"scope":"home"}`},
+		{SuggestOrgs, `{"query":"ac","scope":"home"}`},
+	} {
+		relay = newRelay(t)
+		response = callHandler(t, call.handler, &searchQueries{}, relay, call.body, io.Discard)
+		if response.Code != http.StatusOK || len(relay.tenants()) != 0 {
+			t.Fatalf("%s: status=%d asked %v", call.body, response.Code, relay.tenants())
 		}
 	}
 }
 
-func TestSearchSendsIdealJobTextOnlyUnderTheMatchSort(t *testing.T) {
+func TestSearchAndSuggestNameAMissingLocation(t *testing.T) {
 	t.Parallel()
-	const text = "Go backend engineer"
-	saved := pgtype.Text{String: text, Valid: true}
-
-	queries := &searchQueries{idealJob: saved}
-	response := callSearch(t, queries, newRelay(t), `{"sort":"ideal_job_match"}`)
-	if response.Code != http.StatusOK ||
-		queries.searched.IdealJobText != (pgtype.Text{String: text, Valid: true}) {
-		t.Fatalf("local match: status=%d params=%+v", response.Code, queries.searched)
-	}
-
-	queries = &searchQueries{idealJob: saved}
-	relay := newRelay(t)
-	response = callSearch(t, queries, relay, `{"sort":"ideal_job_match","region":"usa1"}`)
-	var sent openingsspec.RelaySearchOpeningsRequest
-	if response.Code != http.StatusOK ||
-		json.Unmarshal([]byte(relay.body.Load().(string)), &sent) != nil ||
-		sent.TenantID != "usa1" || sent.Query.EffectiveSort() != openingsspec.SortIdealJobMatch ||
-		sent.Query.IdealJobText == nil || *sent.Query.IdealJobText != text {
-		t.Fatalf("remote match: status=%d body=%v", response.Code, relay.body.Load())
-	}
-
-	for _, body := range []string{`{}`, `{"sort":"newest","region":"usa1"}`} {
-		queries = &searchQueries{idealJob: saved}
-		relay = newRelay(t)
-		response = callSearch(t, queries, relay, body)
-		if response.Code != http.StatusOK || queries.idealJobReads.Load() != 0 ||
-			queries.searched.IdealJobText.Valid {
-			t.Fatalf("%s: status=%d params=%+v", body, response.Code, queries.searched)
+	for _, call := range []struct {
+		handler func(*hubruntime.Server) http.HandlerFunc
+		body    string
+	}{
+		{Search, `{}`},
+		{SuggestOrgs, `{"query":"ac"}`},
+	} {
+		relay := newRelay(t)
+		relay.down = "usa1"
+		response := callHandler(t, call.handler, &searchQueries{}, relay, call.body, io.Discard)
+		var answer struct {
+			UnavailableLocations []string `json:"unavailable_locations"`
 		}
-		if sentBody, ok := relay.body.Load().(string); ok &&
-			strings.Contains(sentBody, "ideal_job_text") {
-			t.Fatalf("%s: relay body %s", body, sentBody)
+		if err := json.Unmarshal(response.Body.Bytes(), &answer); err != nil ||
+			response.Code != http.StatusOK ||
+			len(answer.UnavailableLocations) != 1 ||
+			answer.UnavailableLocations[0] == "usa1" {
+			t.Fatalf("%s: status=%d body=%s", call.body, response.Code, response.Body.String())
 		}
 	}
 }
@@ -219,16 +290,15 @@ func TestSearchAndSuggestNeverLogTheQueryOrIdealJobText(t *testing.T) {
 	}{
 		{Search, &searchQueries{idealJob: saved},
 			`{"keyword":"` + keyword + `","sort":"ideal_job_match"}`, http.StatusOK},
-		{Search, &searchQueries{idealJob: saved},
-			`{"keyword":"` + keyword + `","sort":"ideal_job_match","region":"usa1"}`, http.StatusOK},
 		{Search, &searchQueries{},
 			`{"keyword":"` + keyword + `","pagination_key":"` + keyword + `"}`, http.StatusBadRequest},
 		{Search, &searchQueries{idealJob: saved, idealJobError: errors.New("database unavailable")},
 			`{"keyword":"` + keyword + `","sort":"ideal_job_match"}`, http.StatusInternalServerError},
 		{SuggestOrgs, &searchQueries{}, `{"query":"` + keyword + `"}`, http.StatusOK},
-		{SuggestOrgs, &searchQueries{}, `{"query":"` + keyword + `","region":"usa1"}`, http.StatusOK},
 	} {
-		response := callHandler(t, call.handler, call.queries, newRelay(t), call.body, &logs)
+		relay := newRelay(t)
+		relay.down = "usa1"
+		response := callHandler(t, call.handler, call.queries, relay, call.body, &logs)
 		if response.Code != call.status {
 			t.Fatalf("%s: status=%d body=%s", call.body, response.Code, response.Body.String())
 		}

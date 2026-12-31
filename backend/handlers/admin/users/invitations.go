@@ -42,7 +42,7 @@ func InviteUser(s *adminruntime.Server) http.HandlerFunc {
 		binding := dbvalue.FormatUUID(identity.UserID)
 		now := s.CurrentTime()
 		handlerauth.RunIdempotent(
-			s, w, r, "admin:invite-user", binding, key, request,
+			s, w, r, 0, "admin:invite-user", binding, key, request,
 			now.Add(adminInvitationTTL),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[users.InviteUserResponse],
@@ -125,7 +125,7 @@ func CompleteSetup(s *adminruntime.Server) http.HandlerFunc {
 			string(request.InvitationToken),
 		))
 		handlerauth.RunIdempotent(
-			s, w, r, "admin:complete-setup", binding, key, request,
+			s, w, r, 0, "admin:complete-setup", binding, key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[users.CompleteSetupResponse],

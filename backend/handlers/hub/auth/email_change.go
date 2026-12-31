@@ -56,7 +56,7 @@ func RequestEmailChange(s *hubruntime.Server) http.HandlerFunc {
 		)
 		globallyRegistered := err == nil && details == nil
 		handlerauth.RunIdempotent(
-			s, w, r, "hub:request-email-change",
+			s, w, r, identity.CountryShardID, "hub:request-email-change",
 			dbvalue.FormatUUID(identity.UserDID), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (
@@ -89,8 +89,18 @@ func RequestEmailChange(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return zero, nil, err
 				}
-				ciphertext, err := credentials.Encrypt(
-					s.CredentialSubkey("outbox"), payload,
+				outboxKey, err := s.Keys.Subkey(
+					r.Context(), identity.CountryShardID, "outbox",
+				)
+				if err != nil {
+					return zero, nil, err
+				}
+				ciphertext, err := credentials.Encrypt(outboxKey, payload)
+				if err != nil {
+					return zero, nil, err
+				}
+				codeHash, err := s.EmailChange.CodeHash(
+					r.Context(), identity.CountryShardID, challengeID, code,
 				)
 				if err != nil {
 					return zero, nil, err
@@ -106,7 +116,7 @@ func RequestEmailChange(s *hubruntime.Server) http.HandlerFunc {
 						HubSessionID:       identity.SessionID,
 						NewEmailAddress:    address,
 						ChallengeID:        challengeID,
-						CodeHash:           s.EmailChange.CodeHash(challengeID, code),
+						CodeHash:           codeHash,
 						PayloadCiphertext:  ciphertext,
 						GloballyRegistered: globallyRegistered,
 						TenantID:           s.TenantID,
@@ -154,7 +164,7 @@ func ConfirmEmailChange(s *hubruntime.Server) http.HandlerFunc {
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
 		result, err := s.EmailChange.Start(
-			r.Context(), identity.UserDID, identity.SessionID, request, key,
+			r.Context(), identity.UserDID, identity.SessionID, identity.CountryShardID, request, key,
 		)
 		switch {
 		case errors.Is(err, emailchange.ErrCodeRejected):

@@ -14,11 +14,13 @@ import type {
 import type {
   CommandResult,
   ExecuteCommandRequest,
+  RelayCommandRequest,
 } from "typespec/federation/commands";
 import type {
   DeliverEventRequest,
   DeliverEventsResponse,
   EventDeliveryResult,
+  RelayEventRequest,
 } from "typespec/federation/events";
 import type {
   PeerReadProfileRequest,
@@ -32,6 +34,7 @@ import {
   cleanupHubIdempotency,
   cleanupHubSignupDomain,
   cleanupHubUser,
+  countryShardID,
   seedActiveHubUser,
   seedGlobalHubPrincipal,
   seedHubSignupDomain,
@@ -39,6 +42,7 @@ import {
   sqlScalarForTenant,
 } from "../lib/admin-db.ts";
 import { type APIObservation, expect, test } from "../lib/admin-fixtures.ts";
+import { tenantShardSQL } from "../lib/country-shard-sql.ts";
 import { signup } from "../lib/hub-signup.ts";
 import type { MeshResponse } from "../lib/mesh.ts";
 import {
@@ -46,6 +50,7 @@ import {
   EVENT_RELAY_PATH,
   meshPeerRequest,
   meshRelayRequest,
+  seedEventReceipt,
 } from "../lib/mesh.ts";
 
 // Crockford base32 without i, l, o, u, matching the Hub handle suffix shape.
@@ -92,7 +97,7 @@ function freshReservation(
     command_id: randomUUID(),
     hub_user_did: randomHubUserDID(),
     handle: randomHubHandle(),
-    home_tenant_id: homeTenantID,
+    country_shard_id: countryShardID(homeTenantID),
     provisioning_expires_at: new Date(Date.now() + 60_000).toISOString(),
     account_email_digest: randomEmailDigest(),
     digest_key_id: DIGEST_KEY_ID,
@@ -385,7 +390,8 @@ test("resolve-profile-slug answers the directory entry of a handle and 404 for a
       hub_user_did: principal.hubUserDID,
       slug: principal.handle,
       kind: "handle",
-      home_tenant_id: "sgp",
+      country_shard_id: countryShardID("sgp"),
+      country_shard_version: 1,
     });
 
     const missing = meshRelayRequest(
@@ -481,8 +487,8 @@ test("reserve-hub-principal deduplicates a repeated command and rejects a change
     hub_user_did: reservation.hub_user_did,
     handle: reservation.handle,
     profile_alias: null,
-    home_tenant_id: "sgp",
-    routing_version: 1,
+    country_shard_id: countryShardID("sgp"),
+    country_shard_version: 1,
     state: "provisioning",
   } satisfies PrincipalCommandResponse);
 
@@ -519,7 +525,11 @@ test("reserve-hub-principal rejects a caller reserving another tenant's principa
   // handle: the identical identity reserves cleanly once the tenant matches.
   const corrected = reserveHubPrincipal(
     "sgp",
-    { ...reservation, command_id: randomUUID(), home_tenant_id: "sgp" },
+    {
+      ...reservation,
+      command_id: randomUUID(),
+      country_shard_id: countryShardID("sgp"),
+    },
     apiCoverage,
   );
   expect(corrected.status, JSON.stringify(corrected.body)).toBe(200);
@@ -611,8 +621,8 @@ test("activate-hub-principal activates a reserved principal over the mesh relay"
     hub_user_did: reservation.hub_user_did,
     handle: reservation.handle,
     profile_alias: null,
-    home_tenant_id: "sgp",
-    routing_version: 1,
+    country_shard_id: countryShardID("sgp"),
+    country_shard_version: 1,
     state: "active",
   } satisfies PrincipalCommandResponse);
 });
@@ -858,7 +868,8 @@ test("resolve-hub-account-email names only the home tenant of a held address ove
   const resolved = resolveHubAccountEmail("sgp", request, apiCoverage);
   expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
   expect(resolved.body).toEqual({
-    home_tenant_id: "sgp",
+    country_shard_id: countryShardID("sgp"),
+    country_shard_version: 1,
   } satisfies ResolveHubAccountEmailResponse);
 
   expectDirectoryProblem(
@@ -1327,16 +1338,29 @@ function commandRequest(
     authority_principal_did: authorityDID,
     aggregate_id: `e2e-${randomUUID()}`,
     payload: { probe: randomUUID() },
+    source_country_shard_id: countryShardID("sgp"),
+    destination_country_shard_id: countryShardID("usa1"),
     ...overrides,
   };
 }
 
-// The authority's digest: the principal, then the payload re-encoded with
-// sorted keys, which JSON.stringify matches for a flat ASCII payload.
+// The relay finds the destination number itself.
+function relayBody({
+  destination_country_shard_id: _,
+  ...body
+}: ExecuteCommandRequest): RelayCommandRequest {
+  return body;
+}
+
+// The authority's digest: the principal, the numbers, then the payload
+// re-encoded with sorted keys, which JSON.stringify matches for a flat ASCII
+// payload.
 function commandDigest(request: ExecuteCommandRequest): string {
   return createHash("sha256")
     .update(
       `${request.authority_principal_type}\0${request.authority_principal_did}\0` +
+        `${request.source_country_shard_id}\0` +
+        `${request.destination_country_shard_id}\0` +
         JSON.stringify(request.payload),
     )
     .digest("hex");
@@ -1344,20 +1368,20 @@ function commandDigest(request: ExecuteCommandRequest): string {
 
 function seedCommandResult(
   tenant: TestTenant,
-  source: TestTenant,
   request: ExecuteCommandRequest,
   responseBody = '{"seeded":true}',
 ): void {
   sqlScalarForTenant(
     tenant,
     `INSERT INTO vetchium.federation_command_ledger (
-       command_id, source_tenant_id, kind, aggregate_id, request_digest,
-       response_status, response_body
+       command_id, source_country_shard_id, kind, aggregate_id, request_digest,
+       response_status, response_body, country_shard_id
      ) VALUES (
-       ${sqlLiteral(request.command_id)}, ${sqlLiteral(source)},
+       ${sqlLiteral(request.command_id)}, ${request.source_country_shard_id},
        ${sqlLiteral(request.kind)}, ${sqlLiteral(request.aggregate_id)},
        decode(${sqlLiteral(commandDigest(request))}, 'hex'), 201,
-       convert_to(${sqlLiteral(responseBody)}, 'UTF8')
+       convert_to(${sqlLiteral(responseBody)}, 'UTF8'),
+       ${tenantShardSQL(tenant)}
      )`,
   );
 }
@@ -1390,7 +1414,7 @@ function expectCommandProblem(
 test("mesh command relay refuses callers without the relay credential", async ({
   apiCoverage,
 }) => {
-  const body = commandRequest(randomHubUserDID());
+  const body = relayBody(commandRequest(randomHubUserDID()));
   for (const authorization of [null, "wrong-credential"]) {
     const response = meshRelayRequest("sgp", COMMAND_RELAY, body, apiCoverage, {
       authorization,
@@ -1413,7 +1437,7 @@ test("mesh command relay rejects malformed JSON and an invalid field", async ({
   const invalid = meshRelayRequest(
     "sgp",
     COMMAND_RELAY,
-    commandRequest(randomHubUserDID(), { kind: "Not_A_Kind" }),
+    relayBody(commandRequest(randomHubUserDID(), { kind: "Not_A_Kind" })),
     apiCoverage,
   );
   expectCommandProblem(invalid, 400, "validation-failed");
@@ -1426,7 +1450,7 @@ test("mesh command relay reports an authority principal the directory does not k
   const response = meshRelayRequest(
     "sgp",
     COMMAND_RELAY,
-    commandRequest(randomHubUserDID()),
+    relayBody(commandRequest(randomHubUserDID())),
     apiCoverage,
   );
   expectCommandProblem(response, 404, "federation-authority-not-found");
@@ -1440,7 +1464,7 @@ test("mesh command relay reports the authority unavailable when routing fails", 
   const response = meshRelayRequest(
     "ind1",
     COMMAND_RELAY,
-    commandRequest(randomHubUserDID()),
+    relayBody(commandRequest(randomHubUserDID())),
     apiCoverage,
   );
   expectCommandProblem(response, 503, "federation-authority-unavailable");
@@ -1460,12 +1484,12 @@ test("mesh command relay delivers to the authority's home tenant, which replays 
     seedGlobalHubPrincipal(stale, "usa1", staleAlias);
     const seeded = commandRequest(homed.hubUserDID);
     aggregates.push(seeded.aggregate_id);
-    seedCommandResult("usa1", "sgp", seeded);
+    seedCommandResult("usa1", seeded);
 
     const replayed = meshRelayRequest(
       "sgp",
       COMMAND_RELAY,
-      seeded,
+      relayBody(seeded),
       apiCoverage,
     );
     expect(replayed.status, JSON.stringify(replayed.body)).toBe(200);
@@ -1477,7 +1501,7 @@ test("mesh command relay delivers to the authority's home tenant, which replays 
     const changed = meshRelayRequest(
       "sgp",
       COMMAND_RELAY,
-      { ...seeded, payload: { probe: randomUUID() } },
+      relayBody({ ...seeded, payload: { probe: randomUUID() } }),
       apiCoverage,
     );
     expectCommandProblem(changed, 409, "federation-command-conflict");
@@ -1489,7 +1513,7 @@ test("mesh command relay delivers to the authority's home tenant, which replays 
     const refused = meshRelayRequest(
       "sgp",
       COMMAND_RELAY,
-      unknownKind,
+      relayBody(unknownKind),
       apiCoverage,
     );
     expectCommandProblem(refused, 400, "validation-failed");
@@ -1499,7 +1523,7 @@ test("mesh command relay delivers to the authority's home tenant, which replays 
     const misdirected = meshRelayRequest(
       "sgp",
       COMMAND_RELAY,
-      commandRequest(stale),
+      relayBody(commandRequest(stale)),
       apiCoverage,
     );
     expectCommandProblem(misdirected, 421, "federation-authority-misdirected");
@@ -1508,9 +1532,14 @@ test("mesh command relay delivers to the authority's home tenant, which replays 
     // which leaves the relay unsure whether the command ran.
     const unreadable = commandRequest(homed.hubUserDID);
     aggregates.push(unreadable.aggregate_id);
-    seedCommandResult("usa1", "sgp", unreadable, "not json");
+    seedCommandResult("usa1", unreadable, "not json");
     expectCommandProblem(
-      meshRelayRequest("sgp", COMMAND_RELAY, unreadable, apiCoverage),
+      meshRelayRequest(
+        "sgp",
+        COMMAND_RELAY,
+        relayBody(unreadable),
+        apiCoverage,
+      ),
       504,
       "federation-command-outcome-unknown",
     );
@@ -1547,7 +1576,7 @@ test("mesh command peer replays stored results for the calling tenant and refuse
   try {
     const seeded = commandRequest(homed.hubUserDID);
     aggregates.push(seeded.aggregate_id);
-    seedCommandResult("usa1", "sgp", seeded);
+    seedCommandResult("usa1", seeded);
     const peer = (body: unknown, rawBody?: string) =>
       meshPeerRequest("sgp", "usa1", body, apiCoverage, {
         path: COMMAND_PEER,
@@ -1560,11 +1589,38 @@ test("mesh command peer replays stored results for the calling tenant and refuse
       status: 201,
       body: { seeded: true },
     });
-    // The result belongs to the tenant that sent the command.
+    // The result is only for the tenant that holds the source number.
     const otherCaller = meshPeerRequest("deu", "usa1", seeded, apiCoverage, {
       path: COMMAND_PEER,
     });
-    expectCommandProblem(otherCaller, 409, "federation-command-conflict");
+    expect(otherCaller.status, JSON.stringify(otherCaller.body)).toBe(200);
+    expect(otherCaller.body).toMatchObject({
+      status: 403,
+      body: {
+        type: "vetchium-problem-details/federation-initiator-mismatch",
+      },
+    });
+    // Under its own number, the same command id is another command.
+    expectCommandProblem(
+      meshPeerRequest(
+        "deu",
+        "usa1",
+        { ...seeded, source_country_shard_id: countryShardID("deu") },
+        apiCoverage,
+        { path: COMMAND_PEER },
+      ),
+      409,
+      "federation-command-conflict",
+    );
+    // A number that usa1 does not hold is not its destination.
+    expectCommandProblem(
+      peer({
+        ...seeded,
+        destination_country_shard_id: countryShardID("sgp"),
+      }),
+      421,
+      "federation-authority-misdirected",
+    );
     expectCommandProblem(
       peer({ ...seeded, payload: { probe: randomUUID() } }),
       409,
@@ -1599,10 +1655,23 @@ test("mesh command peer replays stored results for the calling tenant and refuse
 const EVENT_RELAY = EVENT_RELAY_PATH;
 const EVENT_PEER = EVENT_PEER_PATH;
 
-function eventBatch(...events: DeliverEventRequest[]): {
-  events: DeliverEventRequest[];
-} {
+// The workers relay RelayEventRequest batches; a peer receives
+// DeliverEventRequest ones, which mesh-api addressed with the number.
+function eventBatch<E extends RelayEventRequest>(
+  ...events: E[]
+): { events: E[] } {
   return { events };
+}
+
+function addressed(
+  request: RelayEventRequest,
+  tenant: TestTenant = "usa1",
+): DeliverEventRequest {
+  return {
+    ...request,
+    destination_country_shard_id:
+      request.destination_country_shard_id ?? countryShardID(tenant),
+  };
 }
 
 // A batch answers 200 with one result for each event, in order.
@@ -1627,11 +1696,12 @@ function expectEventProblem(
 
 function eventRequest(
   destinationDID: string,
-  overrides: Partial<DeliverEventRequest> = {},
-): DeliverEventRequest {
+  overrides: Partial<RelayEventRequest> = {},
+): RelayEventRequest {
   return {
     event_id: randomUUID(),
     kind: "e2e-probe-projected",
+    source_country_shard_id: countryShardID("sgp"),
     destination_principal_type: "hub_user",
     destination_principal_did: destinationDID,
     aggregate_type: "e2e_probe",
@@ -1640,48 +1710,6 @@ function eventRequest(
     payload: { probe: randomUUID() },
     ...overrides,
   };
-}
-
-// The receiver's digest: kind, destination, and aggregate, each followed by
-// NUL, the version as a big-endian int64, then the payload re-encoded with
-// sorted keys, which JSON.stringify matches for a flat ASCII payload.
-function eventDigest(request: DeliverEventRequest): string {
-  const version = Buffer.alloc(8);
-  version.writeBigInt64BE(BigInt(request.aggregate_version));
-  return createHash("sha256")
-    .update(
-      [
-        request.kind,
-        request.destination_principal_type,
-        request.destination_principal_did,
-        request.aggregate_type,
-        request.aggregate_id,
-      ]
-        .map((part) => `${part}\0`)
-        .join(""),
-    )
-    .update(version)
-    .update(JSON.stringify(request.payload))
-    .digest("hex");
-}
-
-function seedEventReceipt(
-  tenant: TestTenant,
-  source: TestTenant,
-  request: DeliverEventRequest,
-): void {
-  sqlScalarForTenant(
-    tenant,
-    `INSERT INTO vetchium.federation_inbox (
-       event_id, source_tenant_id, kind, aggregate_type, aggregate_id,
-       aggregate_version, payload_digest, applied
-     ) VALUES (
-       ${sqlLiteral(request.event_id)}, ${sqlLiteral(source)},
-       ${sqlLiteral(request.kind)}, ${sqlLiteral(request.aggregate_type)},
-       ${sqlLiteral(request.aggregate_id)}, ${request.aggregate_version},
-       decode(${sqlLiteral(eventDigest(request))}, 'hex'), true
-     )`,
-  );
 }
 
 function eventReceiptCount(tenant: TestTenant, aggregateID: string): string {
@@ -1796,7 +1824,7 @@ test("mesh event relay delivers to the destination's home tenant and answers eac
     seedGlobalHubPrincipal(stale, "usa1", staleAlias);
     const seeded = eventRequest(homed.hubUserDID);
     aggregates.push(seeded.aggregate_id);
-    seedEventReceipt("usa1", "sgp", seeded);
+    seedEventReceipt("usa1", addressed(seeded));
     const changed = { ...seeded, payload: { probe: randomUUID() } };
     const unknownKind = eventRequest(homed.hubUserDID, {
       kind: "e2e-unregistered",
@@ -1844,7 +1872,7 @@ test("mesh event relay delivers to the destination's home tenant and answers eac
 test("mesh event peer refuses callers without a tenant mesh certificate", async ({
   apiCoverage,
 }) => {
-  const body = eventBatch(eventRequest(randomHubUserDID()));
+  const body = eventBatch(addressed(eventRequest(randomHubUserDID())));
   const withoutCertificate = meshPeerRequest("sgp", "usa1", body, [], {
     path: EVENT_PEER,
     withoutCertificate: true,
@@ -1864,19 +1892,19 @@ test("mesh event peer drops duplicates from the sending tenant and refuses what 
   const homed = seedActiveHubUser("usa1", email, "Event Peer Destination");
   const aggregates: string[] = [];
   try {
-    const seeded = eventRequest(homed.hubUserDID);
+    const seeded = addressed(eventRequest(homed.hubUserDID));
     aggregates.push(seeded.aggregate_id);
-    seedEventReceipt("usa1", "sgp", seeded);
+    seedEventReceipt("usa1", seeded);
     const peer = (body: unknown, rawBody?: string) =>
       meshPeerRequest("sgp", "usa1", body, apiCoverage, {
         path: EVENT_PEER,
         ...(rawBody === undefined ? {} : { rawBody }),
       });
-    const unknownKind = eventRequest(homed.hubUserDID, {
-      kind: "e2e-unregistered",
-    });
+    const unknownKind = addressed(
+      eventRequest(homed.hubUserDID, { kind: "e2e-unregistered" }),
+    );
     aggregates.push(unknownKind.aggregate_id);
-    const misdirected = eventRequest(randomHubUserDID());
+    const misdirected = addressed(eventRequest(randomHubUserDID()));
     const changedVersion = { ...seeded, aggregate_version: 4 };
 
     const results = eventResults(
@@ -1900,31 +1928,39 @@ test("mesh event peer drops duplicates from the sending tenant and refuses what 
     expectEventProblem(results[3], unknownKind.event_id, "validation-failed", [
       "kind",
     ]);
-    // A tenant destination is accepted only by the tenant it names.
+    // A number destination is accepted only by the tenant that holds it.
     const {
       destination_principal_type: _type,
       destination_principal_did: _did,
       ...principalFree
-    } = eventRequest(homed.hubUserDID);
+    } = addressed(eventRequest(homed.hubUserDID));
     const forAnotherTenant: DeliverEventRequest = {
       ...principalFree,
-      destination_tenant_id: "deu",
+      destination_country_shard_id: countryShardID("deu"),
     };
     aggregates.push(forAnotherTenant.aggregate_id);
-    const [tenantElsewhere] = eventResults(peer(eventBatch(forAnotherTenant)));
+    const [heldElsewhere] = eventResults(peer(eventBatch(forAnotherTenant)));
     expectEventProblem(
-      tenantElsewhere,
+      heldElsewhere,
       forAnotherTenant.event_id,
       "federation-destination-misdirected",
     );
-    // The receipt belongs to the tenant that sent the event.
-    const [otherCaller] = eventResults(
-      meshPeerRequest("deu", "usa1", eventBatch(seeded), apiCoverage, {
-        path: EVENT_PEER,
-      }),
-    );
+    const fromDeu = (event: DeliverEventRequest) =>
+      eventResults(
+        meshPeerRequest("deu", "usa1", eventBatch(event), apiCoverage, {
+          path: EVENT_PEER,
+        }),
+      )[0];
+    // deu does not hold the number the event names, so it learns nothing of
+    // the receipt.
     expectEventProblem(
-      otherCaller,
+      fromDeu(seeded),
+      seeded.event_id,
+      "federation-event-origin-mismatch",
+    );
+    // Under its own number, the same event id is another event.
+    expectEventProblem(
+      fromDeu({ ...seeded, source_country_shard_id: countryShardID("deu") }),
       seeded.event_id,
       "federation-event-conflict",
     );

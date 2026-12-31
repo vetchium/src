@@ -10,12 +10,17 @@
 package events
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -41,32 +46,24 @@ func (p Principal) valid() bool {
 	)
 }
 
-// tenantDestinationType is the outbox's destination type of an event
-// addressed to a tenant.
-const tenantDestinationType = "tenant"
+// shardDestinationType is the outbox's destination type of an event addressed
+// to a country_shard.
+const shardDestinationType = "country_shard"
 
-// validDestination reports whether exactly one of a principal and a tenant
+// validDestination reports whether exactly one of a principal and a number
 // names the destination.
-func validDestination(principal Principal, tenantID string) bool {
-	if tenantID != "" {
-		return principal == (Principal{}) &&
-			directoryspec.IsTenantID(directoryspec.TenantID(tenantID))
+func validDestination(principal Principal, number int32) bool {
+	if number != 0 {
+		return principal == (Principal{}) && number > 0
 	}
 	return principal.valid()
 }
 
-func destinationType(principal Principal, tenantID string) string {
-	if tenantID != "" {
-		return tenantDestinationType
+func destinationType(principal Principal, number int32) string {
+	if number != 0 {
+		return shardDestinationType
 	}
 	return string(principal.Type)
-}
-
-func nullTenant(tenantID string) pgtype.Text {
-	if tenantID == "" {
-		return pgtype.Text{}
-	}
-	return dbvalue.Text(tenantID)
 }
 
 // Event is what a receiver's Handler applies. Every delivery of one event
@@ -79,16 +76,18 @@ type Event struct {
 	// TenantID is the receiving tenant.
 	TenantID string
 	Kind     federationspec.EventKind
+	// SourceCountryShardID is the number of the account whose change the event
+	// reports, checked before a Handler runs.
+	SourceCountryShardID int32
 	// Destination is the principal the event is for. It is the zero value
-	// for an event addressed to a tenant, which names it in
-	// DestinationTenantID instead; the receiver accepts one only when it
-	// names itself.
-	Destination         Principal
-	DestinationTenantID string
-	AggregateType       federationspec.AggregateType
-	AggregateID         string
-	AggregateVersion    int64
-	Payload             json.RawMessage
+	// for an event to every account of DestinationCountryShardID that it
+	// concerns.
+	Destination               Principal
+	DestinationCountryShardID int32
+	AggregateType             federationspec.AggregateType
+	AggregateID               string
+	AggregateVersion          int64
+	Payload                   json.RawMessage
 }
 
 // Handler applies one event kind at the destination tenant, writing through
@@ -103,16 +102,51 @@ type Handler func(context.Context, pgx.Tx, Event) error
 // receiver then refuses it as an error, redelivered until fixed.
 type Origin func(Event) (Principal, bool)
 
+// DecodePayload decodes the payload of event into target and refuses unknown
+// fields. A Handler and its Origin both read a payload through it.
+func DecodePayload(event Event, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(event.Payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil ||
+		decoder.Decode(&struct{}{}) != io.EOF {
+		return fmt.Errorf("decode %s payload: %v", event.Kind, err)
+	}
+	return nil
+}
+
+// PayloadOrigin is the Origin that did reads from the payload of type P, which
+// is the type that the kind's Handler decodes. Both therefore see one value:
+// JSON keys match fields without regard to case, so a second reading of the
+// payload by other rules could name another account than the Handler acts on.
+func PayloadOrigin[P any](
+	principalType directoryspec.PrincipalType, did func(*P) string,
+) Origin {
+	return func(event Event) (Principal, bool) {
+		payload := new(P)
+		if DecodePayload(event, payload) != nil {
+			return Principal{}, false
+		}
+		parsed, err := dbvalue.ParseUUID(did(payload))
+		if err != nil {
+			return Principal{}, false
+		}
+		return Principal{Type: principalType, DID: parsed}, true
+	}
+}
+
 type registration struct {
 	handler Handler
 	origin  Origin
-	// tenantDestination is true for a kind addressed to a tenant and false
-	// for one addressed to a principal; an event of the other form is
+	// shardDestination is true for a kind addressed to a country_shard and
+	// false for one addressed to a principal; an event of the other form is
 	// refused.
-	tenantDestination bool
+	shardDestination bool
 	// watermarkKind names the watermark this kind advances; it is the kind
 	// itself unless ShareWatermark joined it to another.
 	watermarkKind federationspec.EventKind
+	// localOriginMayBeGone accepts an event of this tenant whose origin has no
+	// row left, when this tenant holds the source number.
+	localOriginMayBeGone bool
 }
 
 // Registry maps event kinds to their receiver handlers.
@@ -139,16 +173,29 @@ func (r *Registry) Register(
 	r.kinds[kind] = registration{handler: handler, origin: origin, watermarkKind: kind}
 }
 
-// RegisterTenantDestination is Register for a kind whose events are addressed
-// to a tenant: the handler applies the event for every local principal it
-// concerns, and the watermark is kept for the tenant and aggregate, not for a
-// principal.
-func (r *Registry) RegisterTenantDestination(
+// RegisterShardDestination is Register for a kind whose events are addressed
+// to a country_shard: the handler applies the event for every account of the
+// number that it concerns, and the watermark is kept for the number and
+// aggregate, not for a principal.
+func (r *Registry) RegisterShardDestination(
 	kind federationspec.EventKind, handler Handler, origin Origin,
 ) {
 	r.Register(kind, handler, origin)
 	entry := r.kinds[kind]
-	entry.tenantDestination = true
+	entry.shardDestination = true
+	r.kinds[kind] = entry
+}
+
+// AllowLocalOriginGone is for a kind that reports that its origin account is
+// gone. A tenant's own outbox proves its notice when the account's row is
+// deleted and the tenant still holds the source number; an existing row of
+// another number is still refused.
+func (r *Registry) AllowLocalOriginGone(kind federationspec.EventKind) {
+	entry, ok := r.kinds[kind]
+	if !ok {
+		panic(fmt.Sprintf("unregistered federation event kind %q", kind))
+	}
+	entry.localOriginMayBeGone = true
 	r.kinds[kind] = entry
 }
 
@@ -166,6 +213,11 @@ func (r *Registry) ShareWatermark(kind, with federationspec.EventKind) {
 	r.kinds[kind] = entry
 }
 
+// Kinds returns every registered kind, in order.
+func (r *Registry) Kinds() []federationspec.EventKind {
+	return slices.Sorted(maps.Keys(r.kinds))
+}
+
 func (r *Registry) registration(
 	kind federationspec.EventKind,
 ) (registration, bool) {
@@ -180,10 +232,10 @@ func (r *Registry) registration(
 type Outgoing struct {
 	Kind federationspec.EventKind
 	// Destination is the principal whose home tenant receives the event. Set
-	// DestinationTenantID instead to address a tenant, which the relay
+	// DestinationCountryShardID instead to address a number, which the relay
 	// reaches without a directory lookup; exactly one of them is set.
-	Destination         Principal
-	DestinationTenantID string
+	Destination               Principal
+	DestinationCountryShardID int32
 	// AggregateType, AggregateID, and AggregateVersion name the authoritative
 	// change. The version must increase with every change of the aggregate
 	// the receiver projects; when the changed entity has no version of its
@@ -200,7 +252,7 @@ type Outgoing struct {
 // event. Delivery starts once that transaction commits.
 func Enqueue(ctx context.Context, q sqlc.Querier, event Outgoing) (pgtype.UUID, error) {
 	if !federationspec.IsEventKind(event.Kind) ||
-		!validDestination(event.Destination, event.DestinationTenantID) ||
+		!validDestination(event.Destination, event.DestinationCountryShardID) ||
 		!federationspec.IsAggregateType(event.AggregateType) ||
 		!federationspec.IsAggregateID(event.AggregateID) ||
 		event.AggregateVersion < 1 {
@@ -220,13 +272,18 @@ func Enqueue(ctx context.Context, q sqlc.Querier, event Outgoing) (pgtype.UUID, 
 	if err := q.CreateFederationOutboxEvent(ctx,
 		sqlc.CreateFederationOutboxEventParams{
 			EventID: eventID, Kind: string(event.Kind),
-			DestinationPrincipalType: destinationType(event.Destination, event.DestinationTenantID),
-			DestinationPrincipalDid:  event.Destination.DID,
-			DestinationTenantID:      nullTenant(event.DestinationTenantID),
-			AggregateType:            string(event.AggregateType),
-			AggregateID:              event.AggregateID,
-			AggregateVersion:         event.AggregateVersion,
-			PayloadBytes:             payload,
+			DestinationPrincipalType: destinationType(
+				event.Destination, event.DestinationCountryShardID,
+			),
+			DestinationPrincipalDid: event.Destination.DID,
+			DestinationCountryShardID: pgtype.Int4{
+				Int32: event.DestinationCountryShardID,
+				Valid: event.DestinationCountryShardID != 0,
+			},
+			AggregateType:    string(event.AggregateType),
+			AggregateID:      event.AggregateID,
+			AggregateVersion: event.AggregateVersion,
+			PayloadBytes:     payload,
 		}); err != nil {
 		return pgtype.UUID{}, fmt.Errorf("enqueue federation event: %w", err)
 	}
@@ -241,7 +298,7 @@ func EnqueueAll(ctx context.Context, q sqlc.Querier, outgoing []Outgoing) error 
 	var params sqlc.CreateFederationOutboxEventsParams
 	for _, event := range outgoing {
 		if !federationspec.IsEventKind(event.Kind) ||
-			!validDestination(event.Destination, event.DestinationTenantID) ||
+			!validDestination(event.Destination, event.DestinationCountryShardID) ||
 			!federationspec.IsAggregateType(event.AggregateType) ||
 			!federationspec.IsAggregateID(event.AggregateID) ||
 			event.AggregateVersion < 1 {
@@ -261,11 +318,11 @@ func EnqueueAll(ctx context.Context, q sqlc.Querier, outgoing []Outgoing) error 
 		params.EventIds = append(params.EventIds, eventID)
 		params.Kinds = append(params.Kinds, string(event.Kind))
 		params.DestinationPrincipalTypes = append(params.DestinationPrincipalTypes,
-			destinationType(event.Destination, event.DestinationTenantID))
+			destinationType(event.Destination, event.DestinationCountryShardID))
 		params.DestinationPrincipalDids = append(params.DestinationPrincipalDids,
 			event.Destination.DID)
-		params.DestinationTenantIds = append(params.DestinationTenantIds,
-			event.DestinationTenantID)
+		params.DestinationCountryShardIds = append(
+			params.DestinationCountryShardIds, event.DestinationCountryShardID)
 		params.AggregateTypes = append(params.AggregateTypes, string(event.AggregateType))
 		params.AggregateIds = append(params.AggregateIds, event.AggregateID)
 		params.AggregateVersions = append(params.AggregateVersions, event.AggregateVersion)
@@ -286,19 +343,19 @@ var (
 	// event: a protocol error that redelivery cannot fix.
 	ErrEventConflict = errors.New("federation event id reused for another event")
 	// ErrMisdirected reports a destination principal this tenant does not
-	// home, or a destination tenant other than this one; nothing was
-	// recorded.
+	// home under the destination number, or a number that it does not hold;
+	// nothing was recorded.
 	ErrMisdirected = errors.New("federation event destination not homed here")
 	// ErrUnsupportedKind reports a kind this tenant has no handler for;
 	// nothing was recorded.
 	ErrUnsupportedKind = errors.New("federation event kind not supported")
 	// ErrWrongDestinationForm reports an event of a kind that takes principal
-	// destinations addressed to a tenant, or the reverse; nothing was
+	// destinations addressed to a country_shard, or the reverse; nothing was
 	// recorded.
 	ErrWrongDestinationForm = errors.New("federation event destination form not supported for its kind")
-	// ErrOriginMismatch reports an event whose origin principal the sending
-	// tenant does not home: a refusal that redelivery cannot change; nothing
-	// was recorded.
+	// ErrOriginMismatch reports an event whose origin principal does not have
+	// the source number, or whose source number the sending tenant does not
+	// hold: a refusal that redelivery cannot change; nothing was recorded.
 	ErrOriginMismatch = errors.New("federation event origin not homed at its source")
 )
 
@@ -310,13 +367,16 @@ func digest(event Event) ([]byte, error) {
 		return nil, err
 	}
 	sum := sha256.New()
-	destinationType, destination := string(event.Destination.Type),
-		dbvalue.FormatUUID(event.Destination.DID)
-	if event.DestinationTenantID != "" {
-		destinationType, destination = tenantDestinationType, event.DestinationTenantID
+	destinationType, destination := shardDestinationType, ""
+	if event.Destination != (Principal{}) {
+		destinationType = string(event.Destination.Type)
+		destination = dbvalue.FormatUUID(event.Destination.DID)
 	}
 	for _, part := range []string{
-		string(event.Kind), destinationType, destination,
+		string(event.Kind),
+		strconv.Itoa(int(event.SourceCountryShardID)),
+		strconv.Itoa(int(event.DestinationCountryShardID)),
+		destinationType, destination,
 		string(event.AggregateType), event.AggregateID,
 	} {
 		sum.Write([]byte(part + "\x00"))
@@ -326,23 +386,29 @@ func digest(event Event) ([]byte, error) {
 	return sum.Sum(nil), nil
 }
 
-// wireRequest is the mesh representation of event.
-func wireRequest(event Event) federationspec.DeliverEventRequest {
-	var tenant *directoryspec.TenantID
-	if event.DestinationTenantID != "" {
-		id := directoryspec.TenantID(event.DestinationTenantID)
-		tenant = &id
+// wireRequest is what the deliverer hands to the relay, which adds the
+// destination number of an event to one account.
+func wireRequest(event Event) federationspec.RelayEventRequest {
+	var number *directoryspec.CountryShardID
+	if event.Destination == (Principal{}) {
+		id := directoryspec.CountryShardID(event.DestinationCountryShardID)
+		number = &id
 	}
-	return federationspec.DeliverEventRequest{
-		EventID:                  federationspec.EventID(dbvalue.FormatUUID(event.EventID)),
-		Kind:                     event.Kind,
-		DestinationPrincipalType: event.Destination.Type,
-		DestinationPrincipalDID:  principalDID(event.Destination),
-		DestinationTenantID:      tenant,
-		AggregateType:            event.AggregateType,
-		AggregateID:              event.AggregateID,
-		AggregateVersion:         event.AggregateVersion,
-		Payload:                  event.Payload,
+	return federationspec.RelayEventRequest{
+		EventEnvelope: federationspec.EventEnvelope{
+			EventID: federationspec.EventID(dbvalue.FormatUUID(event.EventID)),
+			Kind:    event.Kind,
+			SourceCountryShardID: directoryspec.CountryShardID(
+				event.SourceCountryShardID,
+			),
+			DestinationPrincipalType: event.Destination.Type,
+			DestinationPrincipalDID:  principalDID(event.Destination),
+			AggregateType:            event.AggregateType,
+			AggregateID:              event.AggregateID,
+			AggregateVersion:         event.AggregateVersion,
+			Payload:                  event.Payload,
+		},
+		DestinationCountryShardID: number,
 	}
 }
 
@@ -363,10 +429,7 @@ func FromWire(
 		return Event{}, err
 	}
 	var destination Principal
-	var destinationTenant string
-	if request.DestinationTenantID != nil {
-		destinationTenant = string(*request.DestinationTenantID)
-	} else {
+	if request.DestinationPrincipalDID != "" {
 		did, err := dbvalue.ParseUUID(string(request.DestinationPrincipalDID))
 		if err != nil {
 			return Event{}, err
@@ -375,9 +438,10 @@ func FromWire(
 	}
 	return Event{
 		EventID: eventID, SourceTenantID: sourceTenantID, Kind: request.Kind,
-		Destination:         destination,
-		DestinationTenantID: destinationTenant,
-		AggregateType:       request.AggregateType, AggregateID: request.AggregateID,
+		SourceCountryShardID:      int32(request.SourceCountryShardID),
+		Destination:               destination,
+		DestinationCountryShardID: int32(request.DestinationCountryShardID),
+		AggregateType:             request.AggregateType, AggregateID: request.AggregateID,
 		AggregateVersion: request.AggregateVersion, Payload: request.Payload,
 	}, nil
 }

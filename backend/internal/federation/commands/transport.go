@@ -18,7 +18,7 @@ import (
 
 // Relay sends a command to the tenant-local mesh relay.
 type Relay interface {
-	Execute(context.Context, federationspec.ExecuteCommandRequest) (Response, error)
+	Execute(context.Context, federationspec.RelayCommandRequest) (Response, error)
 }
 
 // RelayClient is the API servers' and workers' Relay: it posts to
@@ -41,7 +41,7 @@ func NewRelay(baseURL, credential string, timeout time.Duration) *RelayClient {
 // means the command certainly did not run; any other failure is
 // ErrOutcomeUnknown.
 func (c *RelayClient) Execute(
-	ctx context.Context, request federationspec.ExecuteCommandRequest,
+	ctx context.Context, request federationspec.RelayCommandRequest,
 ) (Response, error) {
 	exchange, err := meshwire.Post(
 		ctx, c.endpoint, c.credential, nil, c.timeout, request,

@@ -20,6 +20,8 @@ func TestRendererLoadsEveryLocalizedTemplate(t *testing.T) {
 		ExpiresAt:   time.Date(2026, 8, 24, 12, 30, 0, 0, time.UTC),
 		Code:        "123456",
 		LeadDays:    7,
+		DataCountry: "IN",
+		Location:    "singapore",
 	}
 	for _, locale := range hub.FrontendLocales() {
 		for _, kind := range hubKinds {
@@ -48,6 +50,30 @@ func TestRendererLoadsEveryLocalizedTemplate(t *testing.T) {
 				(!strings.Contains(message.TextBody, "7") ||
 					!strings.Contains(message.HTMLBody, "7")) {
 				t.Errorf("render %s/%s omitted the lead time", locale, kind)
+			}
+		}
+	}
+}
+
+func TestAlreadyRegisteredNoticeNamesCountryAndLocation(t *testing.T) {
+	renderer, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for locale, names := range map[string][2]string{
+		"en-US": {"India", "Singapore"},
+		"de-DE": {"Indien", "Singapur"},
+		"ta":    {"இந்தியா", "சிங்கப்பூர்"},
+	} {
+		message, err := renderer.Render(SignupAlreadyRegistered, locale,
+			TemplateData{DataCountry: "IN", Location: "singapore"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names {
+			if !strings.Contains(message.TextBody, name) ||
+				!strings.Contains(message.HTMLBody, name) {
+				t.Errorf("%s notice does not name %q", locale, name)
 			}
 		}
 	}
@@ -129,7 +155,7 @@ func TestApplicationNoticesNameOrgAndOpeningOnly(t *testing.T) {
 	}
 	data := TemplateData{
 		DisplayName: "Ada", OrgName: "Acme <Labs>", OpeningTitle: "Staff Engineer",
-		ActionURL: "https://hub.example/applications?region=sgp",
+		ActionURL: "https://hub.example/applications?location=singapore",
 	}
 	for _, locale := range hub.FrontendLocales() {
 		for _, kind := range []Kind{

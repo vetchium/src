@@ -21,11 +21,13 @@ import type {
 } from "typespec/orgs/marketplace/contacts/contacts";
 import { expectProblem } from "../lib/admin-api.ts";
 import {
+  accountCountryShardID,
   auditEventJSONForTenant,
   sqlLiteral,
   sqlScalarForTenant,
 } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
+import { orgShardSQL } from "../lib/country-shard-sql.ts";
 import { hubIdempotencyKey } from "../lib/hub-api.ts";
 import { type Applicant, setHubHome } from "../lib/hub-applicant.ts";
 import { meshPeerDeliverEvent } from "../lib/mesh.ts";
@@ -310,6 +312,16 @@ test("MKT-REQ-003: a request is refused while one is pending or the conversation
       {
         event_id: randomUUID(),
         kind: HubAccountDeletedKind,
+        source_country_shard_id: accountCountryShardID(
+          person.tenant,
+          "hub",
+          person.did,
+        ),
+        destination_country_shard_id: accountCountryShardID(
+          provider.tenant,
+          "org",
+          agency.did,
+        ),
         destination_principal_type: "org",
         destination_principal_did: agency.did,
         aggregate_type: HubAccountAggregate,
@@ -677,9 +689,11 @@ test("MKT-REQ-006: an agency sends at most 50 requests a UTC day, and a declined
     const today = new Date().toISOString().slice(0, 10);
     sqlScalarForTenant(
       agency.pair.provider.tenant,
-      `INSERT INTO vetchium.org_chat_request_creations (org_did, created_on, created)
-       VALUES (${sqlLiteral(agency.did)}::uuid, '${today}'::date, 49)
-       ON CONFLICT (org_did, created_on) DO UPDATE SET created = 49`,
+      `INSERT INTO vetchium.org_chat_request_creations (org_did, created_on, created,
+         country_shard_id)
+       VALUES (${sqlLiteral(agency.did)}::uuid, '${today}'::date, 49,
+         ${orgShardSQL(`${sqlLiteral(agency.did)}::uuid`)})
+       ON CONFLICT (org_did, created_on, country_shard_id) DO UPDATE SET created = 49`,
     );
     const last = await sent(
       await agency.send({ address: first.handle }, opening),
@@ -710,9 +724,11 @@ test("MKT-CON-005: a Contact a request creates counts toward the agency's daily 
     const today = new Date().toISOString().slice(0, 10);
     sqlScalarForTenant(
       provider.tenant,
-      `INSERT INTO vetchium.org_contact_creations (org_did, created_on, created)
-       VALUES (${sqlLiteral(agency.did)}::uuid, '${today}'::date, 199)
-       ON CONFLICT (org_did, created_on) DO UPDATE SET created = 199`,
+      `INSERT INTO vetchium.org_contact_creations (org_did, created_on, created,
+         country_shard_id)
+       VALUES (${sqlLiteral(agency.did)}::uuid, '${today}'::date, 199,
+         ${orgShardSQL(`${sqlLiteral(agency.did)}::uuid`)})
+       ON CONFLICT (org_did, created_on, country_shard_id) DO UPDATE SET created = 199`,
     );
     await sent(await agency.send({ address: first.handle }, opening));
     await expectProblem(

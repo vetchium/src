@@ -34,8 +34,12 @@ type subscriptionQueries interface {
 // New(nil, ...) tests valid: the implementation only touches the pool when
 // invoked.
 type subscriptionTransactions interface {
+	// DueNumbers lists the country_shards with a subscription due at at.
+	DueNumbers(ctx context.Context, at time.Time) ([]int32, error)
+	// InTransaction runs work in a transaction that names number.
 	InTransaction(
-		ctx context.Context, work func(subscriptionQueries) error,
+		ctx context.Context, number int32,
+		work func(subscriptionQueries) error,
 	) error
 }
 
@@ -43,18 +47,17 @@ type poolSubscriptionTransactions struct {
 	db *pgxpool.Pool
 }
 
+func (p poolSubscriptionTransactions) DueNumbers(
+	ctx context.Context, at time.Time,
+) ([]int32, error) {
+	return sqlc.New(p.db).ListDueHubSubscriptionShards(ctx, dbvalue.Timestamp(at))
+}
+
 func (p poolSubscriptionTransactions) InTransaction(
-	ctx context.Context, work func(subscriptionQueries) error,
+	ctx context.Context, number int32,
+	work func(subscriptionQueries) error,
 ) error {
-	tx, err := p.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin subscription advance transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := work(sqlc.New(tx)); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return poolWrite[subscriptionQueries](p.db)(ctx, number, work)
 }
 
 type skippedSubscription struct {
@@ -72,13 +75,21 @@ func (w *Worker) advanceHubSubscriptions(ctx context.Context) error {
 	skipped := make([]pgtype.UUID, 0)
 	var skippedDetails []skippedSubscription
 
-	for range maxHubSubscriptionBatches {
+	numbers, err := w.subscriptionTransactions.DueNumbers(
+		ctx, billing.Instant(now()))
+	if err != nil {
+		return fmt.Errorf("list country shards with due subscriptions: %w", err)
+	}
+	err = eachCountryShard(ctx, numbers, maxHubSubscriptionBatches, func(
+		number int32,
+	) (bool, error) {
 		at := billing.Instant(now())
 		var claimedCount int
 		err := w.subscriptionTransactions.InTransaction(
-			ctx, func(q subscriptionQueries) error {
+			ctx, number, func(q subscriptionQueries) error {
 				rows, err := q.ClaimDueHubSubscriptions(
 					ctx, sqlc.ClaimDueHubSubscriptionsParams{
+						CountryShardID:     number,
 						At:                 dbvalue.Timestamp(at),
 						SkippedHubUserDids: skipped,
 						BatchSize:          hubSubscriptionBatchSize,
@@ -153,14 +164,8 @@ func (w *Worker) advanceHubSubscriptions(ctx context.Context) error {
 				return nil
 			},
 		)
-		if err != nil {
-			return err
-		}
-		if claimedCount < hubSubscriptionBatchSize {
-			break
-		}
-	}
-
+		return claimedCount >= hubSubscriptionBatchSize, err
+	})
 	if len(skippedDetails) > 0 {
 		dids := make([]string, len(skippedDetails))
 		planIDs := make([]string, len(skippedDetails))
@@ -179,7 +184,7 @@ func (w *Worker) advanceHubSubscriptions(ctx context.Context) error {
 			"reasons", reasons,
 		)
 	}
-	return nil
+	return err
 }
 
 func storedFromClaim(row sqlc.ClaimDueHubSubscriptionsRow) billing.Stored {

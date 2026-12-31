@@ -42,8 +42,9 @@ Work performed by another Org is in [`marketplace.md`](marketplace.md).
   `respond_by` more than a day after `extended_at` has under a day left.
   Changes the applicant caused carry none. `Project` writes a
   `hub_application_notices` row beside the projection; `status_changed`
-  counts only when the Hub status really changed and is not `withdrawn`. The
-  workers' `queue-hub-application-emails` job (they hold the outbox key)
+  counts only when the Hub status really changed and is not `withdrawn`; with
+  no projection yet, the change is from `applied`, because a later event can
+  overtake the first. The workers' `queue-hub-application-emails` job (they hold the outbox key)
   turns each row into a `hub_email_outbox` row of kind
   `application-<notice with hyphens>`, with templates in every Hub locale.
 - **HP-GEN-007** Every write appends a candidacy history entry and an audit

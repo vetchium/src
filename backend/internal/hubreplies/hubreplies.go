@@ -105,12 +105,12 @@ func writeAudit(ctx context.Context, q *sqlc.Queries, event auditEvent) error {
 }
 
 // PostRef names the post a reply answers, as the replier's tenant resolved
-// it. The owner's handle and tenant are routing hints only (PST-OWN-003).
+// it. The owner's handle and number are routing hints only (PST-OWN-003).
 type PostRef struct {
-	OwnerDID      pgtype.UUID
-	OwnerHandle   string
-	OwnerTenantID string
-	PostID        string
+	OwnerDID            pgtype.UUID
+	OwnerHandle         string
+	OwnerCountryShardID int32
+	PostID              string
 }
 
 // NewReply is what Prepare stores for a reply that is about to be sent.
@@ -146,10 +146,10 @@ func Prepare(tenantID string, now time.Time, reply NewReply) commands.PrepareFun
 		// by the number in flight (PST-RPL-001).
 		inserted, err := q.InsertPendingHubReplyText(ctx, sqlc.InsertPendingHubReplyTextParams{
 			ReplyID: reply.ReplyID, AuthorHubUserDid: reply.ReplierDID,
-			PostOwnerHubUserDid: reply.Post.OwnerDID,
-			PostOwnerHandle:     reply.Post.OwnerHandle,
-			PostOwnerTenantID:   reply.Post.OwnerTenantID,
-			PostID:              reply.Post.PostID, ParentReplyID: parent,
+			PostOwnerHubUserDid:     reply.Post.OwnerDID,
+			PostOwnerHandle:         reply.Post.OwnerHandle,
+			PostOwnerCountryShardID: reply.Post.OwnerCountryShardID,
+			PostID:                  reply.Post.PostID, ParentReplyID: parent,
 			ParentAuthorHubUserDid:  reply.ParentAuthorDID,
 			ReplyToAuthorHubUserDid: reply.ReplyToAuthorDID,
 			OperationID:             operationID, Body: dbvalue.Text(reply.Body),
@@ -214,6 +214,9 @@ func settle(
 	})
 }
 
+// postForeignKey is the constraint that rejects a reply to a post with no row.
+const postForeignKey = "hub_post_replies_post_id_fkey"
+
 // insertReply inserts the structure row, which the statement itself refuses
 // while the post, or for a sub-reply the parent, is not live: a removal that
 // commits after the receiver's reads then leaves a race window of one
@@ -233,7 +236,7 @@ func insertReply(
 	row, err := sqlc.New(savepoint).InsertHubPostReply(ctx, params)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
-		if pgErr.ConstraintName == "hub_post_replies_post_id_fkey" {
+		if pgErr.ConstraintName == postForeignKey {
 			return 0, hubproblem.HubPostNotFoundError, nil
 		}
 		return 0, hubproblem.HubReplyNotFoundError, nil
@@ -347,9 +350,9 @@ func handleRegister(
 		PostID: string(payload.PostID), ReplyID: string(payload.ReplyID),
 		ParentReplyID: parent, ReplyToReplyID: replyTo,
 		ReplyToHandle: replyToHandle, AuthorHubUserDid: replier,
-		AuthorHandle:   string(payload.ReplierHandle),
-		AuthorTenantID: command.SourceTenantID,
-		Body:           dbvalue.Text(payload.Body),
+		AuthorHandle:         string(payload.ReplierHandle),
+		AuthorCountryShardID: command.InitiatorCountryShardID,
+		Body:                 dbvalue.Text(payload.Body),
 	})
 	if err != nil {
 		return commands.Result{}, fmt.Errorf("insert reply: %w", err)

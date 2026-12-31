@@ -31,7 +31,7 @@ import { expect, test } from "../lib/admin-fixtures.ts";
 import { boundary, boundaryPairEndingAt } from "../lib/billing-periods.ts";
 import { HubAPI, hubIdempotencyKey, MAILPIT_ORIGIN } from "../lib/hub-api.ts";
 import { login, signup } from "../lib/hub-signup.ts";
-import { emailedLinkToken, HUB_PORTAL } from "../lib/portals.ts";
+import { emailedLinkToken, HUB_PORTAL, linkPlace } from "../lib/portals.ts";
 
 interface SetupUser {
   hubUserDID: string;
@@ -184,7 +184,7 @@ test("signup rollback on subscription audit failure leaves no user", async ({
         email_address: email,
         display_name: "Rollback User",
         preferred_language: "en-US",
-        resident_country: "FR",
+        data_country: "SG",
       },
       { idempotencyKey: signupKey },
     );
@@ -201,7 +201,9 @@ test("signup rollback on subscription audit failure leaves no user", async ({
         },
         { timeout: 15000 },
       )
-      .toContain(`${HUB_PORTAL}/complete-signup?region=${hub.tenant}&token=`);
+      .toContain(
+        `${HUB_PORTAL}/complete-signup?${linkPlace(hub.tenant)}&token=`,
+      );
     const token = emailedLinkToken(text, "/complete-signup", hub.tenant);
     expect(token).toBeDefined();
 
@@ -218,7 +220,7 @@ test("signup rollback on subscription audit failure leaves no user", async ({
 
     expect(hubSignupCompletionArtifactCounts(email, completeKey)).toEqual({
       activeSignupRequests: 0,
-      apiAuditEvents: 4,
+      auditActions: 4,
       hubUsers: 1,
       idempotencyRows: 0,
     });

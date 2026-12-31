@@ -9,6 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,6 +31,7 @@ import (
 
 type fixture struct {
 	owner    *pgxpool.Pool
+	app      *pgxpool.Pool
 	executor *commands.Executor
 	orgDID   pgtype.UUID
 	userID   pgtype.UUID
@@ -45,12 +50,23 @@ func newID(t *testing.T) pgtype.UUID {
 // Commands come from sgp, which the directory says homes every Hub user.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newFixtureIn(t, shardtest.Number)
+}
+
+// newFixtureIn is newFixture for an agency of the country_shard number.
+func newFixtureIn(t *testing.T, number int32) *fixture {
+	t.Helper()
 	databaseURL := os.Getenv("TENANT_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
+	ownerConfig, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shardtest.Name(ownerConfig, number)
+	owner, err := pgxpool.NewWithConfig(ctx, ownerConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +84,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	f := &fixture{owner: owner, orgDID: newID(t), userID: newID(t)}
+	f := &fixture{owner: owner, app: app, orgDID: newID(t), userID: newID(t)}
 	text := dbvalue.FormatUUID(f.orgDID)
 	f.exec(t, `INSERT INTO vetchium.orgs (org_did, display_name, country,
         default_language, org_state, org_plan_oid)
@@ -105,17 +121,21 @@ func newFixture(t *testing.T) *fixture {
 	Register(registry)
 	f.executor = commands.NewExecutor(commands.ExecutorConfig{
 		Pool: app, TenantID: "usa1", Registry: registry, Directory: f,
+		Shards: shardtest.Receiving("usa1"),
 	})
 	return f
 }
 
 func (f *fixture) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID, HomeTenantID: "sgp",
-		RoutingVersion: 1,
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType:  request.PrincipalType,
+			PrincipalDID:   request.PrincipalDID,
+			CountryShardID: directoryspec.CountryShardID(shardtest.Sender),
+		},
+		HomeTenantID: "sgp",
 	}, nil, nil
 }
 
@@ -193,7 +213,9 @@ func (f *fixture) send(
 	commandID := newID(t)
 	response, err := f.executor.Execute(context.Background(), commands.Command{
 		CommandID: commandID, CorrelationID: commandID, SourceTenantID: "sgp",
-		Kind: kind,
+		InitiatorCountryShardID: shardtest.Sender,
+		AuthorityCountryShardID: shardtest.Number,
+		Kind:                    kind,
 		Authority: commands.Principal{
 			Type: directoryspec.PrincipalOrg, DID: f.orgDID,
 		},
@@ -296,7 +318,7 @@ func TestHubReplyRecordsTheMessageAndKeepsSuggestionsIntegration(t *testing.T) {
 	}
 	version, current, payload := f.pointer(t, hubDID)
 	if version != current || !payload.Present || !payload.HasConversation ||
-		payload.NewAgencyMessage || len(payload.Suggestions) != 1 ||
+		payload.AgencyMessageCount != 0 || len(payload.Suggestions) != 1 ||
 		payload.Suggestions[0].ConsumerDomain != "client.example" ||
 		payload.Suggestions[0].OpeningNumber != 7 ||
 		payload.Suggestions[0].SentAt.IsZero() {
@@ -538,7 +560,7 @@ func TestHubAcceptOpensTheConversationWithTheRequestIntegration(t *testing.T) {
 		t.Fatalf("audit events carrying the note = %s", got)
 	}
 	_, _, pointer := f.pointer(t, hubDID)
-	if !pointer.HasConversation || pointer.NewAgencyMessage ||
+	if !pointer.HasConversation || pointer.AgencyMessageCount != 0 ||
 		pointer.Request == nil || pointer.Request.State != contacts.ChatRequestAccepted ||
 		len(pointer.Suggestions) != 1 || pointer.Suggestions[0].OpeningNumber != 9 ||
 		pointer.AgencyMayWriteUntil == nil || pointer.HubMayWriteUntil == nil {

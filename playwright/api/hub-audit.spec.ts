@@ -124,7 +124,7 @@ test("Hub signup, sign-in, and password writes have atomic audit events", async 
       email_address: emailAddress,
       display_name: "Audit Person",
       preferred_language: "en-US" as const,
-      resident_country: "US",
+      data_country: "SG",
     };
     removeAuditFailure = installHubAuditInsertFailure({
       action: "hub.signup.requested",
@@ -181,7 +181,7 @@ test("Hub signup, sign-in, and password writes have atomic audit events", async 
         idempotency_key: signupKey,
         payload: {
           preferred_language: "en-US",
-          resident_country: "US",
+          data_country: "SG",
           email_queued: true,
         },
       },
@@ -226,7 +226,7 @@ test("Hub signup, sign-in, and password writes have atomic audit events", async 
       hubSignupCompletionArtifactCounts(emailAddress, completeSignupKey),
     ).toEqual({
       activeSignupRequests: 0,
-      apiAuditEvents: 4,
+      auditActions: 4,
       hubUsers: 1,
       idempotencyRows: 0,
     });
@@ -379,7 +379,7 @@ test("Hub signup, sign-in, and password writes have atomic audit events", async 
           await hub.get("/my-info", firstLogin.session_token),
         )
       ).preferred_job_countries,
-    ).toEqual(["US"]);
+    ).toEqual(["SG"]);
     expect(
       hubAuditEventsForActor(
         completedDID,

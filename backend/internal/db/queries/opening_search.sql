@@ -3,6 +3,8 @@
 -- the keyset follows the full order, whose directions differ per column.
 -- ideal_job_text, sent only for the match sort, limits to Openings sharing a
 -- lexeme and ranks them first (OPN-SRCH-015); without it every rank is 0.
+-- Results of several tenants are merged in this order, so text is compared by
+-- bytes, as Go compares it, whatever the database locale.
 -- name: SearchOpenings :many
 WITH wanted AS (
     SELECT vetchium.ideal_job_tsquery(sqlc.narg(ideal_job_text)::text) AS tsq
@@ -90,19 +92,22 @@ WHERE sqlc.narg(cursor_at)::timestamptz IS NULL
                         < sqlc.narg(cursor_at)::timestamptz
                     OR (hit.first_published_at
                             = sqlc.narg(cursor_at)::timestamptz
-                        AND (hit.domain > sqlc.narg(cursor_domain)::text
+                        AND (hit.domain COLLATE "C"
+                                > sqlc.narg(cursor_domain)::text
                             OR (hit.domain = sqlc.narg(cursor_domain)::text
                                 AND hit.opening_number
                                     < sqlc.narg(cursor_number)::integer)))))))
 ORDER BY hit.rank DESC, hit.matched_tags DESC, hit.first_published_at DESC,
-    hit.domain, hit.opening_number DESC
+    hit.domain COLLATE "C", hit.opening_number DESC
 LIMIT sqlc.arg(page_size)::integer;
 
 -- Qualifying Orgs holding an Opening search could return (OPN-SRCH-007).
--- LIKE metacharacters in the query match literally.
+-- LIKE metacharacters in the query match literally. sort_name is the order
+-- key between tenants: pg_c_utf8 lower-cases alike in every database locale.
 -- name: SuggestOpeningOrgs :many
 SELECT d.domain, org.display_name, org.country,
-    logo.object_id AS logo_object_id
+    logo.object_id AS logo_object_id,
+    lower(org.display_name COLLATE "pg_c_utf8")::text AS sort_name
 FROM vetchium.orgs AS org
 JOIN vetchium.org_domains AS d
   ON d.org_did = org.org_did
@@ -122,5 +127,6 @@ WHERE org.org_state = 'active'
       WHERE o.org_did = org.org_did
         AND o.opening_state = 'published'
         AND o.expires_at > now())
-ORDER BY lower(org.display_name), d.domain
+ORDER BY lower(org.display_name COLLATE "pg_c_utf8") COLLATE "C",
+    d.domain COLLATE "C"
 LIMIT sqlc.arg(max_orgs)::integer;

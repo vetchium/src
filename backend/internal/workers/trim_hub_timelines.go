@@ -3,15 +3,18 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"backend/internal/db/sqlc"
 	"backend/internal/hubfollows"
+	"backend/internal/shardtx"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// hubTimelineReaderPage is how many over-limit readers one lookup returns.
+// hubTimelineReaderPage is how many over-limit readers one lookup returns when
+// the worker sets no other size.
 const hubTimelineReaderPage = 100
 
 // hubTimelineTrimBatch bounds the rows one commit deletes (PST-TL-008).
@@ -20,7 +23,9 @@ const hubTimelineTrimBatch = 1000
 // trimStep deletes one batch of one table and returns the rows deleted.
 type trimStep struct {
 	table string
-	run   func(context.Context, *sqlc.Queries) (int64, error)
+	// shards lists the country_shards that have rows for run.
+	shards func(context.Context) ([]int32, error)
+	run    func(context.Context, *sqlc.Queries, int32) (int64, error)
 	// all, when set, replaces the batch loop with its own.
 	all func(context.Context) error
 }
@@ -34,51 +39,64 @@ func (w *Worker) trimHubTimelines(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the timeline cutoffs: %w", err)
 	}
+	read := sqlc.New(w.hubPostDB)
 	steps := []trimStep{
 		{table: "hub_timeline_entries",
-			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
-				return q.DeleteOldHubTimelineEntries(ctx, sqlc.DeleteOldHubTimelineEntriesParams{
-					Before: cutoffs.EntriesBefore, Batch: hubTimelineTrimBatch,
-				})
+			shards: func(ctx context.Context) ([]int32, error) {
+				return read.ListOldHubTimelineEntryShards(ctx, cutoffs.EntriesBefore)
+			},
+			run: func(ctx context.Context, q *sqlc.Queries, number int32) (int64, error) {
+				return q.DeleteOldHubTimelineEntries(ctx,
+					sqlc.DeleteOldHubTimelineEntriesParams{
+						CountryShardID: number, Before: cutoffs.EntriesBefore,
+						Batch: hubTimelineTrimBatch,
+					})
 			}},
 		{table: "hub_timeline_entries", all: w.trimOverLimitTimelines},
 		{table: "hub_follow_log",
-			run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
-				return q.DeleteOldHubFollowLog(ctx, sqlc.DeleteOldHubFollowLogParams{
-					Before: cutoffs.FollowLogBefore, Batch: hubTimelineTrimBatch,
-				})
+			shards: func(ctx context.Context) ([]int32, error) {
+				return read.ListOldHubFollowLogShards(ctx, cutoffs.FollowLogBefore)
+			},
+			run: func(ctx context.Context, q *sqlc.Queries, number int32) (int64, error) {
+				return q.DeleteOldHubFollowLog(ctx,
+					sqlc.DeleteOldHubFollowLogParams{
+						CountryShardID: number, Before: cutoffs.FollowLogBefore,
+						Batch: hubTimelineTrimBatch,
+					})
 			}},
 	}
+	var failures []error
 	for _, step := range steps {
+		var err error
 		if step.all != nil {
-			if err := step.all(ctx); err != nil {
-				return fmt.Errorf("trim %s: %w", step.table, err)
+			err = step.all(ctx)
+		} else {
+			var numbers []int32
+			if numbers, err = step.shards(ctx); err == nil {
+				err = eachCountryShard(ctx, numbers, drainShards,
+					func(number int32) (bool, error) {
+						count, err := w.trimHubTimelineBatch(ctx, step, number)
+						return count >= hubTimelineTrimBatch, err
+					})
 			}
-			continue
 		}
-		for {
-			count, err := w.trimHubTimelineBatch(ctx, step)
-			if err != nil {
-				return fmt.Errorf("trim %s: %w", step.table, err)
-			}
-			if count < hubTimelineTrimBatch {
-				break
-			}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("trim %s: %w", step.table, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
-// trimHubTimelineBatch runs one batch of step and its audit event in one
-// transaction. A batch that deletes nothing commits nothing.
-func (w *Worker) trimHubTimelineBatch(ctx context.Context, step trimStep) (int64, error) {
-	tx, err := w.hubPostDB.Begin(ctx)
+func (w *Worker) trimHubTimelineBatch(
+	ctx context.Context, step trimStep, number int32,
+) (int64, error) {
+	tx, err := shardtx.Begin(ctx, w.hubPostDB, number)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
-	count, err := step.run(ctx, q)
+	count, err := step.run(ctx, q, number)
 	if err != nil {
 		return 0, err
 	}
@@ -103,41 +121,63 @@ func (w *Worker) trimHubTimelineBatch(ctx context.Context, step trimStep) (int64
 
 // trimOverLimitTimelines trims each Timeline with more than
 // hubfollows.MaxTimelineEntries entries to its newest entries by (entry_at,
-// post_id). One ordered pass over the list index finds the readers a page at
-// a time, so a run costs a scan of the index and no per-reader probes.
+// post_id). One ordered pass in reader order finds the readers of all numbers
+// a page at a time, so a run costs one scan of an index and no per-reader
+// probes. The cursor only advances, so the pass ends. A number that fails is
+// left for a later run and the others continue (CS-WRT-005).
 func (w *Worker) trimOverLimitTimelines(ctx context.Context) error {
+	page := w.timelineReaderPage
+	if page <= 0 {
+		page = hubTimelineReaderPage
+	}
 	after := pgtype.UUID{Valid: true}
+	failed := map[int32]bool{}
+	var failures []error
 	for {
 		readers, err := w.queries.ListOverLimitHubTimelineReaders(ctx,
 			sqlc.ListOverLimitHubTimelineReadersParams{
 				AfterReader: after, Keep: hubfollows.MaxTimelineEntries,
-				PageLimit: hubTimelineReaderPage,
+				PageLimit: int32(page),
 			})
 		if err != nil {
-			return fmt.Errorf("list over-limit timelines: %w", err)
+			failures = append(failures,
+				fmt.Errorf("list over-limit timelines: %w", err))
+			return errors.Join(failures...)
 		}
-		for _, reader := range readers {
-			step := trimStep{table: "hub_timeline_entries",
-				run: func(ctx context.Context, q *sqlc.Queries) (int64, error) {
-					return q.DeleteHubTimelineEntriesBeyondNewest(ctx,
-						sqlc.DeleteHubTimelineEntriesBeyondNewestParams{
-							ReaderHubUserDid: reader, Keep: hubfollows.MaxTimelineEntries,
-							Batch: hubTimelineTrimBatch,
-						})
-				}}
-			for {
-				count, err := w.trimHubTimelineBatch(ctx, step)
-				if err != nil {
-					return err
-				}
-				if count < hubTimelineTrimBatch {
-					break
-				}
+		for _, row := range readers {
+			after = row.ReaderHubUserDid
+			if failed[row.CountryShardID] {
+				continue
+			}
+			if err := w.trimReaderTimeline(
+				ctx, row.CountryShardID, row.ReaderHubUserDid,
+			); err != nil {
+				failed[row.CountryShardID] = true
+				failures = append(failures, fmt.Errorf(
+					"country shard %d: %w", row.CountryShardID, err))
 			}
 		}
-		if len(readers) < hubTimelineReaderPage {
-			return nil
+		if len(readers) < page || ctx.Err() != nil {
+			return errors.Join(failures...)
 		}
-		after = readers[len(readers)-1]
+	}
+}
+
+func (w *Worker) trimReaderTimeline(
+	ctx context.Context, number int32, reader pgtype.UUID,
+) error {
+	step := trimStep{table: "hub_timeline_entries",
+		run: func(ctx context.Context, q *sqlc.Queries, _ int32) (int64, error) {
+			return q.DeleteHubTimelineEntriesBeyondNewest(ctx,
+				sqlc.DeleteHubTimelineEntriesBeyondNewestParams{
+					ReaderHubUserDid: reader, Keep: hubfollows.MaxTimelineEntries,
+					Batch: hubTimelineTrimBatch,
+				})
+		}}
+	for {
+		count, err := w.trimHubTimelineBatch(ctx, step, number)
+		if err != nil || count < hubTimelineTrimBatch {
+			return err
+		}
 	}
 }

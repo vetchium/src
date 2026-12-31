@@ -63,6 +63,7 @@ def portal_link(host):
 # Every resource carries its tenant and its role as labels, so the UI can be
 # sliced either way: one tenant's whole stack, or every tenant's hub-api.
 enabled = ['edge', 'mailpit', 'dns-dev', 'doh-dev', 'ai-dev', 'global-db', 'global-migrate', 'global-coordinator',
+           'global-country-shards-apply', 'global-country-shards-check',
            'hub-ui', 'orgs-ui', 'victoriametrics', 'grafana']
 portal_links = []
 
@@ -109,6 +110,8 @@ dc_resource('ai-dev', labels=['shared'], trigger_mode=trigger)
 dc_resource('global-db', labels=['shared', 'database'], trigger_mode=trigger)
 dc_resource('global-migrate', labels=['shared', 'database'], trigger_mode=trigger)
 dc_resource('global-coordinator', labels=['shared'], trigger_mode=trigger)
+dc_resource('global-country-shards-apply', labels=['shared', 'database'], trigger_mode=trigger)
+dc_resource('global-country-shards-check', labels=['shared', 'database'], trigger_mode=trigger)
 # A tenant subset leaves the excluded tenants' targets down in VictoriaMetrics.
 dc_resource('victoriametrics', labels=['shared', 'metrics'], trigger_mode=trigger,
             links=[loopback_link('VICTORIAMETRICS_BIND', 'VICTORIAMETRICS_PORT', '18428',

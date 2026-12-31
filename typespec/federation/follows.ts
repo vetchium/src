@@ -1,4 +1,7 @@
-import { isTenantID, type TenantID } from "../directory/directory.ts";
+import {
+  type CountryShardID,
+  isCountryShardID,
+} from "../directory/directory.ts";
 import { isPostID, type PostID } from "../hub/posts/posts.ts";
 import type { HubHandle, HubUserDID } from "../hub/types.ts";
 import { isHubHandle, isHubUserDID } from "../hub/types.ts";
@@ -27,7 +30,7 @@ export const maxFollowBackfillPosts = 20;
 export interface HubFollowSetPayload {
   follower_hub_user_did: HubUserDID;
   follower_handle: HubHandle;
-  follower_tenant_id: TenantID;
+  follower_country_shard_id: CountryShardID;
   followee_hub_user_did: HubUserDID;
   /** The follower's copy follow_seq plus one. */
   follow_seq: number;
@@ -44,8 +47,8 @@ export function validateHubFollowSetPayload(
   if (!isHubUserDID(payload.follower_hub_user_did))
     fields.push("follower_hub_user_did");
   if (!isHubHandle(payload.follower_handle)) fields.push("follower_handle");
-  if (!isTenantID(payload.follower_tenant_id))
-    fields.push("follower_tenant_id");
+  if (!isCountryShardID(payload.follower_country_shard_id))
+    fields.push("follower_country_shard_id");
   if (!isHubUserDID(payload.followee_hub_user_did))
     fields.push("followee_hub_user_did");
   if (!isPositiveInteger(payload.follow_seq)) fields.push("follow_seq");
@@ -118,7 +121,7 @@ export interface HubRelationshipChangedPayload {
   /** The origin: the blocker. */
   owner_hub_user_did: HubUserDID;
   owner_handle: HubHandle;
-  owner_tenant_id: TenantID;
+  owner_country_shard_id: CountryShardID;
   remote_hub_user_did: HubUserDID;
   blocked: boolean;
   /** The owner's follower_seq for the other user when the event was made. */
@@ -132,7 +135,8 @@ export function validateHubRelationshipChangedPayload(
   if (!isHubUserDID(payload.owner_hub_user_did))
     fields.push("owner_hub_user_did");
   if (!isHubHandle(payload.owner_handle)) fields.push("owner_handle");
-  if (!isTenantID(payload.owner_tenant_id)) fields.push("owner_tenant_id");
+  if (!isCountryShardID(payload.owner_country_shard_id))
+    fields.push("owner_country_shard_id");
   if (!isHubUserDID(payload.remote_hub_user_did))
     fields.push("remote_hub_user_did");
   if (!Number.isSafeInteger(payload.follower_seq) || payload.follower_seq < 0)
@@ -150,7 +154,7 @@ export const HubTimelinePostAddedKind: EventKind = "hub-timeline-post-added";
 export interface HubTimelineRepeatOf {
   owner_hub_user_did: HubUserDID;
   owner_handle: HubHandle;
-  owner_tenant_id: TenantID;
+  owner_country_shard_id: CountryShardID;
   post_id: PostID;
 }
 
@@ -158,7 +162,7 @@ export interface HubTimelinePostAddedPayload {
   /** The origin: the author. */
   author_hub_user_did: HubUserDID;
   author_handle: HubHandle;
-  author_tenant_id: TenantID;
+  author_country_shard_id: CountryShardID;
   post_id: PostID;
   post_created_at: string;
   /** Set when the post is a Repeat: `post_id` and `post_created_at` are the
@@ -174,7 +178,8 @@ export function validateHubTimelinePostAddedPayload(
   if (!isHubUserDID(payload.author_hub_user_did))
     fields.push("author_hub_user_did");
   if (!isHubHandle(payload.author_handle)) fields.push("author_handle");
-  if (!isTenantID(payload.author_tenant_id)) fields.push("author_tenant_id");
+  if (!isCountryShardID(payload.author_country_shard_id))
+    fields.push("author_country_shard_id");
   if (!isPostID(payload.post_id)) fields.push("post_id");
   if (
     typeof payload.post_created_at !== "string" ||
@@ -187,8 +192,8 @@ export function validateHubTimelinePostAddedPayload(
       fields.push("repeat_of.owner_hub_user_did");
     if (!isHubHandle(repeat.owner_handle))
       fields.push("repeat_of.owner_handle");
-    if (!isTenantID(repeat.owner_tenant_id))
-      fields.push("repeat_of.owner_tenant_id");
+    if (!isCountryShardID(repeat.owner_country_shard_id))
+      fields.push("repeat_of.owner_country_shard_id");
     if (!isPostID(repeat.post_id)) fields.push("repeat_of.post_id");
   }
   return fields;

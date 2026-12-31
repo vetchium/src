@@ -56,7 +56,8 @@ async function checkDomain(
 function globallyOwned(domain: string): boolean {
   return (
     globalSQLScalar(
-      `SELECT count(*) FROM vetchium.org_domains WHERE domain = '${domain}'`,
+      `SELECT count(*) FROM vetchium.org_domains
+       WHERE domain = '${domain}' AND released_at IS NULL`,
     ) === "1"
   );
 }
@@ -191,7 +192,6 @@ test("a released domain claimed by another Org cannot be restored", async ({
       {
         signup_token: rival.token,
         org_display_name: "New Owner",
-        org_country: "SG",
         accepted_terms_version: currentTermsVersion,
         password: first.password,
       },

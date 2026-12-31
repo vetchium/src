@@ -22,10 +22,10 @@ const AggregateHubFollow AggregateType = "hub_follow"
 const AggregateHubRelationship AggregateType = "hub_relationship"
 
 type HubFollowSetPayload struct {
-	FollowerHubUserDID hub.HubUserDID     `json:"follower_hub_user_did"`
-	FollowerHandle     hub.HubHandle      `json:"follower_handle"`
-	FollowerTenantID   directory.TenantID `json:"follower_tenant_id"`
-	FolloweeHubUserDID hub.HubUserDID     `json:"followee_hub_user_did"`
+	FollowerHubUserDID     hub.HubUserDID           `json:"follower_hub_user_did"`
+	FollowerHandle         hub.HubHandle            `json:"follower_handle"`
+	FollowerCountryShardID directory.CountryShardID `json:"follower_country_shard_id"`
+	FolloweeHubUserDID     hub.HubUserDID           `json:"followee_hub_user_did"`
 	// FollowSeq is the follower's copy follow_seq plus one.
 	FollowSeq int64 `json:"follow_seq"`
 }
@@ -38,8 +38,8 @@ func (p HubFollowSetPayload) Validate() []string {
 	if !hub.IsHubHandle(p.FollowerHandle) {
 		fields = append(fields, "follower_handle")
 	}
-	if !directory.IsTenantID(p.FollowerTenantID) {
-		fields = append(fields, "follower_tenant_id")
+	if !directory.IsCountryShardID(p.FollowerCountryShardID) {
+		fields = append(fields, "follower_country_shard_id")
 	}
 	if !hub.IsHubUserDID(p.FolloweeHubUserDID) {
 		fields = append(fields, "followee_hub_user_did")
@@ -120,11 +120,11 @@ const HubRelationshipChangedKind EventKind = "hub-relationship-changed"
 
 type HubRelationshipChangedPayload struct {
 	// OwnerHubUserDID is the event's origin: the blocker.
-	OwnerHubUserDID  hub.HubUserDID     `json:"owner_hub_user_did"`
-	OwnerHandle      hub.HubHandle      `json:"owner_handle"`
-	OwnerTenantID    directory.TenantID `json:"owner_tenant_id"`
-	RemoteHubUserDID hub.HubUserDID     `json:"remote_hub_user_did"`
-	Blocked          bool               `json:"blocked"`
+	OwnerHubUserDID     hub.HubUserDID           `json:"owner_hub_user_did"`
+	OwnerHandle         hub.HubHandle            `json:"owner_handle"`
+	OwnerCountryShardID directory.CountryShardID `json:"owner_country_shard_id"`
+	RemoteHubUserDID    hub.HubUserDID           `json:"remote_hub_user_did"`
+	Blocked             bool                     `json:"blocked"`
 	// FollowerSeq is the owner's follower_seq for the other user when the
 	// event is made. A receiver whose copy is not newer than FollowerSeq
 	// converges on "not a follower" when a newer unblock overtakes an older
@@ -140,8 +140,8 @@ func (p HubRelationshipChangedPayload) Validate() []string {
 	if !hub.IsHubHandle(p.OwnerHandle) {
 		fields = append(fields, "owner_handle")
 	}
-	if !directory.IsTenantID(p.OwnerTenantID) {
-		fields = append(fields, "owner_tenant_id")
+	if !directory.IsCountryShardID(p.OwnerCountryShardID) {
+		fields = append(fields, "owner_country_shard_id")
 	}
 	if !hub.IsHubUserDID(p.RemoteHubUserDID) {
 		fields = append(fields, "remote_hub_user_did")
@@ -159,10 +159,10 @@ const HubTimelinePostAddedKind EventKind = "hub-timeline-post-added"
 
 // HubTimelineRepeatOf names the original post of a Repeat (PST-RPT-009).
 type HubTimelineRepeatOf struct {
-	OwnerHubUserDID hub.HubUserDID     `json:"owner_hub_user_did"`
-	OwnerHandle     hub.HubHandle      `json:"owner_handle"`
-	OwnerTenantID   directory.TenantID `json:"owner_tenant_id"`
-	PostID          hubposts.PostID    `json:"post_id"`
+	OwnerHubUserDID     hub.HubUserDID           `json:"owner_hub_user_did"`
+	OwnerHandle         hub.HubHandle            `json:"owner_handle"`
+	OwnerCountryShardID directory.CountryShardID `json:"owner_country_shard_id"`
+	PostID              hubposts.PostID          `json:"post_id"`
 }
 
 func (r HubTimelineRepeatOf) validate() []string {
@@ -173,8 +173,8 @@ func (r HubTimelineRepeatOf) validate() []string {
 	if !hub.IsHubHandle(r.OwnerHandle) {
 		fields = append(fields, "repeat_of.owner_handle")
 	}
-	if !directory.IsTenantID(r.OwnerTenantID) {
-		fields = append(fields, "repeat_of.owner_tenant_id")
+	if !directory.IsCountryShardID(r.OwnerCountryShardID) {
+		fields = append(fields, "repeat_of.owner_country_shard_id")
 	}
 	if !hubposts.IsPostID(r.PostID) {
 		fields = append(fields, "repeat_of.post_id")
@@ -184,11 +184,11 @@ func (r HubTimelineRepeatOf) validate() []string {
 
 type HubTimelinePostAddedPayload struct {
 	// AuthorHubUserDID is the event's origin: the author.
-	AuthorHubUserDID hub.HubUserDID     `json:"author_hub_user_did"`
-	AuthorHandle     hub.HubHandle      `json:"author_handle"`
-	AuthorTenantID   directory.TenantID `json:"author_tenant_id"`
-	PostID           hubposts.PostID    `json:"post_id"`
-	PostCreatedAt    time.Time          `json:"post_created_at"`
+	AuthorHubUserDID     hub.HubUserDID           `json:"author_hub_user_did"`
+	AuthorHandle         hub.HubHandle            `json:"author_handle"`
+	AuthorCountryShardID directory.CountryShardID `json:"author_country_shard_id"`
+	PostID               hubposts.PostID          `json:"post_id"`
+	PostCreatedAt        time.Time                `json:"post_created_at"`
 	// RepeatOf is set when the post is a Repeat: PostID and PostCreatedAt are
 	// the Repeat's, the author is the repeater, and RepeatOf names the
 	// original (PST-RPT-009).
@@ -203,8 +203,8 @@ func (p HubTimelinePostAddedPayload) Validate() []string {
 	if !hub.IsHubHandle(p.AuthorHandle) {
 		fields = append(fields, "author_handle")
 	}
-	if !directory.IsTenantID(p.AuthorTenantID) {
-		fields = append(fields, "author_tenant_id")
+	if !directory.IsCountryShardID(p.AuthorCountryShardID) {
+		fields = append(fields, "author_country_shard_id")
 	}
 	if !hubposts.IsPostID(p.PostID) {
 		fields = append(fields, "post_id")

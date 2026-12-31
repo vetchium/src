@@ -4,11 +4,6 @@ Each item: what is not done, and what must be decided first.
 
 ## Code quality
 
-- TypeSpec audit: `typespec-check-ready` in the `Makefile` ignores a failing
-  `npm audit`, which hides every advisory in `typespec/`, new ones included.
-  `@typespec/compiler` 1.18.0 requires `tar` ^7.5.22, which has high findings
-  fixed only in `tar` 8. Wait for a compiler release that uses `tar` 8
-  (microsoft/typespec#12694), upgrade, and make the audit fatal again.
 - Go line width: `go.md` asks for 80 columns where practical; nothing enforces
   it. Decide the rule and exemptions for `gofmt`-controlled lines.
 - Portal page duplication: `LoginPage`, `TwoFactorPage`, `ReauthenticatePage`,
@@ -28,17 +23,31 @@ Each item: what is not done, and what must be decided first.
   `org_plan_oid <> 'org-free-tier'`, a second authority beside
   `subscriptions.AllowsLogo`. Rely on the downgrade removing the logo, or pass
   the entitlement in from Go.
+- A mail server's refusal of a recipient can put the address into the worker
+  log: `internal/email/smtp.go` returns the server's text with the error.
+
+## Marketplace
+
+- A tenant does not check the domains in agency pointer and engagement
+  payloads against the sending Org.
+
+- Agency notification emails for a new chat request and for an accepted one
+  (MKT-REQ-010): the pointer event carries each as a flag, so a later event of
+  the pair that overtakes it drops the email. The unread message count no
+  longer depends on such a flag. Decide whether the Hub user's tenant derives
+  both notices from the request in the pointer.
 
 ## Data country
 
-- `country_shard`, sign-in without a tenant choice, and Opening search over all
-  tenants: the design, its open decisions, and the build order are in
-  `docs/shard-design/README.md`. Build it before launch, while all data is
-  disposable.
 - Migration of a country between two tenants: the procedure for the admins of
-  both tenants, and its tools. Section 10 of that design lists what it needs.
+  both tenants, and its tools. Section 10 of `docs/shard-design/README.md`
+  lists what it needs. The copy test
+  (`playwright/degraded/country-copy.spec.ts`) copies a small data set while
+  nothing writes.
 - The directory holds handles and email hashes of every country. Decide who
   operates it, and in which country.
+- Not measured: Opening search between real locations, and the events of one
+  post whose followers are in many countries. Measure both on remote hosts.
 
 ## Test coverage
 
@@ -78,6 +87,15 @@ Each item: what is not done, and what must be decided first.
   withdrawal, and paid content after a downgrade.
 - Account deletion does not exist. It must release the global account-email
   claim.
+- Message emails: `queue_hub_message_emails.go` drops the notice of a user who
+  is not active without an audit event, so `audit_required` would refuse the
+  commit and the queue would stop there. No user can leave `active` today.
+  Audit the dropped notice before accounts can be disabled.
+- Block and unfollow events: the receiver does not check `OwnerHandle`, and
+  unfollow reads by it.
+- `validGetMany` (`internal/postsclient`) does not compare the owner handle of
+  an answer.
+- `hub-timeline-post-added` does not prove the post's author.
 - Identity digest key rotation has no procedure, only the key id check.
 - Many accounts verifying the same professional address or domain is an abuse
   signal; add admin detection and blocking.
@@ -99,11 +117,8 @@ Each item: what is not done, and what must be decided first.
   search in another tenant (OPN-SRCH-014).
 - The Preferences ideal-job editor in hub-ui shows "Unsaved changes" but does
   not block leaving, because it does not call `useUnsavedChangesGuard`.
-- Query lock waits: password hashing under a row lock, `FOR UPDATE` on `orgs`
-  and `hub_users`, and the Org lock on Contacts. The inventory and the
-  undecided candidates are in `docs/query-locking.md`.
 - Timeline fan-out inserts one Timeline row for each follower, and sends one
-  event for each post and tenant (PST-TL-009). Options at scale, each only after
+  event for each post and `country_shard` (PST-TL-009). Options at scale, each only after
   a profiling run shows the need:
   - for an account above a follower limit, insert no rows and merge its newest
     posts into the page at read time;
@@ -159,10 +174,9 @@ Each item: what is not done, and what must be decided first.
     `hub-relationship-changed`;
   - the scrubbed relationship rows that the reaper keeps for `follower_seq`
     and `version`.
-  With `country_shard`, each tenant also stores the number of the account
-  (`docs/shard-design/README.md`, section 7), and must delete it. A receiver
-  that uses this stored number does not ask the directory, so it does not see
-  that an account is being deleted.
+  It must also remove the account's `account_country_shards` row in every
+  tenant. A receiver that uses this row does not ask the directory, so it does
+  not see that an account is being deleted.
   Delete the watermarks, receipts, and scrubbed rows only after the DID is
   retired, because a late event or command for a live DID needs them.
   Proposal: the directory keeps the account in a `deleting` state while the
@@ -178,10 +192,18 @@ Each item: what is not done, and what must be decided first.
 
 ## Orgs
 
+- Fault: a second signup request for an email address replaces the
+  `org_signup_request_id` of the first (`CreateOrgSignupRequest`), also while a
+  completion of the first is in progress. That completion needs the old id, so
+  the signup gets stuck. Decide whether a request with a completion in progress
+  refuses replacement or keeps its id.
+- `ListPendingOrgDomainCommands` orders by `updated_at`, which a failure does
+  not change. 25 commands of one `country_shard` that keep failing hold back
+  the rest of that number.
 - Production DNS verification uses `1.1.1.1:53`. Confirm it, or run a
   validating resolver per tenant, before launch.
 - Org check-now is meant to be rate-limited at ingress, but no Traefik rate
-  limit exists for it (or anything else).
+  limit exists for it. Only the two account lookups have one.
 - Org password, TOTP, and login contracts declare no
   `x-vetchium-security-effects`, unlike their admin and Hub counterparts.
   Decide whether every credential operation must declare them.
@@ -231,8 +253,6 @@ Each item: what is not done, and what must be decided first.
   notifications for requests and decisions (decide recipients, batching, and
   opt-out); cost centers; multi-step or per-Org approval chains; extending
   expiry without a new quota slot.
-- Opening search covers one tenant per request (OPN-SRCH-001). Search over all
-  tenants is designed in `docs/shard-design/README.md`, section 9.
 - Decide entry points to `/org/<domain>`, such as profile employer domains.
 - Not built for Opening search: saved searches with alerts (decide storage,
   channel, frequency, and opt-out); keyword search over descriptions (decide
@@ -400,6 +420,10 @@ Not built:
 
 ## Demo video
 
+- `make video-demo` fails, though `video-demos-check-ready` passes: `linkToken`
+  in `stack.ts` expects `?region=sgp` in emailed links, which now carry the
+  country and location, and `record.ts` uses the removed Region picker and
+  `?region=sgp` links. Update both, then record again.
 - The agency's chat request and suggestion cards read `Opening #1 at
   hogwarts.test`: `OpeningSuggestion` carries only the client domain and
   number. Show the Opening title there, then record the demo again.

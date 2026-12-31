@@ -22,6 +22,7 @@ import (
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/handlerauth"
 	"backend/internal/middleware"
 )
 
@@ -100,13 +101,14 @@ func DisableUser(s *adminruntime.Server) http.HandlerFunc {
 		}
 		targetID, _ := dbvalue.ParseUUID(string(request.AdminUserID))
 		identity, _ := middleware.AdminIdentityFromContext(r.Context())
-		result, err := s.Queries.DisableAdminUser(
-			r.Context(), sqlc.DisableAdminUserParams{
-				TargetAdminUserID: targetID,
-				ActorAdminUserID:  identity.UserID,
-				TenantID:          s.TenantID,
-			},
-		)
+		result, err := handlerauth.Statement(r.Context(), s, 0,
+			func(q sqlc.Querier) (string, error) {
+				return q.DisableAdminUser(r.Context(), sqlc.DisableAdminUserParams{
+					TargetAdminUserID: targetID,
+					ActorAdminUserID:  identity.UserID,
+					TenantID:          s.TenantID,
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "disable admin user", err)
 			return
@@ -126,13 +128,14 @@ func EnableUser(s *adminruntime.Server) http.HandlerFunc {
 		}
 		targetID, _ := dbvalue.ParseUUID(string(request.AdminUserID))
 		identity, _ := middleware.AdminIdentityFromContext(r.Context())
-		result, err := s.Queries.EnableAdminUser(
-			r.Context(), sqlc.EnableAdminUserParams{
-				TargetAdminUserID: targetID,
-				TenantID:          s.TenantID,
-				ActorAdminUserID:  identity.UserID,
-			},
-		)
+		result, err := handlerauth.Statement(r.Context(), s, 0,
+			func(q sqlc.Querier) (string, error) {
+				return q.EnableAdminUser(r.Context(), sqlc.EnableAdminUserParams{
+					TargetAdminUserID: targetID,
+					TenantID:          s.TenantID,
+					ActorAdminUserID:  identity.UserID,
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "enable admin user", err)
 			return

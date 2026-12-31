@@ -11,6 +11,10 @@ import (
 func RegisterMeshRoutes(mux *http.ServeMux, s *meshapi.Server) {
 	mux.HandleFunc("GET /healthz", apiserver.HealthCheck)
 	mux.HandleFunc(
+		"POST /mesh/directory/list-country-shards",
+		mesh.ListCountryShards(s.Runtime, s.Directory, s.Credential),
+	)
+	mux.HandleFunc(
 		"POST /mesh/directory/reserve-hub-principal",
 		mesh.ReserveHubPrincipal(s.Runtime, s.Directory, s.Credential),
 	)
@@ -41,6 +45,10 @@ func RegisterMeshRoutes(mux *http.ServeMux, s *meshapi.Server) {
 	mux.HandleFunc(
 		"POST /mesh/directory/resolve-org-domain",
 		mesh.ResolveOrgDomain(s.Runtime, s.Directory, s.Credential),
+	)
+	mux.HandleFunc(
+		"POST /mesh/directory/resolve-org-sign-in-domain",
+		mesh.ResolveOrgSignInDomain(s.Runtime, s.Directory, s.Credential),
 	)
 	mux.HandleFunc(
 		"POST /mesh/directory/resolve-profile-slug",

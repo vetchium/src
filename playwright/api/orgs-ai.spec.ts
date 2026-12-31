@@ -39,6 +39,7 @@ import { PlanRequiredErrorType } from "typespec/problem/orgs/billing";
 import { OrgSuspendedError } from "typespec/problem/orgs/suspension";
 import { expectProblem, responseJSON } from "../lib/admin-api.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
+import { orgShardSQL } from "../lib/country-shard-sql.ts";
 import { deleteOrgVerificationRecord } from "../lib/dev-dns.ts";
 import {
   addOrgMember,
@@ -1447,11 +1448,12 @@ test.describe("AI usage", () => {
           `INSERT INTO vetchium.org_ai_usage (
              usage_id, org_did, org_user_id, operation, model_oid, host_model,
              input_credits_per_million, output_credits_per_million,
-             credits_reserved, idempotency_key, created_at
+             credits_reserved, idempotency_key, created_at, country_shard_id
            ) VALUES (
              gen_random_uuid(), '${orgDID(org.domain)}', '${userID}',
              '${draft}', '${qwen}', 'ai/qwen3:1.7b', 20000, 60000, 500,
-             'e2e-stranded', now() - interval '1 hour'
+             'e2e-stranded', now() - interval '1 hour',
+             ${orgShardSQL(`'${orgDID(org.domain)}'`)}
            )`,
         );
         expect((await credits(api, owner)).balance.reserved).toBe(500);

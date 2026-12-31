@@ -1,4 +1,4 @@
-package appconfig
+package appconfig_test
 
 import (
 	"bytes"
@@ -7,25 +7,28 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
-	"backend/internal/regions"
+	"backend/internal/appconfig"
+	"backend/internal/countrytable"
+	"backend/internal/email"
+
+	"github.com/vetchium/src/typespec/hub"
+	"github.com/vetchium/src/typespec/orgs"
 )
 
-type portalRegionTable struct {
-	DefaultTenant   string            `json:"defaultTenant"`
-	Recommendations map[string]string `json:"recommendations"`
-	Regions         []struct {
-		TenantID         string   `json:"tenantId"`
-		HostingCountry   string   `json:"hostingCountry"`
-		APIOrigin        string   `json:"apiOrigin"`
-		SignupEnabled    bool     `json:"signupEnabled"`
-		OrgSignupEnabled bool     `json:"orgSignupEnabled"`
-		AllowedCountries []string `json:"allowedCountries"`
-	} `json:"regions"`
+// portalTable is the country table plus each tenant's API origin.
+type portalTable struct {
+	DefaultTenant string `json:"defaultTenant"`
+	Tenants       []struct {
+		countrytable.Tenant
+		APIOrigin string `json:"apiOrigin"`
+	} `json:"tenants"`
+	Countries []countrytable.Country `json:"countries"`
 }
 
 type hubRegionTable struct {
@@ -48,7 +51,7 @@ type orgRegionTable struct {
 
 // TestPortalRegionTablesMatchCheckedInConfiguration keeps the region tables
 // compiled into the global Hub and Orgs portals equal to each environment's
-// tenant configs and signup-regions catalog. The portals are static files
+// tenant configs and country table. The portals are static files
 // with no server to compare them against at startup, so this repository test
 // is what catches drift before a build is published.
 func TestPortalRegionTablesMatchCheckedInConfiguration(t *testing.T) {
@@ -56,13 +59,13 @@ func TestPortalRegionTablesMatchCheckedInConfiguration(t *testing.T) {
 	for _, env := range []struct {
 		name        string
 		configGlob  string
-		catalogPath string
+		tablePath   string
 		traefikPath func(tenant string) string
 	}{
 		{
 			"dev",
 			filepath.Join(root, "config", "*.json"),
-			filepath.Join(root, "config", "signup-regions.json"),
+			filepath.Join(root, "config", "country-table.json"),
 			func(tenant string) string {
 				return filepath.Join(root, "traefik", tenant+".json")
 			},
@@ -70,7 +73,7 @@ func TestPortalRegionTablesMatchCheckedInConfiguration(t *testing.T) {
 		{
 			"ci",
 			filepath.Join(root, "config", "ci", "*.json"),
-			filepath.Join(root, "config", "ci", "signup-regions.json"),
+			filepath.Join(root, "config", "ci", "country-table.json"),
 			func(tenant string) string {
 				return filepath.Join(root, "traefik", tenant+".json")
 			},
@@ -78,7 +81,7 @@ func TestPortalRegionTablesMatchCheckedInConfiguration(t *testing.T) {
 		{
 			"staging",
 			filepath.Join(root, "deploy", "staging", "*", "config.json"),
-			filepath.Join(root, "deploy", "staging", "signup-regions.json"),
+			filepath.Join(root, "deploy", "staging", "country-table.json"),
 			func(tenant string) string {
 				return filepath.Join(root, "deploy", "staging", tenant, "traefik.json")
 			},
@@ -86,20 +89,54 @@ func TestPortalRegionTablesMatchCheckedInConfiguration(t *testing.T) {
 		{
 			"production",
 			filepath.Join(root, "deploy", "production", "*", "config.json"),
-			filepath.Join(root, "deploy", "production", "signup-regions.json"),
+			filepath.Join(root, "deploy", "production", "country-table.json"),
 			func(tenant string) string {
 				return filepath.Join(root, "deploy", "production", tenant, "traefik.json")
 			},
 		},
+		{
+			// Profiling builds no portal, so it has no portal tables.
+			"profiling",
+			filepath.Join(root, "deploy", "profiling", "*", "config.json"),
+			filepath.Join(root, "deploy", "profiling", "country-table.json"),
+			nil,
+		},
 	} {
 		t.Run(env.name, func(t *testing.T) {
 			public := env.name == "staging" || env.name == "production"
-			configs := tenantConfigs(t, env.configGlob)
-			catalog, err := regions.Load(env.catalogPath)
+			var configs map[string]appconfig.Config
+			var wantTenants []string
+			if env.traefikPath != nil {
+				configs = tenantConfigs(t, env.configGlob)
+				wantTenants = slices.Sorted(maps.Keys(configs))
+			} else {
+				wantTenants = templateTenants(t, env.configGlob)
+			}
+			table, err := countrytable.Load(env.tablePath)
 			if err != nil {
 				t.Fatal(err)
 			}
-			var portal portalRegionTable
+			tableTenants := make([]string, 0, len(table.Tenants))
+			for _, tenant := range table.Tenants {
+				tableTenants = append(tableTenants, tenant.TenantID)
+				for _, locale := range emailLocales() {
+					if _, ok := email.LocationName(locale, tenant.Location); !ok {
+						t.Errorf("location %q has no %s email name", tenant.Location, locale)
+					}
+				}
+			}
+			slices.Sort(tableTenants)
+			if !slices.Equal(tableTenants, wantTenants) {
+				t.Fatalf(
+					"table tenants = %v, want config tenants %v",
+					tableTenants, wantTenants,
+				)
+			}
+			if env.traefikPath == nil {
+				return
+			}
+
+			var portal portalTable
 			decodeStrict(t, filepath.Join(
 				root, "portal-ui", "src", "regions", env.name+".json",
 			), &portal)
@@ -113,59 +150,24 @@ func TestPortalRegionTablesMatchCheckedInConfiguration(t *testing.T) {
 				root, "orgs-ui", "src", "app", "regions", env.name+".json",
 			), &org)
 
-			wantTenants := slices.Sorted(maps.Keys(configs))
-			catalogTenants := make([]string, 0, len(catalog.Regions))
-			for _, region := range catalog.Regions {
-				catalogTenants = append(catalogTenants, region.TenantID)
-			}
-			slices.Sort(catalogTenants)
-			if !slices.Equal(catalogTenants, wantTenants) {
-				t.Fatalf(
-					"catalog regions = %v, want config tenants %v",
-					catalogTenants, wantTenants,
-				)
-			}
-
-			if portal.DefaultTenant != catalog.DefaultTenant {
+			if portal.DefaultTenant != table.DefaultTenant {
 				t.Errorf(
 					"defaultTenant = %q, want %q",
-					portal.DefaultTenant, catalog.DefaultTenant,
+					portal.DefaultTenant, table.DefaultTenant,
 				)
 			}
-			wantRecommendations := make(map[string]string)
-			for country, tenant := range catalog.Recommendations {
-				wantRecommendations[string(country)] = tenant
-			}
-			if !maps.Equal(portal.Recommendations, wantRecommendations) {
-				t.Errorf(
-					"recommendations = %v, want %v",
-					portal.Recommendations, wantRecommendations,
-				)
+			if !reflect.DeepEqual(portal.Countries, table.Countries) {
+				t.Errorf("portal countries differ from %s", env.tablePath)
 			}
 
-			portalTenants := make([]string, 0, len(portal.Regions))
+			portalTenants := make([]countrytable.Tenant, 0, len(portal.Tenants))
 			apiOrigins := make(map[string]bool)
-			for _, got := range portal.Regions {
-				portalTenants = append(portalTenants, got.TenantID)
-				want, ok := catalog.Region(got.TenantID)
-				if !ok {
-					continue
-				}
-				if got.HostingCountry != string(want.HostingCountry) ||
-					got.SignupEnabled != want.SignupEnabled ||
-					got.OrgSignupEnabled != want.OrgSignupEnabled ||
-					!slices.Equal(
-						got.AllowedCountries, countryStrings(want.AllowedCountries),
-					) {
-					t.Errorf(
-						"portal region %q = %+v, want catalog entry %+v",
-						got.TenantID, got, want,
-					)
-				}
+			for _, got := range portal.Tenants {
+				portalTenants = append(portalTenants, got.Tenant)
 				if !isAPIOrigin(got.APIOrigin, public) ||
 					apiOrigins[got.APIOrigin] {
 					t.Errorf(
-						"portal region %q apiOrigin %q must be a unique origin, HTTPS in staging and production",
+						"portal tenant %q apiOrigin %q must be a unique origin, HTTPS in staging and production",
 						got.TenantID, got.APIOrigin,
 					)
 				}
@@ -176,11 +178,10 @@ func TestPortalRegionTablesMatchCheckedInConfiguration(t *testing.T) {
 					)
 				}
 			}
-			slices.Sort(portalTenants)
-			if !slices.Equal(portalTenants, wantTenants) {
+			if !slices.Equal(portalTenants, table.Tenants) {
 				t.Errorf(
-					"portal regions = %v, want config tenants %v",
-					portalTenants, wantTenants,
+					"portal tenants = %+v, want %+v",
+					portalTenants, table.Tenants,
 				)
 			}
 
@@ -270,24 +271,53 @@ func TestPortalRegionTablesMatchCheckedInConfiguration(t *testing.T) {
 	}
 }
 
-// tenantConfigs loads every tenant config matched by glob, keyed by tenant.
-// The coordinator and catalog files share the directories but are not
-// tenant configs.
-func tenantConfigs(t *testing.T, glob string) map[string]Config {
+// templateTenants reads only the tenant ids: profiling's configs hold
+// placeholders that its Makefile fills in, so they do not load as they are.
+func templateTenants(t *testing.T, glob string) []string {
 	t.Helper()
 	paths, err := filepath.Glob(glob)
 	if err != nil {
 		t.Fatal(err)
 	}
-	configs := make(map[string]Config)
+	var tenants []string
+	for _, path := range paths {
+		if filepath.Base(filepath.Dir(path)) == "global-coordinator" {
+			continue
+		}
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			TenantID string `json:"tenantId"`
+		}
+		if err := json.Unmarshal(contents, &cfg); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		tenants = append(tenants, cfg.TenantID)
+	}
+	slices.Sort(tenants)
+	return tenants
+}
+
+// tenantConfigs loads every tenant config matched by glob, keyed by tenant.
+// The coordinator and country table files share the directories but are not
+// tenant configs.
+func tenantConfigs(t *testing.T, glob string) map[string]appconfig.Config {
+	t.Helper()
+	paths, err := filepath.Glob(glob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configs := make(map[string]appconfig.Config)
 	for _, path := range paths {
 		switch {
 		case filepath.Base(path) == "global-coordinator.json",
-			filepath.Base(path) == "signup-regions.json",
+			filepath.Base(path) == "country-table.json",
 			filepath.Base(filepath.Dir(path)) == "global-coordinator":
 			continue
 		}
-		cfg, err := LoadFile(path)
+		cfg, err := appconfig.LoadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -315,12 +345,15 @@ func decodeStrict(t *testing.T, path string, value any) {
 	}
 }
 
-func countryStrings[T ~string](values []T) []string {
-	out := make([]string, len(values))
-	for i, value := range values {
-		out[i] = string(value)
+func emailLocales() []string {
+	var locales []string
+	for _, locale := range hub.FrontendLocales() {
+		locales = append(locales, string(locale))
 	}
-	return out
+	for _, locale := range orgs.FrontendLocales() {
+		locales = append(locales, string(locale))
+	}
+	return locales
 }
 
 func isAPIOrigin(value string, requireHTTPS bool) bool {
@@ -343,7 +376,7 @@ var traefikHost = regexp.MustCompile("Host\\(`([^`]+)`\\)")
 // swapped or mistyped origin would otherwise send a portal's credentials to
 // the wrong region, and only the environment's own table would notice.
 func checkRegionalIngress(
-	t *testing.T, path, apiOrigin string, cfg Config,
+	t *testing.T, path, apiOrigin string, cfg appconfig.Config,
 ) {
 	t.Helper()
 	var ingress struct {

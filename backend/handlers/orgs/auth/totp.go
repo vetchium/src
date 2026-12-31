@@ -86,8 +86,15 @@ func VerifyTFA(s *orgsruntime.Server) http.HandlerFunc {
 		)
 		binding := base64.RawURLEncoding.EncodeToString(challengeHash)
 		now := s.CurrentTime()
+		number, err := handlerauth.ShardOrZero(
+			s.Queries.GetOrgLoginChallengeShard(r.Context(), challengeHash),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Org login challenge", err)
+			return
+		}
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:login-tfa", binding, key, request,
+			s, w, r, number, "orgs:login-tfa", binding, key, request,
 			handlerauth.LoginReplayExpiresAt(s.SessionDurations(), now),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[orgsauth.AuthenticatedSessionResponse],
@@ -96,7 +103,7 @@ func VerifyTFA(s *orgsruntime.Server) http.HandlerFunc {
 				return handlerauth.VerifyTOTPLogin(
 					r.Context(), q,
 					orgSecondFactorLogin(s, challengeHash, now),
-					s.CredentialSubkey("totp"), string(request.TOTPCode),
+					storedOrgTOTPKey(s), string(request.TOTPCode),
 					orgChallengeSecret,
 					completeOrgTOTPLogin(s.TenantID, key),
 					orgSession,
@@ -121,8 +128,15 @@ func VerifyRecoveryCode(s *orgsruntime.Server) http.HandlerFunc {
 		)
 		binding := base64.RawURLEncoding.EncodeToString(challengeHash)
 		now := s.CurrentTime()
+		number, err := handlerauth.ShardOrZero(
+			s.Queries.GetOrgLoginChallengeShard(r.Context(), challengeHash),
+		)
+		if err != nil {
+			s.InternalError(r.Context(), w, "find Org login challenge", err)
+			return
+		}
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:login-recovery-code", binding, key, request,
+			s, w, r, number, "orgs:login-recovery-code", binding, key, request,
 			handlerauth.LoginReplayExpiresAt(s.SessionDurations(), now),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[orgsauth.VerifyRecoveryCodeResponse],
@@ -150,7 +164,7 @@ func StartTOTPEnrollment(s *orgsruntime.Server) http.HandlerFunc {
 		binding := dbvalue.FormatUUID(identity.UserID)
 		now := s.CurrentTime()
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:start-totp-enrollment", binding, key,
+			s, w, r, identity.CountryShardID, "orgs:start-totp-enrollment", binding, key,
 			struct{}{}, now.Add(handlerauth.TOTPEnrollmentTTL),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[orgsauth.StartTOTPEnrollmentResponse],
@@ -162,7 +176,8 @@ func StartTOTPEnrollment(s *orgsruntime.Server) http.HandlerFunc {
 						Subject:        identity.UserID,
 						TenantID:       s.TenantID,
 						IdempotencyKey: key,
-						SecretKey:      s.CredentialSubkey("totp"),
+						CountryShardID: identity.CountryShardID,
+						SecretKey:      newOrgTOTPKey(s),
 						Issuer:         "Vetchium " + s.TenantID,
 						ExpiresAt:      now.Add(handlerauth.TOTPEnrollmentTTL),
 						Problems:       orgTOTPProblems,
@@ -194,7 +209,7 @@ func ConfirmTOTPEnrollment(s *orgsruntime.Server) http.HandlerFunc {
 			base64.RawURLEncoding.EncodeToString(enrollmentHash)
 		now := s.CurrentTime()
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:confirm-totp-enrollment", binding, key,
+			s, w, r, identity.CountryShardID, "orgs:confirm-totp-enrollment", binding, key,
 			request, now.Add(handlerauth.TOTPEnrollmentTTL),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[orgsauth.ConfirmTOTPEnrollmentResponse],
@@ -209,7 +224,7 @@ func ConfirmTOTPEnrollment(s *orgsruntime.Server) http.HandlerFunc {
 						Now:            now,
 						TenantID:       s.TenantID,
 						IdempotencyKey: key,
-						SecretKey:      s.CredentialSubkey("totp"),
+						SecretKey:      storedOrgTOTPKey(s),
 						Problems:       orgTOTPProblems,
 						Lock:           lockOrgUser,
 						Enrollment:     orgTOTPEnrollment,
@@ -228,7 +243,7 @@ func DisableTOTP(s *orgsruntime.Server) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		active, err := handlerauth.WithCredentialLock(
-			s, r, orgCredentialLocker(identity.UserID),
+			s, r, identity.CountryShardID, orgCredentialLocker(identity.UserID),
 			func(q sqlc.Querier) (bool, error) {
 				return q.DisableOrgTOTP(
 					r.Context(), sqlc.DisableOrgTOTPParams{
@@ -263,7 +278,7 @@ func RegenerateTOTPRecoveryCodes(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		binding := dbvalue.FormatUUID(identity.UserID)
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:regenerate-totp-recovery-codes", binding,
+			s, w, r, identity.CountryShardID, "orgs:regenerate-totp-recovery-codes", binding,
 			key, struct{}{},
 			s.CurrentTime().Add(handlerauth.RecoveryCodeReplayWindow),
 			func(q *sqlc.Queries) (
@@ -321,6 +336,7 @@ func orgTOTPEnrollment(
 	return handlerauth.PendingTOTPEnrollment{
 		EnrollmentID:     enrollment.OrgTotpEnrollmentID,
 		SecretCiphertext: enrollment.SecretCiphertext,
+		CountryShardID:   enrollment.CountryShardID,
 	}, err
 }
 
@@ -371,8 +387,23 @@ func regenerateOrgRecoveryCodes(sessionID pgtype.UUID) func(
 	}
 }
 
-func orgChallengeSecret(challenge sqlc.GetOrgLoginChallengeRow) []byte {
-	return challenge.SecretCiphertext
+func orgChallengeSecret(
+	challenge sqlc.GetOrgLoginChallengeRow,
+) (int32, []byte) {
+	return challenge.CountryShardID, challenge.SecretCiphertext
+}
+
+// The key of a new TOTP secret, and of one that a row already holds.
+func newOrgTOTPKey(s *orgsruntime.Server) handlerauth.SecretKey {
+	return func(ctx context.Context, number int32) ([32]byte, error) {
+		return s.Keys.Subkey(ctx, number, "totp")
+	}
+}
+
+func storedOrgTOTPKey(s *orgsruntime.Server) handlerauth.SecretKey {
+	return func(ctx context.Context, number int32) ([32]byte, error) {
+		return s.Keys.StoredSubkey(ctx, number, "totp")
+	}
 }
 
 func completeOrgTOTPLogin(

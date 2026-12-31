@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
@@ -124,7 +126,7 @@ func (viewerQueries) GetHubProfileViewer(
 // request still answers 200 with one result per reference.
 func TestRelayGetManyAnswersPerItemWhenOneOwnerIsUnreachable(t *testing.T) {
 	t.Parallel()
-	coordinator := httptest.NewServer(http.HandlerFunc(
+	coordinator := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {
 			var request directoryspec.ResolvePrincipalRequest
 			if json.NewDecoder(r.Body).Decode(&request) != nil {
@@ -134,9 +136,10 @@ func TestRelayGetManyAnswersPerItemWhenOneOwnerIsUnreachable(t *testing.T) {
 			case getManyRemoteOwner:
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(directoryspec.ResolvePrincipalResponse{
-					PrincipalType: request.PrincipalType,
-					PrincipalDID:  request.PrincipalDID,
-					HomeTenantID:  "ind1", RoutingVersion: 1,
+					PrincipalType:       request.PrincipalType,
+					PrincipalDID:        request.PrincipalDID,
+					CountryShardID:      directorytest.ShardOf("ind1"),
+					CountryShardVersion: 1,
 				})
 			case getManyBrokenOwner:
 				http.Error(w, "down", http.StatusServiceUnavailable)

@@ -45,12 +45,12 @@ func TestHubSignupDetailsFollowTheLinkIntegration(t *testing.T) {
 		params := sqlc.CreateHubSignupRequestParams{
 			EmailDomain: domain, EmailAddress: name + "@" + domain,
 			HubSignupRequestID: orgTestUUID(t), DisplayName: "Asha",
-			PreferredLanguage: "en-US", ResidentCountry: "SG",
-			TokenHash:                  orgTestHash(domain + name + token),
-			ExpiresAt:                  dbvalue.Timestamp(time.Now().Add(time.Hour)),
-			PayloadCiphertext:          []byte("link"),
-			ElsewherePayloadCiphertext: []byte("elsewhere"),
-			TenantID:                   "test",
+			PreferredLanguage: "en-US", DataCountry: "SG",
+			TokenHash:                   orgTestHash(domain + name + token),
+			ExpiresAt:                   dbvalue.Timestamp(time.Now().Add(time.Hour)),
+			PayloadCiphertext:           []byte("link"),
+			RegisteredPayloadCiphertext: []byte("registered"),
+			TenantID:                    "test",
 		}
 		if _, err := q.CreateHubSignupRequest(ctx, params); err != nil {
 			t.Fatal(err)

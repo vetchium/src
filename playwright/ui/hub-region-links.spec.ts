@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { HubAPI, hubIdempotencyKey, MAILPIT_ORIGIN } from "../lib/hub-api.ts";
 import { login } from "../lib/hub-signup.ts";
-import { emailedLinkToken, HUB_PORTAL } from "../lib/portals.ts";
+import { emailedLinkToken, HUB_PORTAL, linkPlace } from "../lib/portals.ts";
 import {
   cleanupPasswordResetLedger,
   expect,
@@ -12,14 +12,26 @@ import {
 const token = "a".repeat(64);
 
 const invalidLinks = [
-  { name: "no region", query: `token=${token}` },
-  { name: "an upper-case region", query: `region=SGP&token=${token}` },
-  { name: "an unknown region", query: `region=nowhere&token=${token}` },
+  { name: "no country or location", query: `token=${token}` },
+  { name: "no location", query: `country=SG&token=${token}` },
   {
-    name: "a duplicated region",
-    query: `region=sgp&region=sgp&token=${token}`,
+    name: "an unknown location",
+    query: `country=SG&location=nowhere&token=${token}`,
   },
-  { name: "no token", query: "region=sgp" },
+  {
+    name: "an unknown country",
+    query: `country=XX&location=singapore&token=${token}`,
+  },
+  {
+    name: "a location that does not hold the country",
+    query: `country=DE&location=singapore&token=${token}`,
+  },
+  {
+    name: "a duplicated country",
+    query: `country=SG&country=SG&location=singapore&token=${token}`,
+  },
+  { name: "only the former region", query: `region=sgp&token=${token}` },
+  { name: "no token", query: "country=SG&location=singapore" },
 ];
 
 for (const { path, message } of [
@@ -74,15 +86,16 @@ test("an emailed Hub reset link resets the password at the region it names", asy
     .toBe(true);
   const resetToken = emailedLinkToken(text, "/reset-password", "sgp");
   if (resetToken === undefined) throw new Error("no sgp reset link");
+  const place = linkPlace("sgp", user.dataCountry);
   expect(text).toContain(
-    `${HUB_PORTAL}/reset-password?region=sgp&token=${resetToken}`,
+    `${HUB_PORTAL}/reset-password?${place}&token=${resetToken}`,
   );
 
   const hosts = recordRegionalAPIHosts(page);
   const password = `Reset!${randomUUID()}-password`;
   try {
     await page.goto(
-      `${HUB_PORTAL}/reset-password?region=sgp&token=${resetToken}`,
+      `${HUB_PORTAL}/reset-password?${place}&token=${resetToken}`,
     );
     await page.getByLabel("New password").fill(password);
     await page.getByLabel("Confirm password").fill(password);
@@ -92,11 +105,6 @@ test("an emailed Hub reset link resets the password at the region it names", asy
     ).toBeVisible();
     expect(new Set(hosts)).toEqual(new Set(["sgp.api.vetchium.localhost"]));
     await login(request, "sgp", user.email, password);
-
-    // Even a completed reset does not preselect the next sign-in region.
-    const next = await context.newPage();
-    await next.goto(`${HUB_PORTAL}/login`);
-    await expect(next.getByRole("button", { name: "Sign in" })).toBeDisabled();
   } finally {
     cleanupPasswordResetLedger("hub", "sgp", resetToken);
   }

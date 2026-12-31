@@ -15,6 +15,7 @@ import (
 	"backend/internal/directoryclient"
 	"backend/internal/federation/commands"
 	"backend/internal/federation/events"
+	"backend/internal/federation/msgcheck"
 	"backend/internal/hubapplicationclient"
 	"backend/internal/listingclient"
 	"backend/internal/listings"
@@ -84,5 +85,8 @@ type Server struct {
 	Commands          *commands.Executor
 	CommandPeers      CommandPeers
 	Events            *events.Receiver
-	EventPeers        EventPeers
+	// Shards gives the tenant of a number, and loads the table again for a
+	// message that the copy refuses.
+	Shards     msgcheck.Table
+	EventPeers EventPeers
 }

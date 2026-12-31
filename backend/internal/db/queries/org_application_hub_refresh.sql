@@ -4,6 +4,7 @@
 SELECT a.org_application_id
 FROM vetchium.org_applications AS a
 WHERE a.hub_refresh_at <= now()
+  AND a.country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY a.hub_refresh_at, a.org_application_id
 LIMIT 100
 FOR UPDATE OF a SKIP LOCKED;
@@ -54,6 +55,7 @@ WHERE o.offer_status = 'extended' AND o.expiring_notified_at IS NULL
   AND o.respond_by > now() AND o.respond_by <= now() + interval '24 hours'
   AND o.respond_by - o.extended_at > interval '24 hours'
   AND a.application_state = 'offered'
+  AND a.country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY o.respond_by, o.org_application_offer_id
 LIMIT 100
 FOR UPDATE OF a SKIP LOCKED;
@@ -99,3 +101,18 @@ SELECT bumped.org_application_id,
     (SELECT count(*) FROM bumped) AS bumped_rows,
     (SELECT count(*) FROM audit) AS audit_rows
 FROM bumped;
+
+-- name: ListHubRefreshDueShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.org_applications
+WHERE hub_refresh_at <= now();
+
+-- name: ListExpiringOfferShards :many
+SELECT DISTINCT a.country_shard_id
+FROM vetchium.org_application_offers AS o
+JOIN vetchium.org_applications AS a
+    ON a.org_application_id = o.org_application_id
+WHERE o.offer_status = 'extended' AND o.expiring_notified_at IS NULL
+  AND o.respond_by > now() AND o.respond_by <= now() + interval '24 hours'
+  AND o.respond_by - o.extended_at > interval '24 hours'
+  AND a.application_state = 'offered';

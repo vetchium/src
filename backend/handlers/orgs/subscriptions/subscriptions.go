@@ -73,7 +73,7 @@ func SetSubscriptionPlan(s *orgsruntime.Server) http.HandlerFunc {
 		type body = subscriptionspec.OrgSubscription
 		type result = handlerauth.Result[body]
 		handlerauth.RunIdempotent(
-			s, w, r, "orgs:set-subscription-plan",
+			s, w, r, identity.CountryShardID, "orgs:set-subscription-plan",
 			dbvalue.FormatUUID(identity.UserID), key, request,
 			s.CurrentTime().Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {

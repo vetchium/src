@@ -17,15 +17,21 @@ namespace Vetchium.Federation;
 @maxLength(100)
 scalar CommandKind extends string;
 
-/** A durable command to the home tenant of its authority principal. Every
- * attempt carries the same command id, correlation id, and payload. */
-model ExecuteCommandRequest {
+/** A durable command as an API or worker hands it to its tenant's relay, which
+ * adds the destination number. Every attempt of one command carries the same
+ * command id, correlation id, numbers, and payload. */
+model RelayCommandRequest {
   command_id: Vetchium.Directory.CommandID;
 
   /** The initiating tenant's operation id. */
   correlation_id: Vetchium.Directory.CommandID;
 
   kind: CommandKind;
+
+  /** The number of the account that sends the command: the Hub user who took
+   * the action, or the Org of the Org user who did. */
+  source_country_shard_id: Vetchium.Directory.CountryShardID;
+
   authority_principal_type: Vetchium.Directory.PrincipalType;
   authority_principal_did: Vetchium.Directory.PrincipalDID;
 
@@ -35,6 +41,12 @@ model ExecuteCommandRequest {
 
   /** The replayable logical payload the kind defines. */
   payload: Record<unknown>;
+}
+
+/** A command as it reaches the tenant of its authority principal. */
+model ExecuteCommandRequest extends RelayCommandRequest {
+  /** The number of the authority principal. */
+  destination_country_shard_id: Vetchium.Directory.CountryShardID;
 }
 
 /** The stored outcome of a command: its kind's typed result for a 2xx status,
@@ -62,15 +74,16 @@ alias ExecutionErrors =
   | Vetchium.Problem.FederationAuthorityMisdirectedErrorResponse
   | Vetchium.Problem.InternalServerErrorResponse;
 
-/** Resolves the authority principal's home tenant, then executes the command
- * there: in mesh-api for this tenant, otherwise at that tenant's peer. */
+/** Resolves the authority principal's number and its tenant, then executes the
+ * command there: in mesh-api for this tenant, otherwise at that tenant's
+ * peer. */
 @route("/mesh/commands")
 @tag("Tenant-local durable command relay")
 @useAuth(BearerAuth)
 interface CommandRelayOperations {
   @route("/execute")
   @post
-  execute(@body request: ExecuteCommandRequest):
+  execute(@body request: RelayCommandRequest):
     | ExecutedResponse
     | ExecutionErrors
     | Vetchium.Problem.MeshRelayAuthenticationRequiredErrorResponse

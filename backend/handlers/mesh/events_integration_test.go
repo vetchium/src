@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+	"backend/internal/shardtest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -39,21 +42,25 @@ type originDirectory struct {
 
 func (d *originDirectory) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	d.calls.Add(1)
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType,
-		PrincipalDID:  request.PrincipalDID,
-		HomeTenantID:  directoryspec.TenantID(d.home), RoutingVersion: 1,
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType:  request.PrincipalType,
+			PrincipalDID:   request.PrincipalDID,
+			CountryShardID: directorytest.ShardOf(directoryspec.TenantID(d.home)),
+		},
+		HomeTenantID: directoryspec.TenantID(d.home),
 	}, nil, nil
 }
 
-type eventLocator bool
+// eventLocator gives every principal one number, or none for 0.
+type eventLocator directoryspec.CountryShardID
 
-func (l eventLocator) IsLocal(
+func (l eventLocator) CountryShard(
 	context.Context, *sqlc.Queries, events.Principal,
-) (bool, error) {
-	return bool(l), nil
+) (int32, error) {
+	return int32(l), nil
 }
 
 // eventPeerHandlerStub delivers to a destination's real peer handler as the
@@ -100,11 +107,7 @@ func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer owner.Close()
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -151,26 +154,31 @@ func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
 		})
 	origins := &originDirectory{home: "sgp"}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	sgp := directorytest.ShardOf("sgp")
+	usa1 := directorytest.ShardOf("usa1")
+	deu := directorytest.ShardOf("deu")
+	holders := shardtest.Holders{sgp: "sgp", usa1: "usa1", deu: "deu"}
 	destination := &meshapi.Server{
 		Runtime: apiserver.New(app, log), TenantID: "usa1",
 		Events: events.NewReceiver(events.ReceiverConfig{
 			Pool: app, TenantID: "usa1", Source: "mesh-api",
-			Registry: registry, Locator: eventLocator(true),
-			Directory: origins,
+			Registry: registry, Locator: eventLocator(usa1),
+			Directory: origins, Shards: holders,
 		}),
 	}
 	var lookups atomic.Int32
 	home := "usa1"
-	coordinator := httptest.NewServer(http.HandlerFunc(
+	coordinator := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {
 			lookups.Add(1)
 			var request directoryspec.ResolvePrincipalRequest
 			_ = json.NewDecoder(r.Body).Decode(&request)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(directoryspec.ResolvePrincipalResponse{
-				PrincipalType: request.PrincipalType,
-				PrincipalDID:  request.PrincipalDID,
-				HomeTenantID:  directoryspec.TenantID(home), RoutingVersion: 1,
+				PrincipalType:       request.PrincipalType,
+				PrincipalDID:        request.PrincipalDID,
+				CountryShardID:      directorytest.ShardOf(directoryspec.TenantID(home)),
+				CountryShardVersion: 1,
 			})
 		},
 	))
@@ -184,9 +192,10 @@ func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
 		EventPeers: eventPeerHandlerStub{destination: destination, caller: "sgp"},
 		Events: events.NewReceiver(events.ReceiverConfig{
 			Pool: app, TenantID: "sgp", Source: "mesh-api",
-			Registry: registry, Locator: eventLocator(true),
-			Directory: origins,
+			Registry: registry, Locator: eventLocator(sgp),
+			Directory: origins, Shards: holders,
 		}),
+		Shards: holders,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /mesh/events/deliver-batch", RelayDeliverEvents(relay))
@@ -194,15 +203,18 @@ func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
 	defer relayHTTP.Close()
 	client := events.NewRelay(relayHTTP.URL, testCredential, time.Second)
 
-	wire := federationspec.DeliverEventRequest{
-		EventID:                  federationspec.EventID(dbvalue.FormatUUID(eventID)),
-		Kind:                     "test-org-projected",
-		DestinationPrincipalType: directoryspec.PrincipalOrg,
-		DestinationPrincipalDID:  directoryspec.PrincipalDID(text),
-		AggregateType:            "test_aggregate", AggregateID: text,
-		AggregateVersion: 1, Payload: json.RawMessage(`{"note":"<hello>"}`),
+	wire := federationspec.RelayEventRequest{
+		EventEnvelope: federationspec.EventEnvelope{
+			EventID:                  federationspec.EventID(dbvalue.FormatUUID(eventID)),
+			Kind:                     "test-org-projected",
+			SourceCountryShardID:     sgp,
+			DestinationPrincipalType: directoryspec.PrincipalOrg,
+			DestinationPrincipalDID:  directoryspec.PrincipalDID(text),
+			AggregateType:            "test_aggregate", AggregateID: text,
+			AggregateVersion: 1, Payload: json.RawMessage(`{"note":"<hello>"}`),
+		},
 	}
-	deliver := func(requests ...federationspec.DeliverEventRequest) []events.Delivery {
+	deliver := func(requests ...federationspec.RelayEventRequest) []events.Delivery {
 		t.Helper()
 		deliveries, err := client.DeliverBatch(ctx, requests)
 		if err != nil || len(deliveries) != len(requests) {
@@ -218,11 +230,21 @@ func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
 			t.Fatalf("delivery = %+v, calls = %d", delivery, calls.Load())
 		}
 	}
-	var source string
-	if err := owner.QueryRow(ctx, `SELECT source_tenant_id
+	var source int32
+	if err := owner.QueryRow(ctx, `SELECT source_country_shard_id
         FROM vetchium.federation_inbox WHERE event_id = $1`, eventID).
-		Scan(&source); err != nil || source != "sgp" {
-		t.Fatalf("receipt source = %q, %v", source, err)
+		Scan(&source); err != nil || source != int32(sgp) {
+		t.Fatalf("receipt source = %d, %v", source, err)
+	}
+
+	// The sender claims a number that another tenant holds.
+	spoofed := wire
+	spoofed.EventID = "c0a3a3c4-5b6d-4e7f-8a9b-0c1d2e3f4a61"
+	spoofed.SourceCountryShardID = deu
+	if delivery := deliver(spoofed)[0]; delivery.Problem == nil ||
+		delivery.Problem.Type != federationproblem.EventOriginMismatchError.Type ||
+		calls.Load() != 1 {
+		t.Fatalf("spoofed number = %+v", delivery)
 	}
 
 	// One call carries a new event, a changed one, and an unknown kind. Each
@@ -284,7 +306,8 @@ func TestOutboxEventAcrossTenantsIntegration(t *testing.T) {
 	misdirected.EventID = "c0a3a3c4-5b6d-4e7f-8a9b-0c1d2e3f4a5c"
 	destination.Events = events.NewReceiver(events.ReceiverConfig{
 		Pool: app, TenantID: "usa1", Source: "mesh-api",
-		Registry: registry, Locator: eventLocator(false),
+		Registry: registry, Locator: eventLocator(0),
+		Directory: origins, Shards: holders,
 	})
 	if delivery := deliver(misdirected)[0]; delivery.Problem == nil ||
 		delivery.Problem.Type != federationproblem.DestinationMisdirectedError.Type {

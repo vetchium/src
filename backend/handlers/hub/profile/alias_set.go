@@ -37,7 +37,7 @@ func SetAlias(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
-		handlerauth.RunIdempotent(s, w, r, "hub-profile-alias-set",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "hub-profile-alias-set",
 			dbvalue.FormatUUID(identity.UserDID), key, request,
 			s.CurrentTime().Add(7*24*time.Hour),
 			func(q *sqlc.Queries) (

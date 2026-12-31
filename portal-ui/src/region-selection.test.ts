@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { countryCodeValues } from "typespec/common/countries";
 import { createPortalAPIClient } from "./api.ts";
 import {
   createRegionalSessionStorage,
-  createRegionStore,
   createSessionAPIOrigin,
-  initialRegion,
+  regionFromEmailLink,
   regionFromSearchParams,
 } from "./region-selection.ts";
 import { parseRegionTable } from "./regions.ts";
@@ -13,14 +13,17 @@ import { parseRegionTable } from "./regions.ts";
 const table = parseRegionTable(
   {
     defaultTenant: "sgp",
-    recommendations: { IN: "ind1", DE: "deu" },
-    regions: ["sgp", "ind1", "deu"].map((tenantId, index) => ({
+    tenants: ["sgp", "ind1", "deu"].map((tenantId, index) => ({
       tenantId,
+      location: ["singapore", "india", "germany"][index],
       hostingCountry: ["SG", "IN", "DE"][index],
       apiOrigin: `https://${tenantId}.api.example.com`,
-      signupEnabled: true,
+      hubSignupEnabled: true,
       orgSignupEnabled: true,
-      allowedCountries: [],
+    })),
+    countries: countryCodeValues.map((country) => ({
+      country,
+      tenants: [{ IN: "ind1", DE: "deu" }[country as string] ?? "sgp"],
     })),
   },
   "production",
@@ -62,67 +65,6 @@ async function withGlobal<T>(
   }
 }
 
-// Node exposes the host's locale as navigator.languages; pin it so the
-// table default does not depend on the machine running the tests.
-function withBrowser<T>(
-  storage: unknown,
-  run: () => T | Promise<T>,
-): Promise<T> {
-  return withGlobal("navigator", { languages: [] }, () =>
-    withGlobal("localStorage", storage, run),
-  );
-}
-
-test("the initial region prefers remembered, then recommended, then default", () => {
-  assert.equal(initialRegion(table, "deu", ["en-IN"]), "deu");
-  assert.equal(initialRegion(table, null, ["en-IN"]), "ind1");
-  assert.equal(initialRegion(table, null, ["en"]), "sgp");
-  assert.equal(initialRegion(table, null, []), "sgp");
-});
-
-test("an unknown remembered region is ignored", () => {
-  assert.equal(initialRegion(table, "usa1", ["de-DE"]), "deu");
-  assert.equal(initialRegion(table, "", ["de-DE"]), "deu");
-});
-
-test("only the first language tag naming a country is consulted", () => {
-  assert.equal(initialRegion(table, null, ["not a tag", "hi-IN"]), "ind1");
-  assert.equal(initialRegion(table, null, ["de", "en-IN"]), "ind1");
-  assert.equal(initialRegion(table, null, ["ja-JP", "en-IN"]), "sgp");
-});
-
-test("the store remembers only known regions", async () => {
-  const storage = fakeStorage();
-  await withBrowser(storage, () => {
-    const store = createRegionStore({ key: "test.region", table });
-    store.remember("ind1");
-    assert.equal(store.read(), "ind1");
-    store.remember("usa1");
-    assert.equal(store.read(), "ind1");
-    assert.equal(storage.getItem("test.region"), "ind1");
-    storage.setItem("test.region", "usa1");
-    const fresh = createRegionStore({ key: "test.region", table });
-    assert.equal(fresh.read(), "sgp");
-  });
-});
-
-test("the store keeps the choice in memory when storage throws", async () => {
-  const throwing = {
-    getItem: () => {
-      throw new Error("blocked");
-    },
-    setItem: () => {
-      throw new Error("blocked");
-    },
-  };
-  await withBrowser(throwing, () => {
-    const store = createRegionStore({ key: "test.region", table });
-    assert.equal(store.read(), "sgp");
-    store.remember("deu");
-    assert.equal(store.read(), "deu");
-  });
-});
-
 test("a link's region parameter must name exactly one known region", () => {
   const read = (query: string) =>
     regionFromSearchParams(table, new URLSearchParams(query));
@@ -132,6 +74,21 @@ test("a link's region parameter must name exactly one known region", () => {
   assert.equal(read("region=usa1"), null);
   assert.equal(read("region=DEU"), null);
   assert.equal(read("region=deu&region=sgp"), null);
+});
+
+test("an emailed link must name a known country and location pair", () => {
+  const read = (query: string) =>
+    regionFromEmailLink(table, new URLSearchParams(query));
+  assert.equal(read("country=DE&location=germany&token=x"), "deu");
+  assert.equal(read("country=US&location=singapore"), "sgp");
+  assert.equal(read("country=DE&location=singapore"), null);
+  assert.equal(read("country=DE"), null);
+  assert.equal(read("location=germany"), null);
+  assert.equal(read("country=de&location=germany"), null);
+  assert.equal(read("country=DE&location=deu"), null);
+  assert.equal(read("country=DE&country=IN&location=germany"), null);
+  assert.equal(read("country=DE&location=germany&location=india"), null);
+  assert.equal(read("region=deu"), null);
 });
 
 test("session requests go to the session's region and nowhere else", () => {

@@ -7,10 +7,12 @@ import (
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
 
+	"backend/internal/answercache"
 	"backend/internal/apiserver"
 	"backend/internal/appconfig"
 	"backend/internal/blocksclient"
 	"backend/internal/conversationclient"
+	"backend/internal/countrytable"
 	"backend/internal/db"
 	dbsqlc "backend/internal/db/sqlc"
 	"backend/internal/directoryclient"
@@ -30,9 +32,9 @@ import (
 	"backend/internal/profileclient"
 	"backend/internal/publicopeningclient"
 	"backend/internal/publicopenings"
-	"backend/internal/regions"
 	"backend/internal/routes"
 	"backend/internal/service"
+	"backend/internal/shardkeys"
 )
 
 func main() {
@@ -57,18 +59,18 @@ func run(log *slog.Logger, address string) error {
 		return err
 	}
 	digestKey := identitydigest.NewKey(digestSecret)
-	catalog, err := regions.Load(cfg.SignupRegionsFile)
+	countries, err := countrytable.Load(cfg.CountryTableFile)
 	if err != nil {
 		return err
 	}
-	// The catalog, mirrored in the portals' region table, decides which
-	// regions are offered; this setting decides whether signup is actually
-	// served. Disagreement would send visitors to a region that then refuses
-	// them, so refuse to start instead.
-	if catalog.SignupEnabled(cfg.TenantID) != cfg.HubAPIServer.Signup.Enabled {
+	// The country table, mirrored in the portals, decides which regions are
+	// offered; this setting decides whether signup is actually served.
+	// Disagreement would send visitors to a region that then refuses them, so
+	// refuse to start instead.
+	if countries.HubSignupEnabled(cfg.TenantID) != cfg.HubAPIServer.Signup.Enabled {
 		return fmt.Errorf(
-			"signup catalog says enabled=%t for %q but hubAPIServer.signup.enabled is %t",
-			catalog.SignupEnabled(cfg.TenantID), cfg.TenantID,
+			"country table says enabled=%t for %q but hubAPIServer.signup.enabled is %t",
+			countries.HubSignupEnabled(cfg.TenantID), cfg.TenantID,
 			cfg.HubAPIServer.Signup.Enabled,
 		)
 	}
@@ -129,38 +131,43 @@ func run(log *slog.Logger, address string) error {
 		return err
 	}
 
+	shards := globalDirectory.UseTenantCopy(pool, cfg.TenantID, "hub-api", log)
 	hubCredentialKey := hubauthn.DeriveCredentialKey(cfg.TenantID, credentialSecret)
+	keys := shardkeys.New(shardkeys.Config{
+		Database: pool, Portal: shardkeys.Hub,
+		TenantSubkey: func(purpose string) [32]byte {
+			return hubauthn.DeriveCredentialSubkey(hubCredentialKey, purpose)
+		},
+		Shards: shards, TenantID: cfg.TenantID, Process: "hub-api", Log: log,
+	})
+	shards.AfterUpdate(keys.Ensure)
+	shards.Start(ctx, log, cfg.CountryShards.RefreshTimer, shards.Load)
+
 	signupCompletion := signupcompletion.New(
-		pool, globalDirectory, cfg.TenantID,
-		hubauthn.DeriveCredentialSubkey(hubCredentialKey, "signup-provisioning"),
-		digestKey, log, nil,
+		pool, globalDirectory, cfg.TenantID, keys, digestKey, log, nil,
 	)
 	emailChange := emailchange.New(
-		pool, globalDirectory, cfg.TenantID,
-		hubauthn.DeriveCredentialSubkey(hubCredentialKey, "email-change-code"),
-		hubauthn.DeriveCredentialSubkey(hubCredentialKey, "outbox"),
-		digestKey, log, nil,
+		pool, globalDirectory, cfg.TenantID, keys, digestKey, log, nil,
 	)
 	federationCommands := commands.NewSender(commands.SenderConfig{
 		Pool: pool, TenantID: cfg.TenantID, Source: "hub-api",
 		Executor: commands.NewExecutor(commands.ExecutorConfig{
 			Pool: pool, TenantID: cfg.TenantID,
-			Registry: commandkinds.Registry(),
+			Registry: commandkinds.Registry(), Shards: shards,
 		}),
 		Relay: commands.NewRelay(
 			cfg.MeshAPIServer.BaseURL, meshCredential,
 			cfg.MeshAPIServer.RequestTimeout,
 		),
-		ResultKeys: map[commands.OwnerType][32]byte{
-			commands.OwnerHubUser: hubauthn.DeriveCredentialSubkey(
-				hubCredentialKey, commands.ResultKeyPurpose,
-			),
+		ResultKeys: map[commands.OwnerType]shardkeys.Source{
+			commands.OwnerHubUser: keys,
 		},
 		Log: log,
 	})
 	s := &hubruntime.Server{
 		Runtime:       apiserver.New(pool, log),
 		Queries:       dbsqlc.New(pool),
+		Shards:        shards,
 		Directory:     globalDirectory,
 		Profiles:      profiles,
 		Blocks:        blocks,
@@ -171,9 +178,17 @@ func run(log *slog.Logger, address string) error {
 		PublicOpenings: publicopenings.Reader{
 			Queries: dbsqlc.New(pool), Logos: pictures,
 		},
-		OpeningSearch: openingsearch.Reader{
-			Queries: dbsqlc.New(pool), Logos: pictures,
-			TenantID: directoryspec.TenantID(cfg.TenantID),
+		OpeningSearch: openingsearch.Searcher{
+			Local: openingsearch.Reader{
+				Queries: dbsqlc.New(pool), Logos: pictures,
+			},
+			Remote:  openingsearch.Relay{Client: openings},
+			Home:    directoryspec.TenantID(cfg.TenantID),
+			Tenants: countries.TenantIDs(),
+			Cache: answercache.New(cfg.HubAPIServer.OpeningSearchCache.TTL,
+				cfg.HubAPIServer.OpeningSearchCache.MaxBytes, nil),
+			Pauses: openingsearch.NewPauses(nil),
+			Log:    log,
 		},
 		Pictures:         pictures,
 		PictureURLs:      pictures,
@@ -182,7 +197,7 @@ func run(log *slog.Logger, address string) error {
 		EmailChange:      emailChange,
 		Commands:         federationCommands,
 		DigestKey:        digestKey,
-		Regions:          catalog,
+		Countries:        countries,
 		Signup:           cfg.HubAPIServer.Signup,
 		TenantID:         cfg.TenantID,
 		SessionDurations: apiserver.SessionDurations{
@@ -191,6 +206,7 @@ func run(log *slog.Logger, address string) error {
 		},
 		PublicBaseURL:      cfg.HubAPIServer.PublicBaseURL,
 		CredentialKey:      hubCredentialKey,
+		Keys:               keys,
 		OfferedPlans:       cfg.HubAPIServer.OfferedPlans,
 		ConversationWindow: cfg.Marketplace.ConversationWindow,
 	}
@@ -198,6 +214,8 @@ func run(log *slog.Logger, address string) error {
 	routes.RegisterHubRoutes(mux, s)
 
 	return service.ListenAndServe(
-		ctx, log, address, metrics.Instrument(mux, middleware.RequestLogger(s.Runtime)(mux)),
+		ctx, log, address, shards.HealthGate(
+			metrics.Instrument(mux, middleware.RequestLogger(s.Runtime)(mux)),
+		),
 	)
 }

@@ -43,18 +43,16 @@ func (openingSearchQueries) SuggestOpeningOrgs(
 	context.Context, sqlc.SuggestOpeningOrgsParams,
 ) ([]sqlc.SuggestOpeningOrgsRow, error) {
 	return []sqlc.SuggestOpeningOrgsRow{
-		{Domain: "acme.test", DisplayName: "Acme", Country: "SG"},
+		{Domain: "acme.test", DisplayName: "Acme", Country: "SG", SortName: "acme"},
 	}, nil
 }
 
 func openingSearchServer() *meshapi.Server {
 	return &meshapi.Server{
-		Runtime:    apiserver.New(nil, slog.New(slog.NewTextHandler(io.Discard, nil))),
-		TenantID:   "sgp",
-		Credential: "relay-secret",
-		OpeningSearch: openingsearch.Reader{
-			Queries: openingSearchQueries{}, TenantID: "sgp",
-		},
+		Runtime:       apiserver.New(nil, slog.New(slog.NewTextHandler(io.Discard, nil))),
+		TenantID:      "sgp",
+		Credential:    "relay-secret",
+		OpeningSearch: openingsearch.Reader{Queries: openingSearchQueries{}},
 		// A peer client without TLS cannot reach any tenant.
 		Openings: publicopeningclient.NewPeer(nil, time.Second),
 	}
@@ -89,6 +87,9 @@ func TestRelayOpeningSearchValidatesTheRequest(t *testing.T) {
 	}{
 		{RelaySearchOpenings(server), `{"tenant_id":"Bad","query":{"keyword":"x"}}`,
 			[]string{"tenant_id", "query.keyword"}},
+		{RelaySearchOpenings(server), `{"tenant_id":"sgp","query":{"after":{"rank":0,` +
+			`"matched_tags":0,"first_published_at":"2026-10-10T01:00:00Z",` +
+			`"domain":"x","opening_number":1}}}`, []string{"query.after"}},
 		{RelaySuggestOpeningOrgs(server), `{"tenant_id":"sgp","query":{"query":"a"}}`,
 			[]string{"query.query"}},
 	} {
@@ -106,25 +107,19 @@ func TestRelayOpeningSearchAnswersItsOwnTenantLocally(t *testing.T) {
 	server := openingSearchServer()
 	recorder := postListing(RelaySearchOpenings(server),
 		`{"tenant_id":"sgp","query":{"keyword":"engineer"}}`, relayAuth, context.Background())
-	var search openingsspec.SearchOpeningsResponse
+	var search openingsspec.TenantSearchOpeningsResponse
 	if err := json.Unmarshal(recorder.Body.Bytes(), &search); err != nil ||
 		recorder.Code != http.StatusOK || recorder.Header().Get("Cache-Control") != "no-store" ||
-		len(search.Openings) != 1 || search.Openings[0].Org.Domain != "acme.test" {
+		len(search.Results) != 1 || search.Results[0].Org.Domain != "acme.test" {
 		t.Fatalf("search: status = %d body = %s", recorder.Code, recorder.Body.String())
 	}
 	recorder = postListing(RelaySuggestOpeningOrgs(server),
 		`{"tenant_id":"sgp","query":{"query":"ac"}}`, relayAuth, context.Background())
-	var suggestions openingsspec.SuggestOpeningOrgsResponse
+	var suggestions openingsspec.TenantSuggestOpeningOrgsResponse
 	if err := json.Unmarshal(recorder.Body.Bytes(), &suggestions); err != nil ||
 		recorder.Code != http.StatusOK || recorder.Header().Get("Cache-Control") != "no-store" ||
-		len(suggestions.Orgs) != 1 {
+		len(suggestions.Orgs) != 1 || suggestions.Orgs[0].SortName != "acme" {
 		t.Fatalf("suggestions: status = %d body = %s", recorder.Code, recorder.Body.String())
-	}
-	recorder = postListing(RelaySearchOpenings(server),
-		`{"tenant_id":"sgp","query":{"pagination_key":"bm90LWpzb24"}}`, relayAuth, context.Background())
-	if recorder.Code != http.StatusBadRequest ||
-		listingProblemType(t, recorder) != problem.InvalidPaginationKeyError.Type {
-		t.Fatalf("bad key: status = %d body = %s", recorder.Code, recorder.Body.String())
 	}
 }
 
@@ -184,19 +179,16 @@ func TestSearchPeerProblemForwardsOnlyQueryFaults(t *testing.T) {
 		!slices.Equal(got.Fields, []string{"query.keyword", "query.tag_oids.1"}) {
 		t.Fatalf("validation problem = %+v", got)
 	}
-	for _, tc := range []struct {
-		upstream problem.Details
-		want     string
-	}{
-		{problem.InvalidPaginationKeyError, problem.InvalidPaginationKeyError.Type},
-		{problem.ValidationFailedError, hubproblem.RegionUnavailableError.Type},
-		{problem.InvalidJSONError, hubproblem.RegionUnavailableError.Type},
-		{coordinatorproblem.MeshPeerAuthenticationRequiredError, hubproblem.RegionUnavailableError.Type},
-		{problem.InternalServerError, hubproblem.RegionUnavailableError.Type},
-		{problem.Details{Type: "unexpected-private-problem"}, hubproblem.RegionUnavailableError.Type},
+	for _, upstream := range []problem.Details{
+		problem.InvalidPaginationKeyError,
+		problem.ValidationFailedError,
+		problem.InvalidJSONError,
+		coordinatorproblem.MeshPeerAuthenticationRequiredError,
+		problem.InternalServerError,
+		{Type: "unexpected-private-problem"},
 	} {
-		if got := searchPeerProblem(tc.upstream).Type; got != tc.want {
-			t.Errorf("peer problem %q = %q, want %q", tc.upstream.Type, got, tc.want)
+		if got := searchPeerProblem(upstream).Type; got != hubproblem.RegionUnavailableError.Type {
+			t.Errorf("peer problem %q = %q", upstream.Type, got)
 		}
 	}
 }

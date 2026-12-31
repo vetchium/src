@@ -9,6 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -32,11 +36,7 @@ func TestProjectionKeepsTheNewestChangeIntegration(t *testing.T) {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer owner.Close()
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +83,7 @@ func TestProjectionKeepsTheNewestChangeIntegration(t *testing.T) {
 	receiver := events.NewReceiver(events.ReceiverConfig{
 		Pool: app, TenantID: "sgp", Source: "mesh-api", Registry: registry,
 		Directory: orgHome{did: orgDID, tenant: "usa1"},
+		Shards:    orgShards(),
 	})
 	applied := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 	source := "usa1"
@@ -111,7 +112,9 @@ func TestProjectionKeepsTheNewestChangeIntegration(t *testing.T) {
 		}
 		return receiver.Receive(ctx, events.Event{
 			EventID: eventID, SourceTenantID: source,
-			Kind: federationspec.HubApplicationChangedKind,
+			SourceCountryShardID:      101,
+			DestinationCountryShardID: shardtest.Number,
+			Kind:                      federationspec.HubApplicationChangedKind,
 			Destination: events.Principal{
 				Type: directoryspec.PrincipalHubUser, DID: did,
 			},
@@ -136,6 +139,10 @@ func TestProjectionKeepsTheNewestChangeIntegration(t *testing.T) {
 	if got := deliver(1, hubspec.Applied, applied); got != federationspec.EventApplied {
 		t.Fatalf("first delivery = %s", got)
 	}
+	shardtest.RequireWritten(t, owner, shardtest.Number,
+		[]string{"hub_application_projections", "federation_inbox"},
+		`SELECT xmin::text FROM vetchium.federation_inbox
+        WHERE aggregate_id = $1`, aggregate)
 	withdrawnAt := applied.Add(time.Hour)
 	if got := deliver(2, hubspec.Withdrawn, withdrawnAt); got != federationspec.EventApplied {
 		t.Fatalf("second delivery = %s", got)
@@ -160,7 +167,15 @@ func TestProjectionKeepsTheNewestChangeIntegration(t *testing.T) {
 	}
 }
 
-// orgHome is a directory that homes one Org at one tenant.
+// orgShards is the table of a receiver in sgp whose sending Org, of number
+// 101, is in usa1.
+func orgShards() shardtest.Holders {
+	return shardtest.Holders{
+		101: "usa1", directoryspec.CountryShardID(shardtest.Number): "sgp",
+	}
+}
+
+// orgHome is a directory that homes one Org, of number 101, at one tenant.
 type orgHome struct {
 	did    pgtype.UUID
 	tenant string
@@ -168,13 +183,16 @@ type orgHome struct {
 
 func (h orgHome) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
 	if request.PrincipalType != directoryspec.PrincipalOrg ||
 		string(request.PrincipalDID) != dbvalue.FormatUUID(h.did) {
 		details := coordinatorproblem.DirectoryEntryNotFoundError
-		return directoryspec.ResolvePrincipalResponse{}, &details, nil
+		return directoryclient.PrincipalRoute{}, &details, nil
 	}
-	return directoryspec.ResolvePrincipalResponse{
-		HomeTenantID: directoryspec.TenantID(h.tenant), RoutingVersion: 1,
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			CountryShardID: 101,
+		},
+		HomeTenantID: directoryspec.TenantID(h.tenant),
 	}, nil, nil
 }

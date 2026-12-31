@@ -20,7 +20,7 @@ WITH counted AS (
         hub_user_did, created_on, created
     )
     VALUES (sqlc.arg(hub_user_did), sqlc.arg(day)::date, 1)
-    ON CONFLICT (hub_user_did, created_on) DO UPDATE
+    ON CONFLICT (hub_user_did, created_on, country_shard_id) DO UPDATE
     SET created = vetchium.hub_chat_request_creations.created + 1
     WHERE vetchium.hub_chat_request_creations.created
         < sqlc.arg(max_per_day)::integer
@@ -50,7 +50,7 @@ INSERT INTO vetchium.hub_chat_request_sends (
     hub_user_did, idempotency_key, created_on
 )
 VALUES (sqlc.arg(hub_user_did), sqlc.arg(idempotency_key), sqlc.arg(day)::date)
-ON CONFLICT (hub_user_did, idempotency_key) DO NOTHING;
+ON CONFLICT (hub_user_did, idempotency_key, country_shard_id) DO NOTHING;
 
 -- name: HubChatRequestSendRecorded :one
 SELECT EXISTS (
@@ -68,6 +68,7 @@ WITH pruned AS (
         SELECT s.hub_user_did, s.created_on
         FROM vetchium.hub_chat_request_creations AS s
         WHERE s.created_on < (now() AT TIME ZONE 'UTC')::date - 1
+          AND s.country_shard_id = sqlc.arg(country_shard_id)
         ORDER BY s.created_on, s.hub_user_did
         LIMIT sqlc.arg(batch_size)
     )
@@ -86,3 +87,8 @@ WITH pruned AS (
 )
 SELECT pruned.hub_user_did, (SELECT count(*) FROM audit) AS audit_rows
 FROM pruned;
+
+-- name: ListPrunableHubChatRequestCreationsShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_chat_request_creations
+WHERE created_on < (now() AT TIME ZONE 'UTC')::date - 1;

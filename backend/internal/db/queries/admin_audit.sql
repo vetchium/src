@@ -28,8 +28,7 @@ LEFT JOIN vetchium.org_users AS actor
     ON a.actor_type = 'org_user' AND a.actor_id = actor.org_user_id::text
 LEFT JOIN vetchium.org_users AS subject
     ON a.entity_type = 'org_user' AND a.entity_id = subject.org_user_id::text
-WHERE a.tenant_id = sqlc.arg(tenant_id)
-  AND a.entity_type NOT IN (
+WHERE a.entity_type NOT IN (
       'hub_email', 'org.email', 'housekeeping_batch'
   )
   AND (a.action LIKE 'hub.%' OR a.action LIKE 'org.%'

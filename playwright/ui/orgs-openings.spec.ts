@@ -15,7 +15,7 @@ import {
 } from "../lib/orgs-api.ts";
 import { accountMenu, editorSteps, openEditorStep } from "../lib/orgs-ui.ts";
 import { ORGS_PORTAL } from "../lib/portals.ts";
-import { chooseOption, chooseRegion } from "../lib/region-ui.ts";
+import { chooseOption } from "../lib/region-ui.ts";
 
 const completeContent: OpeningContent = {
   title: "Opening engineer",
@@ -61,7 +61,6 @@ async function signIn(
   await page.goto(`${ORGS_PORTAL}/login?domain=${user.domain}`);
   await page.getByLabel("Email address").fill(user.emailAddress);
   await page.getByLabel("Password", { exact: true }).fill(user.password);
-  await chooseRegion(page, "sgp");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(accountMenu(page)).toBeVisible();
 }
@@ -151,8 +150,8 @@ test("list filters and keyset pagination show only requested states", async ({
       });
       expect(response.status()).toBe(201);
     }
-    orgSQL(`INSERT INTO vetchium.org_openings (org_opening_id, org_did, opening_number, created_by)
-      SELECT gen_random_uuid(), o.org_did, 26, u.org_user_id FROM vetchium.orgs AS o
+    orgSQL(`INSERT INTO vetchium.org_openings (org_opening_id, org_did, opening_number, created_by, country_shard_id)
+      SELECT gen_random_uuid(), o.org_did, 26, u.org_user_id, o.country_shard_id FROM vetchium.orgs AS o
       JOIN vetchium.org_domains AS d ON d.org_did = o.org_did
       JOIN vetchium.org_users AS u ON u.org_did = o.org_did
       WHERE d.domain = '${org.domain}' AND u.email_address = '${org.emailAddress}'`);
@@ -465,8 +464,8 @@ test("invalid team addresses and a full quota get specific messages", async ({
     await expect(
       page.getByRole("heading", { name: "Hiring team and notes", level: 3 }),
     ).toBeVisible();
-    orgSQL(`INSERT INTO vetchium.org_openings (org_opening_id, org_did, opening_number, created_by)
-      SELECT gen_random_uuid(), o.org_did, n, u.org_user_id FROM vetchium.orgs AS o
+    orgSQL(`INSERT INTO vetchium.org_openings (org_opening_id, org_did, opening_number, created_by, country_shard_id)
+      SELECT gen_random_uuid(), o.org_did, n, u.org_user_id, o.country_shard_id FROM vetchium.orgs AS o
       JOIN vetchium.org_domains AS d ON d.org_did = o.org_did
       JOIN vetchium.org_users AS u ON u.org_did = o.org_did
       CROSS JOIN generate_series(1, 25) AS n WHERE d.domain = '${org.domain}' AND u.email_address = '${org.emailAddress}'`);

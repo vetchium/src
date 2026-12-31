@@ -30,10 +30,10 @@ export function buildRegions(value: unknown): {
       path.join(import.meta.dirname, "regions", `${environment}.json`),
       "utf8",
     ),
-  ) as { regions: { apiOrigin?: unknown }[] };
+  ) as { tenants: { apiOrigin?: unknown }[] };
   return {
     environment,
-    apiOrigins: table.regions.map((region) => String(region.apiOrigin)),
+    apiOrigins: table.tenants.map((region) => String(region.apiOrigin)),
   };
 }
 

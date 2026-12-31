@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient/directorytest"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
@@ -48,7 +50,7 @@ func (*queriesStub) AuthenticateHubSession(
 // directory resolves "other-handle" to otherDID and "my-handle" to callerDID.
 func directory(t *testing.T) *directoryclient.Client {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(
+	server := httptest.NewServer(directorytest.Handler(
 		func(w http.ResponseWriter, r *http.Request) {
 			var request directoryspec.ResolveProfileSlugRequest
 			_ = json.NewDecoder(r.Body).Decode(&request)
@@ -65,9 +67,11 @@ func directory(t *testing.T) *directoryclient.Client {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(directoryspec.ResolveProfileSlugResponse{
-				HubUserDID: hubspec.HubUserDID(did), Slug: request.Slug,
-				Kind: directoryspec.ProfileSlugKindHandle, HomeTenantID: "sgp",
-				RoutingVersion: 1,
+				HubUserDID:          hubspec.HubUserDID(did),
+				Slug:                request.Slug,
+				Kind:                directoryspec.ProfileSlugKindHandle,
+				CountryShardID:      directorytest.ShardOf("sgp"),
+				CountryShardVersion: 1,
 			})
 		}))
 	t.Cleanup(server.Close)

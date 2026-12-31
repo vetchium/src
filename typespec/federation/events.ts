@@ -1,11 +1,11 @@
 import {
+  type CountryShardID,
   isCommandID,
+  isCountryShardID,
   isPrincipalDID,
   isPrincipalType,
-  isTenantID,
   type PrincipalDID,
   type PrincipalType,
-  type TenantID,
 } from "../directory/directory.ts";
 import type { Details } from "../problem/details.ts";
 import { isCommandKind } from "./commands.ts";
@@ -30,29 +30,41 @@ export function isAggregateType(value: unknown): value is AggregateType {
   );
 }
 
-export interface DeliverEventRequest {
+/** What an event carries on both legs of its delivery. */
+export interface EventEnvelope {
   event_id: EventID;
   kind: EventKind;
+  source_country_shard_id: CountryShardID;
   destination_principal_type?: PrincipalType;
   destination_principal_did?: PrincipalDID;
-  /** Addresses a tenant instead of a principal; excludes the two principal
-   * fields. */
-  destination_tenant_id?: TenantID;
   aggregate_type: AggregateType;
   aggregate_id: string;
   aggregate_version: number;
   payload: Record<string, unknown>;
 }
 
-export function validateDeliverEventRequest(
-  request: DeliverEventRequest,
+export interface RelayEventRequest extends EventEnvelope {
+  /** Addresses a country_shard instead of a principal; excludes the two
+   * principal fields. */
+  destination_country_shard_id?: CountryShardID;
+}
+
+export interface DeliverEventRequest extends EventEnvelope {
+  /** Set for every event. The principal fields are both set for an event to
+   * one account. */
+  destination_country_shard_id: CountryShardID;
+}
+
+export function validateRelayEventRequest(
+  request: RelayEventRequest,
 ): string[] {
-  const fields: string[] = [];
-  if (!isEventID(request.event_id)) fields.push("event_id");
-  if (!isEventKind(request.kind)) fields.push("kind");
-  if (request.destination_tenant_id !== undefined) {
-    if (!isTenantID(request.destination_tenant_id)) {
-      fields.push("destination_tenant_id");
+  return validateEnvelope(request, (fields) => {
+    if (request.destination_country_shard_id === undefined) {
+      validatePrincipal(request, fields);
+      return;
+    }
+    if (!isCountryShardID(request.destination_country_shard_id)) {
+      fields.push("destination_country_shard_id");
     }
     if (request.destination_principal_type !== undefined) {
       fields.push("destination_principal_type");
@@ -60,11 +72,44 @@ export function validateDeliverEventRequest(
     if (request.destination_principal_did !== undefined) {
       fields.push("destination_principal_did");
     }
-  } else if (!isPrincipalType(request.destination_principal_type)) {
+  });
+}
+
+export function validateDeliverEventRequest(
+  request: DeliverEventRequest,
+): string[] {
+  return validateEnvelope(request, (fields) => {
+    if (!isCountryShardID(request.destination_country_shard_id)) {
+      fields.push("destination_country_shard_id");
+    }
+    if (
+      request.destination_principal_type !== undefined ||
+      request.destination_principal_did !== undefined
+    ) {
+      validatePrincipal(request, fields);
+    }
+  });
+}
+
+function validatePrincipal(request: EventEnvelope, fields: string[]): void {
+  if (!isPrincipalType(request.destination_principal_type)) {
     fields.push("destination_principal_type");
   } else if (!isPrincipalDID(request.destination_principal_did)) {
     fields.push("destination_principal_did");
   }
+}
+
+function validateEnvelope(
+  request: EventEnvelope,
+  destination: (fields: string[]) => void,
+): string[] {
+  const fields: string[] = [];
+  if (!isEventID(request.event_id)) fields.push("event_id");
+  if (!isEventKind(request.kind)) fields.push("kind");
+  if (!isCountryShardID(request.source_country_shard_id)) {
+    fields.push("source_country_shard_id");
+  }
+  destination(fields);
   if (!isAggregateType(request.aggregate_type)) fields.push("aggregate_type");
   const length = [...request.aggregate_id].length;
   if (length < 1 || length > 200 || request.aggregate_id.trim() === "") {
@@ -106,25 +151,41 @@ export function isEventDeliveryOutcome(
 
 export const MaxDeliverEvents = 100;
 
+export interface RelayEventsRequest {
+  events: RelayEventRequest[];
+}
+
 export interface DeliverEventsRequest {
   events: DeliverEventRequest[];
+}
+
+/** Names a field of an event as `events[i].field`. */
+export function validateRelayEventsRequest(
+  request: RelayEventsRequest,
+): string[] {
+  return validateEvents(request.events, validateRelayEventRequest);
 }
 
 /** Names a field of an event as `events[i].field`. */
 export function validateDeliverEventsRequest(
   request: DeliverEventsRequest,
 ): string[] {
+  return validateEvents(request.events, validateDeliverEventRequest);
+}
+
+function validateEvents<E>(
+  events: E[],
+  validate: (event: E) => string[],
+): string[] {
   if (
-    !Array.isArray(request.events) ||
-    request.events.length < 1 ||
-    request.events.length > MaxDeliverEvents
+    !Array.isArray(events) ||
+    events.length < 1 ||
+    events.length > MaxDeliverEvents
   ) {
     return ["events"];
   }
-  return request.events.flatMap((event, index) =>
-    validateDeliverEventRequest(event).map(
-      (field) => `events[${index}].${field}`,
-    ),
+  return events.flatMap((event, index) =>
+    validate(event).map((field) => `events[${index}].${field}`),
   );
 }
 

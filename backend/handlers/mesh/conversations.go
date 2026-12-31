@@ -9,7 +9,6 @@ import (
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	federationspec "github.com/vetchium/src/typespec/federation"
 	"github.com/vetchium/src/typespec/problem"
-	coordinatorproblem "github.com/vetchium/src/typespec/problem/global-coordinator"
 	orgsproblem "github.com/vetchium/src/typespec/problem/orgs"
 
 	"backend/internal/agencyconversations"
@@ -74,17 +73,14 @@ func PeerReadConversation(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		resolved, details, err := s.Directory.ResolvePrincipal(r.Context(),
-			directoryspec.ResolvePrincipalRequest{
-				PrincipalType: directoryspec.PrincipalHubUser,
-				PrincipalDID:  directoryspec.PrincipalDID(request.HubUserDID),
-			})
-		if err != nil || (details != nil &&
-			details.Type != coordinatorproblem.DirectoryEntryNotFoundError.Type) {
+		held, err := callerHolds(r.Context(), s, caller,
+			directoryspec.PrincipalHubUser,
+			directoryspec.PrincipalDID(request.HubUserDID))
+		if err != nil {
 			s.Problem(r.Context(), w, orgsproblem.TenantUnavailableError)
 			return
 		}
-		if details != nil || resolved.HomeTenantID != caller {
+		if !held {
 			s.Problem(r.Context(), w, orgsproblem.ConversationNotFoundError)
 			return
 		}

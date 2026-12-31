@@ -63,9 +63,24 @@ export const de = {
     twoFactor: "Zwei-Faktor-Authentifizierung",
     recoveryCodes: "Verbleibende Wiederherstellungscodes",
   },
+  location: {
+    germany: "Deutschland",
+    india: "Indien",
+    singapore: "Singapur",
+    "us-east": "USA Ost",
+  },
+  homeCountry: {
+    notice:
+      "Wir können Ihr Konto gerade nicht automatisch finden. Wählen Sie das Land, das Sie bei der Registrierung ausgewählt haben, und senden Sie erneut.",
+    country: "Bei der Registrierung ausgewähltes Land",
+    countryPlaceholder: "Land auswählen",
+    countryRequired:
+      "Wählen Sie das Land, das Sie bei der Registrierung ausgewählt haben.",
+    location: "Standort Ihrer Daten",
+    locationPlaceholder: "Standort auswählen",
+    locationRequired: "Wählen Sie den Standort Ihrer Daten.",
+  },
   region: {
-    label: "Region",
-    help: "Die Region, in der Sie sich registriert haben.",
     option: "{{country}}",
     sharedOption: "{{country}} ({{tenantId}})",
   },
@@ -107,22 +122,18 @@ export const de = {
     country: "Wohnsitzland",
     countryHelp:
       "In Ihrem Profil sichtbar. Sie können sich trotzdem weltweit bewerben.",
+    countryStorage:
+      "Das Land, in dem Sie wohnen, bestimmt, wo wir Ihr Konto und Ihr Profil speichern.",
     countryPlaceholder: "Land auswählen",
-    regionLabel: "Kontoregion",
-    regionHelp:
-      "Hier wird Ihr Konto gespeichert. Sie wählen sie bei der Anmeldung und können sie später nicht ändern.",
-    change: "Ändern",
-    changeRegionLabel: "Kontoregion ändern",
-    recommendedRegion: "{{region}} (empfohlen)",
+    location: "Standort Ihrer Daten",
+    stored: "Ihre Daten werden hier gespeichert: {{location}}.",
     noRegions: "In diesem Land ist noch keine Registrierung möglich.",
     action: "Link per E-Mail senden",
     sentTitle: "E-Mails prüfen",
     sentBody:
-      "Wenn <strong>{{email}}</strong> verwendet werden kann, ist ein Link zum Abschluss der Registrierung unterwegs.",
-    accountRegion: "Kontoregion: {{region}}",
-    resend: "Erneut senden",
-    resent: "Erneut gesendet. Nur der neueste Link funktioniert.",
-    differentEmail: "Andere E-Mail verwenden",
+      "Wir senden einen Link an <strong>{{email}}</strong>. Öffnen Sie ihn, um fortzufahren.",
+    sentHelp:
+      "Die E-Mail kann einige Minuten brauchen. Wenn sie nicht ankommt, sehen Sie im Spam-Ordner nach.",
     haveAccount: "Sie haben bereits ein Konto?",
     signin: "Anmelden",
     terms: "Allgemeine Geschäftsbedingungen",
@@ -131,7 +142,6 @@ export const de = {
     documentTitle: "Registrierung abschließen | Vetchium",
     title: "Passwort festlegen",
     deadLinkTitle: "Dieser Link funktioniert nicht",
-    description: "Kontoregion: {{region}}. Sie werden direkt angemeldet.",
     missingToken: "Dieser Registrierungslink ist unvollständig.",
     creatingFor: "Konto wird erstellt für <strong>{{email}}</strong>",
     loading: "Registrierungslink wird geladen",
@@ -145,9 +155,10 @@ export const de = {
       "Die Kontoerstellung wurde bereits mit einem anderen Passwort begonnen. Geben Sie dieses Passwort ein, um fortzufahren.",
     startAgain: "Registrierung neu beginnen",
     homedElsewhere: {
-      title: "Sie haben bereits ein Vetchium-Konto in {{region}}",
+      title:
+        "Sie haben bereits ein Vetchium-Konto für {{country}}, gespeichert am Standort {{location}}",
       description:
-        "Diese E-Mail-Adresse ist in einer anderen Vetchium-Region registriert. Melden Sie sich dort an.",
+        "Diese E-Mail-Adresse gehört bereits zu diesem Konto. Melden Sie sich stattdessen damit an.",
       action: "Zur Anmeldung",
     },
   },
@@ -227,11 +238,12 @@ export const de = {
     orgNotFound: "Diese Organisation gibt es auf Vetchium nicht mehr.",
     openingNotFound:
       "Diese Stelle wurde nicht gefunden. Sie wurde möglicherweise geschlossen oder entfernt.",
+    signupCountryNotAvailable:
+      "Dieser Standort nimmt für dieses Land keine Registrierungen an. Versuchen Sie es später erneut.",
     signupUnavailable:
-      "Diese Region nimmt derzeit keine Registrierungen aus Ihrem Land an. Wählen Sie eine andere Region.",
+      "Dieser Standort nimmt derzeit keine Registrierungen aus Ihrem Land an. Versuchen Sie es später erneut.",
     generic: "Ein Fehler ist aufgetreten. Versuchen Sie es erneut.",
-    invalidCredentials:
-      "Die E-Mail-Adresse oder das Passwort ist falsch, oder die falsche Region wurde ausgewählt.",
+    invalidCredentials: "Die E-Mail-Adresse oder das Passwort ist falsch.",
     userDisabled:
       "Dieses Konto wurde deaktiviert. Wenden Sie sich an Ihre Vetchium-Administration.",
     signupDomainNotAllowed:
@@ -1079,12 +1091,11 @@ export const de = {
     documentTitle: "Stellen | Vetchium",
     title: "Stellen",
     description:
-      "Finden Sie Stellen bei Organisationen jeweils einer Region, beginnend mit Ihrer eigenen.",
+      "Finden Sie Stellen bei Organisationen in allen Ländern, in denen Vetchium verfügbar ist.",
     keyword: "Suchbegriff",
     keywordPlaceholder: "Stellentitel oder Unternehmen",
     keywordLength: "Geben Sie 2 bis 200 Zeichen ein.",
     search: "Suchen",
-    region: "Region",
     moreFilters: "Weitere Filter",
     any: "Beliebig",
     anyTime: "Beliebiger Zeitraum",
@@ -1115,8 +1126,14 @@ export const de = {
     loading: "Stellen werden geladen",
     empty: "Keine Stellen entsprechen dieser Suche.",
     clearFilters: "Filter zurücksetzen",
-    regionUnavailable:
-      "Die Region {{region}} antwortet nicht. Versuchen Sie es später erneut oder wählen Sie eine andere Region.",
+    results: "Ergebnisse",
+    missingTitle: "Keine Antwort von {{locations}}",
+    missingDescription:
+      "Einige Stellen werden nicht angezeigt. Auch Stellen in anderen Ländern können fehlen.",
+    orgsMissing:
+      "Keine Antwort von {{locations}}. Einige Organisationen werden möglicherweise nicht vorgeschlagen.",
+    matchShared:
+      "Für die beste Übereinstimmung wird der Text Ihres idealen Jobs ohne Ihren Namen und Ihr Konto an alle Vetchium-Standorte gesendet.",
     sortBy: "Sortieren nach",
     sortNewest: "Neueste",
     sortMatch: "Beste Übereinstimmung mit meinem idealen Job",
@@ -1136,7 +1153,7 @@ export const de = {
     loading: "Bewerbungen werden geladen",
     back: "Alle Bewerbungen",
     otherRegion:
-      "Dieser Link gehört zu einem Konto in einer anderen Region. Melden Sie sich ab und in dieser Region an, um dessen Bewerbungen zu sehen.",
+      "Dieser Link gehört zu einem anderen Konto. Melden Sie sich ab und mit der E-Mail-Adresse dieses Kontos an, um dessen Bewerbungen zu sehen.",
     stillPending:
       "Das dauert länger als üblich. Ihre Anfrage bleibt erhalten; öffnen Sie diese Seite gleich noch einmal, um das Ergebnis zu sehen.",
     tabs: {

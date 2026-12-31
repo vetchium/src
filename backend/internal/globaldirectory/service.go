@@ -82,11 +82,11 @@ func (s *Service) ResolveProfileSlug(
 		)
 	}
 	return directoryspec.ResolveProfileSlugResponse{
-		HubUserDID:     hub.HubUserDID(dbvalue.FormatUUID(row.HubUserDid)),
-		Slug:           row.Slug,
-		Kind:           directoryspec.ProfileSlugKind(row.Kind),
-		HomeTenantID:   directoryspec.TenantID(row.HomeTenantID),
-		RoutingVersion: row.RoutingVersion,
+		HubUserDID:          hub.HubUserDID(dbvalue.FormatUUID(row.HubUserDid)),
+		Slug:                row.Slug,
+		Kind:                directoryspec.ProfileSlugKind(row.Kind),
+		CountryShardID:      directoryspec.CountryShardID(row.CountryShardID),
+		CountryShardVersion: row.CountryShardVersion,
 	}, nil
 }
 
@@ -95,12 +95,8 @@ func (s *Service) ReserveHubPrincipal(
 	request directoryspec.ReserveHubPrincipalRequest,
 ) (Outcome, error) {
 	return s.command(ctx, caller, reserveOperation, request.CommandID, request,
+		requestedShard(caller, request.CountryShardID),
 		func(q *sqlc.Queries) (hubMutation, *problem.Details, error) {
-			if request.HomeTenantID != caller {
-				return hubMutation{}, details(
-					coordinatorproblem.DirectoryCallerTenantMismatchError,
-				), nil
-			}
 			if directoryspec.DigestKeyID(s.digestKeyID) != request.DigestKeyID {
 				return hubMutation{}, details(
 					coordinatorproblem.DirectoryDigestKeyMismatchError,
@@ -114,7 +110,7 @@ func (s *Service) ReserveHubPrincipal(
 			commandID, _ := dbvalue.ParseUUID(string(request.CommandID))
 			row, err := q.ReserveHubPrincipal(
 				ctx, sqlc.ReserveHubPrincipalParams{
-					HubUserDid: did, HomeTenantID: string(request.HomeTenantID),
+					HubUserDid: did, CountryShardID: int32(request.CountryShardID),
 					CommandID: commandID,
 					ProvisioningExpiresAt: dbvalue.Timestamp(
 						request.ProvisioningExpiresAt,
@@ -152,7 +148,7 @@ func (s *Service) ReserveHubPrincipal(
 			}
 			response := principalResponse(
 				row.HubUserDid, row.Handle, row.ProfileAlias,
-				row.HomeTenantID, row.RoutingVersion, row.State,
+				row.CountryShardID, row.CountryShardVersion, row.State,
 			)
 			return changedMutation(
 				response, row.DirectoryVersion,
@@ -167,30 +163,11 @@ func (s *Service) ActivateHubPrincipal(
 	ctx context.Context, caller directoryspec.TenantID,
 	request directoryspec.ActivateHubPrincipalRequest,
 ) (Outcome, error) {
+	did, _ := dbvalue.ParseUUID(string(request.HubUserDID))
 	return s.command(ctx, caller, activateOperation, request.CommandID, request,
+		hubAccountShard(caller, did),
 		func(q *sqlc.Queries) (hubMutation, *problem.Details, error) {
-			did, _ := dbvalue.ParseUUID(string(request.HubUserDID))
-			principal, err := q.GetPrincipal(ctx, did)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return hubMutation{}, details(
-					coordinatorproblem.DirectoryStateConflictError,
-				), nil
-			}
-			if err != nil {
-				return hubMutation{}, nil, fmt.Errorf(
-					"get Hub principal for activation: %w", err,
-				)
-			}
-			if principal.HomeTenantID != string(caller) {
-				return hubMutation{}, details(
-					coordinatorproblem.DirectoryCallerTenantMismatchError,
-				), nil
-			}
-			activated, err := q.ActivateHubPrincipal(
-				ctx, sqlc.ActivateHubPrincipalParams{
-					HubUserDid: did, CallerTenantID: string(caller),
-				},
-			)
+			activated, err := q.ActivateHubPrincipal(ctx, did)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return hubMutation{}, details(
 					coordinatorproblem.DirectoryStateConflictError,
@@ -218,9 +195,10 @@ func (s *Service) SetHubAlias(
 	ctx context.Context, caller directoryspec.TenantID,
 	request directoryspec.SetHubAliasRequest,
 ) (Outcome, error) {
+	did, _ := dbvalue.ParseUUID(string(request.HubUserDID))
 	return s.command(ctx, caller, aliasOperation, request.CommandID, request,
+		hubAccountShard(caller, did),
 		func(q *sqlc.Queries) (hubMutation, *problem.Details, error) {
-			did, _ := dbvalue.ParseUUID(string(request.HubUserDID))
 			locked, err := q.LockPrincipalForAlias(ctx, did)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return hubMutation{}, details(
@@ -231,11 +209,6 @@ func (s *Service) SetHubAlias(
 				return hubMutation{}, nil, fmt.Errorf(
 					"lock Hub principal for alias: %w", err,
 				)
-			}
-			if locked.HomeTenantID != string(caller) {
-				return hubMutation{}, details(
-					coordinatorproblem.DirectoryCallerTenantMismatchError,
-				), nil
 			}
 			if locked.State != sqlc.VetchiumGlobalPrincipalStateActive {
 				return hubMutation{}, details(
@@ -353,11 +326,11 @@ type result[R any] struct {
 
 func (s *Service) command(
 	ctx context.Context, caller directoryspec.TenantID, operation string,
-	commandID directoryspec.CommandID, request any,
+	commandID directoryspec.CommandID, request any, account accountShard,
 	work func(*sqlc.Queries) (hubMutation, *problem.Details, error),
 ) (Outcome, error) {
 	outcome, err := runCommand(
-		ctx, s.pool, caller, operation, commandID, request, work,
+		ctx, s.pool, caller, operation, commandID, request, account, work,
 	)
 	return Outcome{
 		Status: outcome.status, Principal: outcome.body,
@@ -368,7 +341,7 @@ func (s *Service) command(
 func runCommand[R any](
 	ctx context.Context, pool *pgxpool.Pool,
 	caller directoryspec.TenantID, operation string,
-	commandID directoryspec.CommandID, request any,
+	commandID directoryspec.CommandID, request any, account accountShard,
 	work func(*sqlc.Queries) (mutation[R], *problem.Details, error),
 ) (result[R], error) {
 	requestJSON, err := json.Marshal(request)
@@ -389,10 +362,17 @@ func runCommand[R any](
 	if err := q.AcquireCommandLock(ctx, string(commandID)); err != nil {
 		return result[R]{}, fmt.Errorf("lock directory command: %w", err)
 	}
+	shardID, refused, err := account(ctx, q)
+	if err != nil {
+		return result[R]{}, err
+	}
+	if refused != nil {
+		return problemResult[R](*refused), nil
+	}
 	existing, err := q.GetCommandResult(ctx, id)
 	if err == nil {
 		if existing.Operation != operation ||
-			existing.CallerTenantID != string(caller) ||
+			existing.CallerCountryShardID != shardID ||
 			!bytes.Equal(existing.RequestDigest, digest[:]) {
 			return problemResult[R](problem.IdempotencyKeyConflictError), nil
 		}
@@ -425,7 +405,7 @@ func runCommand[R any](
 		}
 		outcome := problemResult[R](*expected)
 		if err := persistResult(
-			ctx, q, id, operation, caller, digest[:], outcome,
+			ctx, q, id, operation, shardID, digest[:], outcome,
 		); err != nil {
 			return result[R]{}, err
 		}
@@ -448,7 +428,7 @@ func runCommand[R any](
 		}
 	}
 	if err := persistResult(
-		ctx, commandQueries, id, operation, caller, digest[:], outcome,
+		ctx, commandQueries, id, operation, shardID, digest[:], outcome,
 	); err != nil {
 		_ = commandTx.Rollback(ctx)
 		return result[R]{}, err
@@ -514,7 +494,7 @@ func appendChangeRecords[R any](
 
 func persistResult[R any](
 	ctx context.Context, q *sqlc.Queries, commandID pgtype.UUID,
-	operation string, caller directoryspec.TenantID, digest []byte,
+	operation string, shardID int32, digest []byte,
 	outcome result[R],
 ) error {
 	body, err := encodeResult(outcome)
@@ -523,7 +503,7 @@ func persistResult[R any](
 	}
 	if err := q.InsertCommandResult(ctx, sqlc.InsertCommandResultParams{
 		CommandID: commandID, Operation: operation,
-		CallerTenantID: string(caller), RequestDigest: digest,
+		CallerCountryShardID: shardID, RequestDigest: digest,
 		ResponseStatus: int32(outcome.status), ResponseBody: body,
 	}); err != nil {
 		return fmt.Errorf("insert global directory command result: %w", err)
@@ -574,22 +554,22 @@ func commandResponse(
 		)
 	}
 	return principalResponse(
-		row.HubUserDid, row.Handle, row.ProfileAlias, row.HomeTenantID,
-		row.RoutingVersion, row.State,
+		row.HubUserDid, row.Handle, row.ProfileAlias, row.CountryShardID,
+		row.CountryShardVersion, row.State,
 	), nil
 }
 
 func principalResponse(
 	did pgtype.UUID, handle string, profileAlias pgtype.Text,
-	homeTenantID string, routingVersion int64,
+	shardID int32, shardVersion int64,
 	state sqlc.VetchiumGlobalPrincipalState,
 ) directoryspec.PrincipalCommandResponse {
 	response := directoryspec.PrincipalCommandResponse{
-		HubUserDID:     hub.HubUserDID(dbvalue.FormatUUID(did)),
-		Handle:         hub.HubHandle(handle),
-		HomeTenantID:   directoryspec.TenantID(homeTenantID),
-		RoutingVersion: routingVersion,
-		State:          directoryspec.PrincipalState(state),
+		HubUserDID:          hub.HubUserDID(dbvalue.FormatUUID(did)),
+		Handle:              hub.HubHandle(handle),
+		CountryShardID:      directoryspec.CountryShardID(shardID),
+		CountryShardVersion: shardVersion,
+		State:               directoryspec.PrincipalState(state),
 	}
 	if profileAlias.Valid {
 		value := directoryspec.HubAlias(profileAlias.String)
@@ -621,7 +601,7 @@ func isConstraintViolation(err error, code, constraint string) bool {
 		(constraint == "" || databaseError.ConstraintName == constraint)
 }
 
-// ResolvePrincipal returns the home tenant of an active Hub user or Org.
+// ResolvePrincipal returns the country_shard of an active Hub user or Org.
 func (s *Service) ResolvePrincipal(
 	ctx context.Context, request directoryspec.ResolvePrincipalRequest,
 ) (directoryspec.ResolvePrincipalResponse, error) {
@@ -629,8 +609,8 @@ func (s *Service) ResolvePrincipal(
 	if err != nil {
 		return directoryspec.ResolvePrincipalResponse{}, ErrNotFound
 	}
-	var homeTenantID string
-	var routingVersion int64
+	var shardID int32
+	var shardVersion int64
 	switch request.PrincipalType {
 	case directoryspec.PrincipalHubUser:
 		row, err := s.queries.ResolveHubPrincipal(ctx, did)
@@ -638,22 +618,22 @@ func (s *Service) ResolvePrincipal(
 			return directoryspec.ResolvePrincipalResponse{},
 				resolvePrincipalError(err)
 		}
-		homeTenantID, routingVersion = row.HomeTenantID, row.RoutingVersion
+		shardID, shardVersion = row.CountryShardID, row.CountryShardVersion
 	case directoryspec.PrincipalOrg:
 		row, err := s.queries.ResolveOrgPrincipal(ctx, did)
 		if err != nil {
 			return directoryspec.ResolvePrincipalResponse{},
 				resolvePrincipalError(err)
 		}
-		homeTenantID, routingVersion = row.HomeTenantID, row.RoutingVersion
+		shardID, shardVersion = row.CountryShardID, row.CountryShardVersion
 	default:
 		return directoryspec.ResolvePrincipalResponse{}, ErrNotFound
 	}
 	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType:  request.PrincipalType,
-		PrincipalDID:   directoryspec.PrincipalDID(dbvalue.FormatUUID(did)),
-		HomeTenantID:   directoryspec.TenantID(homeTenantID),
-		RoutingVersion: routingVersion,
+		PrincipalType:       request.PrincipalType,
+		PrincipalDID:        directoryspec.PrincipalDID(dbvalue.FormatUUID(did)),
+		CountryShardID:      directoryspec.CountryShardID(shardID),
+		CountryShardVersion: shardVersion,
 	}, nil
 }
 

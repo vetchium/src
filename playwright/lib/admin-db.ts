@@ -8,6 +8,7 @@ import {
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ciContainer } from "./ci-stack.ts";
+import { hubShardSQL, tenantShardSQL } from "./country-shard-sql.ts";
 import { type PsqlTarget, psqlSync } from "./psql-sessions.ts";
 
 const repositoryRoot = resolve(
@@ -327,10 +328,10 @@ export async function credentialRefreshPruneRace(): Promise<{
           now() - interval '2 hours', now() - interval '1 hour'
         FROM vetchium.admin_users WHERE email_address = 'race@example.test';
       INSERT INTO vetchium.idempotency_ledger (
-        operation, binding_id, idempotency_key, request_digest,
-        created_at, expires_at
+        country_shard_id, operation, binding_id, idempotency_key,
+        request_digest, created_at, expires_at
       ) VALUES (
-        'admin:race-probe', 'race-binding', 'e2e-race-probe-key-000001',
+        0, 'admin:race-probe', 'race-binding', 'e2e-race-probe-key-000001',
         decode(repeat('33', 32), 'hex'),
         now() - interval '2 hours', now() - interval '1 hour'
       );
@@ -351,9 +352,10 @@ export async function credentialRefreshPruneRace(): Promise<{
       DELETE FROM vetchium.idempotency_ledger
       WHERE operation = 'admin:race-probe';
       INSERT INTO vetchium.idempotency_ledger (
-        operation, binding_id, idempotency_key, request_digest, expires_at
+        country_shard_id, operation, binding_id, idempotency_key,
+        request_digest, expires_at
       ) VALUES (
-        'admin:race-probe', 'race-binding', 'e2e-race-probe-key-000001',
+        0, 'admin:race-probe', 'race-binding', 'e2e-race-probe-key-000001',
         decode(repeat('44', 32), 'hex'), now() + interval '1 hour'
       );
       SELECT '${marker}';
@@ -1169,10 +1171,11 @@ export function seedHubSession(tenant: TestTenant, hubUserDID: string): string {
   sqlScalarForTenant(
     tenant,
     `INSERT INTO vetchium.hub_sessions (
-       hub_user_did, session_token_hash, expires_at
+       hub_user_did, session_token_hash, expires_at, country_shard_id
      ) VALUES (
        ${sqlLiteral(hubUserDID)}::uuid, decode(${sqlLiteral(tokenHash)}, 'hex'),
-       now() + interval '1 hour'
+       now() + interval '1 hour',
+       ${hubShardSQL(`${sqlLiteral(hubUserDID)}::uuid`)}
      );`,
   );
   return sessionToken;
@@ -1202,27 +1205,27 @@ export function seedLiveHubEmailChange(
        INSERT INTO vetchium.federation_operations (
          operation_id, command_id, kind, target_authority, aggregate_id,
          owner_principal_type, owner_principal_id, idempotency_key,
-         request_digest, payload_bytes, expires_at
+         request_digest, payload_bytes, expires_at, country_shard_id
        ) VALUES (
          gen_random_uuid(), gen_random_uuid(), 'hub-account-email-change',
          'global-directory', ${did}, 'hub_user', ${did},
          ${sqlLiteral(options.idempotencyKey)},
          decode(${sqlLiteral(options.requestDigestHex)}, 'hex'),
-         ''::bytea, now() + interval '7 days'
+         ''::bytea, now() + interval '7 days', ${hubShardSQL(`${did}::uuid`)}
        )
        RETURNING operation_id
      )
      INSERT INTO vetchium.hub_account_email_changes (
        operation_id, hub_user_did, new_email_address, new_email_digest,
        old_email_digest, confirming_session_id, reserve_command_id,
-       finalize_command_id, abandon_command_id, not_after
+       finalize_command_id, abandon_command_id, not_after, country_shard_id
      )
      SELECT
        operation.operation_id, ${did}::uuid,
        'e2e+' || gen_random_uuid() || '@seeded-change.example.test',
        sha256(gen_random_uuid()::text::bytea), hub_user.email_digest,
        gen_random_uuid(), gen_random_uuid(), gen_random_uuid(),
-       gen_random_uuid(), ${options.notAfterSQL}
+       gen_random_uuid(), ${options.notAfterSQL}, hub_user.country_shard_id
      FROM operation
      CROSS JOIN vetchium.hub_users AS hub_user
      WHERE hub_user.hub_user_did = ${did}::uuid
@@ -1259,18 +1262,20 @@ export function seedActiveHubUser(
     tenant,
     `INSERT INTO vetchium.hub_users (
        hub_user_did, handle, email_address, email_digest, display_name,
-       password_hash, resident_country, hub_plan_oid, profile_alias
+       password_hash, resident_country, hub_plan_oid, profile_alias,
+       country_shard_id
      ) VALUES (
        ${sqlLiteral(hubUserDID)}::uuid, ${sqlLiteral(handle)},
        ${sqlLiteral(emailAddress)}, decode(${sqlLiteral(digest)}, 'hex'),
        ${sqlLiteral(displayName)}, 'not-a-real-hash', 'US', 'hub-free-tier',
-       ${profileAlias === undefined ? "NULL" : sqlLiteral(profileAlias)}
+       ${profileAlias === undefined ? "NULL" : sqlLiteral(profileAlias)},
+       ${tenantShardSQL(tenant)}
      );
      INSERT INTO vetchium.hub_sessions (
-       hub_user_did, session_token_hash, expires_at
+       hub_user_did, session_token_hash, expires_at, country_shard_id
      ) VALUES (
        ${sqlLiteral(hubUserDID)}::uuid, decode(${sqlLiteral(tokenHash)}, 'hex'),
-       now() + interval '1 hour'
+       now() + interval '1 hour', ${tenantShardSQL(tenant)}
      );`,
   );
   return { hubUserDID, handle, sessionToken };
@@ -1292,6 +1297,117 @@ export function hubUserDIDForHandle(
   );
   assertHubUserDID(did);
   return did;
+}
+
+// The country whose number each CI tenant's test accounts carry.
+const SHARD_COUNTRY: Record<string, string> = {
+  deu: "DE",
+  ind1: "IN",
+  sgp: "SG",
+  usa1: "US",
+};
+
+// Any country: no signup or test account uses the pair.
+const ABSENT_TENANT_COUNTRY = "AQ";
+
+const countryShardIDs = new Map<string, number>();
+
+/**
+ * The number of a tenant's test accounts in the global directory. A tenant
+ * that does not exist, which tests use for one that does not answer, gets its
+ * own number here.
+ */
+export function countryShardID(tenant: string): number {
+  const known = countryShardIDs.get(tenant);
+  if (known !== undefined) return known;
+  const country = SHARD_COUNTRY[tenant];
+  if (country === undefined) {
+    globalSQLScalar(`
+      SET session_replication_role = replica;
+      INSERT INTO vetchium.country_shards (data_country, tenant_id)
+      VALUES (${sqlLiteral(ABSENT_TENANT_COUNTRY)}, ${sqlLiteral(tenant)})
+      ON CONFLICT (data_country, tenant_id) DO NOTHING;
+      SET session_replication_role = DEFAULT;
+    `);
+  }
+  const id = Number(
+    globalSQLScalar(`
+      SELECT country_shard_id::text FROM vetchium.country_shards
+      WHERE data_country = ${sqlLiteral(country ?? ABSENT_TENANT_COUNTRY)}
+        AND tenant_id = ${sqlLiteral(tenant)};
+    `),
+  );
+  if (!Number.isInteger(id) || id < 101) {
+    throw new Error(`no country_shard for tenant ${tenant}`);
+  }
+  countryShardIDs.set(tenant, id);
+  return id;
+}
+
+export function removeTestCountryShards(): void {
+  const tenants = Object.keys(SHARD_COUNTRY).map(sqlLiteral).join(", ");
+  globalSQLScalar(`
+    SET session_replication_role = replica;
+    DELETE FROM vetchium.country_shards WHERE tenant_id NOT IN (${tenants});
+    SET session_replication_role = DEFAULT;
+  `);
+}
+
+/** The number of an account in its own tenant, or "" when it has no row. */
+function ownShard(
+  tenant: TestTenant,
+  kind: "hub" | "org",
+  did: string,
+): string {
+  const [table, key] =
+    kind === "hub" ? ["hub_users", "hub_user_did"] : ["orgs", "org_did"];
+  return sqlScalarForTenant(
+    tenant,
+    `SELECT country_shard_id FROM vetchium.${table}
+     WHERE ${key} = ${sqlLiteral(did)}::uuid`,
+  );
+}
+
+/** The number that a message about an existing account names. */
+export function accountCountryShardID(
+  tenant: TestTenant,
+  kind: "hub" | "org",
+  did: string,
+): number {
+  const own = ownShard(tenant, kind, did);
+  if (own === "") throw new Error(`no ${kind} account ${did} in ${tenant}`);
+  return Number(own);
+}
+
+/**
+ * Makes the directory say that an account lives in another tenant. An account
+ * never changes its number in the product, so this turns the trigger off.
+ */
+export function moveGlobalPrincipal(
+  kind: "hub" | "org",
+  did: string,
+  tenant: string,
+): void {
+  const key = kind === "hub" ? "hub_user_did" : "org_did";
+  // Back at its own tenant an account has its own number again, which need not
+  // be that of the tenant's default country.
+  const own =
+    tenant in SHARD_COUNTRY ? ownShard(tenant as TestTenant, kind, did) : "";
+  globalSQLScalar(`
+    SET session_replication_role = replica;
+    UPDATE vetchium.${kind}_principals
+    SET country_shard_id = ${own === "" ? countryShardID(tenant) : Number(own)}
+    WHERE ${key} = ${sqlLiteral(did)}::uuid;
+    SET session_replication_role = DEFAULT;
+  `);
+  // Tenants keep a looked-up number for ever, so drop the copies too.
+  for (const holder of Object.keys(SHARD_COUNTRY)) {
+    sqlScalarForTenant(
+      holder as TestTenant,
+      `DELETE FROM vetchium.account_country_shards
+       WHERE account_did = ${sqlLiteral(did)}::uuid`,
+    );
+  }
 }
 
 /**
@@ -1318,10 +1434,10 @@ export function seedGlobalHubPrincipal(
   }
   globalSQLScalar(`
     INSERT INTO vetchium.hub_principals (
-      hub_user_did, home_tenant_id, state, routing_version,
+      hub_user_did, country_shard_id, state,
       directory_version, provisioning_operation_id, activated_at
     ) VALUES (
-      ${sqlLiteral(hubUserDID)}, ${sqlLiteral(homeTenantID)}, 'active', 1, 1,
+      ${sqlLiteral(hubUserDID)}, ${countryShardID(homeTenantID)}, 'active', 1,
       gen_random_uuid(), now()
     );
     INSERT INTO vetchium.hub_profile_slugs (slug, hub_user_did, kind)
@@ -1376,10 +1492,12 @@ export function globalHubPrincipal(hubUserDID: string): {
   const value = globalSQLScalar(`
     SELECT json_build_object(
       'handle', slug.slug,
-      'homeTenantID', principal.home_tenant_id,
+      'homeTenantID', shard.tenant_id,
       'state', principal.state
     )::text
     FROM vetchium.hub_principals AS principal
+    JOIN vetchium.country_shards AS shard
+      ON shard.country_shard_id = principal.country_shard_id
     JOIN vetchium.hub_profile_slugs AS slug
       ON slug.hub_user_did = principal.hub_user_did
       AND slug.kind = 'handle'
@@ -1792,15 +1910,16 @@ export function hubSignupArtifactCounts(
 }
 
 /**
- * What a signup completion request committed. `apiAuditEvents` leaves out the
- * workers' saga retries, which add their own events on their own schedule.
+ * What a signup completion request committed. The workers resume the same
+ * operation on their own schedule and can take a step before the request does,
+ * so `auditActions` counts each action once, whichever of the two recorded it.
  */
 export function hubSignupCompletionArtifactCounts(
   emailAddress: string,
   key: string,
 ): {
   activeSignupRequests: number;
-  apiAuditEvents: number;
+  auditActions: number;
   hubUsers: number;
   idempotencyRows: number;
 } {
@@ -1811,25 +1930,26 @@ export function hubSignupCompletionArtifactCounts(
       (SELECT count(*) FROM vetchium.hub_signup_requests
         WHERE email_address = ${sqlLiteral(emailAddress)}
           AND active AND consumed_at IS NULL)::text || '|' ||
-      (SELECT count(*) FROM vetchium.audit_events
+      (SELECT count(DISTINCT action) FROM vetchium.audit_events
         WHERE idempotency_key = ${sqlLiteral(key)}
-          AND source = 'hub-api')::text || '|' ||
+          AND source IN ('hub-api', 'workers'))::text || '|' ||
       (SELECT count(*) FROM vetchium.hub_users
         WHERE email_address = ${sqlLiteral(emailAddress)})::text || '|' ||
       (SELECT count(*) FROM vetchium.idempotency_ledger
         WHERE idempotency_key = ${sqlLiteral(key)})::text;
   `);
-  const [activeSignupRequests, apiAuditEvents, hubUsers, idempotencyRows] =
-    value.split("|").map(Number);
+  const [activeSignupRequests, auditActions, hubUsers, idempotencyRows] = value
+    .split("|")
+    .map(Number);
   if (
     activeSignupRequests === undefined ||
-    apiAuditEvents === undefined ||
+    auditActions === undefined ||
     hubUsers === undefined ||
     idempotencyRows === undefined
   ) {
     throw new Error(`invalid Hub signup completion counts: ${value}`);
   }
-  return { activeSignupRequests, apiAuditEvents, hubUsers, idempotencyRows };
+  return { activeSignupRequests, auditActions, hubUsers, idempotencyRows };
 }
 
 /**
@@ -1857,7 +1977,9 @@ export function hubSignupCompletionState(
     SELECT COALESCE(
       (SELECT c.state::text || '|' || c.attempt_count::text || '|' ||
               coalesce(c.failure_reason, '') || '|' ||
-              coalesce(c.conflicting_home_tenant_id, '') || '|' ||
+              coalesce((SELECT s.tenant_id FROM vetchium.country_shards AS s
+                WHERE s.country_shard_id = c.conflicting_country_shard_id),
+                '') || '|' ||
               (EXISTS(
                 SELECT 1 FROM vetchium.hub_users AS u
                 WHERE u.email_address = r.email_address
@@ -2233,7 +2355,7 @@ export function seedPendingHubSignup(
   const hash = createHash("sha256").update(token).digest("hex");
   sqlScalarForTenant(
     tenant,
-    `INSERT INTO vetchium.hub_signup_requests (email_address, display_name, preferred_language, resident_country, token_hash, expires_at) VALUES (${sqlLiteral(emailAddress)}, 'Pending Signup', 'en-US', 'DE', decode('${hash}', 'hex'), now() + interval '10 minutes');`,
+    `INSERT INTO vetchium.hub_signup_requests (email_address, display_name, preferred_language, data_country, token_hash, expires_at, country_shard_id) VALUES (${sqlLiteral(emailAddress)}, 'Pending Signup', 'en-US', 'DE', decode('${hash}', 'hex'), now() + interval '10 minutes', ${tenantShardSQL(tenant)});`,
   );
 }
 
@@ -2333,10 +2455,12 @@ export function insertHubPosts(
   }
   sqlScalarForTenant(
     tenant,
-    `INSERT INTO vetchium.hub_posts (post_id, author_hub_user_did, kind, body)
+    `INSERT INTO vetchium.hub_posts (post_id, author_hub_user_did, kind, body,
+       country_shard_id)
      SELECT substr(md5(random()::text || n::text) ||
          md5(random()::text || n::text), 1, 40),
-       ${sqlLiteral(did)}::uuid, 'post', 'Filler ' || n
+       ${sqlLiteral(did)}::uuid, 'post', 'Filler ' || n,
+       ${hubShardSQL(`${sqlLiteral(did)}::uuid`)}
      FROM generate_series(1, ${count}) AS n;`,
   );
 }
@@ -2379,13 +2503,15 @@ export function insertHubReplyTexts(
     tenant,
     `INSERT INTO vetchium.hub_reply_texts (
        reply_id, author_hub_user_did, post_owner_hub_user_did,
-       post_owner_handle, post_owner_tenant_id, post_id, body, state)
+       post_owner_handle, post_owner_country_shard_id, post_id, body, state,
+       country_shard_id)
      SELECT substr(md5(random()::text || n::text) ||
          md5(random()::text || n::text), 1, 40),
-       ${sqlLiteral(did)}::uuid, gen_random_uuid(), 'filler', ${sqlLiteral(tenant)},
+       ${sqlLiteral(did)}::uuid, gen_random_uuid(), 'filler',
+       ${tenantShardSQL(tenant)},
        substr(md5(random()::text || n::text) ||
          md5(random()::text || n::text), 1, 40),
-       'Filler ' || n, 'live'
+       'Filler ' || n, 'live', ${hubShardSQL(`${sqlLiteral(did)}::uuid`)}
      FROM generate_series(1, ${count}) AS n;`,
   );
 }
@@ -2406,8 +2532,10 @@ export function insertHubFollowLog(
   }
   sqlScalarForTenant(
     tenant,
-    `INSERT INTO vetchium.hub_follow_log (hub_user_did, followed_at)
-     SELECT ${sqlLiteral(did)}::uuid, now() - interval '1 hour'
+    `INSERT INTO vetchium.hub_follow_log (hub_user_did, followed_at,
+       country_shard_id)
+     SELECT ${sqlLiteral(did)}::uuid, now() - interval '1 hour',
+       ${hubShardSQL(`${sqlLiteral(did)}::uuid`)}
      FROM generate_series(1, ${count});`,
   );
 }
@@ -2429,9 +2557,11 @@ export function insertHubFollowingCopies(
     tenant,
     `INSERT INTO vetchium.hub_relationship_copies (
        local_hub_user_did, remote_hub_user_did, remote_handle,
-       remote_tenant_id, follow_state, follow_seq, followed_at)
+       remote_country_shard_id, follow_state, follow_seq, followed_at,
+       country_shard_id)
      SELECT ${sqlLiteral(did)}::uuid, gen_random_uuid(), 'filler',
-       ${sqlLiteral(tenant)}, 'following', 1, now()
+       ${tenantShardSQL(tenant)}, 'following', 1, now(),
+       ${hubShardSQL(`${sqlLiteral(did)}::uuid`)}
      FROM generate_series(1, ${count});`,
   );
 }

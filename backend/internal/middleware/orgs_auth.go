@@ -28,6 +28,8 @@ type OrgIdentity struct {
 	// without a new sign-in.
 	Suspended   bool
 	Permissions []string
+	// CountryShardID is the Org's number, which writes of this request name.
+	CountryShardID int32
 }
 
 func orgAuthentication(
@@ -53,7 +55,8 @@ func orgAuthentication(
 				AuthenticatedAt: session.AuthenticatedAt.Time,
 				Suspended: session.OrgState ==
 					sqlc.VetchiumOrgStateSuspended,
-				Permissions: session.Permissions,
+				Permissions:    session.Permissions,
+				CountryShardID: session.CountryShardID,
 			}, nil
 		},
 		AuthenticatedAt: func(identity OrgIdentity) time.Time {

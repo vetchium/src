@@ -50,8 +50,8 @@ func (f *postsFixture) newReplyRow(
 	}
 	f.exec(fmt.Sprintf(`INSERT INTO vetchium.hub_post_replies
         (post_id, reply_id, parent_reply_id, author_hub_user_did, author_handle,
-         author_tenant_id, body, created_at)
-        VALUES ($1, $2, $3, $4, 'someone', 'sgp', 'words',
+         author_country_shard_id, body, created_at)
+        VALUES ($1, $2, $3, $4, 'someone', 103, 'words',
                 now() - interval '%s')`, ageText), post, id, parentArg, author)
 	return id
 }
@@ -96,18 +96,19 @@ func TestPurgeHubPostsRetiresThenDeletesIntegration(t *testing.T) {
 	oldPostReply := f.newReplyRow(oldPost, "", other.Bytes, oldAge)
 	oldPostQuote := f.newID()
 	f.exec(`INSERT INTO vetchium.hub_post_quotes (target_post_id,
-        quoter_hub_user_did, quoter_handle, quoter_tenant_id, quote_post_id)
-        VALUES ($1, $2, 'quoter', 'sgp', $3)`, oldPost, other, oldPostQuote)
+        quoter_hub_user_did, quoter_handle, quoter_country_shard_id,
+        quote_post_id)
+        VALUES ($1, $2, 'quoter', 103, $3)`, oldPost, other, oldPostQuote)
 
 	// An old quote of another user's post: its retirement tells that user.
 	oldQuote := f.newID()
 	quotedPost := f.newID()
 	f.exec(`INSERT INTO vetchium.hub_posts (post_id, author_hub_user_did, kind,
             body, quote_target_type, quote_owner_principal_type, quote_owner_did,
-            quote_owner_address, quote_owner_tenant_id, quote_target_id,
+            quote_owner_address, quote_owner_country_shard_id, quote_target_id,
             created_at)
         VALUES ($1, $2, 'quote', 'a quote', 'timeline_post', 'hub_user', $3,
-            'other', 'sgp', $4, now() - interval '`+oldAge+`')`,
+            'other', 103, $4, now() - interval '`+oldAge+`')`,
 		oldQuote, owner, other, quotedPost)
 	t.Cleanup(func() {
 		f.exec(`DELETE FROM vetchium.federation_outbox
@@ -260,10 +261,10 @@ func TestPurgeHubPostsRetiredRepeatEnqueuesUnrepeatedIntegration(t *testing.T) {
 	target := f.newID()
 	f.exec(`INSERT INTO vetchium.hub_posts (post_id, author_hub_user_did, kind,
             allow_replies, quote_target_type, quote_owner_principal_type,
-            quote_owner_did, quote_owner_address, quote_owner_tenant_id,
+            quote_owner_did, quote_owner_address, quote_owner_country_shard_id,
             quote_target_id, created_at)
         VALUES ($1, $2, 'repeat', false, 'timeline_post', 'hub_user', $3,
-            'other', 'sgp', $4, now() - interval '`+oldAge+`')`,
+            'other', 103, $4, now() - interval '`+oldAge+`')`,
 		oldRepeat, repeater, original, target)
 	t.Cleanup(func() {
 		f.exec(`DELETE FROM vetchium.federation_outbox WHERE aggregate_id = $1`, oldRepeat)

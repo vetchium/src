@@ -2,6 +2,13 @@ package orgs
 
 import "github.com/vetchium/src/typespec/problem"
 
+var DomainUnknownError = problem.Details{
+	Type:   "vetchium-problem-details/org-domain-unknown",
+	Title:  "Unknown Org domain",
+	Status: 404,
+	Detail: "No Org signs in with this domain",
+}
+
 var InvalidCredentialsError = problem.Details{
 	Type:   "vetchium-problem-details/org-invalid-credentials",
 	Title:  "Invalid Org credentials",

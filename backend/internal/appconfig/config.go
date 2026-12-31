@@ -18,7 +18,8 @@ import (
 	subscriptionspec "github.com/vetchium/src/typespec/hub/subscriptions"
 	orgsubscriptionspec "github.com/vetchium/src/typespec/orgs/subscriptions"
 
-	"backend/internal/regions"
+	"backend/internal/answercache"
+	"backend/internal/countrytable"
 )
 
 const defaultPath = "/etc/vetchium/config.json"
@@ -28,7 +29,8 @@ const defaultOrgsCredentialKeyPath = "/run/secrets/orgs_credential_key"
 const defaultIdentityDigestKeyPath = "/run/secrets/identity_digest_key"
 
 type Config struct {
-	SignupRegionsFile     string
+	CountryTableFile      string
+	CountryShards         CountryShards
 	TenantID              string
 	Env                   Environment
 	Database              Database
@@ -85,6 +87,17 @@ type AdminAPIServer struct {
 	SessionTTL time.Duration
 }
 
+// CountryShards configures the tenant's copy of the country_shards table.
+type CountryShards struct {
+	// RefreshTimer is how often the workers refresh the copy from the
+	// directory and the other processes reload it.
+	RefreshTimer time.Duration
+}
+
+type fileCountryShards struct {
+	RefreshTimer string `json:"refreshTimer"`
+}
+
 type Workers struct {
 	RetryBackoffLimit                  time.Duration
 	PruneAdminSessionsTimer            time.Duration
@@ -127,15 +140,29 @@ type Workers struct {
 }
 
 type HubAPIServer struct {
-	Signup               regions.Admission
+	Signup               countrytable.Admission
 	SessionTTL           time.Duration
 	RememberedSessionTTL time.Duration
 	PublicBaseURL        string
 	OfferedPlans         []subscriptionspec.Plan
+	OpeningSearchCache   OpeningSearchCache
 }
 
+// OpeningSearchCache bounds the answers of other tenants that each hub-api
+// process keeps in memory (agent-guides/openings.md).
+type OpeningSearchCache struct {
+	TTL      time.Duration
+	MaxBytes int
+}
+
+// The cache of a config that names none.
+const (
+	defaultOpeningSearchCacheTTL      = 5 * time.Minute
+	defaultOpeningSearchCacheMaxBytes = 32 << 20
+)
+
 type OrgsAPIServer struct {
-	Signup regions.Admission
+	Signup countrytable.Admission
 	// AllowSpecialUseDomains admits signups for names such as acme.test,
 	// which no public DNS can serve. Production leaves it false.
 	AllowSpecialUseDomains bool
@@ -259,7 +286,8 @@ const FederationEventLease = time.Minute
 type Server struct{}
 
 type fileConfig struct {
-	SignupRegionsFile     string                     `json:"signupRegionsFile"`
+	CountryTableFile      string                     `json:"countryTableFile"`
+	CountryShards         fileCountryShards          `json:"countryShards"`
 	TenantID              string                     `json:"tenantId"`
 	Env                   string                     `json:"env"`
 	Database              fileDatabase               `json:"database"`
@@ -382,20 +410,49 @@ type fileWorkers struct {
 }
 
 type fileHubAPIServer struct {
-	Signup               *regions.Admission `json:"signup"`
-	SessionTTL           string             `json:"sessionTTL"`
-	RememberedSessionTTL string             `json:"rememberedSessionTTL"`
-	PublicBaseURL        string             `json:"publicBaseURL"`
-	OfferedPlans         []string           `json:"offeredPlans"`
+	Signup               *countrytable.Admission `json:"signup"`
+	SessionTTL           string                  `json:"sessionTTL"`
+	RememberedSessionTTL string                  `json:"rememberedSessionTTL"`
+	PublicBaseURL        string                  `json:"publicBaseURL"`
+	OfferedPlans         []string                `json:"offeredPlans"`
+	OpeningSearchCache   *fileOpeningSearchCache `json:"openingSearchCache"`
+}
+
+type fileOpeningSearchCache struct {
+	TTL      string `json:"ttl"`
+	MaxBytes int    `json:"maxBytes"`
+}
+
+func parseOpeningSearchCache(raw *fileOpeningSearchCache) (OpeningSearchCache, error) {
+	if raw == nil {
+		return OpeningSearchCache{
+			TTL:      defaultOpeningSearchCacheTTL,
+			MaxBytes: defaultOpeningSearchCacheMaxBytes,
+		}, nil
+	}
+	ttl, err := positiveDuration("hubAPIServer.openingSearchCache.ttl", raw.TTL)
+	if err != nil {
+		return OpeningSearchCache{}, err
+	}
+	// A cached answer holds signed logo links, which must outlive it.
+	if ttl > answercache.MaxTTL {
+		return OpeningSearchCache{}, fmt.Errorf(
+			"hubAPIServer.openingSearchCache.ttl must be at most %s", answercache.MaxTTL)
+	}
+	if raw.MaxBytes <= 0 {
+		return OpeningSearchCache{}, fmt.Errorf(
+			"hubAPIServer.openingSearchCache.maxBytes must be positive")
+	}
+	return OpeningSearchCache{TTL: ttl, MaxBytes: raw.MaxBytes}, nil
 }
 
 type fileOrgsAPIServer struct {
-	Signup                 *regions.Admission `json:"signup"`
-	AllowSpecialUseDomains bool               `json:"allowSpecialUseDomains"`
-	SessionTTL             string             `json:"sessionTTL"`
-	SignupTTL              string             `json:"signupTTL"`
-	InvitationTTL          string             `json:"invitationTTL"`
-	PublicBaseURL          string             `json:"publicBaseURL"`
+	Signup                 *countrytable.Admission `json:"signup"`
+	AllowSpecialUseDomains bool                    `json:"allowSpecialUseDomains"`
+	SessionTTL             string                  `json:"sessionTTL"`
+	SignupTTL              string                  `json:"signupTTL"`
+	InvitationTTL          string                  `json:"invitationTTL"`
+	PublicBaseURL          string                  `json:"publicBaseURL"`
 }
 
 type fileOrgBilling struct {
@@ -553,11 +610,11 @@ func LoadFile(path string) (Config, error) {
 		err := fmt.Errorf("missing meshAPIServer")
 		return Config{}, configError(path, err)
 	}
-	// Every tenant program loads the region catalog from this path and refuses
+	// Every tenant program loads the country table from this path and refuses
 	// to start without it, so an absent setting is a configuration error rather
 	// than something to discover at boot.
 	if err := required(
-		"signupRegionsFile", raw.SignupRegionsFile,
+		"countryTableFile", raw.CountryTableFile,
 	); err != nil {
 		return Config{}, configError(path, err)
 	}
@@ -658,7 +715,7 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
-	admission := regions.Admission{Enabled: true}
+	admission := countrytable.Admission{Enabled: true}
 	if raw.HubAPIServer.Signup != nil {
 		admission = *raw.HubAPIServer.Signup
 	}
@@ -688,6 +745,10 @@ func LoadFile(path string) (Config, error) {
 		return Config{}, configError(path, err)
 	}
 	offeredPlans, err := parseOfferedPlans(raw.HubAPIServer.OfferedPlans)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	searchCache, err := parseOpeningSearchCache(raw.HubAPIServer.OpeningSearchCache)
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
@@ -815,6 +876,12 @@ func LoadFile(path string) (Config, error) {
 	}
 	expireChatRequestsTimer, err := positiveDuration(
 		"workers.expireChatRequestsTimer", raw.Workers.ExpireChatRequestsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
+	countryShardsRefreshTimer, err := positiveDuration(
+		"countryShards.refreshTimer", raw.CountryShards.RefreshTimer,
 	)
 	if err != nil {
 		return Config{}, configError(path, err)
@@ -999,9 +1066,12 @@ func LoadFile(path string) (Config, error) {
 	}
 
 	return Config{
-		SignupRegionsFile: raw.SignupRegionsFile,
-		TenantID:          raw.TenantID,
-		Env:               environment,
+		CountryTableFile: raw.CountryTableFile,
+		CountryShards: CountryShards{
+			RefreshTimer: countryShardsRefreshTimer,
+		},
+		TenantID: raw.TenantID,
+		Env:      environment,
 		Database: Database{
 			Host:           raw.Database.Host,
 			Port:           uint16(raw.Database.Port),
@@ -1081,6 +1151,7 @@ func LoadFile(path string) (Config, error) {
 			RememberedSessionTTL: rememberedSessionTTL,
 			PublicBaseURL:        hubBaseURL,
 			OfferedPlans:         offeredPlans,
+			OpeningSearchCache:   searchCache,
 		},
 		ObjectStorage: ObjectStorage{
 			PrivateBaseURL: privateObjectURL,
@@ -1297,7 +1368,7 @@ func parseSMTP(raw fileSMTP) (SMTP, error) {
 }
 
 func parseOrgsAPIServer(raw fileOrgsAPIServer) (OrgsAPIServer, error) {
-	admission := regions.Admission{Enabled: true}
+	admission := countrytable.Admission{Enabled: true}
 	if raw.Signup != nil {
 		admission = *raw.Signup
 	}

@@ -6,6 +6,7 @@ SELECT
     u.org_did,
     u.org_user_state,
     u.preferred_language,
+    u.country_shard_id,
     p.password_hash,
     (t.org_user_id IS NOT NULL)::boolean AS totp_enabled
 FROM vetchium.org_domains AS d
@@ -124,11 +125,18 @@ WHERE token_hash = $1
   AND consumed_at IS NULL
   AND expires_at > now();
 
+-- name: GetOrgLoginChallengeShard :one
+-- Read before the transaction of the second factor, which names this number.
+SELECT country_shard_id
+FROM vetchium.org_login_challenges
+WHERE token_hash = $1;
+
 -- name: GetOrgLoginChallenge :one
 SELECT
     c.org_login_challenge_id,
     c.org_user_id,
     t.secret_ciphertext,
+    t.country_shard_id,
     u.preferred_language
 FROM vetchium.org_login_challenges AS c
 JOIN vetchium.org_users AS u USING (org_user_id)
@@ -295,6 +303,7 @@ SELECT
     s.org_session_id,
     s.authenticated_at,
     o.org_state,
+    o.country_shard_id,
     ARRAY(
         SELECT e.permission
         FROM vetchium.org_effective_permissions AS e
@@ -308,6 +317,12 @@ WHERE s.session_token_hash = $1
   AND s.expires_at > now()
   AND u.org_user_state = 'active'
   AND o.org_state IN ('active', 'suspended');
+
+-- name: GetOrgSessionShard :one
+-- Signing out names the number of the session that it ends, expired or not.
+SELECT country_shard_id
+FROM vetchium.org_sessions
+WHERE session_token_hash = $1;
 
 -- name: DeleteOrgSessionByTokenHash :exec
 WITH deleted AS (

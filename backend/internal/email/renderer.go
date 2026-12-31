@@ -11,6 +11,10 @@ import (
 	texttemplate "text/template"
 	"time"
 
+	"golang.org/x/text/language"
+	"golang.org/x/text/language/display"
+
+	"github.com/vetchium/src/typespec/common"
 	"github.com/vetchium/src/typespec/hub"
 	"github.com/vetchium/src/typespec/orgs"
 )
@@ -19,7 +23,7 @@ type Kind string
 
 const (
 	Signup                        Kind = "signup"
-	SignupRegisteredElsewhere     Kind = "signup-registered-elsewhere"
+	SignupAlreadyRegistered       Kind = "signup-already-registered"
 	PasswordReset                 Kind = "password-reset"
 	ProfessionalEmailVerification Kind = "professional-email-verification"
 	SubscriptionEnding            Kind = "subscription-ending"
@@ -52,7 +56,7 @@ const (
 )
 
 var hubKinds = []Kind{
-	Signup, SignupRegisteredElsewhere, PasswordReset,
+	Signup, SignupAlreadyRegistered, PasswordReset,
 	ProfessionalEmailVerification, SubscriptionEnding,
 	EmailChangeVerification, EmailChanged,
 	AgencyMessageReceived, AgencyChatRequestReceived, AgencyChatRequestAccepted,
@@ -92,9 +96,13 @@ type TemplateData struct {
 	OrgName      string
 	OpeningTitle string
 
-	// RegionLabel names the tenant a signup-registered-elsewhere notice
-	// points the recipient at. Unused by every other kind.
-	RegionLabel string
+	// DataCountry and Location name the account of a signup-already-registered
+	// notice; Render gives the template their names. Unused by every other
+	// kind.
+	DataCountry  common.CountryCode
+	Location     string
+	CountryName  string
+	LocationName string
 
 	// AgencyName names the agency of an agency message or chat request
 	// notice. Unused by every other kind.
@@ -165,6 +173,16 @@ func (r *Renderer) Render(
 	if !ok {
 		return Message{}, fmt.Errorf("unsupported email kind %q", kind)
 	}
+	if kind == SignupAlreadyRegistered {
+		country, countryKnown := CountryName(locale, data.DataCountry)
+		location, locationKnown := LocationName(locale, data.Location)
+		if !countryKnown || !locationKnown {
+			return Message{}, fmt.Errorf(
+				"no %s name for %s at %q", locale, data.DataCountry, data.Location,
+			)
+		}
+		data.CountryName, data.LocationName = country, location
+	}
 	var subject bytes.Buffer
 	if err := set.subject.Execute(&subject, data); err != nil {
 		return Message{}, fmt.Errorf("render %s %s subject: %w", locale, kind, err)
@@ -216,4 +234,44 @@ func parseTemplateSet(
 		return templateSet{}, fmt.Errorf("parse %s HTML: %w", directory, err)
 	}
 	return templateSet{subject: subject, text: textBody, html: htmlBody}, nil
+}
+
+// A location is the slug of a tenant in the country table.
+var locationNames = map[string]map[string]string{
+	"en-US": {
+		"germany": "Germany", "india": "India",
+		"singapore": "Singapore", "us-east": "US East",
+	},
+	"de-DE": {
+		"germany": "Deutschland", "india": "Indien",
+		"singapore": "Singapur", "us-east": "USA Ost",
+	},
+	"ta": {
+		"germany": "ஜெர்மனி", "india": "இந்தியா",
+		"singapore": "சிங்கப்பூர்", "us-east": "அமெரிக்கா கிழக்கு",
+	},
+}
+
+// LocationName returns the display name of a location in an email's locale.
+func LocationName(locale, location string) (string, bool) {
+	name, ok := locationNames[locale][location]
+	return name, ok
+}
+
+// CountryName returns the display name of a country in an email's locale.
+func CountryName(locale string, country common.CountryCode) (string, bool) {
+	tag, err := language.Parse(locale)
+	if err != nil {
+		return "", false
+	}
+	region, err := language.ParseRegion(string(country))
+	if err != nil {
+		return "", false
+	}
+	names := display.Regions(tag)
+	if names == nil {
+		return "", false
+	}
+	name := names.Name(region)
+	return name, name != ""
 }

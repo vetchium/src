@@ -49,6 +49,10 @@ import type {
   SubmitInterviewFeedbackRequest,
 } from "typespec/orgs/applications/applications";
 import type {
+  FindOrgRequest,
+  FindOrgResponse,
+} from "typespec/orgs/auth/account_lookup";
+import type {
   LoginRequest,
   LoginResponse,
   ReauthenticateRequest,
@@ -513,6 +517,8 @@ export const orgsAPI = {
       "/complete-signup",
       { body, idempotencyKey, tenantId },
     ),
+  findOrg: (body: FindOrgRequest, tenantId: string, signal: AbortSignal) =>
+    apiRequest<FindOrgResponse>("/find-org", { body, tenantId, signal }),
   login: (body: LoginRequest, tenantId: string) =>
     apiRequest<LoginResponse>("/login", { body, tenantId }),
   verifyTFA: (

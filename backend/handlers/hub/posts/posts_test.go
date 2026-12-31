@@ -141,9 +141,10 @@ func listRepeat(id, original, ownerDID, handle string, at time.Time) postsspec.M
 		Type: postsspec.MeshPostListItemRepeat,
 		Repeat: &postsspec.MeshRepeatItem{
 			RepeatPostID: postsspec.PostID(id), CreatedAt: at,
-			OriginalOwnerHubUserDID: hubspec.HubUserDID(ownerDID),
-			OriginalOwnerHandle:     hubspec.HubHandle(handle),
-			OriginalOwnerTenantID:   "deu", OriginalPostID: postsspec.PostID(original),
+			OriginalOwnerHubUserDID:     hubspec.HubUserDID(ownerDID),
+			OriginalOwnerHandle:         hubspec.HubHandle(handle),
+			OriginalOwnerCountryShardID: 102,
+			OriginalPostID:              postsspec.PostID(original),
 		},
 	}
 }
@@ -158,7 +159,7 @@ func TestRepeatRefsNameTheOriginalsInItemOrder(t *testing.T) {
 	}
 	refs := repeatRefs(items)
 	if len(refs) != 2 || refs[0].QuotePostID != postsspec.PostID(timelineID("o1")) ||
-		refs[0].QuoterTenantID != "deu" || refs[0].QuoterHandle != "deu-author" ||
+		refs[0].QuoterCountryShardID != 102 || refs[0].QuoterHandle != "deu-author" ||
 		refs[1].QuotePostID != postsspec.PostID(timelineID("o2")) {
 		t.Fatalf("refs = %+v", refs)
 	}
@@ -197,7 +198,7 @@ func TestShapeListPostsKeepsOrderAndDropsMissingAndHiddenOriginals(t *testing.T)
 	}
 	posts, known := shapeListPosts(items, found,
 		map[pgtype.UUID]bool{hiddenDID: true}, "profile",
-		userLocation{did: timelineViewerDID, tenant: "sgp"})
+		userLocation{did: timelineViewerDID, tenant: "sgp"}, testShards(t).Tenant)
 	order := []string{}
 	for _, post := range posts {
 		order = append(order, string(post.PostID))

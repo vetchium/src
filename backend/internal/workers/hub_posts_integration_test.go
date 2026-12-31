@@ -16,6 +16,8 @@ import (
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/postid"
+	"backend/internal/shardtest"
+	"backend/internal/shardtx"
 )
 
 // postsFixture holds the pools and the rows one test seeds; its cleanup
@@ -35,11 +37,7 @@ func newPostsFixture(t *testing.T) *postsFixture {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +72,8 @@ func newPostsFixture(t *testing.T) *postsFixture {
 func (f *postsFixture) worker() *Worker {
 	return &Worker{
 		queries: sqlc.New(f.app), hubPostDB: f.app, tenantID: "sgp",
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		write: poolWrite[sqlc.Querier](f.app),
+		log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
 
@@ -141,9 +140,9 @@ func (f *postsFixture) newReplyText(
 	}
 	if !pending {
 		f.exec(`INSERT INTO vetchium.hub_reply_texts (reply_id, author_hub_user_did,
-                post_owner_hub_user_did, post_owner_handle, post_owner_tenant_id,
-                post_id, body, state)
-            VALUES ($1, $2, $3, 'owner', 'sgp', $4, 'words', 'live')`,
+                post_owner_hub_user_did, post_owner_handle,
+                post_owner_country_shard_id, post_id, body, state)
+            VALUES ($1, $2, $3, 'owner', 103, $4, 'words', 'live')`,
 			id, author, owner, post)
 		return id
 	}
@@ -163,9 +162,9 @@ func (f *postsFixture) newReplyText(
 		operation, commandID, post, dbvalue.FormatUUID(author),
 		"reaper-"+dbvalue.FormatUUID(operation), expiry, owner)
 	f.exec(`INSERT INTO vetchium.hub_reply_texts (reply_id, author_hub_user_did,
-            post_owner_hub_user_did, post_owner_handle, post_owner_tenant_id,
-            post_id, operation_id, body, state)
-        VALUES ($1, $2, $3, 'owner', 'sgp', $4, $5, 'words', 'pending')`,
+            post_owner_hub_user_did, post_owner_handle,
+            post_owner_country_shard_id, post_id, operation_id, body, state)
+        VALUES ($1, $2, $3, 'owner', 103, $4, $5, 'words', 'pending')`,
 		id, author, owner, post, operation)
 	t := f.t
 	t.Cleanup(func() {
@@ -226,26 +225,26 @@ func TestCleanRemovedHubPostsPagesAuthorsIntegration(t *testing.T) {
 	post := f.newPost(owner, true)
 	const authors = 250
 	f.exec(`INSERT INTO vetchium.hub_post_replies (post_id, reply_id, author_hub_user_did,
-            author_handle, author_tenant_id, body)
+            author_handle, author_country_shard_id, body)
         SELECT $1, md5(i::text || $1) || substr(md5($1 || i::text), 1, 8),
             ('01987aef-1234-7abc-8abc-' || lpad(i::text, 12, '0'))::uuid,
-            'replier', 'sgp', 'copy'
+            'replier', 103, 'copy'
         FROM generate_series(1, $2::int) AS i`, post, authors)
 	// A second reply by the first author, and an author who removed their
 	// reply: only the first author is enqueued, once.
 	f.exec(`INSERT INTO vetchium.hub_post_replies (post_id, reply_id, author_hub_user_did,
-            author_handle, author_tenant_id, body)
+            author_handle, author_country_shard_id, body)
         VALUES ($1, 'aaaaaaaaaaaaaaaaaaaazzzzzzzzzzzzzzzzzzzz',
-            '01987aef-1234-7abc-8abc-000000000001', 'replier', 'sgp', 'copy')`, post)
+            '01987aef-1234-7abc-8abc-000000000001', 'replier', 103, 'copy')`, post)
 	f.exec(`INSERT INTO vetchium.hub_post_replies (post_id, reply_id, author_hub_user_did,
-            author_handle, author_tenant_id, state)
+            author_handle, author_country_shard_id, state)
         VALUES ($1, 'bbbbbbbbbbbbbbbbbbbbyyyyyyyyyyyyyyyyyyyy',
-            '01987aef-1234-7abc-8abc-0000000009ff', 'replier', 'sgp',
+            '01987aef-1234-7abc-8abc-0000000009ff', 'replier', 103,
             'author_removed')`, post)
 	f.exec(`INSERT INTO vetchium.hub_post_replies (post_id, reply_id, author_hub_user_did,
-            author_handle, author_tenant_id, body)
+            author_handle, author_country_shard_id, body)
         VALUES ($1, 'cccccccccccccccccccckkkkkkkkkkkkkkkkkkkk',
-            '01987aef-1234-7abc-8abc-000000000fff', 'replier', 'sgp', 'copy')`, live)
+            '01987aef-1234-7abc-8abc-000000000fff', 'replier', 103, 'copy')`, live)
 	t.Cleanup(func() {
 		f.exec(`DELETE FROM vetchium.federation_outbox
             WHERE aggregate_id IN ($1, $2)`, post, live)
@@ -311,10 +310,10 @@ func TestCleanRemovedHubPostsResumesAfterTheCursorIntegration(t *testing.T) {
 	owner := f.newUser()
 	post := f.newPost(owner, true)
 	f.exec(`INSERT INTO vetchium.hub_post_replies (post_id, reply_id, author_hub_user_did,
-            author_handle, author_tenant_id, body)
+            author_handle, author_country_shard_id, body)
         SELECT $1, md5(i::text || $1) || substr(md5($1 || i::text), 1, 8),
             ('01987aef-1234-7abc-8abc-' || lpad(i::text, 12, '0'))::uuid,
-            'replier', 'sgp', 'copy'
+            'replier', 103, 'copy'
         FROM generate_series(1, 150) AS i`, post)
 	// A crash left the cursor after the first 100 authors.
 	f.exec(`UPDATE vetchium.hub_posts
@@ -325,7 +324,7 @@ func TestCleanRemovedHubPostsResumesAfterTheCursorIntegration(t *testing.T) {
 	})
 	// Only the authors after the cursor are enqueued, in one commit that
 	// does not finish the post.
-	if done, err := f.worker().cleanHubPostPage(f.ctx, post); err != nil || done {
+	if done, err := f.worker().cleanHubPostPage(f.ctx, shardtest.Number, post); err != nil || done {
 		t.Fatalf("page = %v, %v", done, err)
 	}
 	if got := f.scalar(`SELECT count(*)::text FROM vetchium.federation_outbox
@@ -341,9 +340,9 @@ func TestCleanRemovedHubPostsDeletesRepeatRowsIntegration(t *testing.T) {
 	other := f.newPost(owner, true)
 	for _, target := range []string{post, other} {
 		f.exec(`INSERT INTO vetchium.hub_post_repeats (target_post_id,
-                repeater_hub_user_did, repeater_handle, repeater_tenant_id,
-                repeat_post_id)
-            SELECT $1, $2, 'repeater', 'sgp',
+                repeater_hub_user_did, repeater_handle,
+                repeater_country_shard_id, repeat_post_id)
+            SELECT $1, $2, 'repeater', 103,
                 substr(md5($1 || i::text), 1, 20) || substr(md5(i::text || $1), 1, 20)
             FROM generate_series(1, 1500) AS i`, target, owner)
 	}
@@ -365,5 +364,67 @@ func TestCleanRemovedHubPostsDeletesRepeatRowsIntegration(t *testing.T) {
         WHERE action = 'hub.post.cleanup-committed' AND entity_id = $1
           AND payload ->> 'step' = 'repeats'`, post); got != "2" {
 		t.Fatalf("repeat cleanup commits = %s", got)
+	}
+}
+
+// A reply that was in flight when its post was removed commits afterwards,
+// since removal takes no lock that the reply's insert waits for; the cleanup
+// still removes it (PST-RPL-013).
+func TestCleanupRemovesAReplyCommittedAfterTheRemovalIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	owner, author := f.newUser(), f.newUser()
+	post := f.newPost(owner, false)
+	replyID, err := postid.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	replying, err := shardtx.Begin(f.ctx, f.app, shardtest.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = replying.Rollback(f.ctx) }()
+	q := sqlc.New(replying)
+	row, err := q.InsertHubPostReply(f.ctx, sqlc.InsertHubPostReplyParams{
+		PostID: post, ReplyID: replyID, AuthorHubUserDid: author,
+		AuthorHandle: "abcdefgh-12345678901", AuthorCountryShardID: shardtest.Number,
+		Body: pgtype.Text{String: "late", Valid: true},
+	})
+	if err != nil || row.Inserted != 1 {
+		t.Fatalf("reply = %+v, %v", row, err)
+	}
+	if err := q.InsertHubPostAuditEvent(f.ctx, sqlc.InsertHubPostAuditEventParams{
+		TenantID: "sgp", Action: "hub.post.reply-registered",
+		EntityType: "hub_post", EntityID: post, ActorType: "hub_user",
+		ActorID: dbvalue.FormatUUID(author), SubjectHubUserDid: owner,
+		Source: "hub-api", Payload: []byte(`{}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := shardtx.Statement(f.ctx, f.app, shardtest.Number,
+		func(q *sqlc.Queries) (sqlc.RemoveHubPostRow, error) {
+			return q.RemoveHubPost(f.ctx, sqlc.RemoveHubPostParams{
+				PostID: post, AuthorHubUserDid: owner, TenantID: "sgp",
+			})
+		})
+	if err != nil || removed.RemovedRows != 1 {
+		t.Fatalf("removal = %+v, %v", removed, err)
+	}
+	if err := replying.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`UPDATE vetchium.hub_posts SET removed_at = now() - interval '2 minutes'
+        WHERE post_id = $1`, post)
+
+	if err := f.worker().cleanRemovedHubPosts(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_post_replies
+        WHERE post_id = $1`, post); got != "0" {
+		t.Fatalf("replies left = %s", got)
+	}
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.federation_outbox
+        WHERE aggregate_id = $1 AND destination_principal_did = $2`,
+		post, author); got != "1" {
+		t.Fatalf("hub-post-removed events = %s", got)
 	}
 }

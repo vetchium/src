@@ -36,7 +36,7 @@ import {
   withProvider,
 } from "../lib/orgs-marketplace.ts";
 
-// A second sgp API process whose region catalog also names `gone`, a tenant
+// A second sgp API process whose country table also names `gone`, a tenant
 // that never answers.
 const unavailableOrigin = "http://127.0.0.1:18084";
 
@@ -814,7 +814,7 @@ test("Listing search merges regions in name order and paginates", async ({
                 provider: {
                   domain: sgp.org.domain,
                   display_name: `${token} Alpha`,
-                  country: "SG",
+                  country: sgp.org.dataCountry,
                 },
                 capability: "background_check",
                 headline: `${token} sgp checks`,
@@ -1135,7 +1135,7 @@ test("Listing detail reads local and remote providers", async ({ request }) => {
               provider: {
                 domain: target.org.domain,
                 display_name: `${token} ${target === local ? "Local" : "Remote"}`,
-                country: "SG",
+                country: target.org.dataCountry,
               },
               capability: "background_check",
               description: "We run **structured** interviews.",

@@ -13,7 +13,7 @@ import {
 } from "../lib/admin-db.ts";
 import { MAILPIT_ORIGIN } from "../lib/hub-api.ts";
 import { stubSignupDetails } from "../lib/hub-ui-stubs.ts";
-import { emailedLinkToken, HUB_PORTAL } from "../lib/portals.ts";
+import { emailedLinkToken, HUB_PORTAL, linkPlace } from "../lib/portals.ts";
 import {
   chooseOption,
   cleanupBrowserIdempotency,
@@ -36,20 +36,25 @@ async function chooseResidentCountry(page: Page, country: string) {
   await expect(visibleDropdown(page)).toHaveCount(0);
 }
 
-function regionSummary(page: Page) {
-  return page.getByTestId("signup-region");
+function storage(page: Page) {
+  return page.getByTestId("signup-location");
 }
 
-function accountRegion(page: Page) {
-  return page.getByRole("combobox", { name: "Account region" });
+function storedIn(place: string) {
+  return `Your data will be stored in ${place}.`;
 }
 
-function changeRegion(page: Page) {
-  return page.getByRole("button", { name: "Change account region" }).click();
+function dataLocation(page: Page) {
+  return page.getByRole("combobox", { name: "Location of your data" });
 }
 
-async function expectOfferedRegions(page: Page, labels: string[]) {
-  await accountRegion(page).click();
+/** The value the location field shows; its options render outside `main`. */
+function chosenLocation(page: Page, label: string) {
+  return page.getByRole("main").getByTitle(label, { exact: true });
+}
+
+async function expectOfferedLocations(page: Page, labels: string[]) {
+  await dataLocation(page).click();
   await expect(
     visibleDropdown(page).locator(".ant-select-item-option"),
   ).toHaveText(labels);
@@ -57,35 +62,33 @@ async function expectOfferedRegions(page: Page, labels: string[]) {
   await expect(visibleDropdown(page)).toHaveCount(0);
 }
 
-test("signup fills the region from the resident country and offers only the regions its table admits", async ({
+test("signup states where the chosen country's data is stored, and asks only when it has two locations", async ({
   page,
 }) => {
   const hosts = recordRegionalAPIHosts(page);
   await page.goto(`${HUB_PORTAL}/signup`);
-  await expect(regionSummary(page)).toHaveCount(0);
-  await expect(accountRegion(page)).toHaveCount(0);
+  await expect(storage(page)).toHaveCount(0);
+  await expect(dataLocation(page)).toHaveCount(0);
 
-  // deu recommends itself for Germany but keeps Hub signup closed in CI.
+  // Only deu holds Germany, and CI keeps its Hub signup closed.
   await chooseResidentCountry(page, "Germany");
-  await expect(regionSummary(page)).toHaveText("India");
-  await changeRegion(page);
-  await expectOfferedRegions(page, ["India", "Singapore", "United States"]);
-  await chooseOption(page, accountRegion(page), "United States");
+  await expect(
+    page.getByText("Signup isn't open in this country yet."),
+  ).toBeVisible();
+  await expect(storage(page)).toHaveCount(0);
 
-  // Another country starts again from its own recommendation.
-  await chooseResidentCountry(page, "Singapore");
-  await expect(accountRegion(page)).toHaveCount(0);
-  await expect(regionSummary(page)).toHaveText("Singapore");
-  await changeRegion(page);
-  await expectOfferedRegions(page, [
-    "India",
-    "Singapore (recommended)",
-    "United States",
-  ]);
+  // Two tenants hold Canada in CI; the table lists the preferred one first.
+  await chooseResidentCountry(page, "Canada");
+  await expect(chosenLocation(page, "US East")).toBeVisible();
+  await expect(storage(page)).toHaveCount(0);
+  await expectOfferedLocations(page, ["US East", "Singapore"]);
+  await chooseOption(page, dataLocation(page), "Singapore");
+  await expect(chosenLocation(page, "Singapore")).toBeVisible();
 
-  // A country without a recommendation gets the table default.
-  await chooseResidentCountry(page, "Brazil");
-  await expect(regionSummary(page)).toHaveText("Singapore");
+  // A country with one tenant states its location and asks nothing.
+  await chooseResidentCountry(page, "India");
+  await expect(dataLocation(page)).toHaveCount(0);
+  await expect(storage(page)).toHaveText(storedIn("India"));
   expect(hosts).toEqual([]);
 });
 
@@ -104,7 +107,7 @@ for (const path of [
     await expect(page.getByRole("textbox", { name: "Your name" })).toHaveValue(
       "",
     );
-    await expect(regionSummary(page)).toHaveCount(0);
+    await expect(storage(page)).toHaveCount(0);
     expect(hosts).toEqual([]);
   });
 }
@@ -121,16 +124,15 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
   const completionKeys: string[] = [];
   let token: string | undefined;
   try {
-    seedHubSignupDomain(domain, "usa1");
+    seedHubSignupDomain(domain, "sgp");
     await page.goto(`${HUB_PORTAL}/signup`);
     const hosts = recordRegionalAPIHosts(page);
     await page
       .getByRole("textbox", { name: "Your name" })
       .fill("Region Signup");
     await page.getByRole("textbox", { name: "Email", exact: true }).fill(email);
-    await chooseResidentCountry(page, "Germany");
-    await changeRegion(page);
-    await chooseOption(page, accountRegion(page), "United States");
+    await chooseResidentCountry(page, "Canada");
+    await chooseOption(page, dataLocation(page), "Singapore");
     // Nothing typed is sent, or put in the URL, before submit.
     expect(hosts).toEqual([]);
     await expect(page).toHaveURL(`${HUB_PORTAL}/signup`);
@@ -140,15 +142,12 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
     const signupRequest = await sent;
     signupKeys.push(signupRequest.headers()["idempotency-key"] ?? "");
     expect(signupRequest.url()).toBe(
-      "http://usa1.api.vetchium.localhost/api/hub/request-signup",
+      "http://sgp.api.vetchium.localhost/api/hub/request-signup",
     );
     await expect(
       page.getByRole("heading", { name: "Check your email" }),
     ).toBeFocused();
-    await expect(
-      page.getByText("Account region: United States", { exact: true }),
-    ).toBeVisible();
-    expect(new Set(hosts)).toEqual(new Set(["usa1.api.vetchium.localhost"]));
+    expect(new Set(hosts)).toEqual(new Set(["sgp.api.vetchium.localhost"]));
 
     const mailbox = `${MAILPIT_ORIGIN}/view/latest.txt?query=${encodeURIComponent(
       `to:${email}`,
@@ -159,14 +158,15 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
         async () => {
           const mail = await request.get(mailbox);
           text = mail.ok() ? await mail.text() : "";
-          return emailedLinkToken(text, "/complete-signup", "usa1");
+          return emailedLinkToken(text, "/complete-signup", "sgp");
         },
         { timeout: 15_000 },
       )
       .toMatch(/^[0-9a-f]{64}$/);
-    token = emailedLinkToken(text, "/complete-signup", "usa1");
+    token = emailedLinkToken(text, "/complete-signup", "sgp");
+    const place = linkPlace("sgp", "CA");
     expect(text).toContain(
-      `${HUB_PORTAL}/complete-signup?region=usa1&token=${token}`,
+      `${HUB_PORTAL}/complete-signup?${place}&token=${token}`,
     );
 
     // The emailed link alone decides the completion and sign-in region,
@@ -178,16 +178,12 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
         completionKeys.push(sentRequest.headers()["idempotency-key"] ?? "");
       }
     });
-    await link.goto(`${HUB_PORTAL}/complete-signup?region=usa1&token=${token}`);
-    await expect(
-      link.getByText(
-        "Account region: United States. You'll be signed in right away.",
-      ),
-    ).toBeVisible();
+    await link.goto(`${HUB_PORTAL}/complete-signup?${place}&token=${token}`);
     await expect(
       link.getByText(`Creating account for ${email}`, { exact: true }),
     ).toBeVisible();
     await link.getByLabel("Password", { exact: true }).fill(password);
+    await link.getByLabel("Confirm password").fill(password);
     const login = link.waitForRequest("**/api/hub/login");
     await link.getByRole("button", { name: "Create account" }).click();
     expect((await login).postDataJSON() satisfies LoginRequest).toEqual({
@@ -199,72 +195,68 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
       link.getByRole("heading", { name: "Welcome, Region Signup" }),
     ).toBeVisible({ timeout: 15_000 });
     await expect(link).toHaveURL(`${HUB_PORTAL}/`);
-    expect(new Set(linkHosts)).toEqual(
-      new Set(["usa1.api.vetchium.localhost"]),
-    );
-
-    // Signup's own sign-in does not preselect the next sign-in's region.
-    const other = await context.newPage();
-    await other.goto(`${HUB_PORTAL}/login`);
-    await expect(other.getByRole("button", { name: "Sign in" })).toBeDisabled();
+    expect(new Set(linkHosts)).toEqual(new Set(["sgp.api.vetchium.localhost"]));
   } finally {
-    cleanupBrowserIdempotency("usa1", "hub:request-signup", signupKeys);
+    cleanupBrowserIdempotency("sgp", "hub:request-signup", signupKeys);
     if (token !== undefined) {
       const hash = createHash("sha256").update(token).digest("hex");
       cleanupBrowserIdempotency(
-        "usa1",
+        "sgp",
         `hub:complete-signup:${hash}`,
         completionKeys,
       );
     }
-    cleanupHubUser(email, "usa1");
-    cleanupHubSignupDomain(domain, "usa1");
+    cleanupHubUser(email, "sgp");
+    cleanupHubSignupDomain(domain, "sgp");
   }
 });
 
-for (const home of [
-  { tenantID: "deu", country: "DE", login: "/login?region=deu" },
-  { tenantID: "nowhere", country: "DE", login: "/login" },
-]) {
-  test(`a completion homed at ${home.tenantID} links to ${home.login}`, async ({
-    page,
-  }) => {
-    const token = "b".repeat(64);
-    const password = `Str0ng!${randomUUID()}`;
-    await stubSignupDetails(page);
-    await page.route("**/api/hub/complete-signup", async (route) => {
-      expect(new URL(route.request().url()).host).toBe(
-        "sgp.api.vetchium.localhost",
-      );
-      expect(
-        route.request().postDataJSON() satisfies CompleteSignupRequest,
-      ).toEqual({ signup_token: token, password });
-      await route.fulfill({
+test("a completion homed elsewhere links to sign-in", async ({ page }) => {
+  const token = "b".repeat(64);
+  const password = `Str0ng!${randomUUID()}`;
+  await stubSignupDetails(page);
+  await page.route("**/api/hub/complete-signup", async (route) => {
+    expect(new URL(route.request().url()).host).toBe(
+      "sgp.api.vetchium.localhost",
+    );
+    expect(
+      route.request().postDataJSON() satisfies CompleteSignupRequest,
+    ).toEqual({ signup_token: token, password });
+    await route.fulfill({
+      status: 409,
+      contentType: "application/problem+json",
+      json: {
+        type: HubAccountHomedElsewhereErrorType,
+        title: "Hub account stored in another location",
         status: 409,
-        contentType: "application/problem+json",
-        json: {
-          type: HubAccountHomedElsewhereErrorType,
-          title: "Hub account homed in another region",
-          status: 409,
-          detail: "This Hub account signs in at another region",
-          tenant_id: home.tenantID,
-          hosting_country: home.country,
-        } satisfies HubAccountHomedElsewhereDetails,
-      });
+        detail: "This email address has a Hub account in another location",
+        data_country: "DE",
+        location: "germany",
+      } satisfies HubAccountHomedElsewhereDetails,
     });
-
-    await page.goto(`${HUB_PORTAL}/complete-signup?region=sgp&token=${token}`);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Create account" }).click();
-
-    const notice = page.getByTestId("complete-signup-homed-elsewhere");
-    await expect(
-      notice.getByText("You already have a Vetchium account in Germany"),
-    ).toBeVisible();
-    const signIn = notice.getByRole("link", { name: "Go to sign in" });
-    await expect(signIn).toHaveAttribute("href", home.login);
-    await signIn.click();
-    await expect(page).toHaveURL(`${HUB_PORTAL}${home.login}`);
-    await expect(page.getByRole("button", { name: "Sign in" })).toBeDisabled();
   });
-}
+
+  await page.goto(
+    `${HUB_PORTAL}/complete-signup?${linkPlace("sgp")}&token=${token}`,
+  );
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByLabel("Confirm password").fill(password);
+  await page.getByRole("button", { name: "Create account" }).click();
+
+  const notice = page.getByTestId("complete-signup-homed-elsewhere");
+  await expect(
+    notice.getByText(
+      "You already have a Vetchium account for Germany, stored in Germany",
+    ),
+  ).toBeVisible();
+  await expect(
+    notice.getByText(
+      "This email address already belongs to that account. Sign in with it instead.",
+    ),
+  ).toBeVisible();
+  const signIn = notice.getByRole("link", { name: "Go to sign in" });
+  await expect(signIn).toHaveAttribute("href", "/login");
+  await signIn.click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/login`);
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+});

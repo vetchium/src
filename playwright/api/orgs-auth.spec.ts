@@ -177,6 +177,27 @@ test.describe("Org sign-in", () => {
     }
   });
 
+  test("a session of one tenant is refused by every other tenant", async ({
+    request,
+  }) => {
+    const sgp = new OrgsAPI(request, "sgp");
+    const org = await signupOrg(sgp);
+    try {
+      const token = await loginOrg(sgp, org);
+      for (const tenant of ["usa1", "deu", "ind1"] as const) {
+        await expectProblem(
+          await new OrgsAPI(request, tenant).myInfo(token),
+          401,
+          authenticationRequired,
+        );
+      }
+      expect((await sgp.myInfo(token)).status()).toBe(200);
+    } finally {
+      await deleteOrgVerificationRecord(org.domain);
+      cleanupOrg(org.domain);
+    }
+  });
+
   test("refuses a disabled Org user after the password", async ({
     request,
   }) => {

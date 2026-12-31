@@ -21,11 +21,17 @@ import (
 	"backend/internal/publicopenings"
 )
 
-// userLocation is where a Hub user lives, as the global directory says.
+// userLocation is where a Hub user lives now.
 type userLocation struct {
 	did    hubspec.HubUserDID
 	tenant directoryspec.TenantID
 }
+
+// tenantOfNumber says which tenant holds a number now, and false for a number
+// the copy of the table does not know.
+type tenantOfNumber func(
+	directoryspec.CountryShardID,
+) (directoryspec.TenantID, bool)
 
 // embedRef is one timeline embed to read: the index of the quote post and
 // what the owner's tenant needs to answer.

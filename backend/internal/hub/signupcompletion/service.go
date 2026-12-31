@@ -30,6 +30,8 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/directoryclient"
 	hubusers "backend/internal/hub/users"
+	"backend/internal/shardkeys"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -46,12 +48,12 @@ var (
 )
 
 // ErrRegisteredElsewhere reports that the account email is already claimed by
-// a Hub user at another tenant (GU-SIG-004). HomeTenantID is empty when the
+// a Hub user at another tenant (GU-SIG-004). CountryShardID is 0 when the
 // coordinator's resolve-hub-account-email lookup itself failed; the caller
 // still fails the completion (reserve-hub-principal already gave a definite
 // conflict), just without naming a region.
 type ErrRegisteredElsewhere struct {
-	HomeTenantID string
+	CountryShardID directoryspec.CountryShardID
 }
 
 func (e *ErrRegisteredElsewhere) Error() string {
@@ -67,7 +69,7 @@ type Directory interface {
 	) (directoryclient.Outcome, error)
 	ResolveHubAccountEmail(
 		context.Context, directoryspec.ResolveHubAccountEmailRequest,
-	) (directoryspec.ResolveHubAccountEmailResponse, *problem.Details, error)
+	) (directoryclient.AccountEmailRoute, *problem.Details, error)
 }
 
 // AccountEmailDigester is satisfied structurally by identitydigest.Key. This
@@ -83,22 +85,25 @@ type AccountEmailDigester interface {
 }
 
 type Service struct {
-	pool       *pgxpool.Pool
-	queries    *sqlc.Queries
-	directory  Directory
-	tenantID   string
-	payloadKey [32]byte
-	digestKey  AccountEmailDigester
-	log        *slog.Logger
-	now        func() time.Time
+	pool      *pgxpool.Pool
+	queries   *sqlc.Queries
+	directory Directory
+	tenantID  string
+	keys      shardkeys.Source
+	digestKey AccountEmailDigester
+	log       *slog.Logger
+	now       func() time.Time
 }
+
+// payloadPurpose names the key that encrypts a completion's payload.
+const payloadPurpose = "signup-provisioning"
 
 type payload struct {
 	EmailAddress      string `json:"email_address"`
 	DisplayName       string `json:"display_name"`
 	PasswordHash      string `json:"password_hash"`
 	PreferredLanguage string `json:"preferred_language"`
-	ResidentCountry   string `json:"resident_country"`
+	DataCountry       string `json:"data_country"`
 }
 
 type Result struct {
@@ -109,7 +114,7 @@ type Result struct {
 
 func New(
 	pool *pgxpool.Pool, directory Directory, tenantID string,
-	payloadKey [32]byte, digestKey AccountEmailDigester, log *slog.Logger,
+	keys shardkeys.Source, digestKey AccountEmailDigester, log *slog.Logger,
 	now func() time.Time,
 ) *Service {
 	if now == nil {
@@ -117,7 +122,7 @@ func New(
 	}
 	return &Service{
 		pool: pool, queries: sqlc.New(pool), directory: directory,
-		tenantID: tenantID, payloadKey: payloadKey, digestKey: digestKey,
+		tenantID: tenantID, keys: keys, digestKey: digestKey,
 		log: log, now: now,
 	}
 }
@@ -151,7 +156,7 @@ func (s *Service) Start(
 	if err != nil {
 		return Result{}, fmt.Errorf("find signup request: %w", err)
 	}
-	if !eligible(common.CountryCode(signup.ResidentCountry)) {
+	if !eligible(common.CountryCode(signup.DataCountry)) {
 		return Result{}, ErrInvalidToken
 	}
 	passwordHash, err := credentials.HashPassword(string(request.Password))
@@ -182,17 +187,21 @@ func (s *Service) Start(
 	plaintext, err := json.Marshal(payload{
 		EmailAddress: signup.EmailAddress, DisplayName: signup.DisplayName,
 		PasswordHash: passwordHash, PreferredLanguage: signup.PreferredLanguage,
-		ResidentCountry: signup.ResidentCountry,
+		DataCountry: signup.DataCountry,
 	})
 	if err != nil {
 		return Result{}, err
 	}
-	ciphertext, err := credentials.Encrypt(s.payloadKey, plaintext)
+	payloadKey, err := s.keys.Subkey(ctx, signup.CountryShardID, payloadPurpose)
+	if err != nil {
+		return Result{}, err
+	}
+	ciphertext, err := credentials.Encrypt(payloadKey, plaintext)
 	if err != nil {
 		return Result{}, err
 	}
 
-	tx, err := s.pool.Begin(ctx)
+	tx, err := shardtx.Begin(ctx, s.pool, signup.CountryShardID)
 	if err != nil {
 		return Result{}, err
 	}
@@ -251,7 +260,7 @@ func (s *Service) Advance(
 		if (operation.State == sqlc.VetchiumHubSignupCompletionStatePrepared ||
 			operation.State == sqlc.VetchiumHubSignupCompletionStateReserved) &&
 			!s.now().UTC().Before(operation.ProvisioningExpiresAt.Time) {
-			if err := s.abandon(ctx, operation.OperationID, source); err != nil {
+			if err := s.abandon(ctx, operation, source); err != nil {
 				return Result{}, err
 			}
 			return pendingResult(operation), ErrExpired
@@ -260,10 +269,11 @@ func (s *Service) Advance(
 		case sqlc.VetchiumHubSignupCompletionStatePrepared:
 			outcome, err := s.directory.ReserveHubPrincipal(
 				ctx, directoryspec.ReserveHubPrincipalRequest{
-					CommandID:             directoryspec.CommandID(dbvalue.FormatUUID(operation.ReserveCommandID)),
-					HubUserDID:            hubspec.HubUserDID(dbvalue.FormatUUID(operation.HubUserDid)),
-					Handle:                hubspec.HubHandle(operation.Handle),
-					HomeTenantID:          directoryspec.TenantID(s.tenantID),
+					CommandID:  directoryspec.CommandID(dbvalue.FormatUUID(operation.ReserveCommandID)),
+					HubUserDID: hubspec.HubUserDID(dbvalue.FormatUUID(operation.HubUserDid)),
+					Handle:     hubspec.HubHandle(operation.Handle),
+					CountryShardID: directoryspec.CountryShardID(
+						operation.CountryShardID),
 					ProvisioningExpiresAt: operation.ProvisioningExpiresAt.Time,
 					AccountEmailDigest: directoryspec.EmailDigest(
 						hex.EncodeToString(operation.AccountEmailDigest),
@@ -303,13 +313,16 @@ func (s *Service) Advance(
 					ctx, operation, "reserve", "mismatched principal", source,
 				)
 			}
-			reserved, err := s.queries.MarkHubSignupCompletionReserved(
-				ctx, sqlc.MarkHubSignupCompletionReservedParams{
-					OperationID:      operation.OperationID,
-					ReserveCommandID: operation.ReserveCommandID,
-					TenantID:         s.tenantID, Source: source,
-				},
-			)
+			reserved, err := shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+				func(q *sqlc.Queries) (sqlc.MarkHubSignupCompletionReservedRow, error) {
+					return q.MarkHubSignupCompletionReserved(
+						ctx, sqlc.MarkHubSignupCompletionReservedParams{
+							OperationID:      operation.OperationID,
+							ReserveCommandID: operation.ReserveCommandID,
+							TenantID:         s.tenantID, Source: source,
+						},
+					)
+				})
 			next := sqlc.VetchiumHubSignupCompletion(reserved)
 			if errors.Is(err, pgx.ErrNoRows) {
 				next, err = s.queries.GetHubSignupCompletion(
@@ -320,7 +333,7 @@ func (s *Service) Advance(
 				operation = next
 			}
 			if err != nil {
-				s.recordRetry(ctx, operation.OperationID, err, source)
+				s.recordRetry(ctx, operation, err, source)
 				return pendingResult(operation), ErrPending
 			}
 
@@ -336,7 +349,7 @@ func (s *Service) Advance(
 				operation = fromCreate(created)
 			}
 			if err != nil {
-				s.recordRetry(ctx, operation.OperationID, err, source)
+				s.recordRetry(ctx, operation, err, source)
 				return pendingResult(operation), ErrPending
 			}
 
@@ -355,7 +368,7 @@ func (s *Service) Advance(
 			if outcome.Problem != nil {
 				if outcome.Problem.Type == coordinatorproblem.DirectoryStateConflictError.Type &&
 					!s.now().UTC().Before(operation.ProvisioningExpiresAt.Time) {
-					if err := s.abandon(ctx, operation.OperationID, source); err != nil {
+					if err := s.abandon(ctx, operation, source); err != nil {
 						return Result{}, err
 					}
 					return pendingResult(operation), ErrExpired
@@ -369,19 +382,22 @@ func (s *Service) Advance(
 					ctx, operation, "activate", "mismatched principal", source,
 				)
 			}
-			completed, err := s.queries.CompleteProvisioningHubUser(
-				ctx, sqlc.CompleteProvisioningHubUserParams{
-					OperationID: operation.OperationID,
-					TenantID:    s.tenantID, Source: source,
-				},
-			)
+			completed, err := shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+				func(q *sqlc.Queries) (sqlc.CompleteProvisioningHubUserRow, error) {
+					return q.CompleteProvisioningHubUser(
+						ctx, sqlc.CompleteProvisioningHubUserParams{
+							OperationID: operation.OperationID,
+							TenantID:    s.tenantID, Source: source,
+						},
+					)
+				})
 			if errors.Is(err, pgx.ErrNoRows) {
 				operation, err = s.queries.GetHubSignupCompletion(ctx, operation.OperationID)
 			} else if err == nil {
 				operation = fromComplete(completed)
 			}
 			if err != nil {
-				s.recordRetry(ctx, operation.OperationID, err, source)
+				s.recordRetry(ctx, operation, err, source)
 				return pendingResult(operation), ErrPending
 			}
 
@@ -394,7 +410,9 @@ func (s *Service) Advance(
 			if operation.FailureReason.Valid &&
 				operation.FailureReason.String == "email_registered_elsewhere" {
 				return pendingResult(operation), &ErrRegisteredElsewhere{
-					HomeTenantID: operation.ConflictingHomeTenantID.String,
+					CountryShardID: directoryspec.CountryShardID(
+						operation.ConflictingCountryShardID.Int32,
+					),
 				}
 			}
 			return pendingResult(operation), ErrExpired
@@ -405,27 +423,56 @@ func (s *Service) Advance(
 	return Result{}, fmt.Errorf("signup completion transition limit exceeded")
 }
 
+// Recover drives one batch of due completions of each number (CS-WRT-005) and
+// prunes the expired ones.
 func (s *Service) Recover(ctx context.Context) (int, error) {
-	operations, err := s.queries.ListRecoverableHubSignupCompletions(ctx)
+	numbers, err := s.queries.ListRecoverableHubSignupCompletionShards(ctx)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("list due signup completion shards: %w", err)
 	}
 	completed := 0
-	for _, operation := range operations {
-		result, err := s.Advance(ctx, operation, "workers")
-		if err != nil && !errors.Is(err, ErrPending) && !errors.Is(err, ErrExpired) {
-			return completed, err
-		}
-		if result.Completed {
-			completed++
+	var failures []error
+	if err := shardtx.EachShard(ctx, numbers, len(numbers),
+		func(number int32) (bool, error) {
+			operations, err := s.queries.ListRecoverableHubSignupCompletions(
+				ctx, number,
+			)
+			if err != nil {
+				return false, err
+			}
+			var failed []error
+			for _, operation := range operations {
+				result, err := s.Advance(ctx, operation, "workers")
+				if err != nil && !errors.Is(err, ErrPending) &&
+					!errors.Is(err, ErrExpired) {
+					failed = append(failed, err)
+					continue
+				}
+				if result.Completed {
+					completed++
+				}
+			}
+			return false, errors.Join(failed...)
+		}); err != nil {
+		failures = append(failures, err)
+	}
+	numbers, err = s.queries.ListExpiredHubSignupCompletionShards(ctx)
+	if err != nil {
+		return completed, fmt.Errorf("list expired signup completions: %w", err)
+	}
+	for _, number := range numbers {
+		if _, err := shardtx.Statement(ctx, s.pool, number,
+			func(q *sqlc.Queries) (int64, error) {
+				return q.PruneExpiredHubSignupCompletions(ctx,
+					sqlc.PruneExpiredHubSignupCompletionsParams{
+						TenantID: s.tenantID, CountryShardID: number,
+					})
+			}); err != nil {
+			failures = append(failures, fmt.Errorf(
+				"prune expired signup completions: %w", err))
 		}
 	}
-	if _, err := s.queries.PruneExpiredHubSignupCompletions(
-		ctx, s.tenantID,
-	); err != nil {
-		return completed, fmt.Errorf("prune expired signup completions: %w", err)
-	}
-	return completed, nil
+	return completed, errors.Join(failures...)
 }
 
 // failRegisteredElsewhere handles a definite directory-email-claim-conflict:
@@ -435,7 +482,7 @@ func (s *Service) Recover(ctx context.Context) (int, error) {
 func (s *Service) failRegisteredElsewhere(
 	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
 ) (Result, error) {
-	homeTenantID := ""
+	var conflicting pgtype.Int4
 	response, details, err := s.directory.ResolveHubAccountEmail(
 		ctx, directoryspec.ResolveHubAccountEmailRequest{
 			EmailDigest: directoryspec.EmailDigest(
@@ -445,19 +492,20 @@ func (s *Service) failRegisteredElsewhere(
 		},
 	)
 	if err == nil && details == nil {
-		homeTenantID = string(response.HomeTenantID)
+		conflicting = pgtype.Int4{
+			Int32: int32(response.CountryShardID), Valid: true,
+		}
 	}
-	var conflictingHomeTenantID *string
-	if homeTenantID != "" {
-		conflictingHomeTenantID = &homeTenantID
-	}
-	failed, err := s.queries.FailHubSignupCompletionRegisteredElsewhere(
-		ctx, sqlc.FailHubSignupCompletionRegisteredElsewhereParams{
-			OperationID:             operation.OperationID,
-			ConflictingHomeTenantID: dbvalue.NullText(conflictingHomeTenantID),
-			TenantID:                s.tenantID,
-		},
-	)
+	failed, err := shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+		func(q *sqlc.Queries) (sqlc.FailHubSignupCompletionRegisteredElsewhereRow, error) {
+			return q.FailHubSignupCompletionRegisteredElsewhere(
+				ctx, sqlc.FailHubSignupCompletionRegisteredElsewhereParams{
+					OperationID:               operation.OperationID,
+					ConflictingCountryShardID: conflicting,
+					TenantID:                  s.tenantID,
+				},
+			)
+		})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Already resolved by a racing driver; re-read and let the normal
 		// state switch report the same outcome on the next loop iteration.
@@ -476,18 +524,23 @@ func (s *Service) failRegisteredElsewhere(
 		)
 	}
 	return pendingResult(fromFail(failed)), &ErrRegisteredElsewhere{
-		HomeTenantID: homeTenantID,
+		CountryShardID: directoryspec.CountryShardID(conflicting.Int32),
 	}
 }
 
 func (s *Service) abandon(
-	ctx context.Context, operationID pgtype.UUID, source string,
+	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
+	source string,
 ) error {
-	_, err := s.queries.AbandonExpiredHubSignupCompletion(
-		ctx, sqlc.AbandonExpiredHubSignupCompletionParams{
-			OperationID: operationID, TenantID: s.tenantID, Source: source,
-		},
-	)
+	_, err := shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+		func(q *sqlc.Queries) (sqlc.AbandonExpiredHubSignupCompletionRow, error) {
+			return q.AbandonExpiredHubSignupCompletion(
+				ctx, sqlc.AbandonExpiredHubSignupCompletionParams{
+					OperationID: operation.OperationID, TenantID: s.tenantID,
+					Source: source,
+				},
+			)
+		})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -497,38 +550,64 @@ func (s *Service) abandon(
 	return nil
 }
 
-func (s *Service) createLocal(
+// decryptPayload reads a payload with the key of its row's number.
+func (s *Service) decryptPayload(
 	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
-	source string,
-) (sqlc.CreateProvisioningHubUserRow, error) {
-	plaintext, err := credentials.Decrypt(s.payloadKey, operation.PayloadCiphertext)
+) ([]byte, error) {
+	key, err := s.keys.StoredSubkey(
+		ctx, operation.CountryShardID, payloadPurpose,
+	)
 	if err != nil {
-		return sqlc.CreateProvisioningHubUserRow{}, err
+		return nil, err
+	}
+	return credentials.Decrypt(key, operation.PayloadCiphertext)
+}
+
+func (s *Service) openPayload(
+	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
+) (payload, error) {
+	plaintext, err := s.decryptPayload(ctx, operation)
+	if err != nil {
+		return payload{}, err
 	}
 	var data payload
 	decoder := json.NewDecoder(bytes.NewReader(plaintext))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&data); err != nil {
+		return payload{}, err
+	}
+	return data, nil
+}
+
+func (s *Service) createLocal(
+	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
+	source string,
+) (sqlc.CreateProvisioningHubUserRow, error) {
+	data, err := s.openPayload(ctx, operation)
+	if err != nil {
 		return sqlc.CreateProvisioningHubUserRow{}, err
 	}
-	return s.queries.CreateProvisioningHubUser(
-		ctx, sqlc.CreateProvisioningHubUserParams{
-			OperationID:  operation.OperationID,
-			EmailAddress: data.EmailAddress, DisplayName: data.DisplayName,
-			PasswordHash:      data.PasswordHash,
-			PreferredLanguage: data.PreferredLanguage,
-			ResidentCountry:   data.ResidentCountry,
-			DefaultHubPlanOid: string(subscriptionspec.DefaultPlan),
-			TenantID:          s.tenantID, Source: source,
-		},
-	)
+	return shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+		func(q *sqlc.Queries) (sqlc.CreateProvisioningHubUserRow, error) {
+			return q.CreateProvisioningHubUser(
+				ctx, sqlc.CreateProvisioningHubUserParams{
+					OperationID:  operation.OperationID,
+					EmailAddress: data.EmailAddress, DisplayName: data.DisplayName,
+					PasswordHash:      data.PasswordHash,
+					PreferredLanguage: data.PreferredLanguage,
+					ResidentCountry:   data.DataCountry,
+					DefaultHubPlanOid: string(subscriptionspec.DefaultPlan),
+					TenantID:          s.tenantID, Source: source,
+				},
+			)
+		})
 }
 
 func (s *Service) rotateHandle(
 	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion,
 	source string,
 ) (sqlc.VetchiumHubSignupCompletion, error) {
-	plaintext, err := credentials.Decrypt(s.payloadKey, operation.PayloadCiphertext)
+	plaintext, err := s.decryptPayload(ctx, operation)
 	if err != nil {
 		return operation, err
 	}
@@ -544,14 +623,17 @@ func (s *Service) rotateHandle(
 	if err != nil {
 		return operation, err
 	}
-	rotated, err := s.queries.RotateHubSignupCompletionHandle(
-		ctx, sqlc.RotateHubSignupCompletionHandleParams{
-			Handle: string(handle), NewReserveCommandID: commandID,
-			OperationID:              operation.OperationID,
-			PreviousReserveCommandID: operation.ReserveCommandID,
-			TenantID:                 s.tenantID, Source: source,
-		},
-	)
+	rotated, err := shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+		func(q *sqlc.Queries) (sqlc.RotateHubSignupCompletionHandleRow, error) {
+			return q.RotateHubSignupCompletionHandle(
+				ctx, sqlc.RotateHubSignupCompletionHandleParams{
+					Handle: string(handle), NewReserveCommandID: commandID,
+					OperationID:              operation.OperationID,
+					PreviousReserveCommandID: operation.ReserveCommandID,
+					TenantID:                 s.tenantID, Source: source,
+				},
+			)
+		})
 	return sqlc.VetchiumHubSignupCompletion(rotated), err
 }
 
@@ -568,7 +650,7 @@ func (s *Service) directoryUnreachable(
 		"operationID", dbvalue.FormatUUID(operation.OperationID),
 		"error", err,
 	)
-	s.recordRetry(ctx, operation.OperationID, err, source)
+	s.recordRetry(ctx, operation, err, source)
 	return pendingResult(operation), ErrPending
 }
 
@@ -588,7 +670,7 @@ func (s *Service) directoryRefused(
 		"reason", reason,
 	)
 	s.recordRetry(
-		ctx, operation.OperationID,
+		ctx, operation,
 		fmt.Errorf("%s global principal: %s", command, reason), source,
 	)
 	return pendingResult(operation), ErrPending
@@ -608,21 +690,25 @@ func (s *Service) requestInactive(
 		"operationID", dbvalue.FormatUUID(operation.OperationID),
 	)
 	s.recordRetry(
-		ctx, operation.OperationID, errors.New("signup request is not active"),
+		ctx, operation, errors.New("signup request is not active"),
 		source,
 	)
 	return pendingResult(operation), ErrPending
 }
 
 func (s *Service) recordRetry(
-	ctx context.Context, operationID pgtype.UUID, err error, source string,
+	ctx context.Context, operation sqlc.VetchiumHubSignupCompletion, err error,
+	source string,
 ) {
-	_ = s.queries.RecordHubSignupCompletionRetry(
-		ctx, sqlc.RecordHubSignupCompletionRetryParams{
-			OperationID: operationID, LastError: err.Error(),
-			TenantID: s.tenantID, Source: source,
-		},
-	)
+	_, _ = shardtx.Statement(ctx, s.pool, operation.CountryShardID,
+		func(q *sqlc.Queries) (struct{}, error) {
+			return struct{}{}, q.RecordHubSignupCompletionRetry(
+				ctx, sqlc.RecordHubSignupCompletionRetryParams{
+					OperationID: operation.OperationID, LastError: err.Error(),
+					TenantID: s.tenantID, Source: source,
+				},
+			)
+		})
 }
 
 func requestDigest(request hubauth.CompleteSignupRequest) ([]byte, error) {
@@ -648,7 +734,7 @@ func validateReplay(
 }
 
 func validatePrincipal(
-	principal *directoryspec.PrincipalCommandResponse,
+	principal *directoryclient.HubPrincipal,
 	operation sqlc.VetchiumHubSignupCompletion, tenantID string,
 	state directoryspec.PrincipalState,
 ) error {

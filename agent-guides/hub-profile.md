@@ -231,8 +231,8 @@ in [`hub-signup.md`](hub-signup.md).
   else reads it yet.
 - **PROF-JOB-005** `ideal_job` is never in a profile view or `PublicProfile`.
   It leaves the owner's account only in an application snapshot (HP-APP-002)
-  and, for an `ideal_job_match` search of another region, to that region's
-  peer (OPN-SRCH-014).
+  and, for an `ideal_job_match` search of every tenant, to each other tenant's
+  peer without a name or account (OPN-SRCH-014).
 - **PROF-JOB-006** hub-ui Home has two states. Setup shows while
   `job_search_prompt_dismissed` is false and any of five steps is incomplete,
   in this order: ideal job, work experience, education, languages, about
@@ -246,7 +246,8 @@ in [`hub-signup.md`](hub-signup.md).
     (`dismiss-job-search-prompt`) ends setup on every device. Show no plan or
     two-factor promotion during setup.
   - Everyday: applications waiting on the user, Opening search (OPN-SRCH-011),
-    the first three `ideal_job_match` results of the home region (or a link to
+    the first three `ideal_job_match` results of the home region
+    (`scope: home`, so no other tenant receives the text) (or a link to
     add an ideal job), what the profile lacks with each item linking to its
     editor, and then the two-factor and free-tier support prompts.
 - **PROF-JOB-007** `/settings/preferences` edits both fields in its Job search

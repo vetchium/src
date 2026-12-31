@@ -22,6 +22,7 @@ import (
 	"backend/internal/hubrepeats"
 	"backend/internal/middleware"
 	"backend/internal/postid"
+	"backend/internal/shardtx"
 )
 
 const repeatOperation = "hub:posts:repeat"
@@ -74,7 +75,7 @@ func Repeat(s *hubruntime.Server) http.HandlerFunc {
 			}
 		}
 		handlerauth.RunIdempotent(
-			s, w, r, repeatOperation, binding, key, request,
+			s, w, r, identity.CountryShardID, repeatOperation, binding, key, request,
 			s.CurrentTime().Add(replayWindow),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[postsspec.RepeatPostResponse], *handlerauth.Problem, error,
@@ -114,9 +115,10 @@ func Repeat(s *hubruntime.Server) http.HandlerFunc {
 				since, capLimit := postCap(s)
 				inserted, err := q.InsertHubRepeatPost(ctx, sqlc.InsertHubRepeatPostParams{
 					Since: since, CapLimit: capLimit, PostID: id, QuoteOwnerDid: target.did,
-					QuoteOwnerAddress:  target.address,
-					QuoteOwnerTenantID: target.tenantID, QuoteTargetID: target.id,
-					AuthorHubUserDid: identity.UserDID, TenantID: s.TenantID,
+					QuoteOwnerAddress:        target.address,
+					QuoteOwnerCountryShardID: target.countryShardID,
+					QuoteTargetID:            target.id,
+					AuthorHubUserDid:         identity.UserDID, TenantID: s.TenantID,
 					IdempotencyKey: dbvalue.Text(string(key)),
 				})
 				if err != nil {
@@ -163,7 +165,7 @@ func UndoRepeat(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		tx, err := s.DB.Begin(ctx)
+		tx, err := shardtx.Begin(ctx, s.DB, identity.CountryShardID)
 		if err != nil {
 			s.InternalError(ctx, w, "begin undo repeat", err)
 			return

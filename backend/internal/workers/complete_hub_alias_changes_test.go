@@ -27,12 +27,18 @@ type aliasChangeQueriesStub struct {
 }
 
 func (s *aliasChangeQueriesStub) ListRecoverableHubAliasChanges(
-	_ context.Context, batchSize int32,
+	_ context.Context, arg sqlc.ListRecoverableHubAliasChangesParams,
 ) ([]sqlc.VetchiumFederationOperation, error) {
-	if batchSize != maxAliasChangeBatchSize {
+	if arg.BatchSize != maxAliasChangeBatchSize || arg.CountryShardID != testShard {
 		return nil, errors.New("incorrect batch size")
 	}
 	return s.operations, nil
+}
+
+func (s *aliasChangeQueriesStub) ListRecoverableHubAliasChangeShards(
+	context.Context,
+) ([]int32, error) {
+	return []int32{testShard}, nil
 }
 
 func (s *aliasChangeQueriesStub) HubAliasOperationPreflight(
@@ -120,8 +126,10 @@ func TestAliasChangeRecoveryPreflightAndRemoteOutcomes(t *testing.T) {
 			1, sqlc.VetchiumFederationOperationStateFailed, http.StatusConflict},
 		{"inconsistent principal is not accepted", true, 0,
 			directoryclient.Outcome{Status: http.StatusOK,
-				Principal: &directoryspec.PrincipalCommandResponse{
-					HubUserDID:   hubspec.HubUserDID("00000000-0000-7000-8000-000000000003"),
+				Principal: &directoryclient.HubPrincipal{
+					PrincipalCommandResponse: directoryspec.PrincipalCommandResponse{
+						HubUserDID: hubspec.HubUserDID("00000000-0000-7000-8000-000000000003"),
+					},
 					HomeTenantID: "usa1",
 				}}, nil, 1, "", 0},
 	} {
@@ -137,6 +145,7 @@ func TestAliasChangeRecoveryPreflightAndRemoteOutcomes(t *testing.T) {
 			}
 			worker := &Worker{
 				aliasChangeQueries:    queries,
+				aliasChangeWrite:      directWrite[aliasChangeQueries](queries),
 				aliasReleaseDirectory: directory,
 				tenantID:              "sgp",
 				log:                   slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -162,10 +171,12 @@ func TestAliasChangeRecoveryPreflightAndRemoteOutcomes(t *testing.T) {
 func TestAliasChangeRejectsTamperedOperation(t *testing.T) {
 	operation := aliasChangeTestOperation(t)
 	operation.RequestDigest = make([]byte, 32)
+	queries := &aliasChangeQueriesStub{
+		operations: []sqlc.VetchiumFederationOperation{operation},
+	}
 	worker := &Worker{
-		aliasChangeQueries: &aliasChangeQueriesStub{
-			operations: []sqlc.VetchiumFederationOperation{operation},
-		},
+		aliasChangeQueries:    queries,
+		aliasChangeWrite:      directWrite[aliasChangeQueries](queries),
 		aliasReleaseDirectory: &aliasChangeDirectoryStub{},
 		log:                   slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}

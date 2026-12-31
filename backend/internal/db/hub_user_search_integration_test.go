@@ -233,8 +233,9 @@ func TestRelationshipStatesAreReadInOneStatement(t *testing.T) {
 	}
 	h.block(viewer, blocked, blockedHandle)
 	if _, err := h.tx.Exec(h.ctx, `INSERT INTO vetchium.hub_user_mutes
-        (muter_hub_user_did, muted_hub_user_did, muted_handle, muted_tenant_id)
-        VALUES ($1, $2, $3, 'tenant-a')`, viewer, muted, mutedHandle); err != nil {
+        (muter_hub_user_did, muted_hub_user_did, muted_handle,
+         muted_country_shard_id)
+        VALUES ($1, $2, $3, 101)`, viewer, muted, mutedHandle); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := h.q.GetHubRelationshipStatesByDIDs(h.ctx,

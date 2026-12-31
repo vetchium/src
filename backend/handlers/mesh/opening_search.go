@@ -1,7 +1,6 @@
 package mesh
 
 import (
-	"errors"
 	"net/http"
 
 	openingsspec "github.com/vetchium/src/typespec/hub/openings"
@@ -11,10 +10,9 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/meshapi"
 	"backend/internal/meshidentity"
-	"backend/internal/openingsearch"
 )
 
-// RelaySearchOpenings searches one region for the local hub-api: this
+// RelaySearchOpenings searches one tenant for the local hub-api: this
 // tenant's own from the database, another's through its peer listener
 // (OPN-SRCH-002). It never logs the query (OPN-SRCH-008).
 func RelaySearchOpenings(s *meshapi.Server) http.HandlerFunc {
@@ -26,13 +24,9 @@ func RelaySearchOpenings(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		var result openingsspec.SearchOpeningsResponse
+		var result openingsspec.TenantSearchOpeningsResponse
 		if string(request.TenantID) == s.TenantID {
-			local, err := s.OpeningSearch.Search(r.Context(), request.Query)
-			if errors.Is(err, openingsearch.ErrInvalidPaginationKey) {
-				s.Problem(r.Context(), w, problem.InvalidPaginationKeyError)
-				return
-			}
+			local, err := s.OpeningSearch.Page(r.Context(), request.Query)
 			if err != nil {
 				s.InternalError(r.Context(), w, "search local Openings", err)
 				return
@@ -65,9 +59,9 @@ func RelaySuggestOpeningOrgs(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		var result openingsspec.SuggestOpeningOrgsResponse
+		var result openingsspec.TenantSuggestOpeningOrgsResponse
 		if string(request.TenantID) == s.TenantID {
-			local, err := s.OpeningSearch.SuggestOrgs(r.Context(), request.Query)
+			local, err := s.OpeningSearch.Suggestions(r.Context(), request.Query)
 			if err != nil {
 				s.InternalError(r.Context(), w, "suggest local Opening Orgs", err)
 				return
@@ -103,11 +97,7 @@ func PeerSearchOpenings(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		result, err := s.OpeningSearch.Search(r.Context(), request)
-		if errors.Is(err, openingsearch.ErrInvalidPaginationKey) {
-			s.Problem(r.Context(), w, problem.InvalidPaginationKeyError)
-			return
-		}
+		result, err := s.OpeningSearch.Page(r.Context(), request)
 		if err != nil {
 			s.InternalError(r.Context(), w, "search peer Openings", err)
 			return
@@ -127,7 +117,7 @@ func PeerSuggestOpeningOrgs(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		result, err := s.OpeningSearch.SuggestOrgs(r.Context(), request)
+		result, err := s.OpeningSearch.Suggestions(r.Context(), request)
 		if err != nil {
 			s.InternalError(r.Context(), w, "suggest peer Opening Orgs", err)
 			return
@@ -140,20 +130,13 @@ func PeerSuggestOpeningOrgs(s *meshapi.Server) http.HandlerFunc {
 // searchPeerProblem forwards only the problems the query itself can cause,
 // naming a peer's query fields under `query.` as the relay request does.
 func searchPeerProblem(upstream problem.Details) problem.Details {
-	switch upstream.Type {
-	case problem.InvalidPaginationKeyError.Type:
-		return problem.InvalidPaginationKeyError
-	case problem.ValidationFailedError.Type:
-		if len(upstream.Fields) == 0 {
-			return hubproblem.RegionUnavailableError
-		}
+	if upstream.Type == problem.ValidationFailedError.Type && len(upstream.Fields) > 0 {
 		details := problem.ValidationFailedError
 		details.Fields = make([]string, len(upstream.Fields))
 		for i, field := range upstream.Fields {
 			details.Fields[i] = "query." + field
 		}
 		return details
-	default:
-		return hubproblem.RegionUnavailableError
 	}
+	return hubproblem.RegionUnavailableError
 }

@@ -3,6 +3,7 @@ package idempotency
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -18,12 +19,14 @@ import (
 
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
+	"backend/internal/shardtx"
 )
 
 // Cipher protects persisted response bodies, which can contain credentials.
+// The number is that of the ledger row.
 type Cipher struct {
-	Encrypt func([]byte) ([]byte, error)
-	Decrypt func([]byte) ([]byte, error)
+	Encrypt func(context.Context, int32, []byte) ([]byte, error)
+	Decrypt func(context.Context, int32, []byte) ([]byte, error)
 }
 
 // APIProblem describes an expected problem returned by mutation work.
@@ -58,6 +61,9 @@ type Request struct {
 	Key       common.IdempotencyKey
 	Payload   any
 	ExpiresAt time.Time
+	// CountryShardID is the number of the account that the request is for,
+	// and 0 for an admin and for a request that matches no account.
+	CountryShardID int32
 }
 
 // Key validates and returns the idempotency key supplied by the caller.
@@ -72,6 +78,15 @@ func Key(
 	return key, true
 }
 
+// Restart is an error that work returns when another transaction must commit
+// first. Run rolls back, so nothing that work wrote or locked stays, calls
+// Between, and starts again. Work may return it only once.
+type Restart struct {
+	Between func(context.Context) error
+}
+
+func (*Restart) Error() string { return "idempotent operation must restart" }
+
 // Run executes work once and replays its persisted response for matching
 // requests made with the same operation, binding, and idempotency key.
 func Run[T any](
@@ -79,13 +94,25 @@ func Run[T any](
 	request Request, cipher Cipher,
 	work func(*sqlc.Queries) (Result[T], *APIProblem, error),
 ) {
+	run(s, w, r, request, cipher, work, false)
+}
+
+// The analyzer counts the transaction that a restart rolls back as a commit.
+//
+//vetchium:multiple-commits a restart begins again only after it rolled back
+func run[T any](
+	s *apiserver.Runtime, w http.ResponseWriter, r *http.Request,
+	request Request, cipher Cipher,
+	work func(*sqlc.Queries) (Result[T], *APIProblem, error),
+	restarted bool,
+) {
 	requestJSON, err := json.Marshal(request.Payload)
 	if err != nil {
 		s.InternalError(r.Context(), w, "encode idempotent request", err)
 		return
 	}
 	digest := sha256.Sum256(requestJSON)
-	tx, err := s.DB.Begin(r.Context())
+	tx, err := shardtx.Begin(r.Context(), s.DB, request.CountryShardID)
 	if err != nil {
 		s.InternalError(r.Context(), w, "begin idempotent operation", err)
 		return
@@ -119,7 +146,9 @@ func Run[T any](
 			s.Problem(r.Context(), w, problem.IdempotencyKeyConflictError)
 			return
 		}
-		plaintext, err := cipher.Decrypt(existing.ResponseCiphertext)
+		plaintext, err := cipher.Decrypt(
+			r.Context(), existing.CountryShardID, existing.ResponseCiphertext,
+		)
 		if err != nil {
 			s.InternalError(r.Context(), w, "decrypt idempotent response", err)
 			return
@@ -170,6 +199,19 @@ func Run[T any](
 		return
 	}
 	result, apiError, err := work(queries)
+	var restart *Restart
+	if errors.As(err, &restart) && !restarted {
+		if err := tx.Rollback(r.Context()); err != nil {
+			s.InternalError(r.Context(), w, "roll back to restart", err)
+			return
+		}
+		if err := restart.Between(r.Context()); err != nil {
+			s.InternalError(r.Context(), w, request.Operation, err)
+			return
+		}
+		run(s, w, r, request, cipher, work, true)
+		return
+	}
 	if err != nil {
 		s.InternalError(r.Context(), w, request.Operation, err)
 		return
@@ -200,7 +242,9 @@ func Run[T any](
 		s.InternalError(r.Context(), w, "encode idempotent response", err)
 		return
 	}
-	ciphertext, err := cipher.Encrypt(responseJSON)
+	ciphertext, err := cipher.Encrypt(
+		r.Context(), request.CountryShardID, responseJSON,
+	)
 	if err != nil {
 		s.InternalError(r.Context(), w, "encrypt idempotent response", err)
 		return

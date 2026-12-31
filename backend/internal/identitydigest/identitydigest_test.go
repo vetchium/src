@@ -2,6 +2,7 @@ package identitydigest
 
 import (
 	"encoding/hex"
+	"strconv"
 	"testing"
 )
 
@@ -22,6 +23,27 @@ func TestFixedVectors(t *testing.T) {
 	wantID := "a17b74020aa051b7"
 	if got := key.ID(); got != wantID {
 		t.Fatalf("ID() = %s, want %s", got, wantID)
+	}
+}
+
+// Every tenant must make up the same answer for an address, and the answers
+// must spread over the tenants.
+func TestMadeUpHubTenant(t *testing.T) {
+	first := NewKey("shared-secret")
+	second := NewKey("shared-secret")
+	seen := map[int]int{}
+	for i := range 300 {
+		digest := first.HubAccountEmail(strconv.Itoa(i) + "@example.com")
+		picked := first.MadeUpHubTenant(digest, 3)
+		if picked < 0 || picked > 2 || picked != second.MadeUpHubTenant(digest, 3) {
+			t.Fatalf("MadeUpHubTenant() = %d", picked)
+		}
+		seen[picked]++
+	}
+	for tenant := range 3 {
+		if seen[tenant] < 50 {
+			t.Fatalf("tenant %d answered %d of 300 addresses", tenant, seen[tenant])
+		}
 	}
 }
 

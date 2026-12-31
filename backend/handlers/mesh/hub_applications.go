@@ -81,19 +81,14 @@ func PeerGetHubApplication(s *meshapi.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		resolved, details, err := s.Directory.ResolvePrincipal(r.Context(),
-			directoryspec.ResolvePrincipalRequest{
-				PrincipalType: directoryspec.PrincipalHubUser,
-				PrincipalDID: directoryspec.PrincipalDID(
-					request.ApplicantDID,
-				),
-			})
-		switch {
-		case err != nil || (details != nil && details.Type !=
-			coordinatorproblem.DirectoryEntryNotFoundError.Type):
+		held, err := callerHolds(r.Context(), s, caller,
+			directoryspec.PrincipalHubUser,
+			directoryspec.PrincipalDID(request.ApplicantDID))
+		if err != nil {
 			s.Problem(r.Context(), w, hubproblem.OrgUnavailableError)
 			return
-		case details != nil || resolved.HomeTenantID != caller:
+		}
+		if !held {
 			s.Problem(r.Context(), w, hubproblem.ApplicationNotFoundError)
 			return
 		}

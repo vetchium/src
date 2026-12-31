@@ -17,6 +17,9 @@
       "workers": 10
     }
   },
+  "countryShards": {
+    "refreshTimer": "5m"
+  },
   "workers": {
     "retryBackoffLimit": "10s",
     "pruneAdminSessionsTimer": "10s",
@@ -136,5 +139,5 @@
     "conversationWindow": "2160h"
   },
   "mcpServer": {},
-  "signupRegionsFile": "/etc/vetchium/signup-regions.json"
+  "countryTableFile": "/etc/vetchium/country-table.json"
 }

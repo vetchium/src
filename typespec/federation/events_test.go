@@ -10,87 +10,125 @@ import (
 	"github.com/vetchium/src/typespec/problem"
 )
 
-func validEvent() DeliverEventRequest {
-	return DeliverEventRequest{
+func validEvent() RelayEventRequest {
+	return RelayEventRequest{EventEnvelope: EventEnvelope{
 		EventID:                  "f4847331-5a4f-4eae-a5f4-cc131b0cd270",
 		Kind:                     "hub-application-projected",
+		SourceCountryShardID:     101,
 		DestinationPrincipalType: directory.PrincipalHubUser,
 		DestinationPrincipalDID:  "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
 		AggregateType:            "org_application",
 		AggregateID:              "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
 		AggregateVersion:         3,
 		Payload:                  json.RawMessage(`{"status":"applied"}`),
+	}}
+}
+
+func TestDeliverEventAlwaysNamesTheDestinationNumber(t *testing.T) {
+	t.Parallel()
+	toAccount := DeliverEventRequest{
+		EventEnvelope:             validEvent().EventEnvelope,
+		DestinationCountryShardID: 102,
+	}
+	toNumber := toAccount
+	toNumber.DestinationPrincipalType, toNumber.DestinationPrincipalDID = "", ""
+	for _, request := range []DeliverEventRequest{toAccount, toNumber} {
+		request.Normalize()
+		if fields := request.Validate(); len(fields) != 0 {
+			t.Fatalf("valid event rejected: %v", fields)
+		}
+	}
+	unnumbered := toAccount
+	unnumbered.DestinationCountryShardID = 0
+	if fields := unnumbered.Validate(); !slices.Equal(fields,
+		[]string{"destination_country_shard_id"}) {
+		t.Fatalf("fields = %v", fields)
+	}
+	half := toNumber
+	half.DestinationPrincipalDID = toAccount.DestinationPrincipalDID
+	if fields := half.Validate(); !slices.Equal(fields,
+		[]string{"destination_principal_type"}) {
+		t.Fatalf("fields = %v", fields)
+	}
+	batch := DeliverEventsRequest{Events: []DeliverEventRequest{unnumbered}}
+	batch.Normalize()
+	if fields := batch.Validate(); !slices.Equal(fields,
+		[]string{"events[0].destination_country_shard_id"}) {
+		t.Fatalf("fields = %v", fields)
 	}
 }
 
-func TestDeliverEventRequestValidation(t *testing.T) {
+func TestRelayEventRequestValidation(t *testing.T) {
 	t.Parallel()
 	if fields := validEvent().Validate(); len(fields) != 0 {
 		t.Fatalf("valid event rejected: %v", fields)
 	}
 	for _, test := range []struct {
 		name   string
-		change func(*DeliverEventRequest)
+		change func(*RelayEventRequest)
 		fields []string
 	}{
-		{"event id", func(r *DeliverEventRequest) { r.EventID = "x" },
+		{"event id", func(r *RelayEventRequest) { r.EventID = "x" },
 			[]string{"event_id"}},
-		{"kind syntax", func(r *DeliverEventRequest) { r.Kind = "Hub_Event" },
+		{"kind syntax", func(r *RelayEventRequest) { r.Kind = "Hub_Event" },
 			[]string{"kind"}},
-		{"kind length", func(r *DeliverEventRequest) {
+		{"kind length", func(r *RelayEventRequest) {
 			r.Kind = EventKind("a" + strings.Repeat("b", 100))
 		}, []string{"kind"}},
-		{"principal type", func(r *DeliverEventRequest) {
+		{"source number below the first", func(r *RelayEventRequest) {
+			r.SourceCountryShardID = 100
+		}, []string{"source_country_shard_id"}},
+		{"principal type", func(r *RelayEventRequest) {
 			r.DestinationPrincipalType = "admin"
 		}, []string{"destination_principal_type"}},
-		{"principal did", func(r *DeliverEventRequest) {
+		{"principal did", func(r *RelayEventRequest) {
 			r.DestinationPrincipalDID = "f4847331-5a4f-4eae-a5f4-cc131b0cd270"
 		}, []string{"destination_principal_did"}},
-		{"missing destination", func(r *DeliverEventRequest) {
+		{"missing destination", func(r *RelayEventRequest) {
 			r.DestinationPrincipalType = ""
 			r.DestinationPrincipalDID = ""
 		}, []string{"destination_principal_type"}},
-		{"tenant destination syntax", func(r *DeliverEventRequest) {
+		{"number destination below the first", func(r *RelayEventRequest) {
 			r.DestinationPrincipalType = ""
 			r.DestinationPrincipalDID = ""
-			r.DestinationTenantID = tenantID("Sgp-1")
-		}, []string{"destination_tenant_id"}},
-		{"empty tenant destination beside a principal", func(r *DeliverEventRequest) {
-			r.DestinationTenantID = tenantID("")
+			r.DestinationCountryShardID = shardID(100)
+		}, []string{"destination_country_shard_id"}},
+		{"zero number destination beside a principal", func(r *RelayEventRequest) {
+			r.DestinationCountryShardID = shardID(0)
 		}, []string{
-			"destination_tenant_id", "destination_principal_type",
+			"destination_country_shard_id", "destination_principal_type",
 			"destination_principal_did",
 		}},
-		{"empty tenant destination alone", func(r *DeliverEventRequest) {
+		{"zero number destination alone", func(r *RelayEventRequest) {
 			r.DestinationPrincipalType = ""
 			r.DestinationPrincipalDID = ""
-			r.DestinationTenantID = tenantID("")
-		}, []string{"destination_tenant_id"}},
-		{"tenant destination with a principal", func(r *DeliverEventRequest) {
-			r.DestinationTenantID = tenantID("sgp")
+			r.DestinationCountryShardID = shardID(0)
+		}, []string{"destination_country_shard_id"}},
+		{"number destination with a principal", func(r *RelayEventRequest) {
+			r.DestinationCountryShardID = shardID(101)
 		}, []string{"destination_principal_type", "destination_principal_did"}},
-		{"aggregate type syntax", func(r *DeliverEventRequest) {
+		{"aggregate type syntax", func(r *RelayEventRequest) {
 			r.AggregateType = "Org-Application"
 		}, []string{"aggregate_type"}},
-		{"aggregate type length", func(r *DeliverEventRequest) {
+		{"aggregate type length", func(r *RelayEventRequest) {
 			r.AggregateType = AggregateType("a" + strings.Repeat("b", 100))
 		}, []string{"aggregate_type"}},
-		{"blank aggregate", func(r *DeliverEventRequest) { r.AggregateID = " " },
+		{"blank aggregate", func(r *RelayEventRequest) { r.AggregateID = " " },
 			[]string{"aggregate_id"}},
-		{"long aggregate", func(r *DeliverEventRequest) {
+		{"long aggregate", func(r *RelayEventRequest) {
 			r.AggregateID = strings.Repeat("é", 201)
 		}, []string{"aggregate_id"}},
-		{"zero version", func(r *DeliverEventRequest) { r.AggregateVersion = 0 },
+		{"zero version", func(r *RelayEventRequest) { r.AggregateVersion = 0 },
 			[]string{"aggregate_version"}},
-		{"negative version", func(r *DeliverEventRequest) {
+		{"negative version", func(r *RelayEventRequest) {
 			r.AggregateVersion = -1
 		}, []string{"aggregate_version"}},
-		{"array payload", func(r *DeliverEventRequest) {
+		{"array payload", func(r *RelayEventRequest) {
 			r.Payload = json.RawMessage(`[1]`)
 		}, []string{"payload"}},
-		{"missing payload", func(r *DeliverEventRequest) { r.Payload = nil },
+		{"missing payload", func(r *RelayEventRequest) { r.Payload = nil },
 			[]string{"payload"}},
-		{"several", func(r *DeliverEventRequest) {
+		{"several", func(r *RelayEventRequest) {
 			r.EventID = ""
 			r.AggregateVersion = 0
 			r.Payload = nil
@@ -107,14 +145,14 @@ func TestDeliverEventRequestValidation(t *testing.T) {
 	}
 }
 
-func TestDeliverEventRequestAcceptsATenantDestination(t *testing.T) {
+func TestRelayEventRequestAcceptsANumberDestination(t *testing.T) {
 	t.Parallel()
 	request := validEvent()
 	request.DestinationPrincipalType = ""
 	request.DestinationPrincipalDID = ""
-	request.DestinationTenantID = tenantID("sgp")
+	request.DestinationCountryShardID = shardID(101)
 	if fields := request.Validate(); len(fields) != 0 {
-		t.Fatalf("tenant destination rejected: %v", fields)
+		t.Fatalf("number destination rejected: %v", fields)
 	}
 	encoded, err := json.Marshal(request)
 	if err != nil || strings.Contains(string(encoded), "destination_principal") {
@@ -122,7 +160,7 @@ func TestDeliverEventRequestAcceptsATenantDestination(t *testing.T) {
 	}
 }
 
-func TestDeliverEventRequestNormalizeKeepsValues(t *testing.T) {
+func TestRelayEventRequestNormalizeKeepsValues(t *testing.T) {
 	t.Parallel()
 	request := validEvent()
 	request.Normalize()
@@ -148,8 +186,8 @@ func TestEventDeliveryOutcomes(t *testing.T) {
 
 func TestDeliverEventsRequestValidation(t *testing.T) {
 	t.Parallel()
-	batch := func(count int) DeliverEventsRequest {
-		request := DeliverEventsRequest{}
+	batch := func(count int) RelayEventsRequest {
+		request := RelayEventsRequest{}
 		for range count {
 			request.Events = append(request.Events, validEvent())
 		}
@@ -197,27 +235,30 @@ func TestEventDeliveryResultEncodesOneAnswer(t *testing.T) {
 	}
 }
 
-func tenantID(value string) *directory.TenantID {
-	id := directory.TenantID(value)
+func shardID(value int32) *directory.CountryShardID {
+	id := directory.CountryShardID(value)
 	return &id
 }
 
-// An empty destination_tenant_id on the wire is present and invalid, not an
-// absent field, so a request that also names a principal is not accepted as
+// A zero destination_country_shard_id on the wire is present and invalid, not
+// an absent field, so a request that also names a principal is not accepted as
 // the principal form.
-func TestDeliverEventRequestDecodesAnEmptyTenantAsInvalid(t *testing.T) {
+func TestRelayEventRequestDecodesAZeroNumberAsInvalid(t *testing.T) {
 	t.Parallel()
 	request := validEvent()
 	encoded, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded DeliverEventRequest
-	body := strings.Replace(string(encoded), `{`, `{"destination_tenant_id":"",`, 1)
+	var decoded RelayEventRequest
+	body := strings.Replace(
+		string(encoded), `{`, `{"destination_country_shard_id":0,`, 1,
+	)
 	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if fields := decoded.Validate(); len(fields) == 0 || fields[0] != "destination_tenant_id" {
-		t.Fatalf("fields = %v, want destination_tenant_id flagged", fields)
+	if fields := decoded.Validate(); len(fields) == 0 ||
+		fields[0] != "destination_country_shard_id" {
+		t.Fatalf("fields = %v, want the number flagged", fields)
 	}
 }

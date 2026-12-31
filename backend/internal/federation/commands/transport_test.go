@@ -19,15 +19,23 @@ import (
 	coordinatorproblem "github.com/vetchium/src/typespec/problem/global-coordinator"
 )
 
-func testWireRequest() federationspec.ExecuteCommandRequest {
-	return federationspec.ExecuteCommandRequest{
+func testRelayRequest() federationspec.RelayCommandRequest {
+	return federationspec.RelayCommandRequest{
 		CommandID:              "f4847331-5a4f-4eae-a5f4-cc131b0cd270",
 		CorrelationID:          "0d3b2a35-5f1c-4f5e-9d47-0a5b7f2e9c11",
 		Kind:                   "test-command",
+		SourceCountryShardID:   101,
 		AuthorityPrincipalType: directoryspec.PrincipalOrg,
 		AuthorityPrincipalDID:  "018f7e32-7b5a-7d31-8fd0-f7e2a852f144",
 		AggregateID:            "aggregate",
 		Payload:                json.RawMessage(`{"value":1}`),
+	}
+}
+
+func testWireRequest() federationspec.ExecuteCommandRequest {
+	return federationspec.ExecuteCommandRequest{
+		RelayCommandRequest:       testRelayRequest(),
+		DestinationCountryShardID: 102,
 	}
 }
 
@@ -126,11 +134,11 @@ func TestRelayClientClassifiesOutcomes(t *testing.T) {
 			t.Parallel()
 			server := httptest.NewServer(http.HandlerFunc(
 				func(w http.ResponseWriter, r *http.Request) {
-					var request federationspec.ExecuteCommandRequest
+					var request federationspec.RelayCommandRequest
 					if r.URL.Path != "/mesh/commands/execute" ||
 						r.Header.Get("Authorization") != "Bearer secret" ||
 						json.NewDecoder(r.Body).Decode(&request) != nil ||
-						request.CommandID != testWireRequest().CommandID {
+						request.CommandID != testRelayRequest().CommandID {
 						t.Errorf("request = %s %q", r.URL.Path,
 							r.Header.Get("Authorization"))
 					}
@@ -139,7 +147,7 @@ func TestRelayClientClassifiesOutcomes(t *testing.T) {
 			))
 			defer server.Close()
 			client := NewRelay(server.URL+"/", "secret", time.Second)
-			response, err := client.Execute(context.Background(), testWireRequest())
+			response, err := client.Execute(context.Background(), testRelayRequest())
 			if test.err != nil {
 				if !errors.Is(err, test.err) {
 					t.Fatalf("err = %v, want %v", err, test.err)
@@ -164,7 +172,7 @@ func TestRelayClientConnectionFailureWasNotSent(t *testing.T) {
 	_ = listener.Close()
 	client := NewRelay("http://"+address, "secret", time.Second)
 	if _, err := client.Execute(
-		context.Background(), testWireRequest(),
+		context.Background(), testRelayRequest(),
 	); !errors.Is(err, ErrNotSent) {
 		t.Fatalf("err = %v, want ErrNotSent", err)
 	}
@@ -183,7 +191,7 @@ func TestRelayClientLostResponseIsUnknown(t *testing.T) {
 	defer close(release)
 	client := NewRelay(server.URL, "secret", 100*time.Millisecond)
 	if _, err := client.Execute(
-		context.Background(), testWireRequest(),
+		context.Background(), testRelayRequest(),
 	); !errors.Is(err, ErrOutcomeUnknown) {
 		t.Fatalf("err = %v, want ErrOutcomeUnknown", err)
 	}

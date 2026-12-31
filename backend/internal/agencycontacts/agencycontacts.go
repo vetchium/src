@@ -6,12 +6,10 @@
 package agencycontacts
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -54,6 +52,7 @@ func SyncPointer(
 ) error {
 	row, err := q.NextOrgContactPointer(ctx, sqlc.NextOrgContactPointerParams{
 		OrgDid: orgDID, HubUserDid: hubDID,
+		NewMessage: notice == NoticeMessage,
 	})
 	if err != nil {
 		return fmt.Errorf("take agency pointer version: %w", err)
@@ -62,7 +61,7 @@ func SyncPointer(
 		AgencyOrgDID:            orgs.OrgDID(dbvalue.FormatUUID(row.OrgDid)),
 		HubUserDID:              hub.HubUserDID(dbvalue.FormatUUID(row.HubUserDid)),
 		Present:                 true,
-		NewAgencyMessage:        notice == NoticeMessage,
+		AgencyMessageCount:      row.AgencyMessageCount,
 		NewAgencyRequest:        notice == NoticeRequest,
 		RequestAcceptedByAgency: notice == NoticeRequestAccepted,
 	}
@@ -168,66 +167,43 @@ func enqueuePointer(
 // RegisterEvents adds the pointer and message-deleted events and the two
 // notices the Hub user's tenant sends back.
 func RegisterEvents(registry *events.Registry) {
-	registry.Register(federationspec.AgencyPointerChangedKind,
-		applyPointer, pointerOrigin)
-	registry.Register(federationspec.HubAccountDeletedKind,
-		applyAccountDeleted, accountDeletedOrigin)
+	// The origin of a pointer event is the agency Org, the Contact's
+	// authority; that of the two notices is the Hub user.
+	registry.Register(federationspec.AgencyPointerChangedKind, applyPointer,
+		events.PayloadOrigin(directoryspec.PrincipalOrg,
+			func(p *federationspec.AgencyPointerChangedPayload) string {
+				return string(p.AgencyOrgDID)
+			}))
+	registry.Register(federationspec.HubAccountDeletedKind, applyAccountDeleted,
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubAccountDeletedPayload) string {
+				return string(p.HubUserDID)
+			}))
+	// The account's row may be gone from its home tenant by the time the
+	// notice arrives.
+	registry.AllowLocalOriginGone(federationspec.HubAccountDeletedKind)
 	registry.Register(federationspec.HubAgencyRequestsChangedKind,
-		applyRequestsChanged, requestsChangedOrigin)
+		applyRequestsChanged,
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubAgencyRequestsChangedPayload) string {
+				return string(p.HubUserDID)
+			}))
 	registry.Register(federationspec.AgencyMessageDeletedKind,
-		applyAgencyMessageDeleted, pointerOrigin)
+		applyAgencyMessageDeleted,
+		events.PayloadOrigin(directoryspec.PrincipalOrg,
+			func(p *federationspec.AgencyMessageDeletedPayload) string {
+				return string(p.AgencyOrgDID)
+			}))
 }
 
 func decodePayload(event events.Event, payload interface{ Validate() []string }) error {
-	decoder := json.NewDecoder(bytes.NewReader(event.Payload))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(payload); err != nil ||
-		decoder.Decode(&struct{}{}) != io.EOF {
-		return fmt.Errorf("decode %s payload: %v", event.Kind, err)
+	if err := events.DecodePayload(event, payload); err != nil {
+		return err
 	}
 	if fields := payload.Validate(); len(fields) > 0 {
 		return fmt.Errorf("invalid %s payload: %v", event.Kind, fields)
 	}
 	return nil
-}
-
-func principalFor(kind directoryspec.PrincipalType, did string) (events.Principal, bool) {
-	parsed, err := dbvalue.ParseUUID(did)
-	if err != nil {
-		return events.Principal{}, false
-	}
-	return events.Principal{Type: kind, DID: parsed}, true
-}
-
-func payloadField(event events.Event, field string) string {
-	var payload map[string]any
-	if json.Unmarshal(event.Payload, &payload) != nil {
-		return ""
-	}
-	value, _ := payload[field].(string)
-	return value
-}
-
-// pointerOrigin is the agency Org, the Contact's authority.
-func pointerOrigin(event events.Event) (events.Principal, bool) {
-	return principalFor(directoryspec.PrincipalOrg, payloadField(event, "agency_org_did"))
-}
-
-// requestsChangedOrigin is the Hub user, whose setting it reports.
-func requestsChangedOrigin(event events.Event) (events.Principal, bool) {
-	return principalFor(directoryspec.PrincipalHubUser, payloadField(event, "hub_user_did"))
-}
-
-// accountDeletedOrigin is the Hub user, whose account the notice reports
-// gone. The account row may be gone from its home tenant by the time the
-// event arrives, so a notice this tenant sends itself names the agency Org it
-// is delivered to, which this tenant homes; a tenant's own outbox is the proof
-// that the notice is its own.
-func accountDeletedOrigin(event events.Event) (events.Principal, bool) {
-	if event.SourceTenantID == event.TenantID {
-		return event.Destination, event.Destination.Type == directoryspec.PrincipalOrg
-	}
-	return principalFor(directoryspec.PrincipalHubUser, payloadField(event, "hub_user_did"))
 }
 
 // applyPointer runs at the Hub user's tenant. An account that does not exist
@@ -285,9 +261,19 @@ func applyPointer(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	if err != nil {
 		return fmt.Errorf("encode pointer suggestions: %w", err)
 	}
-	unreadCount := int32(0)
-	if payload.NewAgencyMessage {
-		unreadCount = 1
+	// Events of one pair apply one at a time, under its watermark, and a
+	// superseded one never applies; the count of the newer one covers it.
+	seen, err := q.GetHubAgencyPointerMessageCount(ctx,
+		sqlc.GetHubAgencyPointerMessageCountParams{
+			HubUserDid: hubDID, AgencyOrgDid: orgDID,
+		})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read agency message count: %w", err)
+	}
+	newMessages := payload.AgencyMessageCount - seen
+	// A lower count is of a Contact that was created again.
+	if newMessages < 0 {
+		newMessages = payload.AgencyMessageCount
 	}
 	var request []byte
 	if payload.Request != nil {
@@ -306,16 +292,17 @@ func applyPointer(ctx context.Context, tx pgx.Tx, event events.Event) error {
 		AgencyMayWriteUntil: dbvalue.NullTimestamp(payload.AgencyMayWriteUntil),
 		HubMayWriteUntil:    dbvalue.NullTimestamp(payload.HubMayWriteUntil),
 		LastActivityAt:      lastActivity,
-		UnreadCount:         unreadCount,
+		UnreadCount:         newMessages,
 		ReadOnlyReason:      readOnly,
 		Suggestions:         suggestionsBytes,
 		PointerVersion:      event.AggregateVersion,
-		IncrementUnread:     payload.NewAgencyMessage,
+		AgencyMessageCount:  payload.AgencyMessageCount,
 	}); err != nil {
 		return fmt.Errorf("upsert agency pointer: %w", err)
 	}
 
-	if kind := noticeKind(payload); kind != "" && payload.AgencyDisplayName != "" {
+	kind := noticeKind(payload, newMessages)
+	if kind != "" && payload.AgencyDisplayName != "" {
 		if err := q.InsertHubMessageNotice(ctx, sqlc.InsertHubMessageNoticeParams{
 			HubUserDid:        hubDID,
 			Kind:              kind,
@@ -341,9 +328,11 @@ const (
 	NoticeKindRequestAccepted = "request_accepted"
 )
 
-func noticeKind(payload federationspec.AgencyPointerChangedPayload) string {
+func noticeKind(
+	payload federationspec.AgencyPointerChangedPayload, newMessages int32,
+) string {
 	switch {
-	case payload.NewAgencyMessage:
+	case newMessages > 0:
 		return NoticeKindMessage
 	case payload.NewAgencyRequest:
 		return NoticeKindRequest
@@ -430,6 +419,9 @@ func applyAccountDeleted(ctx context.Context, tx pgx.Tx, event events.Event) err
 		return fmt.Errorf("hub-account-deleted envelope does not match its payload")
 	}
 	q := sqlc.New(tx)
+	if err := q.ForgetAccountCountryShard(ctx, hubDID); err != nil {
+		return fmt.Errorf("forget a deleted account: %w", err)
+	}
 	if _, err := q.DeleteOrgContactNotesOfPerson(ctx,
 		sqlc.DeleteOrgContactNotesOfPersonParams{
 			OrgDid: event.Destination.DID, HubUserDid: hubDID,

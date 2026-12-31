@@ -192,9 +192,10 @@ func (r Reader) Quotes(
 		quotes = append(quotes, postsspec.MeshQuoteReference{
 			QuoterHubUserDID: hubspec.HubUserDID(dbvalue.FormatUUID(row.QuoterHubUserDid)),
 			QuoterHandle:     hubspec.HubHandle(row.QuoterHandle),
-			QuoterTenantID:   directoryspec.TenantID(row.QuoterTenantID),
-			QuotePostID:      postsspec.PostID(row.QuotePostID),
-			CreatedAt:        row.CreatedAt.Time.UTC(),
+			QuoterCountryShardID: directoryspec.CountryShardID(
+				row.QuoterCountryShardID),
+			QuotePostID: postsspec.PostID(row.QuotePostID),
+			CreatedAt:   row.CreatedAt.Time.UTC(),
 		})
 	}
 	return quotes, next, nil

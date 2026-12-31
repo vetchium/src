@@ -221,7 +221,7 @@ LIMIT sqlc.arg(page_limit);
 SELECT o.org_plan_oid, o.next_opening_number, o.country, o.default_language
 FROM vetchium.orgs AS o
 WHERE o.org_did = sqlc.arg(org_did) AND o.org_state = 'active'
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: CreateOrgOpening :one
 WITH usage AS (
@@ -683,7 +683,7 @@ WITH input AS (
         flat.salary_max, flat.salary_period, flat.questions, flat.tag_oids,
         sqlc.arg(actor_id), now()
     FROM updated CROSS JOIN flat
-    ON CONFLICT (org_opening_id, slot) DO UPDATE SET
+    ON CONFLICT (org_opening_id, slot, country_shard_id) DO UPDATE SET
         title = EXCLUDED.title,
         description = EXCLUDED.description,
         language = EXCLUDED.language,

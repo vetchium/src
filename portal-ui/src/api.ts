@@ -32,6 +32,7 @@ export interface PortalRequestOptions {
    * stored session token unless `token` is given, because the token belongs
    * to the region that issued it. */
   origin?: string;
+  signal?: AbortSignal;
   token?: string | null;
 }
 
@@ -95,6 +96,7 @@ export function createPortalAPIClient(config: PortalAPIClientConfiguration) {
     const response = await fetch(`${origin}${config.apiPrefix}${path}`, {
       method: options.method ?? (options.body === undefined ? "GET" : "POST"),
       headers,
+      signal: options.signal,
       body:
         options.body === undefined
           ? undefined

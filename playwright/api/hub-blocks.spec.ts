@@ -595,11 +595,22 @@ test("mesh block check answers for a blocker in another region and refuses a cal
     expect(stranger.body).toMatchObject({ type: ProfileNotFoundError.type });
     expect(JSON.stringify(stranger.body)).not.toContain("blocked");
 
-    // A viewer handle that does not match the viewer DID is refused too.
+    // The serving tenant admits a peer's viewer by the DID alone
+    // (PST-RD-003). The viewer's own relay compares the handle with the DID.
+    const otherHandle = { ...body, viewer_handle: unknownHandle() };
+    const peerMismatch = meshPeerRequest(
+      "sgp",
+      "usa1",
+      otherHandle,
+      apiCoverage,
+      { path: "/api/mesh/blocks/check" },
+    );
+    expect(peerMismatch.status, JSON.stringify(peerMismatch.body)).toBe(200);
+    expect((peerMismatch.body as CheckBlockResponse).blocked).toBe(true);
     const mismatch = meshRelayRequest(
       "sgp",
       "/mesh/blocks/check",
-      { ...body, viewer_handle: unknownHandle() },
+      otherHandle,
       apiCoverage,
     );
     expect(mismatch.status, JSON.stringify(mismatch.body)).toBe(404);

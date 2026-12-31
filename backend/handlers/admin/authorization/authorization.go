@@ -10,6 +10,7 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/handlerauth"
 	"backend/internal/middleware"
 )
 
@@ -26,14 +27,15 @@ func SetPermissions(s *adminruntime.Server) http.HandlerFunc {
 			stored[index] = string(permission)
 		}
 		identity, _ := middleware.AdminIdentityFromContext(r.Context())
-		result, err := s.Queries.SetAdminPermissions(
-			r.Context(), sqlc.SetAdminPermissionsParams{
-				TargetAdminUserID: userID,
-				Permissions:       stored,
-				TenantID:          s.TenantID,
-				ActorAdminUserID:  identity.UserID,
-			},
-		)
+		result, err := handlerauth.Statement(r.Context(), s, 0,
+			func(q sqlc.Querier) (string, error) {
+				return q.SetAdminPermissions(r.Context(), sqlc.SetAdminPermissionsParams{
+					TargetAdminUserID: userID,
+					Permissions:       stored,
+					TenantID:          s.TenantID,
+					ActorAdminUserID:  identity.UserID,
+				})
+			})
 		if err != nil {
 			s.InternalError(r.Context(), w, "set admin permissions", err)
 			return

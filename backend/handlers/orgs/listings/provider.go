@@ -174,7 +174,7 @@ func CreateListing(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[marketplace.Listing]
-		handlerauth.RunIdempotent(s, w, r, "orgs:create-listing",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:create-listing",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				return locked(r, q, identity.OrgDID, true, func() (result, *handlerauth.Problem, error) {
@@ -230,7 +230,7 @@ func UpdateListing(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[marketplace.Listing]
-		handlerauth.RunIdempotent(s, w, r, "orgs:update-listing",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:update-listing",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				return locked(r, q, identity.OrgDID, true, func() (result, *handlerauth.Problem, error) {
@@ -293,7 +293,7 @@ func changeState(
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[marketplace.Listing]
-		handlerauth.RunIdempotent(s, w, r, operation,
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, operation,
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				return locked(r, q, identity.OrgDID, needPlan, func() (result, *handlerauth.Problem, error) {
@@ -354,7 +354,7 @@ func DeleteListing(s *orgsruntime.Server) http.HandlerFunc {
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
 		now := s.CurrentTime()
 		type result = handlerauth.Result[struct{}]
-		handlerauth.RunIdempotent(s, w, r, "orgs:delete-listing",
+		handlerauth.RunIdempotent(s, w, r, identity.CountryShardID, "orgs:delete-listing",
 			dbvalue.FormatUUID(identity.UserID), key, request, now.Add(24*time.Hour),
 			func(q *sqlc.Queries) (result, *handlerauth.Problem, error) {
 				return locked(r, q, identity.OrgDID, false, func() (result, *handlerauth.Problem, error) {

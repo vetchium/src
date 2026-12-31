@@ -71,7 +71,7 @@ const work = {
   paginationKey: `${base}invalid-pagination-key`,
 };
 
-// A second sgp API process whose region catalog also names `gone`, a tenant
+// A second sgp API process whose country table also names `gone`, a tenant
 // that never answers.
 const unavailableOrigin = "http://127.0.0.1:18084";
 

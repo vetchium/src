@@ -26,6 +26,10 @@ const (
 	offerLetterType        = "application/pdf"
 	offerLetterDisposition = `attachment; filename="offer-letter.pdf"`
 	readURLTTL             = 10 * time.Minute
+	// logoURLTTL is longer than readURLTTL because hub-api keeps other
+	// tenants' answers, logo links included, for up to answercache.MaxTTL: a
+	// link from a cached answer must still work for that long after its use.
+	logoURLTTL = 15 * time.Minute
 )
 
 type Client struct {
@@ -170,7 +174,7 @@ func (c *Client) SignLogoGet(ctx context.Context, id pgtype.UUID) (string, error
 		return "", fmt.Errorf("invalid Org logo object id")
 	}
 	signed, err := c.media.PresignedGetObject(
-		ctx, logoBucketName, dbvalue.FormatUUID(id), readURLTTL, nil,
+		ctx, logoBucketName, dbvalue.FormatUUID(id), logoURLTTL, nil,
 	)
 	if err != nil {
 		return "", fmt.Errorf("sign Org logo read URL: %w", err)

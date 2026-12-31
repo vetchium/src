@@ -60,18 +60,19 @@ func encodeTimelineKey(
 		common.PaginationKey(payload))
 }
 
-// timelineRefs names the posts of one page of entries as references to the
-// home tenant of each author. The tenant is a routing hint; get-many answers
-// `not-homed` when it is stale.
+// timelineRefs names the posts of one page of entries as references by each
+// author's number. The read finds the tenant that holds the number now;
+// get-many answers `not-homed` when the copy of the table is stale.
 func timelineRefs(rows []sqlc.ListHubTimelineEntriesRow) []postsspec.MeshQuoteReference {
 	refs := make([]postsspec.MeshQuoteReference, len(rows))
 	for index, row := range rows {
 		refs[index] = postsspec.MeshQuoteReference{
 			QuoterHubUserDID: hubspec.HubUserDID(dbvalue.FormatUUID(row.AuthorHubUserDid)),
 			QuoterHandle:     hubspec.HubHandle(row.AuthorHandle),
-			QuoterTenantID:   directoryspec.TenantID(row.AuthorTenantID),
-			QuotePostID:      postsspec.PostID(row.PostID),
-			CreatedAt:        row.EntryAt.Time,
+			QuoterCountryShardID: directoryspec.CountryShardID(
+				row.AuthorCountryShardID),
+			QuotePostID: postsspec.PostID(row.PostID),
+			CreatedAt:   row.EntryAt.Time,
 		}
 	}
 	return refs
@@ -141,8 +142,11 @@ func readTimelinePosts(
 		}
 		post.RepeatedBy = timelineRepeatedBy(rows[index])
 		posts = append(posts, post)
-		known[string(ref.QuoterHandle)] = userLocation{
-			did: ref.QuoterHubUserDID, tenant: ref.QuoterTenantID,
+		// A number the copy does not know leaves the handle to be resolved.
+		if tenant, ok := s.Shards.Tenant(ref.QuoterCountryShardID); ok {
+			known[string(ref.QuoterHandle)] = userLocation{
+				did: ref.QuoterHubUserDID, tenant: tenant,
+			}
 		}
 	}
 	if len(posts) == 0 {

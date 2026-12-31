@@ -6,6 +6,7 @@ import (
 
 	"backend/internal/db/sqlc"
 	"backend/internal/hubreplies"
+	"backend/internal/shardtx"
 )
 
 const (
@@ -18,31 +19,39 @@ const (
 // post owner in the same transaction (PST-RPL-009).
 func (w *Worker) reapHubPendingReplies(ctx context.Context) error {
 	total := 0
-	for range maxHubPendingReplyBatches {
-		reaped, err := w.reapHubPendingReplyBatch(ctx)
-		if err != nil {
-			return fmt.Errorf("reap pending Hub replies: %w", err)
-		}
-		total += reaped
-		if reaped < hubPendingReplyBatchSize {
-			break
-		}
+	numbers, err := w.queries.ListExpiredPendingHubReplyShards(ctx)
+	if err != nil {
+		return fmt.Errorf("list country shards with pending replies: %w", err)
 	}
+	err = eachCountryShard(ctx, numbers, maxHubPendingReplyBatches,
+		func(number int32) (bool, error) {
+			reaped, err := w.reapHubPendingReplyBatch(ctx, number)
+			if err != nil {
+				return false, fmt.Errorf("reap pending Hub replies: %w", err)
+			}
+			total += reaped
+			return reaped >= hubPendingReplyBatchSize, nil
+		})
 	if total > 0 {
 		w.log.Info("pending Hub replies reaped",
 			"event", "hub_pending_replies_reaped", "count", total)
 	}
-	return nil
+	return err
 }
 
-func (w *Worker) reapHubPendingReplyBatch(ctx context.Context) (int, error) {
-	tx, err := w.hubPostDB.Begin(ctx)
+func (w *Worker) reapHubPendingReplyBatch(
+	ctx context.Context, number int32,
+) (int, error) {
+	tx, err := shardtx.Begin(ctx, w.hubPostDB, number)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
-	expired, err := q.ListExpiredPendingHubReplyTexts(ctx, hubPendingReplyBatchSize)
+	expired, err := q.ListExpiredPendingHubReplyTexts(ctx,
+		sqlc.ListExpiredPendingHubReplyTextsParams{
+			CountryShardID: number, PageLimit: hubPendingReplyBatchSize,
+		})
 	if err != nil || len(expired) == 0 {
 		return 0, err
 	}

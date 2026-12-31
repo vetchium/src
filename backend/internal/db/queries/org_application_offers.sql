@@ -148,6 +148,7 @@ JOIN vetchium.org_applications AS a
 WHERE o.offer_status = 'extended'
   AND o.respond_by <= now()
   AND a.application_state = 'offered'
+  AND a.country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY o.respond_by, o.org_application_offer_id
 LIMIT 100
 FOR UPDATE OF a SKIP LOCKED;
@@ -217,3 +218,12 @@ SELECT changed.org_application_id,
     (SELECT count(*) FROM history) AS history_rows,
     (SELECT count(*) FROM audit) AS audit_rows
 FROM changed;
+
+-- name: ListDueOrgApplicationOfferShards :many
+SELECT DISTINCT a.country_shard_id
+FROM vetchium.org_application_offers AS o
+JOIN vetchium.org_applications AS a
+    ON a.org_application_id = o.org_application_id
+WHERE o.offer_status = 'extended'
+  AND o.respond_by <= now()
+  AND a.application_state = 'offered';

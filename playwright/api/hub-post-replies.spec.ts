@@ -33,6 +33,7 @@ import {
   ProfileUnavailableError,
 } from "typespec/problem/hub/profile";
 import {
+  accountCountryShardID,
   cleanupGlobalHubPrincipal,
   hubAuditEventsForActor,
   hubPostReply,
@@ -1982,16 +1983,19 @@ for (const scenario of scenarios) {
         400,
         InvalidJSONError.type,
       );
-      // A region that does not answer.
-      setHubHome(w.owner.did, "gone");
-      try {
-        await expectProblem(
-          await locate(top.reply_id),
-          503,
-          HubPostUnavailableError.type,
-        );
-      } finally {
-        setHubHome(w.owner.did, w.owner.tenant);
+      // A region that does not answer. A local owner is answered from its
+      // own row, so only a remote one can be made unreachable.
+      if (scenario.owner !== scenario.replier) {
+        setHubHome(w.owner.did, "gone");
+        try {
+          await expectProblem(
+            await locate(top.reply_id),
+            503,
+            HubPostUnavailableError.type,
+          );
+        } finally {
+          setHubHome(w.owner.did, w.owner.tenant);
+        }
       }
     } finally {
       cast.cleanup();
@@ -2379,6 +2383,16 @@ test("mesh reply reads serve a verified viewer and refuse an unverified one, bad
       ["list-author-replies", byAuthor],
     ] as const;
 
+    const listReplies = () =>
+      meshPeerRequest("usa1", "sgp", list, apiCoverage, {
+        path: "/api/mesh/posts/list-replies",
+      }).body as MeshListRepliesResponse;
+    // A worker applies reply counts later. Wait for the sub-reply to be
+    // counted, so the two reads below see the same count.
+    await expect
+      .poll(() => listReplies().replies?.[0]?.child_count, countPoll)
+      .toBe(1);
+
     // usa1 homes the viewer, so a call from usa1 to sgp, directly or through
     // usa1's relay, is served.
     for (const [name, body] of requests) {
@@ -2395,13 +2409,6 @@ test("mesh reply reads serve a verified viewer and refuse an unverified one, bad
       expect(relayed.status, JSON.stringify(relayed.body)).toBe(200);
       expect(relayed.body).toEqual(peer.body);
     }
-    const listReplies = () =>
-      meshPeerRequest("usa1", "sgp", list, apiCoverage, {
-        path: "/api/mesh/posts/list-replies",
-      }).body as MeshListRepliesResponse;
-    await expect
-      .poll(() => listReplies().replies?.[0]?.child_count, countPoll)
-      .toBe(1);
     const listed = listReplies();
     expect(listed.replies).toHaveLength(1);
     expect(listed.replies[0]).toMatchObject({
@@ -2449,7 +2456,11 @@ test("mesh reply reads serve a verified viewer and refuse an unverified one, bad
       reply_id: sub.reply_id,
       parent_reply_id: reply.reply_id,
       author_hub_user_did: w.replier.did,
-      author_tenant_id: "sgp",
+      author_country_shard_id: accountCountryShardID(
+        "sgp",
+        "hub",
+        w.replier.did,
+      ),
       author_handle: w.replier.handle,
       state: "live",
     });

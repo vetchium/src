@@ -12,6 +12,7 @@
     "coverage:api": "node --experimental-strip-types scripts/api-coverage-report.ts",
     "test": "playwright test --pass-with-no-tests",
     "test:api": "playwright test --project=api --pass-with-no-tests",
+    "test:degraded": "playwright test -c degraded/playwright.config.ts",
     "test:coverage-api": "node --experimental-strip-types --test scripts/api-coverage-report.test.ts",
     "test:ui": "playwright test --project=chromium --pass-with-no-tests",
     "typecheck": "tsc --noEmit"

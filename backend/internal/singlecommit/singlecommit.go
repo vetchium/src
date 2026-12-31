@@ -77,6 +77,17 @@ func (c *commits) String() string {
 const many = 2
 
 func run(pass *analysis.Pass) (any, error) {
+	a, decls := summarize(pass)
+	if a == nil {
+		return nil, nil
+	}
+	report(a, decls)
+	return nil, nil
+}
+
+// summarize computes the summary of every function of the package, or exports
+// the write queries of a sqlc package and returns a nil analyzer.
+func summarize(pass *analysis.Pass) (*analyzer, []*ast.FuncDecl) {
 	if isSQLCPackage(pass.Pkg) {
 		exportWriteQueries(pass)
 		return nil, nil
@@ -114,7 +125,6 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 		}
 	}
-	reported := strings.Contains(pass.Pkg.Path()+"/", "/handlers/")
 	for _, decl := range decls {
 		fn, _ := pass.TypesInfo.Defs[decl.Name].(*types.Func)
 		if fn == nil {
@@ -123,6 +133,19 @@ func run(pass *analysis.Pass) (any, error) {
 		fact := a.summaries[fn]
 		if fact.Units > 0 || len(fact.ParamWrites) > 0 {
 			pass.ExportObjectFact(fn, fact)
+		}
+	}
+	return a, decls
+}
+
+// report reports the handlers that can commit more than once.
+func report(a *analyzer, decls []*ast.FuncDecl) {
+	pass := a.pass
+	reported := strings.Contains(pass.Pkg.Path()+"/", "/handlers/")
+	for _, decl := range decls {
+		fn, _ := pass.TypesInfo.Defs[decl.Name].(*types.Func)
+		if fn == nil {
+			continue
 		}
 		file := pass.Fset.File(decl.Pos())
 		if file == nil || strings.HasSuffix(file.Name(), "_test.go") {
@@ -149,7 +172,6 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 		}
 	}
-	return nil, nil
 }
 
 func hasDirective(decl *ast.FuncDecl) bool {
@@ -391,6 +413,9 @@ type queriesSource struct {
 type analyzer struct {
 	pass      *analysis.Pass
 	summaries map[*types.Func]*commits
+	// violation, when set, receives each write of the tenant database that
+	// runs outside a transaction of its own making; see NamedShard.
+	violation func(token.Pos, string)
 }
 
 // scope holds what one function declaration knows about its Queries values.
@@ -742,6 +767,11 @@ func (a *analyzer) call(call *ast.CallExpr, sc *scope) summary {
 			if (name == "Begin" || name == "BeginTx") &&
 				!isTransaction(receiver) && returnsTransaction(
 				a.pass.TypesInfo.TypeOf(call)) {
+				// A package's own function, such as shardtx.Begin, is
+				// checked where it is declared.
+				if !a.isPackage(selector.X) {
+					a.violate(call.Pos(), "%s begins a transaction", name)
+				}
 				return summary{units: 1}
 			}
 		}
@@ -749,7 +779,9 @@ func (a *analyzer) call(call *ast.CallExpr, sc *scope) summary {
 	callee := typeutil.StaticCallee(a.pass.TypesInfo, call)
 	if callee == nil {
 		if selector != nil && a.interfaceWrite(selector) {
-			return a.charge(a.source(selector.X, sc), 1)
+			source := a.source(selector.X, sc)
+			a.checkWrite(call.Pos(), selector.Sel.Name, source)
+			return a.charge(source, 1)
 		}
 		return summary{}
 	}
@@ -759,7 +791,11 @@ func (a *analyzer) call(call *ast.CallExpr, sc *scope) summary {
 			new(writeQuery)) {
 			return summary{}
 		}
-		return a.charge(a.source(selector.X, sc), 1)
+		source := a.source(selector.X, sc)
+		if isTenantSQLC(callee.Pkg()) {
+			a.checkWrite(call.Pos(), callee.Name(), source)
+		}
+		return a.charge(source, 1)
 	}
 	fact := a.summaries[callee]
 	if fact == nil {
@@ -772,8 +808,11 @@ func (a *analyzer) call(call *ast.CallExpr, sc *scope) summary {
 	result := summary{units: fact.Units}
 	for index, writes := range fact.ParamWrites {
 		if index < len(call.Args) {
-			result = plus(result, a.charge(
-				a.source(call.Args[index], sc), writes))
+			source := a.source(call.Args[index], sc)
+			if writes > 0 {
+				a.checkWrite(call.Pos(), callee.Name(), source)
+			}
+			result = plus(result, a.charge(source, writes))
 		}
 	}
 	return result

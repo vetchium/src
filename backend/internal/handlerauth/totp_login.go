@@ -62,8 +62,9 @@ func (f SecondFactorLogin[Challenge]) challenge(
 func VerifyTOTPLogin[Challenge, Body any](
 	ctx context.Context, q *sqlc.Queries,
 	flow SecondFactorLogin[Challenge],
-	secretKey [32]byte, code string,
-	secretCiphertext func(Challenge) []byte,
+	secretKey SecretKey, code string,
+	// storedSecret returns the number of the row that holds the secret.
+	storedSecret func(Challenge) (int32, []byte),
 	complete func(
 		context.Context, *sqlc.Queries, Challenge, CompletedTOTPLogin,
 	) (pgtype.Timestamptz, error),
@@ -73,7 +74,12 @@ func VerifyTOTPLogin[Challenge, Body any](
 	if apiProblem != nil || err != nil {
 		return Result[Body]{}, apiProblem, err
 	}
-	secret, err := credentials.Decrypt(secretKey, secretCiphertext(challenge))
+	number, ciphertext := storedSecret(challenge)
+	key, err := secretKey(ctx, number)
+	if err != nil {
+		return Result[Body]{}, nil, err
+	}
+	secret, err := credentials.Decrypt(key, ciphertext)
 	if err != nil {
 		return Result[Body]{}, nil, err
 	}

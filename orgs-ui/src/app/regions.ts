@@ -1,4 +1,3 @@
-import { createRegionStore } from "@vetchium/portal-ui/region-selection";
 import {
   type PortalEnvironment,
   parsePortalEnvironment,
@@ -37,7 +36,7 @@ export const regionTable = parseRegionTable(tables.regions, environment);
 
 const orgSettings = parseOrgRegionSettings(
   tables.org,
-  regionTable.regions.map((region) => region.tenantId),
+  regionTable.tenants.map((region) => region.tenantId),
 );
 
 export const dnsOverHTTPS = parseDNSOverHTTPS(tables.org);
@@ -47,8 +46,3 @@ export function orgRegionSettings(tenantId: string): OrgRegionSettings {
   if (settings === undefined) throw new Error(`unknown region ${tenantId}`);
   return settings;
 }
-
-export const regionStore = createRegionStore({
-  key: "vetchium.orgs.region",
-  table: regionTable,
-});

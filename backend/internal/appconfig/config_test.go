@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"backend/internal/regions"
+	"backend/internal/countrytable"
 	subscriptionspec "github.com/vetchium/src/typespec/hub/subscriptions"
 )
 
@@ -407,7 +407,7 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
 	passwordFile := filepath.Join(t.TempDir(), "password")
 	path := filepath.Join(t.TempDir(), "config.json")
 	contents := fmt.Sprintf(`{
-  "signupRegionsFile": "/etc/vetchium/signup-regions.json",
+  "countryTableFile": "/etc/vetchium/country-table.json",
   "tenantId": "sgp",
   "env": "dev",
   "database": {
@@ -418,6 +418,9 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "passwordFile": %q,
     "sslMode": "disable",
     "maxConnections": {"adminAPI": 5, "hubAPI": 20, "orgsAPI": 10, "meshAPI": 10, "mcpServer": 5, "workers": 10}
+  },
+  "countryShards": {
+    "refreshTimer": "5m"
   },
   "workers": {
     "retryBackoffLimit": "0s",
@@ -905,6 +908,46 @@ func TestLoadFileRejectsOfferedPlansRules(t *testing.T) {
 	}
 }
 
+func TestOpeningSearchCacheHasDefaultsAndBounds(t *testing.T) {
+	passwordFile := filepath.Join(t.TempDir(), "password")
+	const plans = `"offeredPlans": ["hub-free-tier", "hub-silver-tier"]`
+	load := func(cache string) (Config, error) {
+		t.Helper()
+		path := writeConfig(t, passwordFile, "")
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cache != "" {
+			contents = []byte(strings.Replace(string(contents), plans,
+				plans+`, "openingSearchCache": `+cache, 1))
+		}
+		if err := os.WriteFile(path, contents, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return LoadFile(path)
+	}
+	for cache, want := range map[string]OpeningSearchCache{
+		"":                                {TTL: 5 * time.Minute, MaxBytes: 32 << 20},
+		`{"ttl": "7m", "maxBytes": 1024}`: {TTL: 7 * time.Minute, MaxBytes: 1024},
+	} {
+		cfg, err := load(cache)
+		if err != nil || cfg.HubAPIServer.OpeningSearchCache != want {
+			t.Fatalf("cache %q = %+v, %v", cache, cfg.HubAPIServer.OpeningSearchCache, err)
+		}
+	}
+	for cache, want := range map[string]string{
+		`{"ttl": "8m", "maxBytes": 1024}`: "at most 7m0s",
+		`{"ttl": "0s", "maxBytes": 1024}`: "must be positive",
+		`{"ttl": "5m", "maxBytes": 0}`:    "maxBytes must be positive",
+		`{"maxBytes": 1024}`:              "openingSearchCache.ttl",
+	} {
+		if _, err := load(cache); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("cache %s: error = %v, want %q", cache, err, want)
+		}
+	}
+}
+
 func TestLoadFileRejectsMissingOfferedPlans(t *testing.T) {
 	passwordFile := filepath.Join(t.TempDir(), "password")
 	path := writeConfig(t, passwordFile, "")
@@ -1052,7 +1095,7 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.json")
 	contents := fmt.Sprintf(`{
-  "signupRegionsFile": "/etc/vetchium/signup-regions.json",
+  "countryTableFile": "/etc/vetchium/country-table.json",
   "tenantId": "sgp",
   "env": "dev",
   "database": {
@@ -1063,6 +1106,9 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "passwordFile": %q,
     "sslMode": "verify-full",
     "maxConnections": {"adminAPI": 5, "hubAPI": 20, "orgsAPI": 10, "meshAPI": 10, "mcpServer": 5, "workers": 10}
+  },
+  "countryShards": {
+    "refreshTimer": "5m"
   },
   "workers": {
     "retryBackoffLimit": "5m",
@@ -1193,7 +1239,7 @@ func TestOrgUnavailableFixtureConfiguration(t *testing.T) {
 	if cfg.Env != EnvironmentCI || cfg.TenantID != "sgp" || cfg.OrgsAPIServer.Signup.Enabled {
 		t.Fatal("Org unavailable fixture must be a CI sgp instance with signup unavailable")
 	}
-	catalog, err := regions.Load(filepath.Join("..", "..", "..", "config", "ci", "fixtures", "orgs-unavailable-regions.json"))
+	catalog, err := countrytable.Load(filepath.Join("..", "..", "..", "config", "ci", "fixtures", "orgs-unavailable-country-table.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

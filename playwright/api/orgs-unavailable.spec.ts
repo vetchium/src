@@ -21,11 +21,11 @@ test("disabled Org signup refuses both requesting and completing signup", async 
   const body: RequestSignupRequest = {
     email_address: `it@${domain}`,
     preferred_language: "en-US",
+    data_country: "SG",
   };
   const completion: CompleteSignupRequest = {
     signup_token: "a".repeat(64),
     org_display_name: "Unavailable",
-    org_country: "SG",
     accepted_terms_version: currentTermsVersion,
     password: orgPassword(),
   };

@@ -6,6 +6,7 @@
 WITH candidate AS (
     SELECT notice_id
     FROM vetchium.hub_application_notices
+    WHERE hub_application_notices.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY created_at, notice_id
     LIMIT 1
     FOR UPDATE SKIP LOCKED
@@ -59,3 +60,7 @@ VALUES (
     'application-notice', 'workers',
     jsonb_build_object('reason', 'recipient-not-active')
 );
+
+-- name: ListHubApplicationNoticeShards :many
+SELECT DISTINCT country_shard_id
+FROM vetchium.hub_application_notices;

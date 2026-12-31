@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/shardtest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -39,11 +41,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Skip("TENANT_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(owner.Close)
+	owner := shardtest.OwnerPool(t, databaseURL)
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +61,7 @@ func newFixture(t *testing.T) *fixture {
 	RegisterEvents(registry)
 	f.receiver = events.NewReceiver(events.ReceiverConfig{
 		Pool: app, TenantID: "sgp", Source: "mesh-api", Registry: registry,
+		Shards: shardtest.Receiving("sgp"),
 	})
 	return f
 }
@@ -111,11 +110,23 @@ func (f *fixture) applyCounts() {
 	q := sqlc.New(f.owner)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if _, err := q.ApplyHubPostCountDeltas(f.ctx, 1000); err != nil {
+		numbers, err := q.ListHubCountDeltaShards(f.ctx)
+		if err != nil {
 			f.t.Fatal(err)
 		}
-		if _, err := q.ApplyHubUserCountDeltas(f.ctx, 1000); err != nil {
-			f.t.Fatal(err)
+		for _, number := range numbers {
+			if _, err := q.ApplyHubPostCountDeltas(f.ctx,
+				sqlc.ApplyHubPostCountDeltasParams{
+					CountryShardID: number, Batch: 1000,
+				}); err != nil {
+				f.t.Fatal(err)
+			}
+			if _, err := q.ApplyHubUserCountDeltas(f.ctx,
+				sqlc.ApplyHubUserCountDeltasParams{
+					CountryShardID: number, Batch: 1000,
+				}); err != nil {
+				f.t.Fatal(err)
+			}
 		}
 		if f.scalar(`SELECT ((SELECT count(*) FROM vetchium.hub_post_count_deltas
             WHERE post_id = ANY($1)) + (SELECT count(*)
@@ -191,6 +202,8 @@ func (f *fixture) deliver(
 	}
 	outcome, err := f.receiver.Receive(f.ctx, events.Event{
 		EventID: eventID, SourceTenantID: "sgp", Kind: kind,
+		SourceCountryShardID:      shardtest.Number,
+		DestinationCountryShardID: shardtest.Number,
 		Destination: events.Principal{
 			Type: directoryspec.PrincipalHubUser, DID: destination,
 		},
@@ -249,9 +262,10 @@ func TestQuotedInsertsAndCountsIntegration(t *testing.T) {
 	if got := f.rows(target); got != "1" {
 		t.Fatalf("rows = %s", got)
 	}
-	if got := f.scalar(`SELECT quoter_tenant_id FROM vetchium.hub_post_quotes
-        WHERE quote_post_id = $1`, quote); got != "sgp" {
-		t.Fatalf("tenant hint = %s", got)
+	if got := f.scalar(`SELECT quoter_country_shard_id::text
+        FROM vetchium.hub_post_quotes WHERE quote_post_id = $1`,
+		quote); got != "103" {
+		t.Fatalf("quoter number = %s", got)
 	}
 }
 
@@ -259,8 +273,8 @@ func TestBlockedQuoterRecordsNothingIntegration(t *testing.T) {
 	f := newFixture(t)
 	owner, quoter := f.newUser(), f.newUser()
 	f.exec(`INSERT INTO vetchium.hub_relationships (local_hub_user_did, remote_hub_user_did,
-            remote_handle, remote_tenant_id, is_blocked, blocked_at)
-        VALUES ($1, $2, 'quoter', 'sgp', true, now())`, owner, quoter)
+            remote_handle, remote_country_shard_id, is_blocked, blocked_at)
+        VALUES ($1, $2, 'quoter', 103, true, now())`, owner, quoter)
 	open := f.newPost(owner, "")
 	f.quoted(owner, quoter, open, f.newID(), 1)
 	if got := f.count(open) + " " + f.rows(open); got != "0 0" {
@@ -354,7 +368,7 @@ func TestQuoteInsertRefusesATargetRemovedAfterTheReadIntegration(t *testing.T) {
         removed_at = now() WHERE post_id = $1`, target)
 	inserted, err := q.InsertHubPostQuote(f.ctx, sqlc.InsertHubPostQuoteParams{
 		TargetPostID: target, QuoterHubUserDid: quoter,
-		QuoterHandle: string(handleOf(quoter)), QuoterTenantID: "sgp",
+		QuoterHandle: string(handleOf(quoter)), QuoterCountryShardID: shardtest.Number,
 		QuotePostID: f.newID(),
 	})
 	if err != nil || inserted != 0 {

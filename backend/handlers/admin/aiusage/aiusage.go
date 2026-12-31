@@ -18,6 +18,7 @@ import (
 	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/handlerauth"
 	"backend/internal/middleware"
 )
 
@@ -29,7 +30,7 @@ func ListOrgAIUsage(s *adminruntime.Server) http.HandlerFunc {
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
-		orgDID, err := s.Queries.GetOrgDIDForClaimedDomain(
+		org, err := s.Queries.GetOrgDIDForClaimedDomain(
 			r.Context(), string(request.OrgDomain),
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -42,7 +43,7 @@ func ListOrgAIUsage(s *adminruntime.Server) http.HandlerFunc {
 		}
 		limit := int(request.EffectiveLimit())
 		params := sqlc.ListOrgAIUsageParams{
-			OrgDid: orgDID, PageLimit: int32(limit) + 1,
+			OrgDid: org.OrgDid, PageLimit: int32(limit) + 1,
 		}
 		scope := string(request.OrgDomain)
 		if request.PaginationKey != nil {
@@ -95,7 +96,7 @@ func GetOrgAIUsageText(s *adminruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.AdminIdentityFromContext(r.Context())
-		orgDID, err := s.Queries.GetOrgDIDForClaimedDomain(
+		org, err := s.Queries.GetOrgDIDForClaimedDomain(
 			r.Context(), string(request.OrgDomain),
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -111,10 +112,12 @@ func GetOrgAIUsageText(s *adminruntime.Server) http.HandlerFunc {
 			s.Problem(r.Context(), w, adminproblem.AIUsageNotFoundError)
 			return
 		}
-		row, err := s.Queries.ReadOrgAIUsageTextForAdmin(r.Context(),
-			sqlc.ReadOrgAIUsageTextForAdminParams{
-				UsageID: usageID, OrgDid: orgDID, TenantID: s.TenantID,
-				AdminUserID: identity.UserID,
+		row, err := handlerauth.Statement(r.Context(), s, org.CountryShardID,
+			func(q sqlc.Querier) (sqlc.ReadOrgAIUsageTextForAdminRow, error) {
+				return q.ReadOrgAIUsageTextForAdmin(r.Context(), sqlc.ReadOrgAIUsageTextForAdminParams{
+					UsageID: usageID, OrgDid: org.OrgDid, TenantID: s.TenantID,
+					AdminUserID: identity.UserID,
+				})
 			})
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.Problem(r.Context(), w, adminproblem.AIUsageNotFoundError)

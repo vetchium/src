@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/directoryclient"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -128,21 +130,45 @@ type directoryStub struct {
 	err     error
 }
 
+func (d directoryStub) CountryShardID(
+	context.Context, common.CountryCode, directoryspec.TenantID,
+) (directoryspec.CountryShardID, error) {
+	return 0, d.err
+}
+
+func (d directoryStub) CountryShard(
+	context.Context, directoryspec.CountryShardID,
+) (directoryspec.CountryShard, error) {
+	return directoryspec.CountryShard{}, d.err
+}
+
 func (d directoryStub) ResolvePrincipal(
 	_ context.Context, request directoryspec.ResolvePrincipalRequest,
-) (directoryspec.ResolvePrincipalResponse, *problem.Details, error) {
-	return directoryspec.ResolvePrincipalResponse{
-		PrincipalType: request.PrincipalType, PrincipalDID: request.PrincipalDID,
-		HomeTenantID: d.tenant, RoutingVersion: 1,
+) (directoryclient.PrincipalRoute, *problem.Details, error) {
+	return directoryclient.PrincipalRoute{
+		ResolvePrincipalResponse: directoryspec.ResolvePrincipalResponse{
+			PrincipalType: request.PrincipalType,
+			PrincipalDID:  request.PrincipalDID,
+		},
+		HomeTenantID: d.tenant,
 	}, d.details, d.err
+}
+
+func (d directoryStub) ResolveOrgSignInDomain(
+	ctx context.Context, request directoryspec.ResolveOrgDomainRequest,
+) (directoryclient.OrgDomainRoute, *problem.Details, error) {
+	return d.ResolveOrgDomain(ctx, request)
 }
 
 func (d directoryStub) ResolveOrgDomain(
 	_ context.Context, request directoryspec.ResolveOrgDomainRequest,
-) (directoryspec.ResolveOrgDomainResponse, *problem.Details, error) {
-	return directoryspec.ResolveOrgDomainResponse{
-		OrgDID: "01900000-0000-7000-8000-000000000001",
-		Domain: request.Domain, HomeTenantID: d.tenant,
+) (directoryclient.OrgDomainRoute, *problem.Details, error) {
+	return directoryclient.OrgDomainRoute{
+		ResolveOrgDomainResponse: directoryspec.ResolveOrgDomainResponse{
+			OrgDID: "01900000-0000-7000-8000-000000000001",
+			Domain: request.Domain,
+		},
+		HomeTenantID: d.tenant,
 	}, d.details, d.err
 }
 

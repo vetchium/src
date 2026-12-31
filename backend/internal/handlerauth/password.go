@@ -52,8 +52,12 @@ type CompletedPasswordReset struct {
 	IdempotencyKey pgtype.Text
 }
 
-// Run resolves the reset token, takes the credential lock, and replaces the
-// password in one transaction.
+// hashPassword is replaced by the test of the order of the steps.
+var hashPassword = credentials.HashPassword
+
+// Run resolves the reset token, hashes the new password, takes the credential
+// lock, and replaces the password in one transaction. The hash is slow, so it
+// runs before the lock.
 //
 // The token is resolved before the new password is hashed. Hashing first would
 // spend a bcrypt round on every request carrying a bad token, which turns the
@@ -69,11 +73,11 @@ func (p PasswordReset) Run(
 	if err != nil {
 		return Result[struct{}]{}, nil, err
 	}
-	if err := p.LockUser(ctx, q, userID); err != nil {
+	hash, err := hashPassword(p.NewPassword)
+	if err != nil {
 		return Result[struct{}]{}, nil, err
 	}
-	hash, err := credentials.HashPassword(p.NewPassword)
-	if err != nil {
+	if err := p.LockUser(ctx, q, userID); err != nil {
 		return Result[struct{}]{}, nil, err
 	}
 	completed, err := p.Complete(ctx, q, CompletedPasswordReset{

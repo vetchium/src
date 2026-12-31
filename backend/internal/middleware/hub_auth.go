@@ -19,6 +19,8 @@ type HubIdentity struct {
 	UserDID         pgtype.UUID
 	SessionID       pgtype.UUID
 	AuthenticatedAt time.Time
+	// CountryShardID is the number that writes of this request name.
+	CountryShardID int32
 }
 
 func hubAuthentication(s *hubruntime.Server) PortalAuthentication[HubIdentity] {
@@ -39,6 +41,7 @@ func hubAuthentication(s *hubruntime.Server) PortalAuthentication[HubIdentity] {
 				UserDID:         session.HubUserDid,
 				SessionID:       session.HubSessionID,
 				AuthenticatedAt: session.AuthenticatedAt.Time,
+				CountryShardID:  session.CountryShardID,
 			}, nil
 		},
 		AuthenticatedAt: func(identity HubIdentity) time.Time {

@@ -23,6 +23,7 @@ import (
 	"backend/internal/handlerauth"
 	hubruntime "backend/internal/hub"
 	hubauthn "backend/internal/hub/auth"
+	"backend/internal/hubfollows"
 	"backend/internal/hubquotes"
 	"backend/internal/middleware"
 	"backend/internal/postid"
@@ -37,12 +38,13 @@ const (
 // quoteTarget is what CreateQuote resolved before it opens a transaction.
 type quoteTarget struct {
 	targetType sqlc.VetchiumHubQuoteTargetType
-	// principalType, did, address, and tenantID are the stored reference.
-	principalType string
-	did           pgtype.UUID
-	address       string
-	tenantID      string
-	id            string
+	// principalType, did, address, and countryShardID are the stored
+	// reference.
+	principalType  string
+	did            pgtype.UUID
+	address        string
+	countryShardID int32
+	id             string
 	// embed is the target as the quoter's tenant read it.
 	embed *postsspec.PostEmbed
 	// ownerDID is the target post owner who gets the event; it is set only
@@ -137,8 +139,8 @@ func readTimelineTarget(
 	return quoteTarget{
 		targetType:    sqlc.VetchiumHubQuoteTargetTypeTimelinePost,
 		principalType: "hub_user", did: target.did,
-		address:  string(post.Owner.Handle),
-		tenantID: target.tenantID, id: string(request.PostID),
+		address:        string(post.Owner.Handle),
+		countryShardID: target.countryShardID, id: string(request.PostID),
 		ownerDID: target.did,
 		embed: &postsspec.PostEmbed{
 			State: postsspec.EmbedPost, Post: &embedded,
@@ -175,8 +177,8 @@ func readOpeningTarget(
 	return quoteTarget{
 		targetType:    sqlc.VetchiumHubQuoteTargetTypeOpening,
 		principalType: "org", did: did, address: string(request.OrgDomain),
-		tenantID: string(org.HomeTenantID),
-		id:       openingTargetID(request.OpeningNumber),
+		countryShardID: int32(org.CountryShardID),
+		id:             openingTargetID(request.OpeningNumber),
 		embed: &postsspec.PostEmbed{
 			State: postsspec.EmbedOpening, Opening: &opening,
 		},
@@ -232,7 +234,7 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 			}
 		}
 		handlerauth.RunIdempotent(
-			s, w, r, createQuoteOperation, binding, key, request,
+			s, w, r, identity.CountryShardID, createQuoteOperation, binding, key, request,
 			s.CurrentTime().Add(replayWindow),
 			func(q *sqlc.Queries) (
 				handlerauth.Result[postsspec.Post], *handlerauth.Problem, error,
@@ -259,14 +261,14 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 					QuoteTargetType: sqlc.NullVetchiumHubQuoteTargetType{
 						VetchiumHubQuoteTargetType: target.targetType, Valid: true,
 					},
-					QuoteOwnerPrincipalType: target.principalType,
-					QuoteOwnerDid:           target.did,
-					QuoteOwnerAddress:       target.address,
-					QuoteOwnerTenantID:      target.tenantID,
-					QuoteTargetID:           target.id,
-					AuthorHubUserDid:        identity.UserDID,
-					TenantID:                s.TenantID,
-					IdempotencyKey:          dbvalue.Text(string(key)),
+					QuoteOwnerPrincipalType:  target.principalType,
+					QuoteOwnerDid:            target.did,
+					QuoteOwnerAddress:        target.address,
+					QuoteOwnerCountryShardID: target.countryShardID,
+					QuoteTargetID:            target.id,
+					AuthorHubUserDid:         identity.UserDID,
+					TenantID:                 s.TenantID,
+					IdempotencyKey:           dbvalue.Text(string(key)),
 				})
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
@@ -294,8 +296,10 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
-				if err := addOwnEntry(ctx, s, q, identity.UserDID,
-					string(quoterHandle), post); err != nil {
+				if err := addOwnEntry(ctx, q, hubfollows.User{
+					DID: identity.UserDID, Handle: string(quoterHandle),
+					CountryShardID: identity.CountryShardID,
+				}, post); err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
 				// The owner's tenant records the quote only after the event
@@ -389,19 +393,28 @@ func dropMutedQuoters(
 	return kept, nil
 }
 
-// groupQuoteRefs groups the quote references by the home tenant hint of their
-// quoters, so one slow region costs only its own quotes.
+// groupQuoteRefs groups the quote references by the tenant that holds each
+// quoter's number now, so one slow region costs only its own quotes. unknown
+// holds the references whose number the copy of the table does not know.
 func groupQuoteRefs(
-	refs []postsspec.MeshQuoteReference,
-) map[directoryspec.TenantID][]postsspec.MeshPostReference {
-	groups := map[directoryspec.TenantID][]postsspec.MeshPostReference{}
+	refs []postsspec.MeshQuoteReference, tenantOf tenantOfNumber,
+) (
+	groups map[directoryspec.TenantID][]postsspec.MeshPostReference,
+	unknown []postsspec.MeshPostReference,
+) {
+	groups = map[directoryspec.TenantID][]postsspec.MeshPostReference{}
 	for _, ref := range refs {
-		groups[ref.QuoterTenantID] = append(groups[ref.QuoterTenantID],
-			postsspec.MeshPostReference{
-				OwnerHubUserDID: ref.QuoterHubUserDID, PostID: ref.QuotePostID,
-			})
+		post := postsspec.MeshPostReference{
+			OwnerHubUserDID: ref.QuoterHubUserDID, PostID: ref.QuotePostID,
+		}
+		tenant, ok := tenantOf(ref.QuoterCountryShardID)
+		if !ok {
+			unknown = append(unknown, post)
+			continue
+		}
+		groups[tenant] = append(groups[tenant], post)
 	}
-	return groups
+	return groups, unknown
 }
 
 // regionRead is one region's answer to a get-many. unavailable is true when
@@ -441,7 +454,8 @@ func readRegion(
 
 // readQuotePosts reads the quote posts from the home tenant of each quoter in
 // parallel (PST-QTE-012). A region that did not answer, or an owner the relay
-// could not read, sets partial and its quotes stay out. A quoter that moved is read once more at the new tenant.
+// could not read, sets partial and its quotes stay out. A quoter that moved, or
+// whose number is unknown, is read once more where the directory says.
 func readQuotePosts(
 	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID,
 	refs []postsspec.MeshQuoteReference,
@@ -452,8 +466,8 @@ func readQuotePosts(
 	}
 	partial := false
 	posts := map[postsspec.PostID]postsspec.Post{}
-	moved := []postsspec.MeshPostReference{}
-	answers := fanout.Do(ctx, groupQuoteRefs(refs), func(
+	groups, moved := groupQuoteRefs(refs, s.Shards.Tenant)
+	answers := fanout.Do(ctx, groups, func(
 		ctx context.Context, _ directoryspec.TenantID,
 		group []postsspec.MeshPostReference,
 	) (regionRead, error) {
@@ -576,9 +590,10 @@ func ListQuotes(s *hubruntime.Server) http.HandlerFunc {
 					continue
 				}
 				response.Posts = append(response.Posts, post)
-				known[string(ref.QuoterHandle)] = userLocation{
-					did:    ref.QuoterHubUserDID,
-					tenant: ref.QuoterTenantID,
+				if tenant, ok := s.Shards.Tenant(ref.QuoterCountryShardID); ok {
+					known[string(ref.QuoterHandle)] = userLocation{
+						did: ref.QuoterHubUserDID, tenant: tenant,
+					}
 				}
 			}
 			if err := attachEmbeds(
