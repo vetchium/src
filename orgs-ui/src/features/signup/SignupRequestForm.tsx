@@ -54,8 +54,6 @@ const checkEmailTranslations = {
   title: "signup.sent.title",
   sent: "signup.sent.description",
   help: "signup.sent.help",
-  wrongAddress: "signup.sent.wrongAddress",
-  correct: "signup.sent.correct",
 } as const;
 
 /** The tenants that hold `country` and accept Org signup, the preferred one
@@ -70,18 +68,12 @@ function eligibleRegions(country: string | undefined) {
 /** Asks the tenant for the data country for the DNS instructions and the
  * private signup link. The domain fixes the address's domain, because the
  * signup claims exactly the address's domain. */
-export function SignupRequestForm({
-  onSentChange,
-}: {
-  onSentChange: (sent: boolean) => void;
-}) {
+export function SignupRequestForm({ onSent }: { onSent: () => void }) {
   const { t } = useTranslation();
   const { language } = usePreferences();
   const [form] = Form.useForm<RequestValues>();
   const country = Form.useWatch("data_country", form);
   const [chosen, setChosen] = useState<string>();
-  // The form store keeps what was typed while the sent page replaces the form.
-  const [correcting, setCorrecting] = useState(false);
   const options = eligibleRegions(country);
   const selected =
     options.find((region) => region.tenantId === chosen) ?? options[0];
@@ -121,7 +113,7 @@ export function SignupRequestForm({
     onSuccess: () => {
       key.rotate();
       lastPayload.current = null;
-      onSentChange(true);
+      onSent();
     },
     onError: (error) => {
       if (isDefiniteRefusal(error)) key.rotate();
@@ -141,11 +133,6 @@ export function SignupRequestForm({
       <div data-testid="signup-sent">
         <CheckEmail
           email={sent.email_address}
-          onCorrect={() => {
-            signup.reset();
-            setCorrecting(true);
-            onSentChange(false);
-          }}
           translations={checkEmailTranslations}
         >
           <Steps
@@ -207,7 +194,7 @@ export function SignupRequestForm({
           ]}
         >
           <Select
-            autoFocus={!correcting}
+            autoFocus
             showSearch={{ optionFilterProp: "label" }}
             placeholder={t("signup.countryPlaceholder")}
             options={countryOptions(language)}
@@ -250,7 +237,7 @@ export function SignupRequestForm({
             },
           ]}
         >
-          <Input autoComplete="off" inputMode="url" autoFocus={correcting} />
+          <Input autoComplete="off" inputMode="url" />
         </Form.Item>
         <Form.Item
           label={t("signup.emailLabel")}

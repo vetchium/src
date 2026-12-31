@@ -134,8 +134,6 @@ export const de = {
       "Wir senden einen Link an <strong>{{email}}</strong>. Öffnen Sie ihn, um fortzufahren.",
     sentHelp:
       "Die E-Mail kann einige Minuten brauchen. Wenn sie nicht ankommt, sehen Sie im Spam-Ordner nach.",
-    wrongAddress: "Falsche Adresse?",
-    correctAddress: "Korrigieren",
     haveAccount: "Sie haben bereits ein Konto?",
     signin: "Anmelden",
     terms: "Allgemeine Geschäftsbedingungen",

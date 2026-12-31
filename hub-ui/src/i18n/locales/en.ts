@@ -127,8 +127,6 @@ export const en = {
       "We are emailing a link to <strong>{{email}}</strong>. Open it to continue.",
     sentHelp:
       "The email can take a few minutes. If it does not arrive, check your spam folder.",
-    wrongAddress: "Wrong address?",
-    correctAddress: "Correct it",
     haveAccount: "Already have an account?",
     signin: "Sign in",
     terms: "Terms and Conditions",

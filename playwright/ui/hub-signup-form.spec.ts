@@ -188,13 +188,10 @@ test("each signup field explains itself to the keyboard and the pointer", async 
 test("a changed country moves the second request to its tenant", async ({
   page,
 }) => {
-  const requests = await stubSignup(page);
+  const requests = await stubSignup(page, refused(RateLimitExceededError));
   await fillForm(page);
   await send(page);
-  await expect(
-    page.getByRole("heading", { name: "Check your email" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Correct it" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
   await searchAndChooseOption(page, country(page), "India");
   await expect(storage(page)).toHaveText(storedIn("India"));
   await send(page);
@@ -235,21 +232,23 @@ test("the header's language when sent is the email's language, with no second la
   });
 });
 
-test("a sent link offers no second send, only a correction of the address", async ({
+test("a retried send keeps its key, and the page after it offers no action", async ({
   page,
 }) => {
-  const requests = await stubSignup(
-    page,
-    accepted,
-    refused(RateLimitExceededError),
+  const requests = await stubSignup(page, refused(RateLimitExceededError));
+  await fillForm(page);
+  await send(page);
+  await expect(page.getByRole("alert")).toContainText(
+    "Too many attempts. Please wait and try again.",
   );
-  await fillForm(page, "typo@example.com");
   await send(page);
   await expect(
     page.getByText(
-      "We are emailing a link to typo@example.com. Open it to continue.",
+      "We are emailing a link to person@example.com. Open it to continue.",
     ),
   ).toBeVisible();
+  expect(requests).toHaveLength(2);
+  expect(key(requests[1])).toBe(key(requests[0]));
   await expect(email(page)).toHaveCount(0);
 
   await expect(
@@ -257,27 +256,9 @@ test("a sent link offers no second send, only a correction of the address", asyn
       "The email can take a few minutes. If it does not arrive, check your spam folder.",
     ),
   ).toBeVisible();
-  await expect(page.getByRole("main").getByRole("button")).toHaveText([
-    "Correct it",
-  ]);
-
-  await page.getByRole("button", { name: "Correct it" }).click();
-  await expect(email(page)).toBeFocused();
-  await expect(email(page)).toHaveValue("typo@example.com");
-  await expect(name(page)).toHaveValue(" Example Person ");
-  await expect(storage(page)).toHaveText(storedIn("Singapore"));
-  await email(page).fill("right@example.com");
-  await send(page);
-  await expect(page.getByRole("alert")).toContainText(
-    "Too many attempts. Please wait and try again.",
-  );
-  await send(page);
-  await expect(page.getByText("right@example.com")).toBeVisible();
-  expect(requests).toHaveLength(3);
-  expect(body(requests[2]).email_address).toBe("right@example.com");
-  // A new send has a new key; retrying a failed one keeps its key.
-  expect(key(requests[1])).not.toBe(key(requests[0]));
-  expect(key(requests[2])).toBe(key(requests[1]));
+  const main = page.getByRole("main");
+  await expect(main.getByRole("button")).toHaveCount(0);
+  await expect(main.getByRole("link")).toHaveCount(0);
 });
 
 test("a refused email domain is the email field's error", async ({ page }) => {

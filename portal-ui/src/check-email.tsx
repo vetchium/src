@@ -1,5 +1,5 @@
 import { MailOutlined } from "@ant-design/icons";
-import { Button, Flex, Typography, theme } from "antd";
+import { Flex, Typography, theme } from "antd";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
@@ -9,25 +9,19 @@ export interface CheckEmailTranslations {
   sent: string;
   /** What to do when nothing arrives. */
   help: string;
-  /** Asks whether the address is wrong, before the `correct` button. */
-  wrongAddress: string;
-  correct: string;
 }
 
 /**
  * Replaces a signup form once its request was accepted. The text is the same
  * for every address, so it never tells whether one is registered. It offers no
- * second send: a new link ends the one whose email is still on its way.
+ * action: no second send, and no change of the address.
  */
 export function CheckEmail({
   email,
-  onCorrect,
   translations,
   children,
 }: {
   email: string;
-  /** Shows the form again, as it was filled in. */
-  onCorrect: () => void;
   translations: CheckEmailTranslations;
   /** What to do with the email, when opening its link is not all. */
   children?: ReactNode;
@@ -63,16 +57,6 @@ export function CheckEmail({
       </Typography.Text>
       {children}
       <Typography.Text type="secondary">{t(translations.help)}</Typography.Text>
-      <Typography.Text>
-        {t(translations.wrongAddress)}{" "}
-        <Button
-          type="link"
-          onClick={onCorrect}
-          style={{ height: "auto", padding: 0 }}
-        >
-          {t(translations.correct)}
-        </Button>
-      </Typography.Text>
     </Flex>
   );
 }

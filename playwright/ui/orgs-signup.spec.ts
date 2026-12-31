@@ -1,8 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import {
-  currentTermsVersion,
-  type RequestSignupRequest,
-} from "typespec/orgs/auth/signup";
+import { currentTermsVersion } from "typespec/orgs/auth/signup";
 import {
   deleteOrgVerificationRecord,
   setOrgVerificationRecord,
@@ -105,25 +102,19 @@ test("signup states where the data is stored, and asks only when the country has
   expect(requests).toEqual(["sgp.api.vetchium.localhost"]);
 });
 
-test("the page after signup says what to do, and lets a wrong address be corrected", async ({
+test("the page after signup says what to do and offers no action", async ({
   page,
 }) => {
-  const requests: RequestSignupRequest[] = [];
-  await page.route("**/api/orgs/request-signup", async (route) => {
-    if (route.request().method() === "POST") {
-      requests.push(route.request().postDataJSON() as RequestSignupRequest);
-    }
-    await route.fulfill({
+  await page.route("**/api/orgs/request-signup", (route) =>
+    route.fulfill({
       status: 202,
       headers: { "Access-Control-Allow-Origin": ORGS_PORTAL },
-    });
-  });
+    }),
+  );
   await page.goto(`${ORGS_PORTAL}/signup`);
   await searchAndChooseOption(page, countryField(page), "Singapore");
-  const domain = page.getByLabel("Organization domain");
-  const localPart = page.getByLabel("Your email address");
-  await domain.fill("example.com");
-  await localPart.fill("typo");
+  await page.getByLabel("Organization domain").fill("example.com");
+  await page.getByLabel("Your email address").fill("it");
   await page.getByRole("button", { name: "Send signup emails" }).click();
 
   const sent = page.getByTestId("signup-sent");
@@ -134,27 +125,13 @@ test("the page after signup says what to do, and lets a wrong address be correct
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   await expect(page.getByText("Already signed up?")).toHaveCount(0);
   await expect(
-    sent.getByText("We are sending two emails to typo@example.com."),
+    sent.getByText("We are sending two emails to it@example.com."),
   ).toBeVisible();
   await expect(sent).toContainText("Publish the DNS record");
   await expect(sent).toContainText("Add it to the DNS for example.com");
   await expect(sent).toContainText("Open the private signup link");
-  await expect(sent.getByRole("button")).toHaveText(["Correct it"]);
-
-  await sent.getByRole("button", { name: "Correct it" }).click();
-  await expect(domain).toBeFocused();
-  await expect(domain).toHaveValue("example.com");
-  await expect(localPart).toHaveValue("typo");
-  await expect(page.getByTestId("signup-location")).toHaveText(
-    storedIn("Singapore"),
-  );
-  await localPart.fill("right");
-  await page.getByRole("button", { name: "Send signup emails" }).click();
-  await expect(sent).toContainText("right@example.com");
-  expect(requests.map((request) => request.email_address)).toEqual([
-    "typo@example.com",
-    "right@example.com",
-  ]);
+  await expect(sent.getByRole("button")).toHaveCount(0);
+  await expect(sent.getByRole("link")).toHaveCount(0);
 });
 
 // Both data countries of one tenant.

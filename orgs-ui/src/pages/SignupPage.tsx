@@ -36,7 +36,7 @@ function SignupFlow() {
           </div>
         )}
         {signupOpen ? (
-          <SignupRequestForm onSentChange={setSent} />
+          <SignupRequestForm onSent={() => setSent(true)} />
         ) : (
           <Alert type="info" showIcon title={t("signup.noRegions")} />
         )}

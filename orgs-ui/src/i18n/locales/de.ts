@@ -236,8 +236,6 @@ export const de = {
           "Die andere E-Mail enthält den Link. Öffnen Sie ihn, wenn der Eintrag veröffentlicht ist. Benennen Sie dann die Organisation und legen Sie Ihr Passwort fest. Leiten Sie diese E-Mail nicht weiter: Jeder, der den Link hat, kann die Registrierung abschließen.",
       },
       help: "Die E-Mails können einige Minuten brauchen. Wenn sie nicht ankommen, sehen Sie im Spam-Ordner nach.",
-      wrongAddress: "Falsche Adresse?",
-      correct: "Korrigieren",
     },
   },
   terms: {

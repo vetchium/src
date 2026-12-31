@@ -66,9 +66,8 @@ invariant).
   forwarded to whoever manages DNS, and a private signup link marked not for
   forwarding.
 - The form says only why a DNS record is needed. The page after submit gives the
-  steps: publish the record, then open the private link. It offers no second
-  send, only the correction of a wrong address, as Hub signup does
-  ([`hub-signup.md`](hub-signup.md)).
+  steps: publish the record, then open the private link. Like the Hub page it has
+  no button or link ([`hub-signup.md`](hub-signup.md)).
 - The request response (`202`) carries neither token and is identical whether
   or not the address already has an Org user or pending signup; only the
   admission refusals above differ.

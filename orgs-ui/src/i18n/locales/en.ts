@@ -225,8 +225,6 @@ export const en = {
           "The other email holds the link. Open it when the record is published, then name the organization and choose your password. Do not forward this email: anyone with the link can complete the signup.",
       },
       help: "The emails can take a few minutes. If they do not arrive, check your spam folder.",
-      wrongAddress: "Wrong address?",
-      correct: "Correct it",
     },
   },
   terms: {

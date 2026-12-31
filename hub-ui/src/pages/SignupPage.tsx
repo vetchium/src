@@ -13,7 +13,7 @@ import {
   Space,
   Typography,
 } from "antd";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { isEmailAddress } from "typespec/common/common";
@@ -36,8 +36,6 @@ const checkEmailTranslations = {
   title: "signup.sentTitle",
   sent: "signup.sentBody",
   help: "signup.sentHelp",
-  wrongAddress: "signup.wrongAddress",
-  correct: "signup.correctAddress",
 } as const;
 
 const locationTranslations = {
@@ -66,8 +64,7 @@ export function SignupPage() {
   const emailInput = useRef<InputRef>(null);
   const country = Form.useWatch("data_country", form);
   const [chosen, setChosen] = useState<string>();
-  const [sent, setSent] = useState<Submission>();
-  const [editingEmail, setEditingEmail] = useState(false);
+  const [sent, setSent] = useState<string>();
   const key = useIdempotencyKey();
   const lastPayload = useRef<string | null>(null);
 
@@ -89,10 +86,10 @@ export function SignupPage() {
       lastPayload.current = payload;
       return hubAPI.requestSignup(request, key.current(), tenantId);
     },
-    onSuccess: (_, submission) => {
+    onSuccess: (_, { values }) => {
       key.rotate();
       lastPayload.current = null;
-      setSent(submission);
+      setSent(values.email_address.trim());
     },
     onError: (error) => {
       if (!isProblem(error, SignupDomainNotAllowedError.type)) return;
@@ -106,161 +103,151 @@ export function SignupPage() {
     },
   });
 
-  useEffect(() => {
-    if (!editingEmail) return;
-    emailInput.current?.focus({ cursor: "all" });
-    setEditingEmail(false);
-  }, [editingEmail]);
-
   const refusedEmail = isProblem(
     signup.error,
     SignupDomainNotAllowedError.type,
   );
 
+  if (sent !== undefined) {
+    return (
+      <Card className="auth-card">
+        <title>{t("signup.documentTitle")}</title>
+        <CheckEmail email={sent} translations={checkEmailTranslations} />
+      </Card>
+    );
+  }
+
   return (
     <Card className="auth-card">
       <title>{t("signup.documentTitle")}</title>
-      {sent === undefined ? null : (
-        <CheckEmail
-          email={sent.values.email_address.trim()}
-          onCorrect={() => {
-            setSent(undefined);
-            setEditingEmail(true);
-          }}
-          translations={checkEmailTranslations}
-        />
-      )}
-      {/* Kept mounted so correcting the address finds what was typed. */}
-      <div hidden={sent !== undefined}>
-        <Flex vertical gap="middle">
-          <div>
-            <Typography.Title level={1} style={{ marginTop: 0 }}>
-              {t("signup.title")}
-            </Typography.Title>
-            <Typography.Text type="secondary">
-              {t("signup.description")}
-            </Typography.Text>
-          </div>
-          <Form<SignupValues>
-            form={form}
-            layout="vertical"
-            scrollToFirstError={{ focus: true }}
-            onFinish={(values) => {
-              if (selected === undefined || signup.isPending) return;
-              signup.mutate({ values, tenantId: selected.tenantId });
-            }}
-          >
-            <FieldLabel
-              htmlFor={nameID}
-              label={t("signup.name")}
-              help={t("signup.nameHelp")}
-            />
-            <Form.Item
-              name="display_name"
-              required
-              rules={[
-                {
-                  validator: async (_, value: string | undefined) => {
-                    if (!isDisplayName((value ?? "").trim())) {
-                      throw localized("validation.displayName");
-                    }
-                  },
-                },
-              ]}
-            >
-              <Input id={nameID} autoComplete="name" />
-            </Form.Item>
-            <FieldLabel
-              htmlFor={emailID}
-              label={t("signup.email")}
-              help={t("signup.emailHelp")}
-            />
-            <Form.Item
-              name="email_address"
-              required
-              validateTrigger="onSubmit"
-              rules={[
-                {
-                  validator: async (_, value: string | undefined) => {
-                    if (!isEmailAddress((value ?? "").trim())) {
-                      throw localized("validation.email");
-                    }
-                  },
-                },
-              ]}
-            >
-              <Input
-                id={emailID}
-                ref={emailInput}
-                inputMode="email"
-                autoComplete="email"
-                autoCapitalize="none"
-                spellCheck={false}
-                onChange={() => {
-                  // A refusal is about the address that was sent.
-                  form.setFields([{ name: "email_address", errors: [] }]);
-                }}
-              />
-            </Form.Item>
-            <FieldLabel
-              htmlFor={countryID}
-              label={t("signup.country")}
-              help={t("signup.countryHelp")}
-            />
-            <Form.Item
-              name="data_country"
-              required
-              extra={t("signup.countryStorage")}
-              rules={[
-                {
-                  validator: async (_, value: string | undefined) => {
-                    if (value === undefined) {
-                      throw localized("validation.country");
-                    }
-                    if (eligibleRegions(value).length === 0) {
-                      throw localized("signup.noRegions");
-                    }
-                  },
-                },
-              ]}
-            >
-              <Select
-                id={countryID}
-                showSearch={{ optionFilterProp: "label" }}
-                placeholder={t("signup.countryPlaceholder")}
-                options={countryOptions(language)}
-                onChange={() => setChosen(undefined)}
-              />
-            </Form.Item>
-            <Space orientation="vertical" size="middle" className="full-width">
-              {selected === undefined ? null : (
-                <DataLocation
-                  regions={options}
-                  selected={selected}
-                  disabled={signup.isPending}
-                  onSelect={setChosen}
-                  translations={locationTranslations}
-                />
-              )}
-              {refusedEmail ? null : <APIErrorAlert error={signup.error} />}
-              <Button
-                type="primary"
-                htmlType="submit"
-                size="large"
-                block
-                loading={signup.isPending}
-              >
-                {t("signup.action")}
-              </Button>
-            </Space>
-          </Form>
-          <Link to="/terms">{t("signup.terms")}</Link>
-          <Typography.Text>
-            {t("signup.haveAccount")}{" "}
-            <Link to="/login">{t("signup.signin")}</Link>
+      <Flex vertical gap="middle">
+        <div>
+          <Typography.Title level={1} style={{ marginTop: 0 }}>
+            {t("signup.title")}
+          </Typography.Title>
+          <Typography.Text type="secondary">
+            {t("signup.description")}
           </Typography.Text>
-        </Flex>
-      </div>
+        </div>
+        <Form<SignupValues>
+          form={form}
+          layout="vertical"
+          scrollToFirstError={{ focus: true }}
+          onFinish={(values) => {
+            if (selected === undefined || signup.isPending) return;
+            signup.mutate({ values, tenantId: selected.tenantId });
+          }}
+        >
+          <FieldLabel
+            htmlFor={nameID}
+            label={t("signup.name")}
+            help={t("signup.nameHelp")}
+          />
+          <Form.Item
+            name="display_name"
+            required
+            rules={[
+              {
+                validator: async (_, value: string | undefined) => {
+                  if (!isDisplayName((value ?? "").trim())) {
+                    throw localized("validation.displayName");
+                  }
+                },
+              },
+            ]}
+          >
+            <Input id={nameID} autoComplete="name" />
+          </Form.Item>
+          <FieldLabel
+            htmlFor={emailID}
+            label={t("signup.email")}
+            help={t("signup.emailHelp")}
+          />
+          <Form.Item
+            name="email_address"
+            required
+            validateTrigger="onSubmit"
+            rules={[
+              {
+                validator: async (_, value: string | undefined) => {
+                  if (!isEmailAddress((value ?? "").trim())) {
+                    throw localized("validation.email");
+                  }
+                },
+              },
+            ]}
+          >
+            <Input
+              id={emailID}
+              ref={emailInput}
+              inputMode="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              onChange={() => {
+                // A refusal is about the address that was sent.
+                form.setFields([{ name: "email_address", errors: [] }]);
+              }}
+            />
+          </Form.Item>
+          <FieldLabel
+            htmlFor={countryID}
+            label={t("signup.country")}
+            help={t("signup.countryHelp")}
+          />
+          <Form.Item
+            name="data_country"
+            required
+            extra={t("signup.countryStorage")}
+            rules={[
+              {
+                validator: async (_, value: string | undefined) => {
+                  if (value === undefined) {
+                    throw localized("validation.country");
+                  }
+                  if (eligibleRegions(value).length === 0) {
+                    throw localized("signup.noRegions");
+                  }
+                },
+              },
+            ]}
+          >
+            <Select
+              id={countryID}
+              showSearch={{ optionFilterProp: "label" }}
+              placeholder={t("signup.countryPlaceholder")}
+              options={countryOptions(language)}
+              onChange={() => setChosen(undefined)}
+            />
+          </Form.Item>
+          <Space orientation="vertical" size="middle" className="full-width">
+            {selected === undefined ? null : (
+              <DataLocation
+                regions={options}
+                selected={selected}
+                disabled={signup.isPending}
+                onSelect={setChosen}
+                translations={locationTranslations}
+              />
+            )}
+            {refusedEmail ? null : <APIErrorAlert error={signup.error} />}
+            <Button
+              type="primary"
+              htmlType="submit"
+              size="large"
+              block
+              loading={signup.isPending}
+            >
+              {t("signup.action")}
+            </Button>
+          </Space>
+        </Form>
+        <Link to="/terms">{t("signup.terms")}</Link>
+        <Typography.Text>
+          {t("signup.haveAccount")}{" "}
+          <Link to="/login">{t("signup.signin")}</Link>
+        </Typography.Text>
+      </Flex>
     </Card>
   );
 }
