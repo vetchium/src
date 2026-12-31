@@ -23,8 +23,11 @@ const newPasswordError = {
 const passwordField = (page: Page) =>
   page.getByLabel("Password", { exact: true });
 
+const confirmation = (page: Page) => page.getByLabel("Confirm password");
+
 async function submit(page: Page, value = password) {
   await passwordField(page).fill(value);
+  await confirmation(page).fill(value);
   await page.getByRole("button", { name: "Create account" }).click();
 }
 
@@ -173,7 +176,7 @@ test("a signup completed elsewhere sends the user to their home region instead o
   expect(logins).toBe(0);
 });
 
-test("completion shows the link's address and asks only for a password", async ({
+test("completion shows the link's address and asks only for a password, twice", async ({
   page,
 }) => {
   await page.route("**/api/hub/get-signup-details", async (route) => {
@@ -189,12 +192,14 @@ test("completion shows the link's address and asks only for a password", async (
   await expect(
     page.getByText(`Creating account for ${address}`, { exact: true }),
   ).toBeVisible();
-  await expect(page.locator("form input:visible")).toHaveCount(1);
+  await expect(
+    page.getByText("Your data will be stored in US East.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("form input:visible")).toHaveCount(2);
   await expect(passwordField(page)).toBeFocused();
-  await expect(passwordField(page)).toHaveAttribute(
-    "autocomplete",
-    "new-password",
-  );
+  for (const field of [passwordField(page), confirmation(page)]) {
+    await expect(field).toHaveAttribute("autocomplete", "new-password");
+  }
   const username = page.locator('form input[autocomplete="username"]');
   await expect(username).toHaveValue(address);
   await expect(username).toBeHidden();
@@ -223,6 +228,41 @@ test("completion states the password rule and validates before sending", async (
     await expect(invalid).toBeVisible();
   }
   expect(sent).toBe(0);
+});
+
+test("a mistyped password is refused before anything is sent", async ({
+  page,
+}) => {
+  await stubNewHome(page);
+  const sent: CompleteSignupRequest[] = [];
+  await page.route("**/api/hub/complete-signup", async (route) => {
+    sent.push(route.request().postDataJSON() as CompleteSignupRequest);
+    await route.fulfill({ json: { handle } });
+  });
+  await page.route("**/api/hub/login", (route) =>
+    route.fulfill({ json: session() }),
+  );
+  await open(page);
+  const create = page.getByRole("button", { name: "Create account" });
+  const mismatch = page.getByText("The passwords do not match.");
+
+  await passwordField(page).fill(password);
+  await create.click();
+  await expect(mismatch).toBeVisible();
+  await expect(confirmation(page)).toBeFocused();
+
+  await confirmation(page).fill(`${password}x`);
+  await expect(mismatch).toHaveCount(0);
+  await create.click();
+  await expect(mismatch).toBeVisible();
+  expect(sent).toEqual([]);
+
+  // Correcting the first entry clears the error on the second.
+  await passwordField(page).fill(`${password}x`);
+  await expect(mismatch).toHaveCount(0);
+  await create.click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/`);
+  expect(sent).toEqual([{ signup_token: token, password: `${password}x` }]);
 });
 
 test("a pending completion retries the same request, then signs in", async ({
@@ -294,6 +334,7 @@ test("a failed sign-in after creation retries only the sign-in", async ({
   await expect(page.getByText("Your account is ready.")).toBeVisible();
   await expect(page.getByText(address, { exact: true })).toBeVisible();
   await expect(passwordField(page)).not.toBeEditable();
+  await expect(confirmation(page)).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "Continue to sign in" }),
   ).toHaveAttribute("href", "/login");

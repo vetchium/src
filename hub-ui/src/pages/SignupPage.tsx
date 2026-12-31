@@ -37,7 +37,6 @@ import { countryOptions } from "../i18n/countries";
 const locationTranslations = {
   location: "signup.location",
   stored: "signup.stored",
-  staysPut: "signup.staysPut",
   locationNames: "location",
 } as const;
 
@@ -62,7 +61,6 @@ export function SignupPage() {
   const country = Form.useWatch("data_country", form);
   const [chosen, setChosen] = useState<string>();
   const [sent, setSent] = useState<Submission>();
-  const [resent, setResent] = useState(false);
   const [editingEmail, setEditingEmail] = useState(false);
   const key = useIdempotencyKey();
   const lastPayload = useRef<string | null>(null);
@@ -88,11 +86,9 @@ export function SignupPage() {
     onSuccess: (_, submission) => {
       key.rotate();
       lastPayload.current = null;
-      setResent(sent !== undefined);
       setSent(submission);
     },
     onError: (error) => {
-      if (sent !== undefined) return;
       if (!isProblem(error, SignupDomainNotAllowedError.type)) return;
       form.setFields([
         {
@@ -122,14 +118,8 @@ export function SignupPage() {
         <CheckEmail
           email={sent.values.email_address.trim()}
           location={findRegion(regionTable, sent.tenantId)?.location ?? ""}
-          resending={signup.isPending}
-          resent={resent && !signup.isPending && !signup.isError}
-          error={signup.error}
-          onResend={() => signup.mutate(sent)}
           onDifferentEmail={() => {
             setSent(undefined);
-            setResent(false);
-            signup.reset();
             setEditingEmail(true);
           }}
         />
@@ -214,6 +204,7 @@ export function SignupPage() {
             <Form.Item
               name="data_country"
               required
+              extra={t("signup.countryStorage")}
               rules={[
                 {
                   validator: async (_, value: string | undefined) => {

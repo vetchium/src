@@ -41,7 +41,7 @@ function storage(page: Page) {
 }
 
 function storedIn(place: string) {
-  return `Your data will be stored in ${place}. Changing the country on your profile later does not move your data.`;
+  return `Your data will be stored in ${place}.`;
 }
 
 function dataLocation(page: Page) {
@@ -141,8 +141,11 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
     await expect(
       page.getByRole("heading", { name: "Check your email" }),
     ).toBeFocused();
+    // The form stays mounted, hidden, with the same sentence.
     await expect(
-      page.getByText("Your data will be stored in Singapore.", { exact: true }),
+      page
+        .getByText(storedIn("Singapore"), { exact: true })
+        .filter({ visible: true }),
     ).toBeVisible();
     expect(new Set(hosts)).toEqual(new Set(["sgp.api.vetchium.localhost"]));
 
@@ -177,14 +180,13 @@ test("a signup is requested from, and completed and signed in at, the chosen reg
     });
     await link.goto(`${HUB_PORTAL}/complete-signup?${place}&token=${token}`);
     await expect(
-      link.getByText(
-        "Your data will be stored in Singapore. You'll be signed in right away.",
-      ),
+      link.getByText(storedIn("Singapore"), { exact: true }),
     ).toBeVisible();
     await expect(
       link.getByText(`Creating account for ${email}`, { exact: true }),
     ).toBeVisible();
     await link.getByLabel("Password", { exact: true }).fill(password);
+    await link.getByLabel("Confirm password").fill(password);
     const login = link.waitForRequest("**/api/hub/login");
     await link.getByRole("button", { name: "Create account" }).click();
     expect((await login).postDataJSON() satisfies LoginRequest).toEqual({
@@ -241,6 +243,7 @@ test("a completion homed elsewhere links to sign-in", async ({ page }) => {
     `${HUB_PORTAL}/complete-signup?${linkPlace("sgp")}&token=${token}`,
   );
   await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByLabel("Confirm password").fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
 
   const notice = page.getByTestId("complete-signup-homed-elsewhere");

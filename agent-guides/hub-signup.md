@@ -10,6 +10,9 @@ which owns the directory commands, digest key, and claim protocol.
   where the data is stored (CS-SGN-001). With several eligible tenants a
   location field starts on the first one the country table lists. The preferred
   language is the header's language at submit; never ask for it again.
+- The page after submit offers no second send: a new request replaces the
+  token, so it ends the link whose email is still on its way. "Use a different
+  email" reopens the filled form.
 - Nothing typed leaves the browser, or enters a URL, before submit.
 - Send email, display name, and every later signup request only to the chosen
   region; it issues and redeems the verification link, which names the data
@@ -36,10 +39,11 @@ which owns the directory commands, digest key, and claim protocol.
 - `get-signup-details` resolves a link's token to its address while the link
   is fresh or its completion is unresolved; never for a completed or failed
   one, because a spent link is no longer a credential. It writes nothing.
-- Completion asks for one new password and shows that address as text, never
-  an input. Once it answers `handle`, sign in with both at the link's region and
-  open Home. A failed sign-in retries sign-in only, never the completion. No
-  request of these steps carries an existing session's token.
+- Completion asks for the new password twice and shows that address as text,
+  never an input. The two entries must match before anything is sent. Once it
+  answers `handle`, sign in with the address and the password at the link's
+  region and open Home. A failed sign-in retries sign-in only, never the
+  completion. No request of these steps carries an existing session's token.
 
 ## Global account email at signup
 

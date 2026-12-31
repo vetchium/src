@@ -33,6 +33,11 @@ interface AccountValues {
   password: string;
 }
 
+interface PasswordValues {
+  password: string;
+  confirm_password: string;
+}
+
 function HomedElsewhere({ error }: { error: unknown }) {
   const { t } = useTranslation();
   const preferences = usePreferences();
@@ -68,7 +73,9 @@ export function CompleteSignupPage() {
     findRegion(regionTable, regionFromEmailLink(regionTable, search)) ?? null;
   const key = useIdempotencyKey(`hub-complete-signup:${token}`);
   const { hold } = usePendingOperations();
+  const [form] = Form.useForm<PasswordValues>();
   const passwordID = useId();
+  const confirmationID = useId();
   // The link is spent once the account exists: from then on only sign in.
   const [created, setCreated] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -185,7 +192,7 @@ export function CompleteSignupPage() {
               </Typography.Text>
               {created ? null : (
                 <Typography.Text type="secondary">
-                  {t("completeSignup.description", {
+                  {t("signup.stored", {
                     location: t(`location.${region.location}`),
                   })}
                 </Typography.Text>
@@ -251,7 +258,8 @@ export function CompleteSignupPage() {
               <Link to="/signup">{t("completeSignup.startAgain")}</Link>
             ) : null}
             <div hidden={waiting}>
-              <Form<Pick<AccountValues, "password">>
+              <Form<PasswordValues>
+                form={form}
                 layout="vertical"
                 scrollToFirstError={{ focus: true }}
                 onFinish={(values) => {
@@ -291,6 +299,40 @@ export function CompleteSignupPage() {
                     autoComplete="new-password"
                   />
                 </Form.Item>
+                {created ? null : (
+                  <>
+                    <FieldLabel
+                      htmlFor={confirmationID}
+                      label={t("fields.confirmPassword")}
+                    />
+                    <Form.Item
+                      name="confirm_password"
+                      required
+                      validateTrigger="onSubmit"
+                      dependencies={["password"]}
+                      rules={[
+                        ({ getFieldValue }) => ({
+                          validator: async (_, value: string | undefined) => {
+                            if (value !== getFieldValue("password")) {
+                              throw localized("validation.passwordMatch");
+                            }
+                          },
+                        }),
+                      ]}
+                    >
+                      <Input.Password
+                        id={confirmationID}
+                        autoComplete="new-password"
+                        onChange={() => {
+                          // A mismatch is about the entry that was submitted.
+                          form.setFields([
+                            { name: "confirm_password", errors: [] },
+                          ]);
+                        }}
+                      />
+                    </Form.Item>
+                  </>
+                )}
                 <Button
                   type="primary"
                   htmlType="submit"

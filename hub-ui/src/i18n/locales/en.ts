@@ -115,18 +115,18 @@ export const en = {
     country: "Country you live in",
     countryHelp:
       "Shown on your profile. You can still apply to jobs worldwide.",
+    countryStorage:
+      "Choose the country where you live. It decides where we store your account and profile.",
     countryPlaceholder: "Select a country",
     location: "Location of your data",
     stored: "Your data will be stored in {{location}}.",
-    staysPut:
-      "Changing the country on your profile later does not move your data.",
     noRegions: "Signup isn't open in this country yet.",
     action: "Email me a link",
     sentTitle: "Check your email",
     sentBody:
       "If <strong>{{email}}</strong> can be used, a link to finish signup is on its way.",
-    resend: "Send again",
-    resent: "Sent again. Only the newest link works.",
+    sentHelp:
+      "The email can take a few minutes. If it does not arrive, check your spam folder.",
     differentEmail: "Use a different email",
     haveAccount: "Already have an account?",
     signin: "Sign in",
@@ -136,8 +136,6 @@ export const en = {
     documentTitle: "Complete signup | Vetchium",
     title: "Set your password",
     deadLinkTitle: "This link doesn't work",
-    description:
-      "Your data will be stored in {{location}}. You'll be signed in right away.",
     missingToken: "This signup link is incomplete.",
     creatingFor: "Creating account for <strong>{{email}}</strong>",
     loading: "Loading signup link",

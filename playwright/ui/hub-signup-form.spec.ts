@@ -60,8 +60,10 @@ const country = (page: Page) =>
 const location = (page: Page) =>
   page.getByRole("combobox", { name: "Location of your data" });
 const storage = (page: Page) => page.getByTestId("signup-location");
-const storedIn = (place: string) =>
-  `Your data will be stored in ${place}. Changing the country on your profile later does not move your data.`;
+const storedIn = (place: string) => `Your data will be stored in ${place}.`;
+// The form stays mounted, hidden, behind the page that says a link was sent.
+const sentStorage = (page: Page, place: string) =>
+  page.getByText(storedIn(place), { exact: true }).filter({ visible: true });
 const send = (page: Page) =>
   page.getByRole("button", { name: "Email me a link" }).click();
 
@@ -173,6 +175,13 @@ test("each signup field explains itself to the keyboard and the pointer", async 
     "Shown on your profile. You can still apply to jobs worldwide.",
   );
   await page.keyboard.press("Escape");
+  // What the country decides is stated before one is chosen.
+  await expect(
+    page.getByText(
+      "Choose the country where you live. It decides where we store your account and profile.",
+    ),
+  ).toBeVisible();
+  await expect(storage(page)).toHaveCount(0);
   await searchAndChooseOption(page, country(page), "Singapore");
   // One tenant holds Singapore: the location is stated, not asked.
   await expect(storage(page)).toHaveText(storedIn("Singapore"));
@@ -193,8 +202,9 @@ test("a changed country moves the second request to its tenant", async ({
   await expect(storage(page)).toHaveText(storedIn("India"));
   await send(page);
   await expect(
-    page.getByText("Your data will be stored in India.", { exact: true }),
+    page.getByRole("heading", { name: "Check your email" }),
   ).toBeVisible();
+  await expect(sentStorage(page, "India")).toBeVisible();
 
   expect(requests.map((request) => new URL(request.url()).host)).toEqual([
     "sgp.api.vetchium.localhost",
@@ -229,7 +239,7 @@ test("the header's language when sent is the email's language, with no second la
   });
 });
 
-test("a sent link can be sent again or to another address", async ({
+test("a sent link offers no second send, only the filled form again", async ({
   page,
 }) => {
   const requests = await stubSignup(
@@ -246,20 +256,14 @@ test("a sent link can be sent again or to another address", async ({
   ).toBeVisible();
   await expect(email(page)).toHaveCount(0);
 
-  const again = page.getByRole("button", { name: "Send again" });
-  await again.click();
-  await expect(page.getByRole("alert")).toContainText(
-    "Too many attempts. Please wait and try again.",
-  );
-  await again.click();
   await expect(
-    page.getByText("Sent again. Only the newest link works."),
+    page.getByText(
+      "The email can take a few minutes. If it does not arrive, check your spam folder.",
+    ),
   ).toBeVisible();
-  expect(requests).toHaveLength(3);
-  expect(body(requests[2])).toEqual(body(requests[0]));
-  // A new send has a new key; retrying a failed one keeps its key.
-  expect(key(requests[1])).not.toBe(key(requests[0]));
-  expect(key(requests[2])).toBe(key(requests[1]));
+  await expect(page.getByRole("main").getByRole("button")).toHaveText([
+    "Use a different email",
+  ]);
 
   await page.getByRole("button", { name: "Use a different email" }).click();
   await expect(email(page)).toBeFocused();
@@ -268,9 +272,16 @@ test("a sent link can be sent again or to another address", async ({
   await expect(storage(page)).toHaveText(storedIn("Singapore"));
   await email(page).fill("right@example.com");
   await send(page);
+  await expect(page.getByRole("alert")).toContainText(
+    "Too many attempts. Please wait and try again.",
+  );
+  await send(page);
   await expect(page.getByText("right@example.com")).toBeVisible();
-  expect(body(requests[3]).email_address).toBe("right@example.com");
-  expect(key(requests[3])).not.toBe(key(requests[2]));
+  expect(requests).toHaveLength(3);
+  expect(body(requests[2]).email_address).toBe("right@example.com");
+  // A new send has a new key; retrying a failed one keeps its key.
+  expect(key(requests[1])).not.toBe(key(requests[0]));
+  expect(key(requests[2])).toBe(key(requests[1]));
 });
 
 test("a refused email domain is the email field's error", async ({ page }) => {
@@ -305,8 +316,9 @@ test("after a location refuses signup, another can be chosen", async ({
   await chooseOption(page, location(page), "Singapore");
   await send(page);
   await expect(
-    page.getByText("Your data will be stored in Singapore.", { exact: true }),
+    page.getByRole("heading", { name: "Check your email" }),
   ).toBeVisible();
+  await expect(sentStorage(page, "Singapore")).toBeVisible();
   expect(new URL(requests[1]?.url() ?? "").host).toBe(
     "sgp.api.vetchium.localhost",
   );

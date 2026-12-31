@@ -9,7 +9,7 @@ export interface DataLocationTranslations {
   /** Where the data is stored, interpolating `location`. */
   stored: string;
   /** That a later edit of the profile does not move the data. */
-  staysPut: string;
+  staysPut?: string;
   /** The key prefix of location names, before `.<location>`. */
   locationNames: string;
 }
@@ -57,8 +57,10 @@ export function DataLocation({
         data-testid="signup-location"
         style={{ marginBottom: 0 }}
       >
-        {t(translations.stored, { location: name(selected) })}{" "}
-        {t(translations.staysPut)}
+        {t(translations.stored, { location: name(selected) })}
+        {translations.staysPut === undefined
+          ? null
+          : ` ${t(translations.staysPut)}`}
       </Typography.Paragraph>
     </div>
   );

@@ -122,18 +122,18 @@ export const de = {
     country: "Wohnsitzland",
     countryHelp:
       "In Ihrem Profil sichtbar. Sie können sich trotzdem weltweit bewerben.",
+    countryStorage:
+      "Wählen Sie das Land, in dem Sie wohnen. Es bestimmt, wo wir Ihr Konto und Ihr Profil speichern.",
     countryPlaceholder: "Land auswählen",
     location: "Standort Ihrer Daten",
     stored: "Ihre Daten werden hier gespeichert: {{location}}.",
-    staysPut:
-      "Ändern Sie später das Land in Ihrem Profil, bleiben Ihre Daten dort.",
     noRegions: "In diesem Land ist noch keine Registrierung möglich.",
     action: "Link per E-Mail senden",
     sentTitle: "E-Mails prüfen",
     sentBody:
       "Wenn <strong>{{email}}</strong> verwendet werden kann, ist ein Link zum Abschluss der Registrierung unterwegs.",
-    resend: "Erneut senden",
-    resent: "Erneut gesendet. Nur der neueste Link funktioniert.",
+    sentHelp:
+      "Die E-Mail kann einige Minuten brauchen. Wenn sie nicht ankommt, sehen Sie im Spam-Ordner nach.",
     differentEmail: "Andere E-Mail verwenden",
     haveAccount: "Sie haben bereits ein Konto?",
     signin: "Anmelden",
@@ -143,8 +143,6 @@ export const de = {
     documentTitle: "Registrierung abschließen | Vetchium",
     title: "Passwort festlegen",
     deadLinkTitle: "Dieser Link funktioniert nicht",
-    description:
-      "Ihre Daten werden hier gespeichert: {{location}}. Sie werden direkt angemeldet.",
     missingToken: "Dieser Registrierungslink ist unvollständig.",
     creatingFor: "Konto wird erstellt für <strong>{{email}}</strong>",
     loading: "Registrierungslink wird geladen",
