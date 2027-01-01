@@ -69,7 +69,7 @@ SELECT p.kind, p.quote_target_type, p.quote_owner_did, p.quote_target_id
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
   AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
-  AND p.kind <> 'repeat'
+  AND p.kind NOT IN ('repeat', 'article')
   AND p.state = 'live'
 FOR NO KEY UPDATE;
 

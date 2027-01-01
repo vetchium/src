@@ -58,3 +58,8 @@ over the mesh.
 ## Carried over
 From T01: `ListPostsRequest.Kind` and `MeshListPostsRequest.Kind` are validated
 (`article` only), but `posts/list` and `/api/mesh/posts/list` still ignore them.
+From T02: for ART-RD-006 use the query `ListHubArticlePostsByAuthor` (there is
+no kind filter on `ListHubPostsByAuthor`). `GetHubPostsByIDs` and
+`GetHubLivePostsByIDs` already return Article posts, with a NULL body; cards
+come from `GetHubArticleCards`. `articles/get` uses
+`GetHubPublishedArticleBySlug`, then `GetHubPostsByIDs`.

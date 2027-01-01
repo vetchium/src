@@ -78,7 +78,11 @@ func (w *Worker) cleanHubPostPage(
 	if err != nil {
 		return false, err
 	}
-	if post.State == sqlc.VetchiumHubPostStateLive || post.CleanupDoneAt.Valid {
+	// An unpublished Article post keeps everything that hangs on it
+	// (ART-PUB-006).
+	if post.State == sqlc.VetchiumHubPostStateLive ||
+		post.State == sqlc.VetchiumHubPostStateUnpublished ||
+		post.CleanupDoneAt.Valid {
 		return true, nil
 	}
 	step, count, err := w.cleanHubPostStep(ctx, q, post)

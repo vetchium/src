@@ -94,7 +94,7 @@ func TestHubReplyTextSettleAndDelete(t *testing.T) {
 	postID, _ := h.create(owner, "post")
 
 	id, op := h.pending(author, owner, postID, "")
-	n, err := h.q.SettleHubReplyTextLive(h.ctx, op)
+	n, err := h.q.SettleHubReplyTextLive(h.ctx, sqlc.SettleHubReplyTextLiveParams{OperationID: op})
 	if err != nil || n != 1 || h.textState(id) != "live" {
 		t.Fatalf("settle = %d, %v, state %s", n, err, h.textState(id))
 	}
@@ -103,7 +103,7 @@ func TestHubReplyTextSettleAndDelete(t *testing.T) {
 		`SELECT operation_id IS NOT NULL FROM vetchium.hub_reply_texts WHERE reply_id = $1`, id).Scan(&hasOp); err != nil || hasOp {
 		t.Fatalf("operation id kept: %v, %v", hasOp, err)
 	}
-	if n, _ := h.q.SettleHubReplyTextLive(h.ctx, op); n != 0 {
+	if n, _ := h.q.SettleHubReplyTextLive(h.ctx, sqlc.SettleHubReplyTextLiveParams{OperationID: op}); n != 0 {
 		t.Fatalf("second settle changed %d rows", n)
 	}
 
@@ -126,7 +126,7 @@ func TestHubReplyTextEditRemoveAndCap(t *testing.T) {
 	h.setPlan(owner, "hub-silver-tier")
 	postID, _ := h.create(owner, "post")
 	id, op := h.pending(author, owner, postID, "")
-	if _, err := h.q.SettleHubReplyTextLive(h.ctx, op); err != nil {
+	if _, err := h.q.SettleHubReplyTextLive(h.ctx, sqlc.SettleHubReplyTextLiveParams{OperationID: op}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -335,11 +335,11 @@ func TestHubRepliesPostRemovedMarksOnlyPendingAndLive(t *testing.T) {
 
 	pend, _ := h.pending(author, owner, postID, "")
 	live, op := h.pending(author, owner, postID, "")
-	if _, err := h.q.SettleHubReplyTextLive(h.ctx, op); err != nil {
+	if _, err := h.q.SettleHubReplyTextLive(h.ctx, sqlc.SettleHubReplyTextLiveParams{OperationID: op}); err != nil {
 		t.Fatal(err)
 	}
 	gone, op3 := h.pending(author, owner, postID, "")
-	if _, err := h.q.SettleHubReplyTextLive(h.ctx, op3); err != nil {
+	if _, err := h.q.SettleHubReplyTextLive(h.ctx, sqlc.SettleHubReplyTextLiveParams{OperationID: op3}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.q.RemoveHubReplyText(h.ctx, sqlc.RemoveHubReplyTextParams{

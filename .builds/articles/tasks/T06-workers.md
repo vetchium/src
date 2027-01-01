@@ -41,3 +41,9 @@ the purge job, while a 6-year-old post goes; delete sends `hub-post-removed`.
 - Every requirement above has a named test.
 
 ## Carried over
+From T02: done already with tests: cleanup and retention select `removed` and
+`taken_down`, retention leaves out Article posts and live replies with
+`on_article`, the fan-out job handles an unpublished Article, and the
+replier's settle stores `on_article` from the result. Left: the post owner's
+tenant sets `on_article` in the `hub-post-reply-register` result
+(`hubreplies.go`, still always false).

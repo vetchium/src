@@ -76,7 +76,7 @@ WITH target AS (
     FROM vetchium.hub_posts AS p
     WHERE p.post_id = sqlc.arg(post_id)
       AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
-      AND p.kind <> 'repeat'
+      AND p.kind NOT IN ('repeat', 'article')
       AND p.state = 'live'
       AND p.revision = sqlc.arg(revision)::integer
       AND p.created_at > now() - interval '30 minutes'
@@ -129,7 +129,7 @@ FROM vetchium.hub_posts AS p
 JOIN vetchium.hub_users AS u ON u.hub_user_did = p.author_hub_user_did
 WHERE p.post_id = sqlc.arg(post_id)
   AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
-  AND p.kind <> 'repeat';
+  AND p.kind NOT IN ('repeat', 'article');
 
 -- Removal clears the words and the revisions in one statement (PST-POS-007).
 -- name: RemoveHubPost :one
@@ -138,7 +138,7 @@ WITH target AS (
     FROM vetchium.hub_posts AS p
     WHERE p.post_id = sqlc.arg(post_id)
       AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
-      AND p.kind <> 'repeat'
+      AND p.kind NOT IN ('repeat', 'article')
       AND p.state = 'live'
     FOR NO KEY UPDATE
 ), removed AS (
@@ -210,6 +210,31 @@ FROM vetchium.hub_posts AS p
 LEFT JOIN vetchium.hub_post_counters AS c ON c.post_id = p.post_id
 WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.state = 'live'
+  AND (
+        sqlc.narg(before_created_at)::timestamptz IS NULL
+        OR (p.created_at, p.post_id) < (
+            sqlc.narg(before_created_at)::timestamptz,
+            sqlc.narg(before_post_id)::text COLLATE "C"
+        )
+    )
+ORDER BY p.created_at DESC, p.post_id DESC
+LIMIT sqlc.arg(page_limit);
+
+-- An author's published Articles (ART-RD-006). The kind is a literal so that
+-- hub_posts_author_article_idx serves the order.
+-- name: ListHubArticlePostsByAuthor :many
+SELECT p.post_id, p.kind, p.body, p.allow_replies, p.tag_oids,
+    COALESCE(c.reply_count, 0)::integer AS reply_count,
+    COALESCE(c.quote_count, 0)::integer AS quote_count,
+    COALESCE(c.repeat_count, 0)::integer AS repeat_count, p.revision, p.version,
+    p.created_at, p.edited_at, p.quote_target_type,
+    p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
+    p.quote_owner_country_shard_id, p.quote_target_id
+FROM vetchium.hub_posts AS p
+LEFT JOIN vetchium.hub_post_counters AS c ON c.post_id = p.post_id
+WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
+  AND p.state = 'live'
+  AND p.kind = 'article'
   AND (
         sqlc.narg(before_created_at)::timestamptz IS NULL
         OR (p.created_at, p.post_id) < (

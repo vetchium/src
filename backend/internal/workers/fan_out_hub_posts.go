@@ -118,7 +118,10 @@ func (w *Worker) fanOutHubPost(
 	}
 	post := sqlc.ListHubPostsToFanOutRow(claimed)
 	followers := 0
-	if post.State == sqlc.VetchiumHubPostStateLive {
+	// An unpublished Article still reaches its followers, so that a later
+	// publish shows it to them again (ART-PUB-007).
+	if post.State == sqlc.VetchiumHubPostStateLive ||
+		post.State == sqlc.VetchiumHubPostStateUnpublished {
 		numbers, err := q.ListHubFollowerShards(ctx, post.AuthorHubUserDid)
 		if err != nil {
 			return false, err

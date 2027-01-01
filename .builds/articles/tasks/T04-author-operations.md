@@ -56,3 +56,17 @@ downgrade.
 - No log line or audit payload holds a title, a text, or a slug.
 
 ## Carried over
+From T02: the queries are in `hub_articles.sql`. One write goes:
+`LockHubArticle`, then `GetHubArticleContent` (text, newest text, plan), the
+write, then `LockHubArticleImagesForRefs` and `ReplaceHubArticleImageRefs` with
+the IDs of the working text plus the newest version's text (`delete` passes
+none, before `DeleteHubArticle`). Every write needs the Article lock first: the
+reference queries do not check the Article's author. `save-version` runs
+`InsertHubArticleVersion`, `PruneHubArticleVersions` (keep
+`MaxVersions`), and, when published, `UpdateHubArticlePostForVersion`. The first
+publish uses `InsertHubArticlePost`, which makes the fan-out row but not the
+author's own Timeline entry (ART-PUB-003); add that entry in the handler. A
+later publish uses `SetHubArticlePostLive`. A duplicate slug is the unique
+violation of `hub_articles_author_slug_idx`. `InsertHubArticle` reports
+`inserted_rows`, `limit_reached`, and `user_active`. The database has no length
+checks for titles, texts, or slugs.

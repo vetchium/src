@@ -637,7 +637,10 @@ func TestSettleChangesNoRowInAnotherStateIntegration(t *testing.T) {
 		}
 		err = settle(f.ctx, tx, commands.Command{
 			SourceTenantID: "sgp", Payload: payload,
-		}, operation, commands.Outcome{OperationID: operation, State: state})
+		}, operation, commands.Outcome{
+			OperationID: operation, State: state,
+			Response: commands.Response{Body: []byte(`{}`)},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

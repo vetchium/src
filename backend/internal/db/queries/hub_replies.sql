@@ -51,7 +51,7 @@ WHERE (
 -- no longer pending.
 -- name: SettleHubReplyTextLive :execrows
 UPDATE vetchium.hub_reply_texts AS r
-SET state = 'live', operation_id = NULL
+SET state = 'live', operation_id = NULL, on_article = sqlc.arg(on_article)
 WHERE r.operation_id = sqlc.arg(operation_id)
   AND r.state = 'pending';
 
@@ -505,7 +505,7 @@ WHERE r.post_id = sqlc.arg(post_id)
 SELECT p.post_id, p.author_hub_user_did, p.version, p.cleanup_author_cursor,
     p.country_shard_id
 FROM vetchium.hub_posts AS p
-WHERE p.state <> 'live'
+WHERE p.state IN ('removed', 'taken_down')
   AND p.cleanup_done_at IS NULL
   AND (p.removed_at IS NULL OR p.removed_at < now() - interval '1 minute')
   AND p.country_shard_id = sqlc.arg(country_shard_id)
@@ -542,7 +542,7 @@ LIMIT sqlc.arg(page_limit);
 UPDATE vetchium.hub_posts AS p
 SET cleanup_author_cursor = sqlc.arg(cleanup_author_cursor)
 WHERE p.post_id = sqlc.arg(post_id)
-  AND p.state <> 'live'
+  AND p.state IN ('removed', 'taken_down')
   AND p.cleanup_done_at IS NULL;
 
 -- Deletes one batch of the post's structure rows that have no sub-reply row,
@@ -571,7 +571,7 @@ WHERE r.post_id = doomed.post_id
 UPDATE vetchium.hub_posts AS p
 SET cleanup_done_at = now()
 WHERE p.post_id = sqlc.arg(post_id)
-  AND p.state <> 'live'
+  AND p.state IN ('removed', 'taken_down')
   AND p.cleanup_done_at IS NULL;
 
 -- name: ListExpiredPendingHubReplyShards :many
@@ -584,6 +584,6 @@ WHERE r.state = 'pending'
 -- name: ListRemovedHubPostShards :many
 SELECT DISTINCT country_shard_id
 FROM vetchium.hub_posts
-WHERE state <> 'live'
+WHERE state IN ('removed', 'taken_down')
   AND cleanup_done_at IS NULL
   AND (removed_at IS NULL OR removed_at < now() - interval '1 minute');

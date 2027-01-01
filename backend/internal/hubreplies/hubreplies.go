@@ -192,7 +192,14 @@ func settle(
 	var action string
 	switch outcome.State {
 	case commands.StateSucceeded:
-		rows, err = q.SettleHubReplyTextLive(ctx, operationID)
+		var result federationspec.HubPostReplyRegisterResult
+		if err := json.Unmarshal(outcome.Response.Body, &result); err != nil {
+			return fmt.Errorf("decode reply result: %w", err)
+		}
+		rows, err = q.SettleHubReplyTextLive(ctx,
+			sqlc.SettleHubReplyTextLiveParams{
+				OnArticle: result.OnArticle, OperationID: operationID,
+			})
 		action = "hub.reply.settled"
 	case commands.StateFailed, commands.StateUnavailable:
 		rows, err = q.DeletePendingHubReplyText(ctx, operationID)
