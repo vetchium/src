@@ -3180,3 +3180,89 @@ export function deleteHubPostQuoteRow(
      WHERE quote_post_id = ${sqlLiteral(quotePostID)};`,
   );
 }
+
+/** Inserts empty drafts, to fill the Article limit without 200 API calls.
+ * They cascade away with the user. */
+export function insertHubArticleDrafts(
+  did: string,
+  tenant: TestTenant,
+  count: number,
+): void {
+  assertHubUserDID(did);
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error(`refusing to insert ${count} Articles`);
+  }
+  sqlScalarForTenant(
+    tenant,
+    `INSERT INTO vetchium.hub_articles (article_id, author_hub_user_did, title,
+       country_shard_id)
+     SELECT substr(md5(random()::text || n::text) ||
+         md5(random()::text || n::text), 1, 40),
+       ${sqlLiteral(did)}::uuid, 'Filler ' || n,
+       ${hubShardSQL(`${sqlLiteral(did)}::uuid`)}
+     FROM generate_series(1, ${count}) AS n;`,
+  );
+}
+
+/** Inserts image rows that no Article names, to fill the unused-image limit.
+ * They hold no stored object and cascade away with the user. */
+export function insertUnusedHubArticleImages(
+  did: string,
+  tenant: TestTenant,
+  count: number,
+): void {
+  assertHubUserDID(did);
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error(`refusing to insert ${count} images`);
+  }
+  sqlScalarForTenant(
+    tenant,
+    `INSERT INTO vetchium.hub_article_image_objects (hub_user_did, format,
+       byte_size, width, height, content_sha256, state, unreferenced_at,
+       country_shard_id)
+     SELECT ${sqlLiteral(did)}::uuid, 'png', 1, 16, 16, sha256('x'::bytea),
+       'active', now(), ${hubShardSQL(`${sqlLiteral(did)}::uuid`)}
+     FROM generate_series(1, ${count}) AS n;`,
+  );
+}
+
+function assertImageID(imageID: string): void {
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(imageID)) {
+    throw new Error(`refusing a malformed image ID: ${imageID}`);
+  }
+}
+
+/** Ages an unused image past the hour that the deletion job waits. It returns
+ * false while an Article still names the image. */
+export function ageUnusedHubArticleImage(
+  imageID: string,
+  tenant: TestTenant,
+): boolean {
+  assertImageID(imageID);
+  return (
+    sqlScalarForTenant(
+      tenant,
+      `WITH aged AS (
+         UPDATE vetchium.hub_article_image_objects
+         SET unreferenced_at = now() - interval '2 hours'
+         WHERE object_id = ${sqlLiteral(imageID)}::uuid
+           AND unreferenced_at IS NOT NULL
+         RETURNING 1
+       ) SELECT count(*) FROM aged;`,
+    ) === "1"
+  );
+}
+
+export function hubArticleImageRows(
+  imageID: string,
+  tenant: TestTenant,
+): number {
+  assertImageID(imageID);
+  return Number(
+    sqlScalarForTenant(
+      tenant,
+      `SELECT count(*) FROM vetchium.hub_article_image_objects
+       WHERE object_id = ${sqlLiteral(imageID)}::uuid;`,
+    ),
+  );
+}

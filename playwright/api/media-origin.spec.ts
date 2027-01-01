@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { deleteOrgVerificationRecord } from "../lib/dev-dns.ts";
+import { HubAPI } from "../lib/hub-api.ts";
+import { expectImage, HubArticlesAPI } from "../lib/hub-articles.ts";
+import { Cast } from "../lib/hub-posts.ts";
 import { makePNG } from "../lib/logo-fixtures.ts";
 import {
   cleanupOrg,
@@ -106,4 +109,37 @@ test("the media origin refuses mutation, listing, and unsigned or tampered reads
       Buffer.from([137, 80, 78, 71]),
     );
   });
+});
+
+test("the media origin serves an Article image only through its signed URL", async ({
+  request,
+}) => {
+  const cast = new Cast(request);
+  const articles = new HubArticlesAPI(new HubAPI(request, "sgp"));
+  try {
+    const author = await cast.silver("sgp");
+    const image = await expectImage(
+      await articles.upload("image/png", makePNG(32, 32), {
+        token: author.token,
+        idempotencyKey: cast.key(author),
+      }),
+    );
+    const url = new URL(image.url);
+    const bucket = url.pathname.split("/")[1] ?? "";
+    expect(bucket).toBe("hub-article-images");
+    const read = await fetch(url);
+    expect(read.status).toBe(200);
+    expect(read.headers.get("x-content-type-options")).toBe("nosniff");
+    expect((await fetch(new URL(url.pathname, url.origin))).status).toBe(403);
+    for (const listing of [`/${bucket}/`, `/${bucket}?list-type=2`]) {
+      expect((await fetch(new URL(listing, url.origin))).status).toBe(404);
+    }
+    for (const method of ["PUT", "DELETE"]) {
+      const response = await fetch(url, { method, body: "replacement" });
+      expect(response.status, method).toBeGreaterThanOrEqual(400);
+    }
+    expect((await fetch(url)).status).toBe(200);
+  } finally {
+    cast.cleanup();
+  }
 });
