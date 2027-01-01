@@ -33,7 +33,7 @@ import { PlanRequiredErrorType } from "typespec/problem/orgs/billing";
 import { APIError } from "../../api/client";
 import { orgsAPI } from "../../api/orgs";
 import { problemMessage } from "../../components/common/APIErrorAlert";
-import { useCanChangePlan } from "./AIUpgrade";
+import { useCanChangePlan } from "../subscriptions/SeePlansButton";
 import { aiQueryKey, isAIUnavailable, useAIOptionsQuery } from "./queries";
 
 const problemKeys: Readonly<Record<string, string>> = {

@@ -2017,6 +2017,7 @@ CREATE TABLE vetchium.org_users (
     disabled_at timestamptz,
     disabled_by uuid,
     preferred_language vetchium.org_frontend_locale NOT NULL,
+    home_setup_dismissed_at timestamptz,
     last_login_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),

@@ -95,7 +95,7 @@ export function SettingsPage() {
             <Typography.Text type="secondary" data-testid="logo-upgrade">
               {t("settings.logo.upgrade")}{" "}
               {holds(me.permissions, ManageBilling) ? (
-                <Link to={paths.plans}>{t("settings.logo.seePlans")}</Link>
+                <Link to={paths.plans}>{t("plans.see")}</Link>
               ) : null}
             </Typography.Text>
           )}

@@ -1,86 +1,99 @@
-import type { Page } from "@playwright/test";
 import { expect, test } from "../lib/admin-fixtures.ts";
-import { deleteOrgVerificationRecord } from "../lib/dev-dns.ts";
+import { addOrgMember, inviteeAddress, orgSQL } from "../lib/orgs-api.ts";
 import {
-  addOrgMember,
-  cleanupOrg,
-  inviteeAddress,
-  loginOrg,
-  OrgsAPI,
-  orgSQL,
-  type SignedUpOrg,
-  signupOrg,
-} from "../lib/orgs-api.ts";
-import { accountMenu, signOut } from "../lib/orgs-ui.ts";
+  chooseWorkspace,
+  sidebarPage,
+  signIn,
+  signOut,
+  withOrg,
+} from "../lib/orgs-ui.ts";
 import { ORGS_PORTAL } from "../lib/portals.ts";
 
 test.describe.configure({ timeout: 90_000 });
 
-async function signIn(
-  page: Page,
-  user: Pick<SignedUpOrg, "domain" | "emailAddress" | "password">,
-) {
-  await page.goto(`${ORGS_PORTAL}/login?domain=${user.domain}`);
-  await page.getByLabel("Email address").fill(user.emailAddress);
-  await page.getByLabel("Password", { exact: true }).fill(user.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(accountMenu(page)).toBeVisible();
-}
+test("Plans opens from the sidebar on every plan, its price, and its action", async ({
+  page,
+  request,
+}) => {
+  await withOrg(request, async (org) => {
+    await signIn(page, org);
+    await chooseWorkspace(page, "Administration");
+    await sidebarPage(page, "Plans").click();
+    await expect(page).toHaveURL(`${ORGS_PORTAL}/plans`);
+    await expect(
+      page.getByRole("heading", { name: "Plans", level: 1 }),
+    ).toBeVisible();
+    await expect(page.getByTestId("current-plan")).toHaveText("Free");
+    await expect(page.getByTestId("current-subscription")).toContainText(
+      "1 of 5 seats used",
+    );
 
-async function withOrg(
-  request: Parameters<typeof signupOrg>[0]["request"],
-  body: (org: SignedUpOrg, api: OrgsAPI, owner: string) => Promise<void>,
-) {
-  const api = new OrgsAPI(request);
-  const org = await signupOrg(api);
-  try {
-    await body(org, api, await loginOrg(api, org));
-  } finally {
-    await deleteOrgVerificationRecord(org.domain);
-    cleanupOrg(org.domain);
-  }
-}
+    const free = page.getByTestId("plan-org-free-tier");
+    const silver = page.getByTestId("plan-org-silver-tier");
+    const gold = page.getByTestId("plan-org-gold-tier");
+    await expect(
+      page.getByRole("columnheader", { name: "Free Current" }),
+    ).toBeVisible();
+    await expect(free).toContainText("0");
+    await expect(free.getByRole("button")).toHaveCount(0);
+    await expect(silver).toContainText("50");
+    await expect(silver.getByRole("button")).toHaveText("Upgrade");
+    await expect(gold).toContainText("200");
+    await expect(gold.getByRole("button")).toHaveText("Upgrade");
 
-test("billing separates the summary and comparison and confirms immediate changes", async ({
+    // The feature rows need no click to show.
+    const listings = page.getByRole("row", { name: /Marketplace Listings/ });
+    await expect(listings.getByRole("cell")).toHaveText([
+      "Not included",
+      "Included",
+      "Included",
+    ]);
+    await expect(
+      page.getByRole("row", { name: /AI credits per month/ }).getByRole("cell"),
+    ).toHaveText(["Not included", "Not included", "100,000"]);
+
+    await page.getByRole("radio", { name: "Annual", exact: true }).focus();
+    await page.keyboard.press("Space");
+    await expect(silver).toContainText("550");
+    await expect(gold).toContainText("2,200");
+  });
+});
+
+test("Plans confirms an immediate change with what it changes", async ({
   page,
   request,
 }) => {
   await withOrg(request, async (org) => {
     await signIn(page, org);
     await page.goto(`${ORGS_PORTAL}/plans`);
-    await expect(page.getByTestId("current-plan")).toHaveText("Free");
-    await expect(page.getByTestId("plan-org-gold-tier")).toHaveCount(0);
-    await page
-      .getByRole("button", { name: "Change plan", exact: true })
-      .click();
     const gold = page.getByTestId("plan-org-gold-tier");
-    await gold.getByRole("button", { name: "Upgrade", exact: true }).click();
-    await expect(page.getByRole("dialog")).toContainText("applies immediately");
-    await page.getByRole("button", { name: "Go back", exact: true }).click();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await gold.getByRole("button", { name: "Upgrade", exact: true }).click();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Upgrade", exact: true })
-      .click();
-    await expect(page.getByTestId("current-plan")).toContainText("Gold");
-    await page
-      .getByRole("button", { name: "Change plan", exact: true })
-      .click();
-    await expect(page.getByText("Recommended", { exact: true })).toHaveCount(0);
+    const dialog = page.getByRole("dialog");
+    await gold.getByRole("button", { name: "Upgrade" }).click();
+    await expect(dialog).toContainText("applies immediately");
+    await expect(dialog).toContainText("5 → ");
+    await expect(dialog).toContainText("Not included → Included");
+    await dialog.getByRole("button", { name: "Go back" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("current-plan")).toHaveText("Free");
+
+    await gold.getByRole("button", { name: "Upgrade" }).click();
+    await dialog.getByRole("button", { name: "Upgrade" }).click();
+    await expect(page.getByText("Plan updated")).toBeVisible();
+    await expect(page.getByTestId("current-plan")).toHaveText("Gold · Monthly");
+    await expect(gold.getByRole("button")).toHaveCount(0);
+
     await page
       .getByTestId("plan-org-silver-tier")
-      .getByRole("button", { name: "Downgrade", exact: true })
+      .getByRole("button", { name: "Downgrade" })
       .click();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Downgrade", exact: true })
-      .click();
-    await expect(page.getByTestId("current-plan")).toContainText("Silver");
+    await dialog.getByRole("button", { name: "Downgrade" }).click();
+    await expect(page.getByTestId("current-plan")).toHaveText(
+      "Silver · Monthly",
+    );
   });
 });
 
-test("the plan comparison shows which plans allow marketplace Listings", async ({
+test("Plans reports a change the server refuses and keeps the plan", async ({
   page,
   request,
 }) => {
@@ -88,26 +101,21 @@ test("the plan comparison shows which plans allow marketplace Listings", async (
     await signIn(page, org);
     await page.goto(`${ORGS_PORTAL}/plans`);
     await page
-      .getByRole("button", { name: "Change plan", exact: true })
+      .getByTestId("plan-org-silver-tier")
+      .getByRole("button", { name: "Upgrade" })
       .click();
-    await page.getByText("Compare all features", { exact: true }).click();
-    const row = page.getByRole("row", { name: /Marketplace Listings/ });
-    await expect(row).toContainText("Not included");
-    await expect(row).toContainText("Included");
-    await expect(
-      page
-        .getByTestId("plan-org-silver-tier")
-        .getByText("Marketplace Listings", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page
-        .getByTestId("plan-org-gold-tier")
-        .getByText("Marketplace Listings", { exact: true }),
-    ).toBeVisible();
+    // The Org is suspended after the page loaded, so only the server knows.
+    orgSQL(
+      `UPDATE vetchium.orgs SET org_state='suspended', suspended_at=now() WHERE org_did=(SELECT org_did FROM vetchium.org_domains WHERE domain='${org.domain}')`,
+    );
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Upgrade" }).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(page.getByTestId("current-plan")).toHaveText("Free");
   });
 });
 
-test("billing requires permission and suspended organizations cannot change plans", async ({
+test("Plans requires permission and offers no change to a suspended organization", async ({
   page,
   request,
 }) => {
@@ -121,6 +129,9 @@ test("billing requires permission and suspended organizations cannot change plan
     );
     await signIn(page, member);
     await page.goto(`${ORGS_PORTAL}/plans`);
+    await expect(
+      page.getByRole("heading", { name: "Plans", level: 1 }),
+    ).toHaveCount(0);
     await expect(page.getByTestId("current-subscription")).toHaveCount(0);
     await signOut(page);
     await signIn(page, org);
@@ -130,12 +141,17 @@ test("billing requires permission and suspended organizations cannot change plan
     await page.goto(`${ORGS_PORTAL}/plans`);
     await expect(page.getByTestId("current-subscription")).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Change plan", exact: true }),
-    ).toHaveCount(0);
+      page.getByText(
+        "The plan cannot be changed while the organization is suspended.",
+      ),
+    ).toBeVisible();
+    const gold = page.getByTestId("plan-org-gold-tier");
+    await expect(gold).toBeVisible();
+    await expect(gold.getByRole("button")).toHaveCount(0);
   });
 });
 
-test("billing and company forms work in German with keyboard navigation", async ({
+test("Plans and Company work in German with keyboard navigation", async ({
   page,
   request,
 }) => {
@@ -144,17 +160,18 @@ test("billing and company forms work in German with keyboard navigation", async 
     await page.getByRole("combobox", { name: "Select language" }).click();
     await page.getByRole("option", { name: "Deutsch (Deutschland)" }).click();
     await page.goto(`${ORGS_PORTAL}/plans`);
-    const change = page.getByRole("button", {
-      name: "Tarif ändern",
-      exact: true,
-    });
-    await change.focus();
-    await page.keyboard.press("Enter");
-    await expect(page.getByTestId("plan-org-gold-tier")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Tarife", level: 1 }),
+    ).toBeVisible();
     await page
-      .getByRole("button", { name: "Zurück zur Abrechnung", exact: true })
-      .click();
-    await expect(page.getByTestId("current-subscription")).toBeVisible();
+      .getByTestId("plan-org-gold-tier")
+      .getByRole("button", { name: "Upgrade" })
+      .focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Zu Gold (Monatlich) wechseln?");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
     await page.goto(`${ORGS_PORTAL}/company`);
     await page
       .getByLabel("Unternehmensname", { exact: true })
@@ -169,7 +186,7 @@ test("billing and company forms work in German with keyboard navigation", async 
   });
 });
 
-test("billing explains a seat-blocked downgrade and treats interval changes separately", async ({
+test("Plans explains a seat-blocked downgrade and treats interval changes separately", async ({
   page,
   request,
 }) => {
@@ -185,9 +202,8 @@ test("billing explains a seat-blocked downgrade and treats interval changes sepa
     });
     await signIn(page, org);
     await page.goto(`${ORGS_PORTAL}/plans`);
-    await page
-      .getByRole("button", { name: "Change plan", exact: true })
-      .click();
+    const silver = page.getByTestId("plan-org-silver-tier");
+    await expect(silver.getByRole("button")).toHaveCount(0);
     await page
       .getByTestId("plan-org-free-tier")
       .getByRole("button", { name: "Switch to Free" })
@@ -200,24 +216,38 @@ test("billing explains a seat-blocked downgrade and treats interval changes sepa
     await dialog.getByRole("button", { name: "Go back" }).click();
     await page.getByRole("radio", { name: "Annual", exact: true }).focus();
     await page.keyboard.press("Space");
-    await page
-      .getByTestId("plan-org-silver-tier")
-      .getByRole("button", { name: "Change billing interval" })
-      .click();
-    await dialog
-      .getByRole("button", { name: "Change billing interval" })
-      .click();
+    await silver.getByRole("button", { name: "Switch to annual" }).click();
+    await dialog.getByRole("button", { name: "Switch to annual" }).click();
     await expect(page.getByTestId("current-plan")).toHaveText(
       "Silver · Annual",
     );
+  });
+});
+
+test("Plans shows one card per plan on a phone", async ({ page, request }) => {
+  await withOrg(request, async (org) => {
     await page.setViewportSize({ width: 375, height: 812 });
-    await page
-      .getByRole("button", { name: "Change plan", exact: true })
-      .click();
+    await signIn(page, org);
+    await page.goto(`${ORGS_PORTAL}/plans`);
+    await expect(
+      page.getByRole("heading", { name: "Gold", level: 2 }),
+    ).toBeVisible();
+    await expect(page.getByRole("columnheader")).toHaveCount(0);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
       ),
     ).toBeLessThanOrEqual(0);
+    await page
+      .getByTestId("plan-org-silver-tier")
+      .getByRole("button", { name: "Upgrade" })
+      .click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Upgrade" })
+      .click();
+    await expect(page.getByTestId("current-plan")).toHaveText(
+      "Silver · Monthly",
+    );
   });
 });

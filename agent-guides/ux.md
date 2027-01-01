@@ -99,10 +99,11 @@ first version; a screen that needs a redesign pass missed a rule here.
   instead of moving out of its workspace, and starts on "Mine" when that is
   what most users come for.
 - Home holds only what waits on the person or changes: alerts for limits the
-  person can fix, counts from counts operations, then one preview card per
-  role (first five rows and "See all"). A card shows only to a user its
-  permissions or Capabilities let act on it; never static account or Org
-  details.
+  person can fix, the setup card of a new Org
+  ([`orgs.md`](orgs.md), "Portal"), counts from counts operations, then one
+  preview card per role (first five rows and "See all"). A card shows only to
+  a user its permissions or Capabilities let act on it; never static account
+  or Org details.
 - No page is in two workspaces. A Capability workspace's routes start with
   its Capability (`capabilityPath`: `/sourcing/jobs`,
   `/background-check/work/...`), so the URL alone picks the workspace; a page

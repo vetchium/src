@@ -21,8 +21,22 @@ Compose with `orgs.md` and `authorization.md`.
   A target without logos retires the logo; Gold to Silver preserves it.
   Upgrading does not restore the logo.
 - Keep idempotency across uncertain outcomes. A replay writes no audit event.
-- Billing needs `org:manage_billing`; confirm every change with its immediate
-  effects and concrete losses. Interval-only changes are not upgrades.
+- Changing the plan needs `org:manage_billing`; confirm every change with its
+  immediate effects and concrete losses. Interval-only changes are not
+  upgrades.
+
+## Plans page
+
+- The page, its sidebar entry, and its title are "Plans"; every link to it
+  reads "See plans" (`plans.see`). "Billing" names no screen. Payments, once a
+  provider is integrated, become a tab of this page.
+- `/plans` opens on the comparison of every offered plan, with each plan's
+  price and action at the top of its column and every feature visible. Never
+  put a step or a collapsed section before it. Below `md` each plan is a card.
+- Show a link to Plans only to a user with `org:manage_billing`
+  (`SeePlansButton`); tell others whom to ask.
+- A new entitlement gets a row in `planFeatures.ts`, which also feeds the
+  confirmation dialog.
 
 ## Seats and users
 
@@ -63,7 +77,7 @@ Compose with `orgs.md` and `authorization.md`.
 
 ## Suspended Orgs
 
-- Billing reads stay available; plan changes require an active Org.
+- Plan reads stay available; plan changes require an active Org.
 
 ## Company identity
 

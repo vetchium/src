@@ -1,7 +1,7 @@
 import { text } from "node:stream/consumers";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { hubIdempotencyKey } from "../lib/hub-api.ts";
-import { orgSQL } from "../lib/orgs-api.ts";
+import { addOrgMember, inviteeAddress, orgSQL } from "../lib/orgs-api.ts";
 import { setStageForm } from "../lib/orgs-applications.ts";
 import {
   activate,
@@ -36,12 +36,37 @@ test("shows the plan gate on /listings when on the Free plan", async ({
           name: "Marketplace listings require a Silver plan or higher",
         }),
       ).toBeVisible();
-      await expect(
-        page.getByRole("button", { name: "Compare plans" }),
-      ).toBeVisible();
-
-      await page.getByRole("button", { name: "Compare plans" }).click();
+      await page.getByRole("button", { name: "See plans" }).click();
       await expect(page).toHaveURL(`${ORGS_PORTAL}/plans`);
+    },
+    { silver: false },
+  );
+});
+
+test("the plan gate on /listings tells a user who cannot change the plan whom to ask", async ({
+  page,
+  request,
+}) => {
+  await withProvider(
+    request,
+    async ({ api, org, owner }) => {
+      const member = await addOrgMember(
+        api,
+        owner,
+        org.domain,
+        inviteeAddress(org.domain),
+        ["org:manage_listings"],
+      );
+      await signIn(page, member);
+      await page.goto(`${ORGS_PORTAL}/listings`);
+      await expect(
+        page.getByText(
+          "Ask someone who can change your organization's plan to move to the Silver plan or higher.",
+        ),
+      ).toBeVisible();
+      await expect(page.getByRole("button", { name: "See plans" })).toHaveCount(
+        0,
+      );
     },
     { silver: false },
   );

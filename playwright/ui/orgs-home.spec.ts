@@ -221,8 +221,94 @@ test("Home warns billing managers as seats run out", async ({
     expect(last.status(), await last.text()).toBe(200);
     await page.reload();
     await expect(alert).toContainText("All 5 seats are in use");
-    await alert.getByRole("link", { name: "Change plan" }).click();
+    await alert.getByRole("link", { name: "See plans" }).click();
     await expect(page).toHaveURL(`${ORGS_PORTAL}/plans`);
+  });
+});
+
+test("Home guides a new Org through its first steps until they are done", async ({
+  page,
+  request,
+}) => {
+  await withOrg(request, async (org, api, owner) => {
+    await signIn(page, org);
+    const setup = page.getByTestId("home-setup");
+    await expect(setup.getByTestId("setup-plan")).toContainText(
+      "Free plan: 5 users and 25 job openings a year.",
+    );
+    await setup.getByRole("button", { name: "See plans" }).click();
+    await expect(page).toHaveURL(`${ORGS_PORTAL}/plans`);
+    await sidebarPage(page, "Home").click();
+    await setup.getByRole("button", { name: "Invite people" }).click();
+    await expect(page).toHaveURL(`${ORGS_PORTAL}/members`);
+    await sidebarPage(page, "Home").click();
+    await setup.getByRole("button", { name: "Create Opening" }).click();
+    await expect(page).toHaveURL(`${ORGS_PORTAL}/openings/new`);
+
+    await publishedOpening(api, owner, org, { title: "First job" });
+    await page.goto(`${ORGS_PORTAL}/`);
+    const opening = setup.getByTestId("setup-opening");
+    await expect(opening).toContainText("Done");
+    await expect(opening.getByRole("button")).toHaveCount(0);
+
+    const invited = await api.inviteUsers(owner, {
+      email_addresses: [inviteeAddress(org.domain)],
+    });
+    expect(invited.status(), await invited.text()).toBe(200);
+    await page.reload();
+    await expect(page.getByTestId("home-upcoming-count")).toBeVisible();
+    await expect(setup).toHaveCount(0);
+  });
+});
+
+test("Home shows each person only the setup steps they may do, and hides them for good", async ({
+  page,
+  request,
+}) => {
+  await withOrg(request, async (org, api, owner) => {
+    const recruiter = await addOrgMember(
+      api,
+      owner,
+      org.domain,
+      inviteeAddress(org.domain, "recruiter"),
+      ["org:manage_openings"],
+    );
+    const viewer = await addOrgMember(
+      api,
+      owner,
+      org.domain,
+      inviteeAddress(org.domain, "viewer"),
+    );
+    const setup = page.getByTestId("home-setup");
+
+    await signIn(page, viewer);
+    await expect(page.getByTestId("home-upcoming-count")).toBeVisible();
+    await expect(setup).toHaveCount(0);
+    await signOut(page);
+
+    await signIn(page, recruiter);
+    await expect(setup.getByTestId("setup-opening")).toBeVisible();
+    await expect(setup.getByTestId("setup-people")).toHaveCount(0);
+    await expect(setup.getByTestId("setup-plan")).toHaveCount(0);
+
+    // A failed save keeps the card and says so.
+    await page.route("**/api/orgs/dismiss-home-setup", (route) =>
+      route.abort(),
+    );
+    await setup.getByRole("button", { name: "Hide" }).click();
+    await expect(setup.getByRole("alert")).toBeVisible();
+    await page.unroute("**/api/orgs/dismiss-home-setup");
+
+    await setup.getByRole("button", { name: "Hide" }).click();
+    await expect(setup).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId("home-upcoming-count")).toBeVisible();
+    await expect(setup).toHaveCount(0);
+    await signOut(page);
+
+    // The owner did not hide it.
+    await signIn(page, org);
+    await expect(setup).toBeVisible();
   });
 });
 

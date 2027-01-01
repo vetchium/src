@@ -32,8 +32,12 @@ test("INR is one hundred times the USD number and gold costs more", () => {
   assert.equal(planPrice("sgp", "org-gold-tier", "month")?.amount, 200);
 });
 
-test("the free plan and unknown tenants have no price", () => {
-  assert.equal(planPrice("usa1", "org-free-tier", "month"), undefined);
+test("the free plan costs zero and unknown tenants have no price", () => {
+  assert.deepEqual(planPrice("deu", "org-free-tier", "year"), {
+    amount: 0,
+    currency: "EUR",
+  });
+  assert.equal(planPrice("nowhere", "org-free-tier", "month"), undefined);
   assert.equal(planPrice("nowhere", "org-silver-tier", "month"), undefined);
   assert.equal(planPrice("toString", "org-silver-tier", "month"), undefined);
 });

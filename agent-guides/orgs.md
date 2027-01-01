@@ -238,7 +238,14 @@ by the `workers` schedule and check-now.
 - The signup request form asks for the data country (and location), the
   domain, and then only the address's local part with that domain fixed, and
   explains the two emails, the TXT record, and the private link before
-  submission. The sent state offers no way to change the address.
+  submission. The sent state offers no way to change the address. One line
+  says that an Org starts on Free and can change the plan after sign-in; the
+  form never asks for a plan.
+- Home shows "Set up your organization" (`HomeSetupCard`): create an Opening,
+  invite people, see plans, each only to a user who may do it. It leaves once
+  the Org has an Opening and a second seat in use, or when the user hides it
+  (`dismiss-home-setup`, stored per user). Staying on Free never keeps it
+  open.
 - Sign-in and forgot password ask for the domain and email address and find the
   tenant with `find-org`; neither asks for a tenant or a country, except by
   CS-LOG-006 ([`country-shards.md`](country-shards.md)).
@@ -247,7 +254,7 @@ by the `workers` schedule and check-now.
   page, sign-in, the TOTP
   step, forgot and reset password, the
   signed-in shell, account security, the failing banner, and the suspended
-  (restore-domain) screen, plus members and invitations, plans and billing,
+  (restore-domain) screen, plus members and invitations, Plans,
   Home and My interviews, Company (name, country, default language, logo,
   and domain status), Openings lists, editing (with Draft with AI), requests,
   approvals, and history, pipeline templates, Applicants, Candidates, and

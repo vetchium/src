@@ -55,6 +55,15 @@ type MyInfoResponse struct {
 	PlanOID                subscriptions.PlanOID           `json:"plan_oid"`
 	LogoURL                *string                         `json:"logo_url,omitempty"`
 	Marketplace            MarketplaceRoles                `json:"marketplace"`
+	HomeSetupDismissed     bool                            `json:"home_setup_dismissed"`
+}
+
+type DismissHomeSetupRequest struct{}
+
+func (r *DismissHomeSetupRequest) Normalize() {}
+
+func (r DismissHomeSetupRequest) Validate() []string {
+	return []string{}
 }
 
 // MarketplaceRoles is what the Org does in the marketplace, which decides the

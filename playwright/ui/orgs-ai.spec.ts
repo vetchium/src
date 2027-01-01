@@ -181,7 +181,7 @@ test("the drafting prompt explains why AI cannot run and how to fix it", async (
     await expect(unavailable).toContainText(
       "Drafting with AI comes with the Gold plan.",
     );
-    await expect(unavailable).toContainText("change the plan under Billing");
+    await expect(unavailable).toContainText("change the plan under Plans");
     // A form that cannot run is not shown, and nothing leaves the editor.
     await expect(
       page.getByRole("textbox", { name: "What should the AI write?" }),
@@ -472,7 +472,7 @@ test("people without org:manage_ai see no AI page", async ({
     await page.getByTestId("draft-with-ai").click();
     const unavailable = page.getByTestId("ai-draft-unavailable");
     await expect(unavailable).toContainText(
-      "Ask someone who manages billing in your organization",
+      "Ask someone who can change your organization's plan",
     );
     await expect(unavailable.getByRole("button")).toHaveText(["Close"]);
   });

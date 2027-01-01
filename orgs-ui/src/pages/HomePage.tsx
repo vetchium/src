@@ -43,6 +43,7 @@ import {
   useMyInterviewCountsQuery,
   useMyInterviewsQuery,
 } from "../features/applications/queries";
+import { HomeSetupCard } from "../features/home/HomeSetupCard";
 import {
   capabilityColors,
   capabilityLabel,
@@ -58,8 +59,8 @@ import {
   useWorkQueueQuery,
 } from "../features/marketplace/queries";
 import { useOpeningsQuery } from "../features/openings/queries";
-import { SEAT_WARNING_PERCENT } from "../features/subscriptions/CurrentSubscriptionCard";
 import { useMySubscriptionQuery } from "../features/subscriptions/queries";
+import { seatUse } from "../features/subscriptions/seatUse";
 
 const previewSize = 5;
 
@@ -105,6 +106,7 @@ export function HomePage() {
         manageBilling={can(ManageBilling)}
         manageAI={can(ManageAI)}
       />
+      {me.home_setup_dismissed ? null : <HomeSetupCard me={me} />}
 
       <Row gutter={[16, 16]}>
         <Col xs={24} sm={12} lg={8}>
@@ -628,28 +630,26 @@ function LimitAlerts({
   const alerts: ReactNode[] = [];
 
   const seats = subscription.data;
-  if (seats !== undefined && seats.seat_limit > 0) {
-    const percent = Math.floor((seats.seats_in_use * 100) / seats.seat_limit);
-    if (percent >= SEAT_WARNING_PERCENT) {
-      const full = seats.seats_in_use >= seats.seat_limit;
-      alerts.push(
-        <Alert
-          key="seats"
-          data-testid="home-seats-alert"
-          type={full ? "error" : "warning"}
-          showIcon
-          title={
-            full
-              ? t("home.seatsFull", { limit: seats.seat_limit })
-              : t("home.seatsNearlyFull", {
-                  used: seats.seats_in_use,
-                  limit: seats.seat_limit,
-                })
-          }
-          action={<Link to={paths.plans}>{t("home.changePlan")}</Link>}
-        />,
-      );
-    }
+  const seatLevel = seats === undefined ? "normal" : seatUse(seats);
+  if (seats !== undefined && seatLevel !== "normal") {
+    const full = seatLevel === "full";
+    alerts.push(
+      <Alert
+        key="seats"
+        data-testid="home-seats-alert"
+        type={full ? "error" : "warning"}
+        showIcon
+        title={
+          full
+            ? t("home.seatsFull", { limit: seats.seat_limit })
+            : t("home.seatsNearlyFull", {
+                used: seats.seats_in_use,
+                limit: seats.seat_limit,
+              })
+        }
+        action={<Link to={paths.plans}>{t("plans.see")}</Link>}
+      />,
+    );
   }
 
   const use = credits.data && overallCreditUse(credits.data.balance);

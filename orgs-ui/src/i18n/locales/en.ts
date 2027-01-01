@@ -15,7 +15,7 @@ export const en = {
     home: "Home",
     members: "People",
     openings: "Openings",
-    plans: "Billing",
+    plans: "Plans",
     ai: "AI",
     settings: "Company",
     security: "My account",
@@ -202,6 +202,8 @@ export const en = {
       "Your organization is identified by its domain. To prove that it controls the domain, you publish a DNS record that we email to you.",
     requester:
       "The person who completes signup becomes the organization's first superadmin.",
+    startingPlan:
+      "Every organization starts on the Free plan, with {{users}} users and {{openings}} job openings a year. You can change the plan after you sign in.",
     domainHelp:
       "The domain in your organization's email addresses, such as example.com, without www or https.",
     emailLabel: "Your email address",
@@ -403,7 +405,6 @@ export const en = {
     expiresOn: "Expires on {{date}}",
     seatsNearlyFull: "{{used}} of {{limit}} seats are in use.",
     seatsFull: "All {{limit}} seats are in use, so no one else can join.",
-    changePlan: "Change plan",
     creditsLow: "{{percent}}% of your AI credits are used.",
     creditsExhausted:
       "Your AI credits are used up, so AI assistance is paused.",
@@ -593,7 +594,7 @@ export const en = {
         notEnabled:
           "AI assistance is off for your organization. Someone with MANAGE_AI can turn it on in AI settings.",
         planRequired: "Drafting with AI comes with the Gold plan.",
-        changePlan: "Save your work, then change the plan under Billing.",
+        changePlan: "Save your work, then change the plan under Plans.",
         noCredits: "Your organization has no AI credits left.",
         noModel: "No AI model is available for drafting.",
         operationOff:
@@ -762,9 +763,8 @@ export const en = {
         "Opening drafts written by AI from a short description, ready for review",
       monthly: "{{credits}} AI credits every month",
       packs: "More credits to buy whenever you need them",
-      seePlans: "See plans",
       askBilling:
-        "Ask someone who manages billing in your organization to move to the Gold plan.",
+        "Ask someone who can change your organization's plan to move to the Gold plan.",
     },
     summary: {
       monthlyTitle: "This month's credits",
@@ -787,10 +787,33 @@ export const en = {
       reserved: "{{credits}} credits are held by AI requests in progress.",
     },
   },
+  setup: {
+    title: "Set up your organization",
+    hide: "Hide",
+    hidden: "Setup hidden. You can still do each step from the menu.",
+    done: "Done",
+    opening: {
+      title: "Create your first Opening",
+      detail: "Describe the job, then publish it so that people can apply.",
+      action: "Create Opening",
+    },
+    people: {
+      title: "Invite your team",
+      detail: "Give each colleague an account with the permissions they need.",
+      action: "Invite people",
+    },
+    plan: {
+      title: "Check your plan",
+      detail:
+        "{{plan}} plan: {{users}} users and {{openings}} job openings a year.",
+    },
+  },
   plans: {
-    documentTitle: "Plan and billing | Vetchium for organizations",
-    title: "Billing",
-    description: "Manage your organization’s plan and seat allowance.",
+    documentTitle: "Plans | Vetchium for organizations",
+    title: "Plans",
+    description:
+      "Compare the plans and choose the one your organization needs.",
+    see: "See plans",
     loadingLabel: "Loading plans",
     names: {
       "org-free-tier": "Free",
@@ -798,9 +821,7 @@ export const en = {
       "org-gold-tier": "Gold",
     },
     current: {
-      title: "Current plan",
-      plan: "Plan",
-      seatsLabel: "Users",
+      label: "Current plan:",
       seats: "{{used}} of {{limit}} seats used (users and pending invitations)",
     },
     unknownPlanTitle: "Unrecognized plan",
@@ -817,59 +838,38 @@ export const en = {
     billingIntervalLabel: "Billing interval",
     annualSaving: "One month free",
     pricingNote: "Prices are per organization, not per user, and include tax.",
-    introductoryPricing: "Introductory pricing",
     fossNote:
       "Paid plans fund the development of Vetchium, a free and open-source project.",
-    planCardLabel: "{{plan}} plan",
-    featuresTitle: "What’s included",
-    descriptions: {
-      "org-free-tier": "For small teams getting started with hiring.",
-      "org-silver-tier":
-        "For growing teams that hire regularly under their own brand.",
-      "org-gold-tier":
-        "For larger organizations hiring at scale, with AI assistance.",
-    },
     currentBadge: "Current",
-    freePrice: "Free",
-    freePriceCaption: "always",
     comingSoon: "Coming soon",
     yes: "Included",
     no: "Not included",
-    features: {
-      users: "Up to {{count}} users",
-      openings: "{{count}} job openings per year",
-      logo: "Organization logo",
-      ticketSupport: "Ticket-based support",
-      mcp: "MCP support",
-      aiCredits: "{{count}} AI credits a month",
-      listings: "Marketplace Listings",
-    },
     comparison: {
       feature: "Feature",
+      price: "Price",
       users: "Users",
       openings: "Job openings per year",
       logo: "Organization logo",
-      ai: "AI assistance",
+      ai: "AI credits per month",
       listings: "Marketplace Listings",
       ticketSupport: "Ticket-based support",
       mcp: "MCP support",
     },
     actions: {
-      current: "Current plan",
       upgrade: "Upgrade",
       switchToFree: "Switch to Free",
-      interval: "Change billing interval",
+      interval: {
+        month: "Switch to monthly",
+        year: "Switch to annual",
+      },
       downgrade: "Downgrade",
     },
     confirmTitle: "Change to {{plan}}?",
     confirmBack: "Go back",
     lockedSuspended:
       "The plan cannot be changed while the organization is suspended.",
-    change: "Change plan",
-    back: "Back to billing",
     development:
       "Development: these prices are not charged. Plan changes are free and immediate.",
-    compare: "Compare all features",
     immediate: "This change applies immediately. Nothing is charged.",
     changed: "Plan updated",
     losesLogo:
@@ -890,7 +890,6 @@ export const en = {
       replace: "Replace logo",
       remove: "Remove logo",
       upgrade: "A logo needs the Silver plan or higher.",
-      seePlans: "See plans",
     },
     domain: {
       title: "Domain",
@@ -2404,13 +2403,14 @@ export const en = {
       intro:
         "Offer your hiring and assessment capabilities to other organizations on Vetchium.",
       planGateNote: "You can change plans at any time.",
+      planGateAsk:
+        "Ask someone who can change your organization's plan to move to the Silver plan or higher.",
       planGateBenefit1:
         "Publish service listings for Sourcing, Interviewing, Assessment, and Background checks",
       planGateBenefit2:
         "Receive service proposals directly from client organizations",
       planGateBenefit3:
         "Manage routed work queue and monthly activity statements",
-      comparePlans: "Compare plans",
       deleteModalTitle: "Delete listing draft",
       deleteModalText:
         "Are you sure you want to delete this listing draft? This cannot be undone.",
@@ -2422,7 +2422,6 @@ export const en = {
       planGateTitle: "Marketplace listings require a Silver plan or higher",
       planGateDescription:
         "Upgrade your organization plan to publish capability listings and receive client proposals.",
-      viewPlans: "View plans",
       createListing: "Create listing",
       emptyDescriptions: {
         sourcing: "Attract and refer qualified candidates to client Openings.",
