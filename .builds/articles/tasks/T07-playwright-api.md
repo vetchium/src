@@ -46,3 +46,8 @@ Article that is already unpublished. `publish` of a published Article ignores
 `allow_replies` (`posts/set-replies` changes it). `count-mine` takes no body
 and declares only `200` and `hub-authentication-required`. `hub-post-limit-reached`
 of `publish` and `hub-article-limit-reached` of `create` have no test yet.
+From T05: a card carries signed URLs only for the author's images that its
+excerpt names. `articles/get` answers `hub-post-not-found` for every slug that
+is not a published Article, and `hub-post-unavailable` when the author's region
+does not answer. A `posts/list` key does not page a list with another `kind`
+(`invalid-pagination-key`).

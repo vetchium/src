@@ -296,7 +296,7 @@ func TestReplyKeysBindThreadAndTab(t *testing.T) {
 	if _, ok := verifyKey(s, authorRepliesPurpose, top, signed); ok {
 		t.Fatal("a thread key paged the Replies tab")
 	}
-	if _, ok := verifyListKey(s, owner, signed); ok {
+	if _, ok := verifyListKey(s, owner, nil, signed); ok {
 		t.Fatal("a thread key paged the posts list")
 	}
 }

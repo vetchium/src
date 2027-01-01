@@ -22,21 +22,33 @@ func TestListKeyBindsOwner(t *testing.T) {
 	s := &hubruntime.Server{CredentialKey: [32]byte{1}}
 	owner := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
 	other := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
-	signed, err := signListKey(s, owner, "inner")
+	signed, err := signListKey(s, owner, nil, "inner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inner, ok := verifyListKey(s, owner, signed); !ok || inner != "inner" {
+	if inner, ok := verifyListKey(s, owner, nil, signed); !ok || inner != "inner" {
 		t.Fatalf("verify = %q, %v", inner, ok)
 	}
-	if _, ok := verifyListKey(s, other, signed); ok {
+	if _, ok := verifyListKey(s, other, nil, signed); ok {
 		t.Fatal("a foreign owner accepted the key")
 	}
-	if _, ok := verifyListKey(s, owner, signed+"x"); ok {
+	if _, ok := verifyListKey(s, owner, nil, signed+"x"); ok {
 		t.Fatal("a tampered key was accepted")
 	}
-	if _, ok := verifyListKey(s, owner, "inner"); ok {
+	if _, ok := verifyListKey(s, owner, nil, "inner"); ok {
 		t.Fatal("an unsigned key was accepted")
+	}
+	// A key of one kind filter does not page the other (ART-RD-006).
+	article := postsspec.KindArticle
+	if _, ok := verifyListKey(s, owner, &article, signed); ok {
+		t.Fatal("an unfiltered key paged the Article list")
+	}
+	filtered, err := signListKey(s, owner, &article, "inner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := verifyListKey(s, owner, nil, filtered); ok {
+		t.Fatal("an Article key paged the unfiltered list")
 	}
 }
 

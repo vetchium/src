@@ -60,6 +60,7 @@ type authorHarness struct {
 	t       *testing.T
 	ctx     context.Context
 	owner   *pgxpool.Pool
+	app     *pgxpool.Pool
 	server  *hubruntime.Server
 	logs    *logBuffer
 	handler map[string]http.Handler
@@ -97,7 +98,7 @@ func newAuthorHarness(t *testing.T) *authorHarness {
 		CredentialKey: [32]byte{9}, ArticleImages: &imageStoreStub{},
 	}
 	h := &authorHarness{
-		t: t, ctx: ctx, owner: owner, server: s, logs: logs,
+		t: t, ctx: ctx, owner: owner, app: app, server: s, logs: logs,
 		handler: map[string]http.Handler{},
 	}
 	for name, handler := range map[string]http.HandlerFunc{

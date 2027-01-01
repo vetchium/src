@@ -119,6 +119,26 @@ func MakeVersion(ctx context.Context, q *sqlc.Queries, v Version) error {
 	return nil
 }
 
+// Signed is one stored image with a URL that its reader can load (ART-IMG-007).
+func Signed(
+	ctx context.Context, signer ImageSigner, id pgtype.UUID,
+	width, height int32,
+) (articlesspec.ArticleImage, error) {
+	if signer == nil {
+		return articlesspec.ArticleImage{}, errors.New(
+			"article image URL signer unavailable")
+	}
+	url, err := signer.SignArticleImageGet(ctx, id)
+	if err != nil {
+		return articlesspec.ArticleImage{}, fmt.Errorf(
+			"sign article image: %w", err)
+	}
+	return articlesspec.ArticleImage{
+		ImageID: dbvalue.FormatUUID(id), URL: url,
+		Width: width, Height: height,
+	}, nil
+}
+
 // Images are the author's stored images that body names, each with a signed
 // URL. A deleted image is left out (ART-IMG-005, ART-IMG-007).
 func Images(
@@ -140,9 +160,6 @@ func Images(
 	if err != nil {
 		return nil, fmt.Errorf("list article images: %w", err)
 	}
-	if len(rows) != 0 && signer == nil {
-		return nil, errors.New("article image URL signer unavailable")
-	}
 	found := make(map[pgtype.UUID]sqlc.ListActiveHubArticleImagesRow, len(rows))
 	for _, row := range rows {
 		found[row.ObjectID] = row
@@ -152,14 +169,11 @@ func Images(
 		if !ok {
 			continue
 		}
-		url, err := signer.SignArticleImageGet(ctx, id)
+		image, err := Signed(ctx, signer, id, row.Width, row.Height)
 		if err != nil {
-			return nil, fmt.Errorf("sign article image: %w", err)
+			return nil, err
 		}
-		images = append(images, articlesspec.ArticleImage{
-			ImageID: dbvalue.FormatUUID(id), URL: url,
-			Width: row.Width, Height: row.Height,
-		})
+		images = append(images, image)
 	}
 	return images, nil
 }

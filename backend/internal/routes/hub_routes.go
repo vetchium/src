@@ -216,6 +216,7 @@ func RegisterHubRoutes(mux *http.ServeMux, s *hubruntime.Server) {
 		"POST /api/hub/articles/list-versions": hubarticles.ListVersions(s),
 		"POST /api/hub/articles/get-version":   hubarticles.GetVersion(s),
 		"POST /api/hub/articles/upload-image":  hubarticles.UploadImage(s),
+		"POST /api/hub/articles/get":           hubarticles.Get(s),
 	} {
 		mux.Handle(path, hubAuth(handler))
 	}

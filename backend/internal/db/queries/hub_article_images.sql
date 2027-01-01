@@ -253,3 +253,11 @@ FROM vetchium.hub_article_image_objects AS o
 WHERE o.state = 'pending_delete'
   AND o.next_attempt_at <= now()
   AND (o.leased_until IS NULL OR o.leased_until <= now());
+
+-- The stored images among object_ids of any author, for the cards of one page
+-- (ART-RD-002). The caller keeps only the images of each Article's author.
+-- name: ListHubArticleCardImages :many
+SELECT o.object_id, o.hub_user_did, o.width, o.height
+FROM vetchium.hub_article_image_objects AS o
+WHERE o.object_id = ANY(sqlc.arg(object_ids)::uuid[])
+  AND o.state = 'active';

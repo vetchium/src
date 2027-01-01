@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	profilespec "github.com/vetchium/src/typespec/hub/profile"
 	"github.com/vetchium/src/typespec/orgs"
 
+	"backend/internal/articles"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 )
@@ -37,6 +39,9 @@ type PictureSigner interface {
 type Reader struct {
 	Queries  sqlc.Querier
 	Pictures PictureSigner
+	// Images signs the images of Article cards and texts. Only a reader of
+	// posts needs it.
+	Images articles.ImageSigner
 }
 
 type cardRow struct {
@@ -200,10 +205,18 @@ func (r Reader) Get(
 		return nil, err
 	}
 	posts := make([]postsspec.Post, len(rows))
+	page := make([]authored, len(rows))
 	for index, row := range rows {
 		posts[index] = post(card, row)
+		page[index] = authored{author: did, post: &posts[index]}
 	}
-	return posts, nil
+	missing, err := r.attachArticles(ctx, page)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(posts, func(p postsspec.Post) bool {
+		return missing[p.PostID]
+	}), nil
 }
 
 // PostRef names one post of one owner.
@@ -281,6 +294,27 @@ func (r Reader) Posts(ctx context.Context, refs []PostRef) (Batch, error) {
 			QuoteTargetID:            row.QuoteTargetID,
 		})
 	}
+	keys := make([]PostRef, 0, len(batch.Found))
+	values := make([]postsspec.Post, 0, len(batch.Found))
+	for ref, value := range batch.Found {
+		keys = append(keys, ref)
+		values = append(values, value)
+	}
+	page := make([]authored, len(keys))
+	for index, ref := range keys {
+		page[index] = authored{author: ref.Owner, post: &values[index]}
+	}
+	missing, err := r.attachArticles(ctx, page)
+	if err != nil {
+		return Batch{}, err
+	}
+	for index, ref := range keys {
+		if missing[ref.PostID] {
+			delete(batch.Found, ref)
+			continue
+		}
+		batch.Found[ref] = values[index]
+	}
 	return batch, nil
 }
 
@@ -310,14 +344,36 @@ func decodeKey(key common.PaginationKey) (cursor, error) {
 	return c, nil
 }
 
+// listRows reads one page of rows. With a kind, only Article, it lists the
+// author's published Articles and no Repeats (ART-RD-006).
+func (r Reader) listRows(
+	ctx context.Context, kind *postsspec.PostKind,
+	params sqlc.ListHubPostsByAuthorParams,
+) ([]sqlc.ListHubPostsByAuthorRow, error) {
+	if kind == nil {
+		return r.Queries.ListHubPostsByAuthor(ctx, params)
+	}
+	found, err := r.Queries.ListHubArticlePostsByAuthor(
+		ctx, sqlc.ListHubArticlePostsByAuthorParams(params))
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]sqlc.ListHubPostsByAuthorRow, len(found))
+	for index, row := range found {
+		rows[index] = sqlc.ListHubPostsByAuthorRow(row)
+	}
+	return rows, nil
+}
+
 // List reads one page of the live posts, quotes, and Repeats of an author
-// this tenant homes, newest first (PST-POS-011, PST-RPT-014). A Repeat is a
-// `repeat` item that names its original, which the viewer's hub-api reads
-// from the original's tenant. It returns pgx.ErrNoRows when the tenant does
-// not home the author and ErrInvalidKey for a key it did not issue.
+// this tenant homes, newest first (PST-POS-011, PST-RPT-014), or only the
+// Articles when kind is set. A Repeat is a `repeat` item that names its
+// original, which the viewer's hub-api reads from the original's tenant. It
+// returns pgx.ErrNoRows when the tenant does not home the author and
+// ErrInvalidKey for a key it did not issue.
 func (r Reader) List(
-	ctx context.Context, did pgtype.UUID, key *common.PaginationKey,
-	limit int32,
+	ctx context.Context, did pgtype.UUID, kind *postsspec.PostKind,
+	key *common.PaginationKey, limit int32,
 ) ([]postsspec.MeshPostListItem, *common.PaginationKey, error) {
 	params := sqlc.ListHubPostsByAuthorParams{
 		AuthorHubUserDid: did, PageLimit: limit + 1,
@@ -334,7 +390,7 @@ func (r Reader) List(
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err := r.Queries.ListHubPostsByAuthor(ctx, params)
+	rows, err := r.listRows(ctx, kind, params)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -365,6 +421,19 @@ func (r Reader) List(
 			},
 		})
 	}
+	page := []authored{}
+	for _, item := range items {
+		if item.Post != nil {
+			page = append(page, authored{author: did, post: &item.Post.Post})
+		}
+	}
+	missing, err := r.attachArticles(ctx, page)
+	if err != nil {
+		return nil, nil, err
+	}
+	items = slices.DeleteFunc(items, func(i postsspec.MeshPostListItem) bool {
+		return i.Post != nil && missing[i.Post.PostID]
+	})
 	return items, next, nil
 }
 

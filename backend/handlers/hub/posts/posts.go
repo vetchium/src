@@ -76,20 +76,33 @@ func verifyKey(
 	return inner, common.IsPaginationKey(inner)
 }
 
+// listScope binds a signed key to one owner and one kind filter.
+func listScope(ownerDID pgtype.UUID, kind *postsspec.PostKind) string {
+	scope := dbvalue.FormatUUID(ownerDID)
+	if kind != nil {
+		scope += "/" + string(*kind)
+	}
+	return scope
+}
+
 func signListKey(
-	s *hubruntime.Server, ownerDID pgtype.UUID, key common.PaginationKey,
+	s *hubruntime.Server, ownerDID pgtype.UUID, kind *postsspec.PostKind,
+	key common.PaginationKey,
 ) (common.PaginationKey, error) {
-	return signKey(s, listPurpose, dbvalue.FormatUUID(ownerDID), key)
+	return signKey(s, listPurpose, listScope(ownerDID, kind), key)
 }
 
 func verifyListKey(
-	s *hubruntime.Server, ownerDID pgtype.UUID, key common.PaginationKey,
+	s *hubruntime.Server, ownerDID pgtype.UUID, kind *postsspec.PostKind,
+	key common.PaginationKey,
 ) (common.PaginationKey, bool) {
-	return verifyKey(s, listPurpose, dbvalue.FormatUUID(ownerDID), key)
+	return verifyKey(s, listPurpose, listScope(ownerDID, kind), key)
 }
 
 func reader(s *hubruntime.Server) postread.Reader {
-	return postread.Reader{Queries: s.Queries, Pictures: s.PictureURLs}
+	return postread.Reader{
+		Queries: s.Queries, Pictures: s.PictureURLs, Images: s.ArticleImages,
+	}
 }
 
 // entitledPlans lists the plans that create and edit top-level posts
@@ -111,6 +124,34 @@ func planRequired() problem.Body {
 // means true (PST-POS-004).
 func allowReplies(value *bool) bool {
 	return value == nil || *value
+}
+
+// Location is the author an address names, for the reads of another feature.
+type Location struct {
+	DID   pgtype.UUID
+	Local bool
+}
+
+// Locate finds the author of address as the post reads do. A failure is
+// reported as the notFound or unavailable problem of the caller's operation.
+func Locate(
+	ctx context.Context, s *hubruntime.Server,
+	address profilespec.ProfileAddress, notFound, unavailable problem.Body,
+) (Location, problem.Body) {
+	target, details := resolveOwner(ctx, s, address, notFound, unavailable)
+	return Location{DID: target.did, Local: target.local}, details
+}
+
+// MarkViewerState sets what only the viewer's tenant knows about posts:
+// blocked_by_owner and viewer_repeated.
+func MarkViewerState(
+	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID,
+	posts []postsspec.Post,
+) error {
+	if err := markBlockedOwners(ctx, s, viewer, posts); err != nil {
+		return err
+	}
+	return markViewerRepeats(ctx, s, viewer, posts)
 }
 
 // ownPost reads one live post of the caller after a write.
@@ -526,7 +567,8 @@ func fill(
 	response *postsspec.ListPostsResponse,
 ) ([]postsspec.MeshPostListItem, hubspec.HubHandle, problem.Body, error) {
 	if request.PaginationKey != nil {
-		inner, valid := verifyListKey(s, target.did, *request.PaginationKey)
+		inner, valid := verifyListKey(
+			s, target.did, request.Kind, *request.PaginationKey)
 		if !valid {
 			return nil, "", problem.InvalidPaginationKeyError, nil
 		}
@@ -534,7 +576,8 @@ func fill(
 	}
 	if target.local {
 		page, next, err := reader(s).List(
-			ctx, target.did, request.PaginationKey, request.EffectiveLimit(),
+			ctx, target.did, request.Kind, request.PaginationKey,
+			request.EffectiveLimit(),
 		)
 		switch {
 		case errors.Is(err, postread.ErrInvalidKey):
@@ -552,7 +595,8 @@ func fill(
 			}
 			handle = hubspec.HubHandle(stored)
 		}
-		return page, handle, nil, wrapNext(s, target.did, next, response)
+		return page, handle, nil, wrapNext(
+			s, target.did, request.Kind, next, response)
 	}
 	viewerDID, viewerHandle, err := viewerFields(ctx, s, viewer)
 	if err != nil {
@@ -561,7 +605,8 @@ func fill(
 	outcome, err := s.Posts.List(ctx, postsspec.MeshListPostsRequest{
 		OwnerHubUserDID:  hubspec.HubUserDID(dbvalue.FormatUUID(target.did)),
 		ViewerHubUserDID: viewerDID, ViewerHandle: viewerHandle,
-		PaginationKey: request.PaginationKey, Limit: request.Limit,
+		Kind: request.Kind, PaginationKey: request.PaginationKey,
+		Limit: request.Limit,
 	})
 	if err != nil {
 		return nil, "", hubproblem.HubPostUnavailableError, nil
@@ -577,18 +622,18 @@ func fill(
 		}
 	}
 	return outcome.List.Items, outcome.List.OwnerHandle, nil, wrapNext(
-		s, target.did, outcome.List.NextPaginationKey, response)
+		s, target.did, request.Kind, outcome.List.NextPaginationKey, response)
 }
 
 // wrapNext signs the owner tenant's next key for the browser.
 func wrapNext(
-	s *hubruntime.Server, ownerDID pgtype.UUID, next *common.PaginationKey,
-	response *postsspec.ListPostsResponse,
+	s *hubruntime.Server, ownerDID pgtype.UUID, kind *postsspec.PostKind,
+	next *common.PaginationKey, response *postsspec.ListPostsResponse,
 ) error {
 	if next == nil {
 		return nil
 	}
-	signed, err := signListKey(s, ownerDID, *next)
+	signed, err := signListKey(s, ownerDID, kind, *next)
 	if err != nil {
 		return err
 	}
