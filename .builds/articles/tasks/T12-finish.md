@@ -37,3 +37,16 @@ The build as a whole.
 - `make test` passes, or only `video-demos-check-ready` fails.
 
 ## Carried over
+
+From T11: facts for the review and the pull request.
+
+- The Publish dialog offers "Allow replies" at the first publish only: a
+  republish keeps the post's setting, which `get-mine` does not return.
+- `has_unsaved_changes` stays true after Discard changes or a Restore of the
+  newest text, so the editor compares the texts itself.
+- A timeline excerpt can end with a footnote mark, such as `[^1]`, whose note
+  the server cut off.
+- New libraries: remark-gfm 4.0.1, remark-math 6.0.0, rehype-katex 7.0.1,
+  katex 0.18.11, rehype-highlight 7.0.2, mermaid 12.4.1, all MIT.
+- `api/hub-user-search.spec.ts` can fail when two handles share 10 characters;
+  it predates this branch.
