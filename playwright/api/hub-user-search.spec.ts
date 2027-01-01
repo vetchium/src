@@ -138,16 +138,17 @@ test("search in the viewer's region matches a name, a handle, and an alias, igno
     expect(found.users[1]?.alias).toBeUndefined();
 
     // A handle substring finds one user; the viewer's own handle finds none.
+    // Only the end is random: two users of this test share the start.
     const byHandle = await search(
       api,
       viewer,
       "sgp",
-      byContains.handle.slice(0, 10),
+      byContains.handle.slice(-10),
     );
     expect(handles(byHandle.users)).toEqual([byContains.handle]);
     expect(
       handles(
-        (await search(api, viewer, "sgp", viewer.handle.slice(0, 10))).users,
+        (await search(api, viewer, "sgp", viewer.handle.slice(-10))).users,
       ),
     ).toEqual([]);
 
