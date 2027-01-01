@@ -101,8 +101,12 @@ async function observeBrowserResponse(
 ): Promise<void> {
   const path = recordPath(response.url());
   if (path === undefined) return;
+  const method = response.request().method();
+  // Playwright sometimes reports the browser's own CORS preflight. It is no
+  // operation of the contract.
+  if (method === "OPTIONS") return;
   const observation: APIObservation = {
-    method: response.request().method(),
+    method,
     path,
     status: response.status(),
   };
