@@ -255,7 +255,7 @@ privileges. A separate container then runs the Goose migrations.
   (`dev/hub-seed-profiles/`), `orgs` (hiring companies `org1` to
   `org3.<tenant>.test`), `applications` (pipeline templates and Hub users'
   applications in every state the portal APIs reach; run after the two
-  before it), `posts` (timeline posts, threads, quotes, a block, and a mute;
+  before it), `posts` (timeline posts, threads, quotes, a block, a mute, and Articles;
   run after `applications`), or `marketplace` (MKT-TST-003; run last). The
   last five need a fresh stack. `accounts` (`make dev-accounts`, the last step
   of `make dev-seed`) prints every account read back from the tenant

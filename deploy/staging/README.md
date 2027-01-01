@@ -127,6 +127,10 @@ password is, and short notes on mail, signup, administrators, and data;
 - `.secrets/` and the Docker volumes belong together: the databases and object
   stores were initialized with those secrets. Back up or delete both; never
   delete `.secrets/` alone.
+- `.secrets/` from before the `hub-article-images` bucket keep `seaweedfs`
+  from starting. The S3 secrets are the one exception to the rule above: run
+  `make -C deploy/staging down`, delete `.secrets/seaweed_s3_*`, then run
+  `make staging`. The data stays.
 - `make staging-clean` removes every project's containers, networks, and
   volumes, keeping `.secrets/` and the tunnel; the next `make staging` starts
   empty. Meanwhile Cloudflare answers every staging host with its

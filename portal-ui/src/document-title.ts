@@ -9,6 +9,9 @@ export function unprefixedTitle(title: string, prefix: string): string {
 }
 
 /**
+ * Only the shell calls this: two callers would prefix each other without end,
+ * which freezes the page. A page names itself with `<title>`.
+ *
  * Keeps `prefix` (such as "(3) ") in front of the document title, so a
  * background tab shows what waits on the user. Pages own their `<title>` and
  * replace it on every navigation, so the prefix is reapplied whenever the head

@@ -109,6 +109,23 @@ test("Home to the editor: New article is two clicks, and typing is saved (ART-UI
   ).toBeVisible();
 });
 
+test("the editor opens while something waits on the author", async ({
+  page,
+  request,
+}) => {
+  // The shell then prefixes the title with a count, beside the page's title.
+  await page.route("**/api/hub/my-application-counts", (route) =>
+    route.fulfill({ json: { active: 1, closed: 0, awaiting_answer: 2 } }),
+  );
+  const title = `Waiting ${randomUUID().slice(0, 8)}`;
+
+  await openDraft(page, request, { title, body: "Some words." });
+
+  await expect(page).toHaveTitle(`(2) ${title} | Vetchium`);
+  await textField(page).fill("More words.");
+  await expect(saved(page)).toBeVisible({ timeout: 10_000 });
+});
+
 test("the toolbar formats the selection and the preview follows (ART-UI-002)", async ({
   page,
   request,

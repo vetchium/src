@@ -1,5 +1,4 @@
 import { getProblemType } from "@vetchium/portal-ui/api";
-import { useDocumentTitlePrefix } from "@vetchium/portal-ui/document-title";
 import { Button, Result, Skeleton } from "antd";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
@@ -17,7 +16,6 @@ export function ArticleEditorPage() {
   const article = useMyArticleQuery(articleId);
   const me = useMyInfoQuery();
   const subscription = useMySubscriptionQuery();
-  useDocumentTitlePrefix(article.data?.title || undefined);
 
   if (getProblemType(article.error) === HubArticleNotFoundError.type) {
     return (
@@ -37,12 +35,16 @@ export function ArticleEditorPage() {
   if (!article.data || !me.data || !subscription.data) {
     return <Skeleton active />;
   }
+  const title = article.data.title || t("articles.untitled");
   return (
-    <ArticleEditor
-      key={articleId}
-      article={article.data}
-      handle={me.data.handle}
-      entitled={planIncludes(subscription.data.plan_oid, SilverTier)}
-    />
+    <>
+      <title>{t("articles.documentTitle", { title })}</title>
+      <ArticleEditor
+        key={articleId}
+        article={article.data}
+        handle={me.data.handle}
+        entitled={planIncludes(subscription.data.plan_oid, SilverTier)}
+      />
+    </>
   );
 }

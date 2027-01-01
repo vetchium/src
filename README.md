@@ -87,6 +87,10 @@ tilt up -- --manual         # build once, rebuild on demand
 tilt down                   # stop; volumes and secrets survive
 ```
 
+SeaweedFS requires S3 secrets that grant every bucket. `.dev-secrets` from
+before the `hub-article-images` bucket keep it from starting: run `make clean`,
+which also deletes the volumes. `make dev` and `make dev-seed` run it first.
+
 Every backend service builds from one Dockerfile, so a backend change rebuilds
 all of them; use `--manual` or one region when that is too slow.
 
@@ -167,14 +171,22 @@ posts written after a follow within a minute.
 The workers job `reap-hub-pending-replies` deletes stale pending replies,
 and `reap-hub-pending-follows` ends follows pending for 30 days.
 `clean-removed-hub-posts` cleans the rows of removed posts. `purge-hub-posts`
-deletes every post more than five years after creation. `fan-out-hub-posts`
-sends each new post, quote, and Repeat to its author's followers' Timelines, and
+deletes every post except an Article more than five years after creation.
+`fan-out-hub-posts` sends each new post, quote, and Repeat to its author's
+followers' Timelines, and
 `trim-hub-timelines` deletes Timeline entries older than 90 days.
 `apply-hub-counts` applies the reply, quote, Repeat, and follower count
 changes, so a count follows a change within a minute.
 `reap-hub-relationships` removes the follow and block rows and copies of idle
 pairs after 30 days. Each job has
 a timer in the region's `config.json`.
+
+The first Silver user of each region's fixture, such as `priya.ramachandran@`
+in `sgp`, also has three Articles: a published one that uses each Markdown
+construct and two images, an unpublished one, and a draft. A user of the next
+region replies to the published Article, and another quotes it. Open them in
+the Hub portal under Posts, then Articles. The workers job
+`delete-hub-article-images` deletes images that no Article uses.
 
 Every seeded address ends in `.test`, such as `admin@sgp.test`,
 `wei.tan@sgp.test`, and `agent1@age1.sgp.test`. Hub signup accepts addresses at `<region>.test`; `sgp` also accepts

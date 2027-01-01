@@ -23,8 +23,8 @@
 //     `make dev-seed-applications`.
 //   - "posts" gives each tenant's Hub users timeline posts, threads across
 //     two regions (one reply hidden, one post locked, one post closed to
-//     replies), quotes of a post and of a published Opening, one block, and
-//     one mute. It needs the Hub profiles and Orgs seeded and runs via
+//     replies), quotes of a post and of a published Opening, one block, one
+//     mute, and Articles. It needs the Hub profiles and Orgs seeded and runs via
 //     `make dev-seed-posts`.
 //   - "accounts" prints every account the other modes and db-seed created,
 //     read back from each tenant database, for a developer to sign in with.
