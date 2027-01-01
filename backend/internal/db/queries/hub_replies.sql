@@ -237,7 +237,7 @@ ORDER BY deleted.reply_id;
 -- lock: a reply inserts its structure row and a count delta and updates no
 -- shared row, so replies to one post never wait for each other.
 -- name: GetHubPostForReply :one
-SELECT p.post_id, p.author_hub_user_did, p.state, p.allow_replies
+SELECT p.post_id, p.author_hub_user_did, p.kind, p.state, p.allow_replies
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
   AND p.kind <> 'repeat';

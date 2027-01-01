@@ -395,6 +395,7 @@ func handleRegister(
 	}
 	result := federationspec.HubPostReplyRegisterResult{
 		ReplyID: payload.ReplyID, CreatedAt: payload.CreatedAt,
+		OnArticle: post.Kind == sqlc.VetchiumHubPostKindArticle,
 	}
 	if replyToHandle.Valid {
 		handle := hubspec.HubHandle(replyToHandle.String)

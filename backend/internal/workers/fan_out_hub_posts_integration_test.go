@@ -364,3 +364,31 @@ func TestFanOutHubPostsStopsAnUndoneRepeatIntegration(t *testing.T) {
 		t.Fatalf("fanout done = %s", got)
 	}
 }
+
+// ART-PUB-007, PST-TL-003: an Article unpublished before its fan-out runs still
+// reaches the follower, so a later publish shows it in the entry.
+func TestFanOutHubPostsReachesFollowersOfAnUnpublishedArticleIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	f.clearFanOutAudit()
+	t.Cleanup(f.clearFanOutAudit)
+	author, reader := f.newUser(), f.newUser()
+	post := f.newPost(author, false)
+	f.exec(`UPDATE vetchium.hub_posts
+        SET kind = 'article', body = NULL, state = 'unpublished'
+        WHERE post_id = $1`, post)
+	f.exec(`INSERT INTO vetchium.hub_relationship_copies
+        (local_hub_user_did, remote_hub_user_did, remote_handle,
+         remote_country_shard_id, follow_state, follow_seq, followed_at)
+        VALUES ($1, $2, 'author', $3, 'following', 1, now())`,
+		reader, author, shardtest.Number)
+
+	if err := f.worker().fanOutHubPosts(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`UPDATE vetchium.hub_posts SET state = 'live' WHERE post_id = $1`,
+		post)
+	if got := f.scalar(`SELECT count(*)::text FROM vetchium.hub_timeline_entries
+        WHERE reader_hub_user_did = $1 AND post_id = $2`, reader, post); got != "1" {
+		t.Fatalf("entries of the follower = %s, want 1", got)
+	}
+}

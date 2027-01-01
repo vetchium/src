@@ -301,6 +301,9 @@ func TestArticlePostsOutliveRetentionAndCleanupIntegration(t *testing.T) {
 		return id
 	}
 	published, unpublished := article("live"), article("unpublished")
+	// A post of the same age goes (PST-RET-001).
+	ordinary := f.newPost(owner, false)
+	f.age("hub_posts", "post_id", ordinary, oldAge)
 	f.exec(`INSERT INTO vetchium.hub_post_fanouts (post_id, created_at)
         VALUES ($1, now())`, unpublished)
 	t.Cleanup(func() {
@@ -325,6 +328,10 @@ func TestArticlePostsOutliveRetentionAndCleanupIntegration(t *testing.T) {
 		if err := run(); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if got := f.count(`SELECT count(*) FROM vetchium.hub_posts
+        WHERE post_id = $1 AND state = 'live'`, ordinary); got != 0 {
+		t.Error("an old post is still live")
 	}
 	for id, want := range map[string]string{
 		published: "live", unpublished: "unpublished",

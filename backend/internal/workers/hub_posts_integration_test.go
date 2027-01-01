@@ -428,3 +428,41 @@ func TestCleanupRemovesAReplyCommittedAfterTheRemovalIntegration(t *testing.T) {
 		t.Fatalf("hub-post-removed events = %s", got)
 	}
 }
+
+// ART-PUB-006, ART-PUB-008, PST-RPL-013: a deleted Article is cleaned up as a
+// removed post is, and its reply authors learn of it; an unpublished one keeps
+// its replies.
+func TestCleanRemovedHubPostsTakesADeletedArticleNotAnUnpublishedOneIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	author, replier := f.newUser(), f.newUser()
+	article := func(set string) (string, string) {
+		post := f.newPost(author, false)
+		f.exec(`UPDATE vetchium.hub_posts SET kind = 'article', body = NULL
+            WHERE post_id = $1`, post)
+		reply := f.newReplyRow(post, "", replier.Bytes, "1 hour")
+		f.exec(`UPDATE vetchium.hub_posts SET `+set+` WHERE post_id = $1`, post)
+		t.Cleanup(func() {
+			f.exec(`DELETE FROM vetchium.federation_outbox
+                WHERE aggregate_id = $1`, post)
+		})
+		return post, reply
+	}
+	deleted, _ := article(
+		`state = 'removed', removed_at = now() - interval '2 minutes'`)
+	unpublished, kept := article(`state = 'unpublished'`)
+
+	if err := f.worker().cleanRemovedHubPosts(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for post, want := range map[string]int{deleted: 1, unpublished: 0} {
+		if got := f.count(`SELECT count(*) FROM vetchium.federation_outbox
+            WHERE aggregate_id = $1 AND kind = 'hub-post-removed'`,
+			post); got != want {
+			t.Errorf("hub-post-removed events = %d, want %d", got, want)
+		}
+	}
+	if got := f.count(`SELECT count(*) FROM vetchium.hub_post_replies
+        WHERE reply_id = $1`, kept); got != 1 {
+		t.Errorf("replies of the unpublished Article = %d, want 1", got)
+	}
+}
