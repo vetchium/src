@@ -137,6 +137,20 @@ test.describe("Org sign-in", () => {
           "vetchium-problem-details/invalid-json",
         );
       }
+      const setState = (state: string, suspendedAt: string) =>
+        orgSQL(
+          `UPDATE vetchium.orgs
+           SET org_state = '${state}', suspended_at = ${suspendedAt}
+           WHERE org_did = (SELECT org_did FROM vetchium.org_domains
+                            WHERE domain = '${org.domain}')`,
+        );
+      setState("suspended", "now()");
+      await expectProblem(
+        await api.dismissHomeSetup(owner),
+        403,
+        "vetchium-problem-details/org-suspended",
+      );
+      setState("active", "NULL");
       expect(await dismissed(owner)).toBe(false);
 
       // Dismissing again succeeds and records nothing more.

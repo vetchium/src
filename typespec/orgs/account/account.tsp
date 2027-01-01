@@ -7,6 +7,7 @@ import "../../common/localization.tsp";
 import "../../problem/common.tsp";
 import "../../problem/details.tsp";
 import "../../problem/orgs/authentication.tsp";
+import "../../problem/orgs/suspension.tsp";
 import "../authorization/types.tsp";
 import "../marketplace/capabilities.tsp";
 import "../subscriptions/plans.tsp";
@@ -142,6 +143,7 @@ interface AccountOperations {
       }
     | Vetchium.Problem.InvalidJSONErrorResponse
     | Vetchium.Problem.OrgAuthenticationRequiredErrorResponse
+    | Vetchium.Problem.OrgSuspendedErrorResponse
     | Vetchium.Problem.InternalServerErrorResponse;
 
   /** Look up the domain's TXT record now instead of waiting for the next
