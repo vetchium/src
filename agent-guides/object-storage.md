@@ -82,7 +82,8 @@ lifecycle, and profile-picture and Org logo storage.
 - The tenant's Traefik `media` router is the media origin. It sends to the S3
   gateway on the `media_access` network, which only Traefik and SeaweedFS join.
   - It admits only `GET`/`HEAD` of one opaque key in `hub-profile-pictures`,
-    `org-logos`, or `org-offer-letters`; anything else gets 404.
+    `org-logos`, `org-offer-letters`, or `hub-article-images`; anything else
+    gets 404.
   - It keeps the browser `Host` header: SigV4 signs it, so signing an internal
     host and rewriting the URL is invalid.
   - Its `media-headers` middleware drops the request `Authorization` header
@@ -134,6 +135,15 @@ lifecycle, and profile-picture and Org logo storage.
   2 MiB, sanitized by the shared `internal/imagesanitize` with the limits as a
   parameter. Downgrading below Silver removes the reference in the
   subscription transition ([`org-subscriptions.md`](org-subscriptions.md)).
+
+## Article images
+
+- An Article image is in the separate `hub-article-images` bucket of the
+  author's tenant gateway. hub-api, mesh-api, and workers hold the S3
+  credentials.
+- The rules are in [`articles.md`](articles.md) (ART-IMG-001 to
+  ART-IMG-007). Only these differ from a picture: one user has many active
+  images, an unused one waits one hour, and a signed URL lives one hour.
 
 ## Offer letters
 

@@ -19,6 +19,8 @@ Applies to product terms in prompts, specifications, code, and UI text.
 - Identity digest — the keyed HMAC of a normalized Hub account email (formula in `federation.md`); the only form of the address the global coordinator stores.
 - Alias — one optional, globally unique, human-chosen `/u/<alias>` label from the Silver plan; not canonical, released immediately when changed, deleted, or lost on downgrade.
 - Follow — one-way interest for network-opportunity discovery and warm endorsement suggestions; not evidence of working together and grants no endorsement privilege.
+- Article — long Markdown text with a title, a slug, and images that a Hub user writes; a published one is also a post.
+- Article version — a kept copy of an Article that Save version or Publish makes; readers see the newest one.
 - Domain — an org's DNS-verified domain; globally unique, owned by one org at a time; one is primary.
 - Home tenant — the tenant that holds a principal's `country_shard`, authoritative rows, and credentials; every principal is single-homed.
 - Migration — moving a `country_shard` to another tenant; one account never moves alone. Not built.
@@ -37,7 +39,7 @@ Applies to product terms in prompts, specifications, code, and UI text.
 
 - Opening — a job post owned by an org; numbered per org.
 - Opening tag — a seeded label (OID such as `golang`) an org attaches to an Opening; shown in the viewer's language.
-- Working copy — an Opening's editable content: the draft before first publication, a revision after it.
+- Working copy — an Opening's editable content: the draft before first publication, a revision after it. An Article has one too: its private text, which autosave writes.
 - Opening request — a pending publish, revise, pause, reopen, or close of one Opening, awaiting an approver; at most one per Opening.
 - Approver — an org user holding `org:approve_openings`; their own requests apply at once.
 - Hiring team — the hiring manager, recruiter, and team members named on an Opening; internal, never shown to Hub users.
