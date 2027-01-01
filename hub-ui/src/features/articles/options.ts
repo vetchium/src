@@ -168,6 +168,8 @@ export function articleMarkdownOptions({
     remarkRehypeOptions: {
       clobberPrefix: prefix,
       footnoteLabel: labels.footnotes,
+      // The text form of the arrow, which no system draws as an emoji.
+      footnoteBackContent: "\u21a9\ufe0e",
       footnoteBackLabel: (reference) => labels.footnoteBack(reference + 1),
     },
     rehypePlugins,

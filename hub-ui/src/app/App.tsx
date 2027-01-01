@@ -18,6 +18,11 @@ const ApplicationsPage = lazy(() =>
     default: ApplicationsPage,
   })),
 );
+const ArticlePage = lazy(() =>
+  import("../pages/ArticlePage").then(({ ArticlePage }) => ({
+    default: ArticlePage,
+  })),
+);
 const ApplyPage = lazy(() =>
   import("../pages/ApplyPage").then(({ ApplyPage }) => ({
     default: ApplyPage,
@@ -361,6 +366,22 @@ export function App() {
             element={
               <Page>
                 <PostPage />
+              </Page>
+            }
+          />
+          <Route
+            path="u/:address/articles/:slug"
+            element={
+              <Page>
+                <ArticlePage />
+              </Page>
+            }
+          />
+          <Route
+            path="u/:address/articles/:slug/replies/:replyId"
+            element={
+              <Page>
+                <ArticlePage />
               </Page>
             }
           />

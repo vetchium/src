@@ -270,6 +270,17 @@ export const en = {
     planRequired: "This feature needs a paid plan.",
     postNotFound: "This post was not found.",
     postUnavailable: "This post is temporarily unavailable. Try again.",
+    articleNotFound: "This Article was not found.",
+    articleConflict: "This Article changed in another tab or device.",
+    articleSlugTaken: "Another of your Articles has that address. Change it.",
+    articleLimitReached:
+      "You have 200 Articles, the most you can keep. Delete one to write another.",
+    articleImageInvalid:
+      "Use a JPEG or still PNG, 16 to 7,680 pixels on each side.",
+    articleImageTooLarge: "The image is larger than 8 MiB.",
+    articleImageLimitReached:
+      "Too many uploaded images are in no Article. Try again later.",
+    articleIncomplete: "Add these before readers see the Article: {{fields}}.",
     postLimitReached:
       "You reached your limit of posts for today. Try again tomorrow.",
     postEditClosed: "You can edit a post for 30 minutes only.",
@@ -777,6 +788,7 @@ export const en = {
       profile: "Profile",
       posts: "Posts",
       replies: "Replies",
+      articles: "Articles",
     },
     edit: "Edit my profile",
     documentTitle: "{{name}} | Vetchium",
@@ -1574,6 +1586,25 @@ export const en = {
     footnoteBack: "Back to reference {{reference}}",
     taskDone: "Done",
     taskOpen: "Not done",
+    tag: "Article",
+    readMore: "Read more",
+    readingTime_one: "{{count}} min read",
+    readingTime_other: "{{count}} min read",
+    updated: "Updated {{date}}",
+    documentTitle: "{{title}} | Vetchium",
+    notFoundTitle: "Article not found",
+    notFoundDescription: "This Article does not exist or is not published.",
+    unpublish: "Unpublish",
+    unpublishTitle: "Unpublish this Article?",
+    unpublishContent:
+      "Readers no longer see it. Its replies, quotes, and Repeats return when you publish it again.",
+    unpublishDone: "Article unpublished",
+    profileEmpty: "No Articles yet.",
+    field: {
+      slug: "address",
+      title: "title",
+      body: "text",
+    },
   },
 } as const;
 

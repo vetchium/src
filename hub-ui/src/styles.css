@@ -118,3 +118,34 @@
 .hljs-deletion {
   color: var(--article-removed);
 }
+
+.article-markdown h2 {
+  font-size: 1.25em;
+}
+
+.article-markdown h3 {
+  font-size: 1.12em;
+}
+
+.article-markdown h4,
+.article-markdown h5,
+.article-markdown h6 {
+  font-size: 1em;
+}
+
+.article-markdown > :last-child {
+  margin-block-end: 0;
+}
+
+.article-markdown h2,
+.article-markdown h3,
+.article-markdown h4,
+.article-markdown h5,
+.article-markdown h6 {
+  font-weight: 600;
+}
+
+/* A diagram keeps its size, so its labels stay readable, and scrolls. */
+.article-markdown .article-scroll > img {
+  max-width: none;
+}

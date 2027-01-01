@@ -290,6 +290,20 @@ export const de = {
     postNotFound: "Dieser Beitrag wurde nicht gefunden.",
     postUnavailable:
       "Dieser Beitrag ist vorübergehend nicht verfügbar. Versuchen Sie es erneut.",
+    articleNotFound: "Dieser Artikel wurde nicht gefunden.",
+    articleConflict:
+      "Dieser Artikel wurde in einem anderen Tab oder auf einem anderen Gerät geändert.",
+    articleSlugTaken:
+      "Ein anderer Ihrer Artikel hat diese Adresse. Ändern Sie sie.",
+    articleLimitReached:
+      "Sie haben 200 Artikel, mehr geht nicht. Löschen Sie einen, um einen neuen zu schreiben.",
+    articleImageInvalid:
+      "Verwenden Sie ein JPEG oder ein PNG ohne Animation mit 16 bis 7.680 Pixeln je Seite.",
+    articleImageTooLarge: "Das Bild ist größer als 8 MiB.",
+    articleImageLimitReached:
+      "Zu viele hochgeladene Bilder sind in keinem Artikel. Versuchen Sie es später erneut.",
+    articleIncomplete:
+      "Ergänzen Sie das, bevor Leser den Artikel sehen: {{fields}}.",
     postLimitReached:
       "Sie haben Ihr Limit an Beiträgen für heute erreicht. Versuchen Sie es morgen erneut.",
     postEditClosed: "Sie können einen Beitrag nur 30 Minuten lang bearbeiten.",
@@ -823,6 +837,7 @@ export const de = {
       profile: "Profil",
       posts: "Beiträge",
       replies: "Antworten",
+      articles: "Artikel",
     },
     edit: "Mein Profil bearbeiten",
     documentTitle: "{{name}} | Vetchium",
@@ -1634,5 +1649,25 @@ export const de = {
     footnoteBack: "Zurück zu Verweis {{reference}}",
     taskDone: "Erledigt",
     taskOpen: "Offen",
+    tag: "Artikel",
+    readMore: "Weiterlesen",
+    readingTime_one: "{{count}} Min. Lesezeit",
+    readingTime_other: "{{count}} Min. Lesezeit",
+    updated: "Aktualisiert am {{date}}",
+    documentTitle: "{{title}} | Vetchium",
+    notFoundTitle: "Artikel nicht gefunden",
+    notFoundDescription:
+      "Diesen Artikel gibt es nicht, oder er ist nicht veröffentlicht.",
+    unpublish: "Veröffentlichung aufheben",
+    unpublishTitle: "Veröffentlichung dieses Artikels aufheben?",
+    unpublishContent:
+      "Leser sehen ihn nicht mehr. Antworten, Zitate und Wiederholungen kehren zurück, wenn Sie ihn wieder veröffentlichen.",
+    unpublishDone: "Veröffentlichung aufgehoben",
+    profileEmpty: "Noch keine Artikel.",
+    field: {
+      slug: "Adresse",
+      title: "Titel",
+      body: "Text",
+    },
   },
 } as const satisfies LocaleResource;

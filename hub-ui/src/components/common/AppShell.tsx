@@ -92,20 +92,23 @@ export function AppShell() {
         : { ...current, preferred_language: language },
     );
   };
-  // The own profile, with its tabs, and its posts belong to Timeline.
-  // Another user's profile or an Org page matches no entry, so nothing is
-  // selected (PST-UI-008).
+  // The own profile, with its tabs, and its posts belong to Timeline, and an
+  // own Article to Articles. Another user's profile or an Org page matches no
+  // entry, so nothing is selected (PST-UI-008).
   const ownProfilePath = me === undefined ? undefined : `/u/${me.handle}`;
   const selectedKey =
     location.pathname === "/"
       ? "/"
       : ownProfilePath !== undefined &&
-          (location.pathname === ownProfilePath ||
-            location.pathname.startsWith(`${ownProfilePath}/`))
-        ? "/timeline"
-        : (navigationPaths.find(
-            (path) => path !== "/" && location.pathname.startsWith(path),
-          ) ?? "");
+          location.pathname.startsWith(`${ownProfilePath}/articles/`)
+        ? "/articles"
+        : ownProfilePath !== undefined &&
+            (location.pathname === ownProfilePath ||
+              location.pathname.startsWith(`${ownProfilePath}/`))
+          ? "/timeline"
+          : (navigationPaths.find(
+              (path) => path !== "/" && location.pathname.startsWith(path),
+            ) ?? "");
   const navigationItems: ItemType[] = [
     { key: "/", icon: <HomeOutlined />, label: t("navigation.home") },
     {

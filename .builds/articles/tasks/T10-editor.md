@@ -60,3 +60,10 @@ it: read that function, and use a new key after every refusal. `unpublish` of
 an Article that is not published answers `hub-article-not-found`.
 `upload-image` checks the image before the plan. Test the lost autosave answer
 of ART-UI-004 in the state machine.
+
+From T09: `hubAPI` has every Article operation. Add the sidebar item with key
+`/articles` to `navigationPaths` too: `AppShell` already returns `/articles` for
+an own Article page. The owner menu and the unpublish of the Article page go to
+`articleEditPath`. The empty "Articles" tab of the own profile can link to
+`/articles`. `refreshArticleReaders` (`features/articles/queries.ts`) is the
+call after any write that readers see.

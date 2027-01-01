@@ -8,18 +8,11 @@ import {
   Form,
   Input,
   Skeleton,
-  Tabs,
   Typography,
 } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Link,
-  Navigate,
-  useNavigate,
-  useParams,
-  useSearchParams,
-} from "react-router";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
 import {
   isBody,
   isPostID,
@@ -32,14 +25,14 @@ import { HubPostNotFoundError } from "typespec/problem/hub/posts";
 import { isProblem } from "../api/client";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { NoIndex } from "../components/common/NoIndex";
+import { articlePath } from "../features/articles/paths";
 import { PostNames } from "../features/posts/names";
 import { PostCard } from "../features/posts/PostCard";
 import { PostReplyComposer } from "../features/posts/PostReplyComposer";
 import { PostTagsField } from "../features/posts/PostTagsField";
-import { QuotesList } from "../features/posts/QuotesList";
 import { useEditPostMutation, usePostQuery } from "../features/posts/queries";
+import { ReactionTabs, useReactionTab } from "../features/posts/ReactionTabs";
 import { replyContextOf } from "../features/posts/replyContext";
-import { Thread } from "../features/posts/Thread";
 import { useMyInfoQuery } from "../features/profile/queries";
 
 function EditForm({ post, onDone }: { post: Post; onDone: () => void }) {
@@ -141,8 +134,7 @@ function PostView() {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [composed, setComposed] = useState<Reply[]>([]);
-  const [search, setSearch] = useSearchParams();
-  const tab = search.get("tab") === "quotes" ? "quotes" : "replies";
+  const tab = useReactionTab();
   if (!valid) return <NotFound />;
   if (post.isPending) return <Skeleton active />;
   if (post.isError) {
@@ -150,6 +142,23 @@ function PostView() {
       <NotFound />
     ) : (
       <APIErrorAlert error={post.error} />
+    );
+  }
+  // An Article has a page of its own, at its current slug (ART-SLG-005). A
+  // cached post can name an old slug, so wait for this visit's answer.
+  if (post.data.article) {
+    return post.isFetchedAfterMount ? (
+      <Navigate
+        replace
+        to={articlePath(
+          post.data.owner.handle,
+          post.data.article.slug,
+          replyID,
+          tab === "quotes" ? tab : undefined,
+        )}
+      />
+    ) : (
+      <Skeleton active />
     );
   }
   // An alias in the URL redirects to the permanent handle (PST-UI-001).
@@ -198,32 +207,11 @@ function PostView() {
             />
           </PostCard>
         )}
-        <Tabs
-          activeKey={tab}
-          onChange={(key) =>
-            setSearch(key === "quotes" ? { tab: key } : {}, { replace: true })
-          }
-          items={[
-            {
-              key: "replies",
-              label: t("posts.repliesTab", { count: post.data.reply_count }),
-              children: (
-                <Thread
-                  post={post.data}
-                  viewer={me?.handle}
-                  focusID={replyID}
-                  posted={composed.filter(
-                    (reply) => reply.post_id === post.data.post_id,
-                  )}
-                />
-              ),
-            },
-            {
-              key: "quotes",
-              label: t("posts.quotesTab", { count: post.data.quote_count }),
-              children: <QuotesList target={post.data} />,
-            },
-          ]}
+        <ReactionTabs
+          post={post.data}
+          viewer={me?.handle}
+          focusID={replyID}
+          posted={composed}
         />
       </Flex>
     </PostNames>
