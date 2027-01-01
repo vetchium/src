@@ -4,6 +4,7 @@ import {
   IdcardOutlined,
   MailOutlined,
   MessageOutlined,
+  ProfileOutlined,
   ReadOutlined,
   SafetyOutlined,
   SearchOutlined,
@@ -38,6 +39,7 @@ import { ProfileAvatar } from "./ProfileAvatar";
 
 const navigationPaths = [
   "/timeline",
+  "/articles",
   "/following",
   "/openings",
   "/applications",
@@ -146,6 +148,11 @@ export function AppShell() {
           key: "/timeline",
           icon: <ReadOutlined />,
           label: t("navigation.timeline"),
+        },
+        {
+          key: "/articles",
+          icon: <ProfileOutlined />,
+          label: t("navigation.articles"),
         },
         {
           key: "/following",

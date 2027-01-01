@@ -1,5 +1,6 @@
 import { Alert, Button, Flex, Typography } from "antd";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import type { ListPostKind } from "typespec/hub/posts/posts";
 import type { HubHandle } from "typespec/hub/types";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
@@ -34,9 +35,14 @@ export function PostsTab({
         {muted ? (
           <Alert type="info" showIcon title={t("posts.muted")} />
         ) : posts.isSuccess && list.length === 0 && !posts.hasNextPage ? (
-          <Typography.Text type="secondary">
-            {t(kind === undefined ? "posts.empty" : "articles.profileEmpty")}
-          </Typography.Text>
+          <Flex vertical align="start" gap="small">
+            <Typography.Text type="secondary">
+              {t(kind === undefined ? "posts.empty" : "articles.profileEmpty")}
+            </Typography.Text>
+            {kind === "article" && isOwner ? (
+              <Link to="/articles">{t("articles.writeLink")}</Link>
+            ) : null}
+          </Flex>
         ) : (
           list.map((post) => (
             <PostCard

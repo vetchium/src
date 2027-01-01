@@ -26,6 +26,8 @@
     "src/features/posts/repeatCount.ts",
     "src/features/articles/markdown.ts",
     "src/features/articles/options.ts",
-    "src/features/articles/paths.ts"
+    "src/features/articles/paths.ts",
+    "src/features/articles/autosave.ts",
+    "src/features/articles/markdownEdit.ts"
   ]
 }

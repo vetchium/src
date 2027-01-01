@@ -18,6 +18,11 @@ const ApplicationsPage = lazy(() =>
     default: ApplicationsPage,
   })),
 );
+const ArticleEditorPage = lazy(() =>
+  import("../pages/ArticleEditorPage").then(({ ArticleEditorPage }) => ({
+    default: ArticleEditorPage,
+  })),
+);
 const ArticlePage = lazy(() =>
   import("../pages/ArticlePage").then(({ ArticlePage }) => ({
     default: ArticlePage,
@@ -26,6 +31,11 @@ const ArticlePage = lazy(() =>
 const ApplyPage = lazy(() =>
   import("../pages/ApplyPage").then(({ ApplyPage }) => ({
     default: ApplyPage,
+  })),
+);
+const ArticlesPage = lazy(() =>
+  import("../pages/ArticlesPage").then(({ ArticlesPage }) => ({
+    default: ArticlesPage,
   })),
 );
 const CompleteSignupPage = lazy(() =>
@@ -342,6 +352,22 @@ export function App() {
             element={
               <Page>
                 <WorkEmailsPage />
+              </Page>
+            }
+          />
+          <Route
+            path="articles"
+            element={
+              <Page>
+                <ArticlesPage />
+              </Page>
+            }
+          />
+          <Route
+            path="articles/:articleId/edit"
+            element={
+              <Page>
+                <ArticleEditorPage />
               </Page>
             }
           />

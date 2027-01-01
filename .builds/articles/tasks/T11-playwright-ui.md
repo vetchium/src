@@ -40,3 +40,9 @@ ART-UI-012.
 - Each click path of the "Hub portal" table has a journey test.
 
 ## Carried over
+
+From T10: specs for the editor and the reader screens already ran green and
+wait outside the repository; T11 adds them. The Publish dialog has "Allow
+replies" at the first publish only. The status says "Saving" from the first
+unsaved change. An autosave test waits for the text "Saved <time>", never a
+fixed time. Routes: `/articles`, `/articles/:articleId/edit`.

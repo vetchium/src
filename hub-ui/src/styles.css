@@ -149,3 +149,24 @@
 .article-markdown .article-scroll > img {
   max-width: none;
 }
+
+.article-source {
+  border-style: solid;
+  border-width: 1px;
+  box-sizing: border-box;
+  font-size: inherit;
+  line-height: 1.6;
+  min-height: 20rem;
+  padding: 8px 12px;
+  resize: vertical;
+  width: 100%;
+}
+
+.article-preview {
+  border-style: solid;
+  border-width: 1px;
+  box-sizing: border-box;
+  min-height: 20rem;
+  overflow: auto;
+  padding: 8px 12px;
+}
