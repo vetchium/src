@@ -73,7 +73,15 @@ Write the specification and the build directory, then commit both as
 
 Task rules:
 
-- A task fits one session and one commit, and leaves `make test` passing.
+- A task fits one session and one commit, and passes its own checks.
+- Each task lists the narrow targets for what it changes in its `Checks`. A
+  Playwright task lists `make playwright-check` and the spec files to run, by
+  name.
+- The last task of each milestone also lists the milestone checks ("Milestone
+  checks" below). Only the final task of the build lists `make test`.
+- A milestone contains the tests for everything it builds: Go, TypeScript, and
+  Playwright. Never plan tests for a later milestone or a separate test
+  milestone.
 - Write for a smaller model: name exact files, packages, operation paths,
   table and column names, limits, problem types, locale keys, and test file
   names. No "as discussed", no "similar to above".
@@ -93,7 +101,7 @@ Task rules:
   `make test-environment`, and `make playwright-test-run` instead.
 - The final task updates `README.md` for any developer-facing change (new
   commands, services, configuration, seeded accounts), `docs/todo.md` for
-  deferred items, runs `make test`, and removes `.builds/<slug>/`.
+  deferred items, runs `make test` once, and removes `.builds/<slug>/`.
 
 ## Resume
 
@@ -121,7 +129,7 @@ When the developer's whole message is `resume` or `start`:
 3. Do the steps in order. After each, append `- Tnn step <n>: <what is done>`
    under `## Notes`.
 4. Run the task's checks until they pass, then `make fmt` and
-   `git diff --check`.
+   `git diff --check`. Leave `make test` for the `commit` phase.
 5. Set `phase: review`.
 
 ### review
@@ -144,9 +152,45 @@ When the developer's whole message is `resume` or `start`:
 
 1. Append work a later task must pick up to that task's `Carried over`
    section, prefixed `From Tnn:`.
-2. Run `bash dev/feature-build-commit.sh`. It commits with the task title,
+2. In the final task, do the "Full test run" below.
+3. Run `bash dev/feature-build-commit.sh`. It commits with the task title,
    pushes, clears Notes, and advances `current`; after the last task it
    removes the build directory. If it fails, fix the cause and rerun.
+
+### Milestone checks
+
+Run these in the last task of every milestone, the last milestone included:
+
+1. `make sql-check`.
+2. `make -k -j4 test-static-ready`. It runs the Go tests, every linter,
+   formatter check, and type check, the vulnerability checks, and the portal
+   unit tests. Only `video-demos-check-ready` may fail.
+
+Fix every failure before the milestone's last commit, also in code that an
+earlier task of the build wrote.
+
+### Full test run
+
+A build runs `make test` one time, in the `commit` phase of the final task,
+after all code changes and review fixes. These rules win over "`make test`
+before calling work done" in [`verification.md`](verification.md).
+
+- In every other task, run only the checks that the task lists. For Playwright,
+  start the stack with `make test-environment` and run the listed spec files.
+- After a failure, read the whole log and fix every failure before you run
+  anything again.
+- After a fix, rerun only the targets and spec files that failed, and those
+  that cover the code you changed. Run `make test-stack` first when the fix
+  changes code that the stack serves.
+- `make test` stops at the first stage that fails. Run each later stage, in
+  this order: `make test-static-ready`, `make test-stack`,
+  `make playwright-test-run`, `make coverage-summary`,
+  `make api-coverage-report`.
+- A failure in `npm test` also skips the degraded specs. Run
+  `npm run test:degraded` in `playwright/`, not `make playwright-test-run`.
+- For each Playwright rerun in the final task, set `API_COVERAGE_DIR` to the
+  absolute path of `.coverage/api`. The report then includes the rerun.
+- Add a Notes line for the `make test` run, its failures, and each rerun.
 
 ### Rules
 
