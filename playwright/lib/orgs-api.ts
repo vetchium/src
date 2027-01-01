@@ -1333,6 +1333,10 @@ export class OrgsAPI {
     return this.post("/logo/remove", undefined, { token, idempotencyKey });
   }
 
+  dismissHomeSetup(token: string): Promise<APIResponse> {
+    return this.post("/dismiss-home-setup", {}, { token });
+  }
+
   myInfo(token?: string): Promise<APIResponse> {
     return this.request.get(`${this.origin}/api/orgs/my-info`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},

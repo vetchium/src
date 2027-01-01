@@ -43,6 +43,10 @@ import {
   usePublishListingMutation,
   useUnlistListingMutation,
 } from "../features/marketplace/queries";
+import {
+  SeePlansButton,
+  useCanChangePlan,
+} from "../features/subscriptions/SeePlansButton";
 
 export function ListingsPage() {
   const { token } = theme.useToken();
@@ -51,6 +55,7 @@ export function ListingsPage() {
   const { message: toast } = App.useApp();
   const myInfoQuery = useMyInfoQuery();
   const me = myInfoQuery.data;
+  const canChangePlan = useCanChangePlan();
 
   const listingsQuery = useMyListingsQuery(
     me !== undefined && allowsListings(me.plan_oid),
@@ -109,15 +114,11 @@ export function ListingsPage() {
                 </Flex>
               ))}
             </Flex>
-            <Button
-              type="primary"
-              size="large"
-              onClick={() => navigate(paths.plans)}
-            >
-              {t("marketplace.listings.comparePlans")}
-            </Button>
+            <SeePlansButton primary />
             <Typography.Text type="secondary">
-              {t("marketplace.listings.planGateNote")}
+              {canChangePlan
+                ? t("marketplace.listings.planGateNote")
+                : t("marketplace.listings.planGateAsk")}
             </Typography.Text>
           </Flex>
         </Card>

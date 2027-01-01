@@ -2,6 +2,7 @@ import type { IdempotencyKey } from "typespec/common/idempotency";
 import type { ListOpeningTagsResponse } from "typespec/common/opening_tags";
 import type {
   CheckDomainResponse,
+  DismissHomeSetupRequest,
   MyInfoResponse,
 } from "typespec/orgs/account/account";
 import type {
@@ -587,6 +588,8 @@ export const orgsAPI = {
       { method: "POST", idempotencyKey },
     ),
   myInfo: () => apiRequest<MyInfoResponse>("/my-info"),
+  dismissHomeSetup: (body: DismissHomeSetupRequest) =>
+    apiRequest<void>("/dismiss-home-setup", { body }),
   uploadLogo: (
     image: Blob,
     contentType: LogoContentType,

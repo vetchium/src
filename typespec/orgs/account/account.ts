@@ -48,7 +48,11 @@ export interface MyInfoResponse {
   /** A short-lived signed URL, present only while a logo is set. */
   logo_url?: string;
   marketplace: MarketplaceRoles;
+  /** Whether this user hid the setup card on Home. */
+  home_setup_dismissed: boolean;
 }
+
+export type DismissHomeSetupRequest = Record<string, never>;
 
 /**
  * What the Org does in the marketplace, which decides the navigation groups

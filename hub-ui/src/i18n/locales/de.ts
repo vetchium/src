@@ -1474,7 +1474,7 @@ export const de = {
     billingIntervalLabel: "Abrechnungsintervall",
     annualSaving: "1 Monat sparen",
     pricingNote:
-      "Die Preise enthalten Steuern. Zahlungen werden derzeit simuliert, Ihnen wird also nichts berechnet.",
+      "Zahlungen werden derzeit simuliert, Ihnen wird also nichts berechnet.",
     recommended: "Empfohlen",
     planCardLabel: "Tarif {{plan}}",
     yourPlan: "Ihr Tarif",

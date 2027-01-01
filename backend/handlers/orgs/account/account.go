@@ -16,9 +16,11 @@ import (
 	"github.com/vetchium/src/typespec/orgs/subscriptions"
 	orgsproblem "github.com/vetchium/src/typespec/problem/orgs"
 
+	"backend/internal/apiserver"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
 	"backend/internal/dnsverify"
+	"backend/internal/handlerauth"
 	"backend/internal/middleware"
 	orgsruntime "backend/internal/orgs"
 	orgsauthn "backend/internal/orgs/auth"
@@ -68,7 +70,36 @@ func MyInfo(s *orgsruntime.Server) http.HandlerFunc {
 			PlanOID:                plan,
 			LogoURL:                logoURL,
 			Marketplace:            orgsaccount.MarketplaceRoles{Capabilities: capabilities},
+			HomeSetupDismissed:     info.HomeSetupDismissed,
 		})
+	}
+}
+
+func DismissHomeSetup(s *orgsruntime.Server) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request orgsaccount.DismissHomeSetupRequest
+		if !apiserver.Decode(s, w, r, &request) {
+			return
+		}
+		ctx := r.Context()
+		identity, _ := middleware.OrgIdentityFromContext(ctx)
+		active, err := handlerauth.Statement(ctx, s, identity.CountryShardID,
+			func(q sqlc.Querier) (bool, error) {
+				return q.DismissOrgHomeSetup(ctx, sqlc.DismissOrgHomeSetupParams{
+					OrgUserID: identity.UserID,
+					TenantID:  s.TenantID,
+				})
+			})
+		if err != nil {
+			s.InternalError(ctx, w, "dismiss Org home setup", err)
+			return
+		}
+		if !active {
+			unauthenticated(s, w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		s.Empty(ctx, w, http.StatusNoContent)
 	}
 }
 

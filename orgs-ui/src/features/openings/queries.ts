@@ -54,11 +54,12 @@ export function useLoadLatestOpening() {
   };
 }
 
-export function useOpeningSummaryQuery() {
+export function useOpeningSummaryQuery(enabled = true) {
   return useQuery({
     queryKey: openingSummaryQueryKey,
     queryFn: orgsAPI.openingSummary,
     retry: false,
+    enabled,
   });
 }
 

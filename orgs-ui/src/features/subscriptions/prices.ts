@@ -1,6 +1,7 @@
-import type {
-  BillingInterval,
-  OrgPlan,
+import {
+  type BillingInterval,
+  FreeTier,
+  type OrgPlan,
 } from "typespec/orgs/subscriptions/plans";
 
 interface PlanPrice {
@@ -17,8 +18,8 @@ interface TenantPrices {
  * Development display prices, keyed by tenant, plan, and interval; the portal
  * owns them until a real payment integration. A price is flat per plan and
  * interval, not per seat. The currency follows the Org's home tenant. The
- * annual price is eleven monthly payments and prices include tax.
- * `org-free-tier` has no entry: it has no price.
+ * annual price is eleven monthly payments.
+ * `org-free-tier` has no entry: it costs nothing.
  */
 export const prices = {
   usa1: {
@@ -57,9 +58,9 @@ export interface Price {
 }
 
 /**
- * Returns undefined for a plan or tenant this portal has no price for, such
- * as `org-free-tier` or a newly added tenant. The portal hides a paid plan it
- * cannot price.
+ * Returns zero for `org-free-tier`, and undefined for a plan or tenant this
+ * portal has no price for, such as a newly added tenant. The portal hides a
+ * paid plan it cannot price.
  */
 export function planPrice(
   tenantID: string,
@@ -69,6 +70,7 @@ export function planPrice(
   if (!Object.hasOwn(prices, tenantID)) return undefined;
   const tenant = (prices as Record<string, TenantPrices>)[tenantID];
   if (tenant === undefined) return undefined;
+  if (plan === FreeTier) return { amount: 0, currency: tenant.currency };
   const planPrices = tenant.plans[plan];
   if (planPrices === undefined) return undefined;
   return { amount: planPrices[interval], currency: tenant.currency };

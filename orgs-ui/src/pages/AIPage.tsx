@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { AICreditsPanel } from "../features/ai/AICreditsPanel";
 import { AISettingsPanel } from "../features/ai/AISettingsPanel";
-import { AIUpgradeCard, SeePlansButton } from "../features/ai/AIUpgrade";
+import { AIUpgradeCard } from "../features/ai/AIUpgrade";
 import { AIUsagePanel, usagePageSize } from "../features/ai/AIUsagePanel";
 import { CreditSummary } from "../features/ai/CreditSummary";
 import {
@@ -13,6 +13,7 @@ import {
   useAISettingsQuery,
   useAIUsageQuery,
 } from "../features/ai/queries";
+import { SeePlansButton } from "../features/subscriptions/SeePlansButton";
 
 const tabKeys = ["usage", "credits", "settings"] as const;
 type TabKey = (typeof tabKeys)[number];

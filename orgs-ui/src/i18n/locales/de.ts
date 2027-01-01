@@ -17,7 +17,7 @@ export const de = {
     home: "Startseite",
     members: "Personen",
     openings: "Stellenanzeigen",
-    plans: "Abrechnung",
+    plans: "Tarife",
     ai: "KI",
     settings: "Unternehmen",
     security: "Mein Konto",
@@ -213,6 +213,8 @@ export const de = {
       "Ihre Organisation wird über ihre Domain erkannt. Um zu belegen, dass sie die Domain verwaltet, veröffentlichen Sie einen DNS-Eintrag, den wir Ihnen per E-Mail senden.",
     requester:
       "Wer die Registrierung abschließt, wird der erste Superadmin der Organisation.",
+    startingPlan:
+      "Jede Organisation beginnt mit dem Tarif Free: {{users}} Benutzer und {{openings}} Stellenausschreibungen pro Jahr. Nach der Anmeldung können Sie den Tarif ändern.",
     domainHelp:
       "Die Domain in den E-Mail-Adressen Ihrer Organisation, etwa example.com, ohne www oder https.",
     emailLabel: "Ihre E-Mail-Adresse",
@@ -419,7 +421,6 @@ export const de = {
     seatsNearlyFull: "{{used}} von {{limit}} Plätzen sind belegt.",
     seatsFull:
       "Alle {{limit}} Plätze sind belegt, niemand weiteres kann beitreten.",
-    changePlan: "Tarif ändern",
     creditsLow: "{{percent}} % Ihrer KI-Guthaben sind verbraucht.",
     creditsExhausted:
       "Ihre KI-Guthaben sind aufgebraucht, die KI-Unterstützung pausiert.",
@@ -616,7 +617,7 @@ export const de = {
           "Die KI-Unterstützung ist für Ihre Organisation ausgeschaltet. Jemand mit MANAGE_AI kann sie in den KI-Einstellungen einschalten.",
         planRequired: "Das Entwerfen mit KI ist im Gold-Tarif enthalten.",
         changePlan:
-          "Speichern Sie Ihre Arbeit und ändern Sie dann den Tarif auf der Seite „Abrechnung“.",
+          "Speichern Sie Ihre Arbeit und ändern Sie dann den Tarif auf der Seite „Tarife“.",
         noCredits: "Ihre Organisation hat kein KI-Guthaben mehr.",
         noModel: "Für Entwürfe ist kein KI-Modell verfügbar.",
         operationOff:
@@ -791,9 +792,8 @@ export const de = {
         "Entwürfe für Stellenanzeigen, von KI aus einer kurzen Beschreibung geschrieben und bereit zur Prüfung",
       monthly: "{{credits}} KI-Guthabenpunkte pro Monat",
       packs: "Zusätzliches Guthaben zum Kaufen, wann immer Sie es brauchen",
-      seePlans: "Tarife ansehen",
       askBilling:
-        "Bitten Sie eine Person, die in Ihrer Organisation die Abrechnung verwaltet, zum Gold-Tarif zu wechseln.",
+        "Bitten Sie eine Person, die den Tarif Ihrer Organisation ändern kann, zum Gold-Tarif zu wechseln.",
     },
     summary: {
       monthlyTitle: "Guthaben dieses Monats",
@@ -819,11 +819,36 @@ export const de = {
         "{{credits}} Guthaben sind von laufenden KI-Anfragen reserviert.",
     },
   },
+  setup: {
+    title: "Organisation einrichten",
+    hide: "Ausblenden",
+    hidden:
+      "Einrichtung ausgeblendet. Sie erreichen jeden Schritt weiterhin über das Menü.",
+    done: "Erledigt",
+    opening: {
+      title: "Erste Stellenanzeige erstellen",
+      detail:
+        "Beschreiben Sie die Stelle und veröffentlichen Sie sie, damit sich Personen bewerben können.",
+      action: "Stellenanzeige erstellen",
+    },
+    people: {
+      title: "Team einladen",
+      detail:
+        "Geben Sie allen Kolleginnen und Kollegen ein Konto mit den nötigen Berechtigungen.",
+      action: "Personen einladen",
+    },
+    plan: {
+      title: "Tarif prüfen",
+      detail:
+        "Tarif {{plan}}: {{users}} Benutzer und {{openings}} Stellenausschreibungen pro Jahr.",
+    },
+  },
   plans: {
-    documentTitle: "Tarif und Abrechnung | Vetchium für Organisationen",
-    title: "Abrechnung",
+    documentTitle: "Tarife | Vetchium für Organisationen",
+    title: "Tarife",
     description:
-      "Verwalten Sie den Tarif und die verfügbaren Plätze Ihrer Organisation.",
+      "Vergleichen Sie die Tarife und wählen Sie den passenden für Ihre Organisation.",
+    see: "Tarife ansehen",
     loadingLabel: "Tarife werden geladen",
     names: {
       "org-free-tier": "Free",
@@ -831,9 +856,7 @@ export const de = {
       "org-gold-tier": "Gold",
     },
     current: {
-      title: "Aktueller Tarif",
-      plan: "Tarif",
-      seatsLabel: "Benutzer",
+      label: "Aktueller Tarif:",
       seats:
         "{{used}} von {{limit}} Plätzen belegt (Benutzer und offene Einladungen)",
     },
@@ -850,61 +873,39 @@ export const de = {
     },
     billingIntervalLabel: "Abrechnungszeitraum",
     annualSaving: "Ein Monat gratis",
-    pricingNote:
-      "Preise gelten pro Organisation, nicht pro Benutzer, und enthalten Steuern.",
-    introductoryPricing: "Einführungspreis",
+    pricingNote: "Preise gelten pro Organisation, nicht pro Benutzer.",
     fossNote:
       "Kostenpflichtige Tarife finanzieren die Entwicklung von Vetchium, einem freien Open-Source-Projekt.",
-    planCardLabel: "Tarif {{plan}}",
-    featuresTitle: "Enthalten",
-    descriptions: {
-      "org-free-tier": "Für kleine Teams, die mit der Personalsuche beginnen.",
-      "org-silver-tier":
-        "Für wachsende Teams, die regelmäßig unter eigener Marke einstellen.",
-      "org-gold-tier":
-        "Für größere Organisationen, die in großem Umfang einstellen, mit KI-Unterstützung.",
-    },
     currentBadge: "Aktuell",
-    freePrice: "Kostenlos",
-    freePriceCaption: "immer",
     comingSoon: "Demnächst",
     yes: "Enthalten",
     no: "Nicht enthalten",
-    features: {
-      users: "Bis zu {{count}} Benutzer",
-      openings: "{{count}} Stellenausschreibungen pro Jahr",
-      logo: "Logo der Organisation",
-      ticketSupport: "Support per Ticket",
-      mcp: "MCP-Unterstützung",
-      aiCredits: "{{count}} KI-Guthabenpunkte pro Monat",
-      listings: "Angebote im Marktplatz",
-    },
     comparison: {
       feature: "Funktion",
+      price: "Preis",
       users: "Benutzer",
       openings: "Stellenausschreibungen pro Jahr",
       logo: "Logo der Organisation",
-      ai: "KI-Unterstützung",
+      ai: "KI-Guthabenpunkte pro Monat",
       listings: "Angebote im Marktplatz",
       ticketSupport: "Support per Ticket",
       mcp: "MCP-Unterstützung",
     },
     actions: {
-      current: "Aktueller Tarif",
       upgrade: "Upgrade",
       switchToFree: "Zu Free wechseln",
-      interval: "Abrechnungsintervall ändern",
+      interval: {
+        month: "Zu monatlich wechseln",
+        year: "Zu jährlich wechseln",
+      },
       downgrade: "Herabstufen",
     },
     confirmTitle: "Zu {{plan}} wechseln?",
     confirmBack: "Zurück",
     lockedSuspended:
       "Der Tarif kann nicht geändert werden, solange die Organisation gesperrt ist.",
-    change: "Tarif ändern",
-    back: "Zurück zur Abrechnung",
     development:
       "Entwicklung: Diese Preise werden noch nicht berechnet. Tarifwechsel sind kostenlos und gelten sofort.",
-    compare: "Alle Funktionen vergleichen",
     immediate: "Diese Änderung gilt sofort. Es wird nichts berechnet.",
     changed: "Tarif aktualisiert",
     losesLogo:
@@ -926,7 +927,6 @@ export const de = {
       replace: "Logo ersetzen",
       remove: "Logo entfernen",
       upgrade: "Ein Logo erfordert den Tarif Silver oder höher.",
-      seePlans: "Tarife ansehen",
     },
     domain: {
       title: "Domain",
@@ -2462,14 +2462,15 @@ export const de = {
         "Bieten Sie Ihre Recruiting- und Prüfungsdienstleistungen anderen Organisationen auf Vetchium an.",
       intro:
         "Bieten Sie Ihre Recruiting- und Prüfungsdienstleistungen anderen Organisationen auf Vetchium an.",
-      planGateNote: "Sie können Ihren Plan jederzeit ändern.",
+      planGateNote: "Sie können Ihren Tarif jederzeit ändern.",
+      planGateAsk:
+        "Bitten Sie eine Person, die den Tarif Ihrer Organisation ändern kann, zum Silver-Tarif oder höher zu wechseln.",
       planGateBenefit1:
         "Veröffentlichen Sie Dienstleistungsangebote für Sourcing, Interviews, Assessments und Hintergrundprüfungen",
       planGateBenefit2:
         "Erhalten Sie Dienstleistungsvorschläge direkt von Kundenorganisationen",
       planGateBenefit3:
         "Verwalten Sie zugewiesene Arbeitslisten und monatliche Aktivitätsnachweise",
-      comparePlans: "Pläne vergleichen",
       deleteModalTitle: "Entwurf löschen",
       deleteModalText:
         "Möchten Sie diesen Angebotsentwurf wirklich löschen? Dies kann nicht rückgängig gemacht werden.",
@@ -2479,10 +2480,9 @@ export const de = {
       unlistModalText:
         "Das Ausblenden entfernt Ihr Angebot aus der Marktplatzsuche. Bestehende Kunden und laufende Arbeiten bleiben unberührt.",
       planGateTitle:
-        "Marktplatz-Angebote erfordern einen Silber-Plan oder höher",
+        "Marktplatz-Angebote erfordern den Silver-Tarif oder höher",
       planGateDescription:
-        "Upgraden Sie Ihren Organisationsplan, um Angebote zu veröffentlichen und Kundenvorschläge zu erhalten.",
-      viewPlans: "Pläne anzeigen",
+        "Wechseln Sie in einen höheren Tarif, um Angebote zu veröffentlichen und Kundenvorschläge zu erhalten.",
       createListing: "Angebot erstellen",
       emptyDescriptions: {
         sourcing:

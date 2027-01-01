@@ -1415,7 +1415,7 @@ export const en = {
     billingIntervalLabel: "Billing interval",
     annualSaving: "Save 1 month",
     pricingNote:
-      "Prices include tax. Payments are currently simulated, so you will not be charged.",
+      "Payments are currently simulated, so you will not be charged.",
     recommended: "Recommended",
     planCardLabel: "{{plan}} plan",
     yourPlan: "Your plan",

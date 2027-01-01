@@ -16,7 +16,9 @@ import { currentTOTP } from "../lib/admin-db.ts";
 import { expect, test } from "../lib/admin-fixtures.ts";
 import { deleteOrgVerificationRecord } from "../lib/dev-dns.ts";
 import {
+  addOrgMember,
   cleanupOrg,
+  inviteeAddress,
   loginOrg,
   OrgsAPI,
   orgEmailText,
@@ -83,6 +85,7 @@ test.describe("Org sign-in", () => {
         ],
         totp_enabled: false,
         recovery_codes_remaining: 0,
+        home_setup_dismissed: false,
         org: {
           display_name: "Playwright Org",
           org_state: "active",
@@ -105,6 +108,67 @@ test.describe("Org sign-in", () => {
       await expectProblem(after, 401, authenticationRequired);
       expect(after.headers()["www-authenticate"]).toBe('Bearer realm="orgs"');
       expect((await api.post("/logout")).status()).toBe(204);
+    } finally {
+      await deleteOrgVerificationRecord(org.domain);
+      cleanupOrg(org.domain);
+    }
+  });
+
+  test("hides the Home setup card for one user, once", async ({ request }) => {
+    const api = new OrgsAPI(request);
+    const org = await signupOrg(api);
+    try {
+      const owner = await loginOrg(api, org);
+      const member = await addOrgMember(
+        api,
+        owner,
+        org.domain,
+        inviteeAddress(org.domain),
+      );
+      const dismissed = async (token: string) =>
+        (await orgInfo(api, token)).home_setup_dismissed;
+
+      const unauthenticated = await api.post("/dismiss-home-setup", {});
+      await expectProblem(unauthenticated, 401, authenticationRequired);
+      for (const body of ["{", '{"unknown":true}']) {
+        await expectProblem(
+          await api.postRaw("/dismiss-home-setup", body, { token: owner }),
+          400,
+          "vetchium-problem-details/invalid-json",
+        );
+      }
+      const setState = (state: string, suspendedAt: string) =>
+        orgSQL(
+          `UPDATE vetchium.orgs
+           SET org_state = '${state}', suspended_at = ${suspendedAt}
+           WHERE org_did = (SELECT org_did FROM vetchium.org_domains
+                            WHERE domain = '${org.domain}')`,
+        );
+      setState("suspended", "now()");
+      await expectProblem(
+        await api.dismissHomeSetup(owner),
+        403,
+        "vetchium-problem-details/org-suspended",
+      );
+      setState("active", "NULL");
+      expect(await dismissed(owner)).toBe(false);
+
+      // Dismissing again succeeds and records nothing more.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await api.dismissHomeSetup(owner);
+        expect(response.status()).toBe(204);
+        expect(response.headers()["cache-control"]).toBe("no-store");
+      }
+      expect(await dismissed(owner)).toBe(true);
+      expect(await dismissed(member.token)).toBe(false);
+      expect(
+        orgSQL(
+          `SELECT count(*) FROM vetchium.audit_events AS a
+           JOIN vetchium.org_users AS u ON u.org_user_id::text = a.entity_id
+           WHERE a.action = 'org.user.home_setup_dismissed'
+             AND u.email_address = '${org.emailAddress}'`,
+        ),
+      ).toBe("1");
     } finally {
       await deleteOrgVerificationRecord(org.domain);
       cleanupOrg(org.domain);

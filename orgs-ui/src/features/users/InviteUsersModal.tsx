@@ -159,7 +159,7 @@ export function InviteUsersModal({
             title={t("people.full")}
             action={
               holds(viewerPermissions, ManageBilling) ? (
-                <Link to={paths.plans}>{t("navigation.plans")}</Link>
+                <Link to={paths.plans}>{t("plans.see")}</Link>
               ) : undefined
             }
           />

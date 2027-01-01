@@ -7,6 +7,7 @@ import "../../common/localization.tsp";
 import "../../problem/common.tsp";
 import "../../problem/details.tsp";
 import "../../problem/orgs/authentication.tsp";
+import "../../problem/orgs/suspension.tsp";
 import "../authorization/types.tsp";
 import "../marketplace/capabilities.tsp";
 import "../subscriptions/plans.tsp";
@@ -83,7 +84,12 @@ model MyInfoResponse {
   logo_url?: string;
 
   marketplace: MarketplaceRoles;
+
+  /** Whether this user hid the setup card on Home. */
+  home_setup_dismissed: boolean;
 }
+
+model DismissHomeSetupRequest {}
 
 /**
  * What the Org does in the marketplace, which decides the navigation groups
@@ -123,6 +129,21 @@ interface AccountOperations {
         @body body: MyInfoResponse;
       }
     | Vetchium.Problem.OrgAuthenticationRequiredErrorResponse
+    | Vetchium.Problem.InternalServerErrorResponse;
+
+  /** Hides the setup card on Home for this user, on every device. Dismissing
+   * again changes nothing. */
+  @route("/dismiss-home-setup")
+  @post
+  @useAuth(BearerAuth)
+  dismissHomeSetup(@body request: DismissHomeSetupRequest):
+    | {
+        @statusCode status_code: 204;
+        @header("Cache-Control") cache_control: "no-store";
+      }
+    | Vetchium.Problem.InvalidJSONErrorResponse
+    | Vetchium.Problem.OrgAuthenticationRequiredErrorResponse
+    | Vetchium.Problem.OrgSuspendedErrorResponse
     | Vetchium.Problem.InternalServerErrorResponse;
 
   /** Look up the domain's TXT record now instead of waiting for the next

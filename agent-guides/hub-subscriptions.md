@@ -19,8 +19,10 @@ prices, and payment integration. Nothing here defines Org plans.
   this.
 - The portal owns simulated-payment display prices, keyed by home tenant, plan,
   and interval. Currency follows the home tenant, not residence; annual price is
-  eleven monthly payments; listed prices include tax. Hide a paid plan when
-  either interval lacks a price. Format amounts in the interface locale.
+  eleven monthly payments. Hide a paid plan when either interval lacks a price.
+  Format amounts in the interface locale.
+- Say nothing about tax beside a Hub or Org plan price until a payment
+  provider is integrated; its effect on prices is undecided.
 - Invite a subscriber to consider a paid plan only when known to be on
   `hub-free-tier`; a failed subscription read shows no invitation. A paid
   subscriber's plan page leads with the current plan and keeps Free as a quieter
@@ -110,7 +112,7 @@ integrating real payments:
 - Verify webhook authenticity before changing subscription state. Map the
   processor's full retry and terminal lifecycle onto local state; do not
   downgrade at the first failed charge.
-- Preserve the listed tax-inclusive amount in processor tax configuration.
+- Get product direction on how tax applies to the listed prices.
 - Prefer a hosted checkout redirect unless the `hub-ui` Content Security Policy
   is deliberately expanded for embedded scripts.
 - Verify current processor, merchant-account, currency, country, and recurring

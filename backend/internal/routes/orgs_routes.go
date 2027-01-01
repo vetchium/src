@@ -114,6 +114,10 @@ func RegisterOrgsRoutes(mux *http.ServeMux, s *orgsruntime.Server) {
 		)(next)))
 	}
 	mux.Handle(
+		"POST /api/orgs/dismiss-home-setup",
+		orgAuth(activeOrg(orgsaccount.DismissHomeSetup(s))),
+	)
+	mux.Handle(
 		"POST /api/orgs/operations/status",
 		orgAuth(activeOrg(orgsoperations.Status(s))),
 	)

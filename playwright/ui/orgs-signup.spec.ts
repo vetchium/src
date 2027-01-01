@@ -112,6 +112,10 @@ test("the page after signup says what to do and offers no action", async ({
     }),
   );
   await page.goto(`${ORGS_PORTAL}/signup`);
+  const plan = page.getByTestId("signup-plan");
+  await expect(plan).toHaveText(
+    "Every organization starts on the Free plan, with 5 users and 25 job openings a year. You can change the plan after you sign in.",
+  );
   await searchAndChooseOption(page, countryField(page), "Singapore");
   await page.getByLabel("Organization domain").fill("example.com");
   await page.getByLabel("Your email address").fill("it");
@@ -124,6 +128,7 @@ test("the page after signup says what to do and offers no action", async ({
   // The form's title and its sign-in link are gone with the form.
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   await expect(page.getByText("Already signed up?")).toHaveCount(0);
+  await expect(plan).toHaveCount(0);
   await expect(
     sent.getByText("We are sending two emails to it@example.com."),
   ).toBeVisible();

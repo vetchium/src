@@ -18,7 +18,7 @@ import type { AICreditsResponse } from "typespec/orgs/ai/ai";
 import type { AICreditLot, AICreditPack } from "typespec/orgs/ai/types";
 import { isDefiniteRefusal } from "../../api/client";
 import { problemMessage } from "../../components/common/APIErrorAlert";
-import { SeePlansButton } from "./AIUpgrade";
+import { SeePlansButton } from "../subscriptions/SeePlansButton";
 import { formatPrice } from "./format";
 import { useAICreditLotsQuery, useBuyAICreditPack } from "./queries";
 

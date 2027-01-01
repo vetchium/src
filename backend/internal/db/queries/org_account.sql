@@ -7,6 +7,7 @@ SELECT
     o.default_language,
     o.org_state,
     o.org_plan_oid,
+    (u.home_setup_dismissed_at IS NOT NULL)::boolean AS home_setup_dismissed,
     d.domain,
     d.domain_state,
     d.verification_token,
@@ -42,6 +43,33 @@ JOIN vetchium.orgs AS o ON o.org_did = u.org_did
 JOIN vetchium.org_domains AS d ON d.org_did = o.org_did
 WHERE u.org_user_id = sqlc.arg(org_user_id)
   AND u.org_user_state = 'active';
+
+-- Dismissing again changes nothing and writes no audit event. The answer is
+-- whether the user is active.
+-- name: DismissOrgHomeSetup :one
+WITH updated AS (
+    UPDATE vetchium.org_users
+    SET home_setup_dismissed_at = now(), updated_at = now()
+    WHERE org_user_id = sqlc.arg(org_user_id)
+      AND org_user_state = 'active'
+      AND home_setup_dismissed_at IS NULL
+    RETURNING org_user_id
+), audit AS (
+    INSERT INTO vetchium.audit_events (
+        tenant_id, action, entity_type, entity_id, actor_type, actor_id,
+        source, payload
+    )
+    SELECT
+        sqlc.arg(tenant_id), 'org.user.home_setup_dismissed', 'org_user',
+        org_user_id::text, 'org_user', org_user_id::text, 'orgs-api',
+        '{}'::jsonb
+    FROM updated
+)
+SELECT EXISTS (
+    SELECT 1 FROM vetchium.org_users AS u
+    WHERE u.org_user_id = sqlc.arg(org_user_id)
+      AND u.org_user_state = 'active'
+) AS active;
 
 -- name: OrgUserHoldsPermission :one
 SELECT EXISTS (

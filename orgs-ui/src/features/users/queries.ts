@@ -30,10 +30,11 @@ export function useOrgUserSuggestionsQuery(
   });
 }
 
-export function useUserSummaryQuery() {
+export function useUserSummaryQuery(enabled = true) {
   return useQuery({
     queryKey: userSummaryQueryKey,
     queryFn: orgsAPI.userSummary,
+    enabled,
   });
 }
 
