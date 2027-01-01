@@ -41,3 +41,8 @@ Every ART requirement that an API response shows.
 - The contract coverage report has no gap for an Articles operation.
 
 ## Carried over
+From T04: `unpublish` answers `hub-article-not-found` for a draft and for an
+Article that is already unpublished. `publish` of a published Article ignores
+`allow_replies` (`posts/set-replies` changes it). `count-mine` takes no body
+and declares only `200` and `hub-authentication-required`. `hub-post-limit-reached`
+of `publish` and `hub-article-limit-reached` of `create` have no test yet.

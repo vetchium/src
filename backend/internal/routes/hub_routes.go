@@ -202,8 +202,23 @@ func RegisterHubRoutes(mux *http.ServeMux, s *hubruntime.Server) {
 		hubAuth(hubprofile.RemovePicture(s)))
 	mux.Handle("POST /api/hub/profile/picture/upload",
 		hubAuth(hubprofile.UploadPicture(s)))
-	mux.Handle("POST /api/hub/articles/upload-image",
-		hubAuth(hubarticles.UploadImage(s)))
+	for path, handler := range map[string]http.Handler{
+		"POST /api/hub/articles/create":        hubarticles.Create(s),
+		"POST /api/hub/articles/autosave":      hubarticles.Autosave(s),
+		"POST /api/hub/articles/save-version":  hubarticles.SaveVersion(s),
+		"POST /api/hub/articles/set-slug":      hubarticles.SetSlug(s),
+		"POST /api/hub/articles/publish":       hubarticles.Publish(s),
+		"POST /api/hub/articles/unpublish":     hubarticles.Unpublish(s),
+		"POST /api/hub/articles/delete":        hubarticles.Delete(s),
+		"POST /api/hub/articles/list-mine":     hubarticles.ListMine(s),
+		"POST /api/hub/articles/count-mine":    hubarticles.CountMine(s),
+		"POST /api/hub/articles/get-mine":      hubarticles.GetMine(s),
+		"POST /api/hub/articles/list-versions": hubarticles.ListVersions(s),
+		"POST /api/hub/articles/get-version":   hubarticles.GetVersion(s),
+		"POST /api/hub/articles/upload-image":  hubarticles.UploadImage(s),
+	} {
+		mux.Handle(path, hubAuth(handler))
+	}
 	mux.Handle("GET /api/hub/profile/alias/state",
 		hubAuth(hubprofile.AliasState(s)))
 	mux.Handle("POST /api/hub/profile/alias/set",

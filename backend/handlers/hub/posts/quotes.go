@@ -28,6 +28,7 @@ import (
 	"backend/internal/middleware"
 	"backend/internal/postid"
 	"backend/internal/postread"
+	"backend/internal/postwrite"
 )
 
 const (
@@ -244,7 +245,7 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 					return handlerauth.Result[postsspec.Post]{}, nil,
 						errors.New("quote target not read")
 				}
-				if refusal, err := unknownTags(ctx, q, request.Tags); err != nil {
+				if refusal, err := postwrite.UnknownTags(ctx, q, request.Tags); err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				} else if refusal != nil {
 					return handlerauth.Failure[postsspec.Post](refusal)
@@ -253,11 +254,11 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
-				since, capLimit := postCap(s)
+				since, capLimit := postwrite.Cap(s.CurrentTime())
 				inserted, err := q.InsertHubQuotePost(ctx, sqlc.InsertHubQuotePostParams{
 					Since: since, CapLimit: capLimit, PostID: id, Body: dbvalue.Text(request.Body),
 					AllowReplies: allowReplies(request.AllowReplies),
-					TagOids:      tagOIDs(request.Tags),
+					TagOids:      postwrite.TagOIDs(request.Tags),
 					QuoteTargetType: sqlc.NullVetchiumHubQuoteTargetType{
 						VetchiumHubQuoteTargetType: target.targetType, Valid: true,
 					},
@@ -296,10 +297,10 @@ func CreateQuote(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
-				if err := addOwnEntry(ctx, q, hubfollows.User{
+				if err := postwrite.AddOwnEntry(ctx, q, hubfollows.User{
 					DID: identity.UserDID, Handle: string(quoterHandle),
 					CountryShardID: identity.CountryShardID,
-				}, post); err != nil {
+				}, string(post.PostID), post.CreatedAt); err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
 				// The owner's tenant records the quote only after the event

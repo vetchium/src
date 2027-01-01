@@ -66,3 +66,8 @@ come from `GetHubArticleCards`. `articles/get` uses
 From T03: `hubruntime.Server.ArticleImages` is set in `cmd/hub-api` only.
 `cmd/mesh-api` must set it (its `objectstorage` client is `pictures`) before it
 signs Article image URLs.
+From T04: `backend/internal/articles` has `ImageSigner` and `Images` (one
+text, one query). The card read needs one image query for a page, so it cannot
+call `Images` for each card.
+From T04: `SetHubArticlePostLive` copies the newest version's tags to the post
+and counts a version made while unpublished as an edit.

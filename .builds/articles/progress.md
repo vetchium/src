@@ -1,7 +1,7 @@
 # Articles build progress
 
 branch: articles
-current: T04
+current: T05
 phase: implement
 
 ## Tasks
@@ -14,7 +14,7 @@ T03 done Hub API: Upload Article images and delete the unused ones
 
 ### M2 API
 
-T04 todo Hub API: Write, version, and publish Articles
+T04 done Hub API: Write, version, and publish Articles
 T05 todo Hub API: Read Articles and show them as posts across regions
 T06 todo Workers: Keep unpublished Articles and the replies to Articles
 T07 todo Playwright: Cover the Articles API

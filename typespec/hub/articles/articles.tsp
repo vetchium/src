@@ -339,7 +339,10 @@ interface ArticleOperations {
 
   @route("/count-mine")
   @post
-  countMine(): OK<ArticleCounts> | ArticleErrors;
+  countMine():
+    | OK<ArticleCounts>
+    | Vetchium.Problem.HubAuthenticationRequiredErrorResponse
+    | Vetchium.Problem.InternalServerErrorResponse;
 
   @route("/get-mine")
   @post

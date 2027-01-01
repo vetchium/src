@@ -22,6 +22,7 @@ import (
 	"backend/internal/hubrepeats"
 	"backend/internal/middleware"
 	"backend/internal/postid"
+	"backend/internal/postwrite"
 	"backend/internal/shardtx"
 )
 
@@ -112,7 +113,7 @@ func Repeat(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.RepeatPostResponse]{}, nil, err
 				}
-				since, capLimit := postCap(s)
+				since, capLimit := postwrite.Cap(s.CurrentTime())
 				inserted, err := q.InsertHubRepeatPost(ctx, sqlc.InsertHubRepeatPostParams{
 					Since: since, CapLimit: capLimit, PostID: id, QuoteOwnerDid: target.did,
 					QuoteOwnerAddress:        target.address,

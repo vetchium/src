@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -36,14 +35,8 @@ import (
 	"backend/internal/middleware"
 	"backend/internal/postid"
 	"backend/internal/postread"
+	"backend/internal/postwrite"
 	"backend/internal/shardtx"
-)
-
-const (
-	// dailyLimit is the most posts of any state and kind one user creates in
-	// a rolling 24 hours (PST-POS-003).
-	dailyLimit = 100
-	window     = 24 * time.Hour
 )
 
 const listPurpose = "hub:posts:list"
@@ -120,46 +113,6 @@ func allowReplies(value *bool) bool {
 	return value == nil || *value
 }
 
-// tagOIDs is the stored tag array; NULL when there are none (PST-TAG-004).
-func tagOIDs(tags []common.OpeningTagOID) []string {
-	if len(tags) == 0 {
-		return nil
-	}
-	oids := make([]string, len(tags))
-	for index, tag := range tags {
-		oids[index] = string(tag)
-	}
-	return oids
-}
-
-// tagRefusal turns the catalog misses of a write into the refusal, or nil
-// when every tag is in the catalog (PST-TAG-003).
-func tagRefusal(unknown []string) problem.Body {
-	if len(unknown) == 0 {
-		return nil
-	}
-	oids := make([]common.OpeningTagOID, len(unknown))
-	for index, oid := range unknown {
-		oids[index] = common.OpeningTagOID(oid)
-	}
-	return hubproblem.HubPostTagUnknownError(oids)
-}
-
-// unknownTags reads the tags the Opening catalog lacks and answers the
-// refusal for them. A write without tags reads nothing.
-func unknownTags(
-	ctx context.Context, q sqlc.Querier, tags []common.OpeningTagOID,
-) (problem.Body, error) {
-	if len(tags) == 0 {
-		return nil, nil
-	}
-	unknown, err := q.UnknownOpeningTags(ctx, tagOIDs(tags))
-	if err != nil {
-		return nil, fmt.Errorf("read unknown post tags: %w", err)
-	}
-	return tagRefusal(unknown), nil
-}
-
 // ownPost reads one live post of the caller after a write.
 func ownPost(
 	ctx context.Context, s *hubruntime.Server, did pgtype.UUID,
@@ -198,14 +151,6 @@ func writePost(
 // first answer (PST-POS-001).
 const replayWindow = 24 * time.Hour
 
-// postCap is the 24-hour cap (PST-POS-003) as the insert statements take it:
-// the start of the rolling window and the limit. The statement counts and
-// inserts with no lock, so parallel requests of one author can overshoot the
-// cap by the number in flight.
-func postCap(s *hubruntime.Server) (pgtype.Timestamptz, int64) {
-	return dbvalue.Timestamp(s.CurrentTime().Add(-window)), dailyLimit
-}
-
 // createdPost reads a new post in the transaction that wrote it, so the
 // replay record holds the same post the first answer did.
 func createdPost(
@@ -221,16 +166,6 @@ func createdPost(
 		return postsspec.Post{}, errors.New("post missing after write")
 	}
 	return found[0], nil
-}
-
-// addOwnEntry puts a new post or quote on its author's own Timeline in the
-// post's transaction (PST-TL-002).
-func addOwnEntry(
-	ctx context.Context, q *sqlc.Queries,
-	author hubfollows.User, post postsspec.Post,
-) error {
-	return hubfollows.AddTimelinePost(ctx, q, author.DID, author,
-		string(post.PostID), post.CreatedAt)
 }
 
 // Create writes a top-level post. A repeat of the Idempotency-Key answers
@@ -258,7 +193,7 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 			func(q *sqlc.Queries) (
 				handlerauth.Result[postsspec.Post], *handlerauth.Problem, error,
 			) {
-				if refusal, err := unknownTags(ctx, q, request.Tags); err != nil {
+				if refusal, err := postwrite.UnknownTags(ctx, q, request.Tags); err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				} else if refusal != nil {
 					return handlerauth.Failure[postsspec.Post](refusal)
@@ -267,12 +202,12 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
-				since, capLimit := postCap(s)
+				since, capLimit := postwrite.Cap(s.CurrentTime())
 				inserted, err := q.InsertHubPost(ctx, sqlc.InsertHubPostParams{
 					Since: since, CapLimit: capLimit,
 					PostID: id, Body: dbvalue.Text(request.Body),
 					AllowReplies:     allowReplies(request.AllowReplies),
-					TagOids:          tagOIDs(request.Tags),
+					TagOids:          postwrite.TagOIDs(request.Tags),
 					AuthorHubUserDid: identity.UserDID,
 					EntitledPlanOids: entitledPlans(),
 					TenantID:         s.TenantID,
@@ -297,10 +232,10 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
-				if err := addOwnEntry(ctx, q, hubfollows.User{
+				if err := postwrite.AddOwnEntry(ctx, q, hubfollows.User{
 					DID: identity.UserDID, Handle: string(authorHandle),
 					CountryShardID: identity.CountryShardID,
-				}, post); err != nil {
+				}, string(post.PostID), post.CreatedAt); err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
 				return handlerauth.Result[postsspec.Post]{
@@ -338,7 +273,7 @@ func Edit(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		refusal, err := unknownTags(ctx, s.Queries, request.Tags)
+		refusal, err := postwrite.UnknownTags(ctx, s.Queries, request.Tags)
 		if err != nil {
 			s.InternalError(ctx, w, "check post tags", err)
 			return
@@ -352,7 +287,7 @@ func Edit(s *hubruntime.Server) http.HandlerFunc {
 				return q.EditHubPost(ctx, sqlc.EditHubPostParams{
 					PostID: string(request.PostID), AuthorHubUserDid: identity.UserDID,
 					Revision: request.Revision, EntitledPlanOids: entitledPlans(),
-					Body: dbvalue.Text(request.Body), TagOids: tagOIDs(request.Tags),
+					Body: dbvalue.Text(request.Body), TagOids: postwrite.TagOIDs(request.Tags),
 					TenantID: s.TenantID,
 				})
 			})

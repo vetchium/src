@@ -7,8 +7,8 @@
 -- Creates a draft and its empty text (ART-GEN-002). The statement counts the
 -- author's Articles and inserts only below cap_limit, with no lock: parallel
 -- requests can overshoot by the number in flight (ART-LIM-002). Zero inserted
--- rows means the limit is reached (limit_reached), the user is not active
--- (user_active false), or the plan refused.
+-- rows means the user is not active (user_active false), the plan refused
+-- (plan_entitled false), or the limit is reached (limit_reached).
 -- name: InsertHubArticle :one
 WITH owned AS (
     SELECT count(*)::bigint AS articles
@@ -49,7 +49,12 @@ SELECT (SELECT count(*) FROM inserted)::bigint AS inserted_rows,
         SELECT 1 FROM vetchium.hub_users AS a
         WHERE a.hub_user_did = sqlc.arg(author_hub_user_did)
           AND a.hub_user_state = 'active'
-    )::boolean AS user_active;
+    )::boolean AS user_active,
+    EXISTS (
+        SELECT 1 FROM vetchium.hub_users AS e
+        WHERE e.hub_user_did = sqlc.arg(author_hub_user_did)
+          AND e.hub_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[])
+    )::boolean AS plan_entitled;
 
 -- The lock of every write to one Article (ART-VER-006). It reads only the
 -- locked row; GetHubArticleContent reads the rest after it, so a statement
@@ -330,13 +335,27 @@ SELECT (SELECT count(*) FROM inserted)::bigint AS inserted_rows,
         AS cap_reached;
 
 -- A later publish shows an unpublished post again (ART-PUB-004). A NULL
--- allow_replies keeps the stored one.
+-- allow_replies keeps the stored one. The post takes the tags of the newest
+-- version, and a version made while the Article was unpublished counts as an
+-- edit (ART-VER-003).
 -- name: SetHubArticlePostLive :execrows
 UPDATE vetchium.hub_posts AS p
 SET state = 'live',
     allow_replies = COALESCE(sqlc.narg(allow_replies)::boolean, p.allow_replies),
+    tag_oids = v.tag_oids,
+    revision = p.revision
+        + (v.created_at > COALESCE(p.edited_at, p.created_at))::integer,
+    edited_at = CASE
+        WHEN v.created_at > COALESCE(p.edited_at, p.created_at)
+            THEN v.created_at
+        ELSE p.edited_at
+    END,
     version = p.version + 1
-WHERE p.post_id = sqlc.arg(post_id)
+FROM vetchium.hub_articles AS a
+JOIN vetchium.hub_article_versions AS v
+    ON v.article_id = a.article_id AND v.version = a.latest_version
+WHERE a.article_id = sqlc.arg(post_id)
+  AND p.post_id = a.article_id
   AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.kind = 'article'
   AND p.state = 'unpublished';
