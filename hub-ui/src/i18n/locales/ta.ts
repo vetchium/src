@@ -1569,4 +1569,12 @@ export const ta = {
     answerRequest: "பதிலளி",
     openConversation: "திற",
   },
+  articles: {
+    imageDeleted: "படம் நீக்கப்பட்டது",
+    diagram: "வரைபடம்",
+    footnotes: "அடிக்குறிப்புகள்",
+    footnoteBack: "மேற்கோள் {{reference}}-க்குத் திரும்பு",
+    taskDone: "முடிந்தது",
+    taskOpen: "முடியவில்லை",
+  },
 } as const satisfies LocaleResource;

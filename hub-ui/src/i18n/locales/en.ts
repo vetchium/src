@@ -1567,6 +1567,14 @@ export const en = {
     answerRequest: "Answer",
     openConversation: "Open",
   },
+  articles: {
+    imageDeleted: "Image deleted",
+    diagram: "Diagram",
+    footnotes: "Footnotes",
+    footnoteBack: "Back to reference {{reference}}",
+    taskDone: "Done",
+    taskOpen: "Not done",
+  },
 } as const;
 
 type TranslationShape<Resource> = {

@@ -1627,4 +1627,12 @@ export const de = {
     answerRequest: "Beantworten",
     openConversation: "Öffnen",
   },
+  articles: {
+    imageDeleted: "Bild gelöscht",
+    diagram: "Diagramm",
+    footnotes: "Fußnoten",
+    footnoteBack: "Zurück zu Verweis {{reference}}",
+    taskDone: "Erledigt",
+    taskOpen: "Offen",
+  },
 } as const satisfies LocaleResource;

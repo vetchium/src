@@ -53,3 +53,9 @@ From T01: `Post.body` is optional and `Post.article` carries the card.
 
 From M2: `articles/get` answers `hub-post-not-found` or
 `hub-post-unavailable`. A `posts/list` pagination key is bound to its `kind`.
+
+From T08: `ArticleMarkdown` (lazy) takes `source`, `images`, `idPrefix`,
+`onImageError`. Verify in the built portal (nginx CSP) that KaTeX fonts and the
+Mermaid `data:` image load; T08 had no screen that renders them. A diagram whose
+source names `url(`, `<img`, `img:`, `@import`, or a CSS or HTML escape shows
+its source (`mermaidMayRender`).

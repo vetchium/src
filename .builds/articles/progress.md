@@ -1,7 +1,7 @@
 # Articles build progress
 
 branch: articles
-current: T08
+current: T09
 phase: implement
 
 ## Tasks
@@ -21,7 +21,7 @@ T07 done Playwright: Cover the Articles API
 
 ### M3 Portal
 
-T08 todo Hub portal: Render Article Markdown
+T08 done Hub portal: Render Article Markdown
 T09 todo Hub portal: Show Articles in the Timeline, on profiles, and on a page
 T10 todo Hub portal: Write and publish Articles
 T11 todo Playwright: Cover the Article screens
