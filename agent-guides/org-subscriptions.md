@@ -12,8 +12,9 @@ Compose with `orgs.md` and `authorization.md`.
 - `orgBilling.offeredPlans` includes Free and matches the portal's compiled
   `orgPlans`. CI `usa1` offers only Free and Silver.
 - Display prices belong to the portal until real payments are integrated.
-  Mark them as not charged during development. Launch requires real payments
-  (`docs/todo.md`).
+  Mark them as not charged during development, and say nothing about tax
+  ([`hub-subscriptions.md`](hub-subscriptions.md)). Launch requires real
+  payments (`docs/todo.md`).
 - Lock the Org row, then read seats in a separate statement. Refuse a target
   whose cap is below seats in use. An unchanged plan and interval succeeds
   without a write.

@@ -873,8 +873,7 @@ export const de = {
     },
     billingIntervalLabel: "Abrechnungszeitraum",
     annualSaving: "Ein Monat gratis",
-    pricingNote:
-      "Preise gelten pro Organisation, nicht pro Benutzer, und enthalten Steuern.",
+    pricingNote: "Preise gelten pro Organisation, nicht pro Benutzer.",
     fossNote:
       "Kostenpflichtige Tarife finanzieren die Entwicklung von Vetchium, einem freien Open-Source-Projekt.",
     currentBadge: "Aktuell",

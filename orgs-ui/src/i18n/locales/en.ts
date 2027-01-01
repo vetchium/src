@@ -837,7 +837,7 @@ export const en = {
     },
     billingIntervalLabel: "Billing interval",
     annualSaving: "One month free",
-    pricingNote: "Prices are per organization, not per user, and include tax.",
+    pricingNote: "Prices are per organization, not per user.",
     fossNote:
       "Paid plans fund the development of Vetchium, a free and open-source project.",
     currentBadge: "Current",

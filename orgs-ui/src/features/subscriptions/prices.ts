@@ -18,7 +18,7 @@ interface TenantPrices {
  * Development display prices, keyed by tenant, plan, and interval; the portal
  * owns them until a real payment integration. A price is flat per plan and
  * interval, not per seat. The currency follows the Org's home tenant. The
- * annual price is eleven monthly payments and prices include tax.
+ * annual price is eleven monthly payments.
  * `org-free-tier` has no entry: it costs nothing.
  */
 export const prices = {
