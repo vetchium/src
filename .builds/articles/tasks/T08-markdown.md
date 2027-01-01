@@ -48,3 +48,7 @@ formula, and nested headings.
   unchanged.
 
 ## Carried over
+
+From M2: a card's `images` holds only the author's images that the excerpt
+names. An excerpt can end inside a list or a quote, but never inside an open
+code fence or `$$` block.

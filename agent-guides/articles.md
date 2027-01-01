@@ -269,7 +269,9 @@ quotes, Repeats, the Timeline, blocks, and mutes follow
   page blocks leaving while a change is not saved.
 - **ART-UI-004** A conflict stops autosave and shows a dialog: "This Article
   changed in another tab or device", with Load the newer text and Copy my text.
-  It never overwrites the other text.
+  It never overwrites the other text. When an earlier autosave got no answer,
+  read `get-mine` before the dialog: if the stored title, text, and tags are
+  the ones that were sent, take its `revision` and continue.
 - **ART-UI-005** For a published Article, Save version reads "Save version and
   update". A notice says "Readers see the last saved version" while the working
   copy differs, with Discard changes.

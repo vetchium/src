@@ -53,3 +53,10 @@ unpublish, and delete an Article at 390 px and at 1280 px, in both themes.
 ## Carried over
 From T01: `suggestSlug` returns "" for a title with no letter or digit; the
 Publish dialog must then let the author type a slug.
+
+From M2: `count-mine` takes no body. `save-version` replays a refusal too when
+the same `Idempotency-Key` comes again, if `handlerauth.RunIdempotent` stores
+it: read that function, and use a new key after every refusal. `unpublish` of
+an Article that is not published answers `hub-article-not-found`.
+`upload-image` checks the image before the plan. Test the lost autosave answer
+of ART-UI-004 in the state machine.

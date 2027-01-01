@@ -50,3 +50,6 @@ From T01: `Post.body` is optional and `Post.article` carries the card.
 `PostCard`, `PostEmbed`, and `PostPage`'s editor render nothing for kind
 `article` yet. `ArticleImage` and `ArticleCard` are in
 `typespec/hub/posts/article_card`.
+
+From M2: `articles/get` answers `hub-post-not-found` or
+`hub-post-unavailable`. A `posts/list` pagination key is bound to its `kind`.
