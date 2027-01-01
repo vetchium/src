@@ -8,6 +8,8 @@ export interface ReplyContext {
   /** The handle of the signed-in user. */
   viewer: string | undefined;
   isPostOwner: boolean;
+  /** The post is an Article, which the reply box names. */
+  onArticle: boolean;
   /** False for everyone but the post owner when replies are off (PST-UI-009). */
   canReply: boolean;
   /** The post owner blocked the viewer: no replying, no editing (PST-UI-012). */
@@ -28,6 +30,7 @@ export function replyContextOf(
     postID: post.post_id,
     viewer,
     isPostOwner,
+    onArticle: post.kind === "article",
     canReply: post.allow_replies || isPostOwner,
     blockedByOwner: post.blocked_by_owner,
   };

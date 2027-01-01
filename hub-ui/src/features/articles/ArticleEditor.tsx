@@ -56,6 +56,7 @@ import {
   type WorkingCopy,
 } from "./autosave";
 import { ConflictDialog, NotSaved, SlugDialog } from "./EditorDialogs";
+import { useImageRenewal } from "./imageRenewal";
 import { MarkdownToolbar } from "./MarkdownToolbar";
 import { type MarkdownAction, markdownEdit } from "./markdownEdit";
 import { articlePath } from "./paths";
@@ -127,7 +128,6 @@ export function ArticleEditor({
   const textTimer = useRef<number>(undefined);
   const uploads = useRef(0);
   const askedImages = useRef(new Set<string>());
-  const imageRetried = useRef(false);
   const deleted = useRef(false);
 
   const [autosaver] = useState(
@@ -207,14 +207,11 @@ export function ArticleEditor({
       .then((read) => setImages((known) => withImages(known, read.images)));
   }, [status.revision, article.revision, autosaver, images, id]);
 
-  // A signed URL lasts one hour; read again once when an image fails.
-  const renewImages = () => {
-    if (imageRetried.current) return;
-    imageRetried.current = true;
+  const renewImages = useImageRenewal(() => {
     void hubAPI
       .getMyArticle({ article_id: id })
       .then((read) => setImages((known) => withImages(known, read.images)));
-  };
+  });
 
   const latest = useQuery({
     ...articleVersionQuery(id, status.latest_version),

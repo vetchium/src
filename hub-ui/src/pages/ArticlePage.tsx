@@ -1,6 +1,6 @@
 import { useDateTimeFormat } from "@vetchium/portal-ui/date-time";
 import { Alert, Breadcrumb, Flex, Skeleton, Typography, theme } from "antd";
-import { useCallback, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
 import { type Article, isSlug } from "typespec/hub/articles/articles";
@@ -13,6 +13,7 @@ import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { DotList } from "../components/common/DotList";
 import { NoIndex } from "../components/common/NoIndex";
 import { ArticleMarkdown } from "../features/articles/ArticleMarkdown";
+import { useImageRenewal } from "../features/articles/imageRenewal";
 import { articleEditPath } from "../features/articles/paths";
 import { useArticleQuery } from "../features/articles/queries";
 import { PostNames } from "../features/posts/names";
@@ -106,14 +107,9 @@ function ArticleView() {
   const { data: me } = useMyInfoQuery();
   const navigate = useNavigate();
   const [composed, setComposed] = useState<Reply[]>([]);
-  // A signed image URL that stopped working is read again once (ART-IMG-007).
-  const reread = useRef<string | undefined>(undefined);
-  const { refetch } = article;
-  const onImageError = useCallback(() => {
-    if (reread.current === slug) return;
-    reread.current = slug;
-    void refetch({ cancelRefetch: false });
-  }, [refetch, slug]);
+  const onImageError = useImageRenewal(() => {
+    void article.refetch({ cancelRefetch: false });
+  });
   if (!valid) return <NotFound />;
   if (isProblem(article.error, HubPostNotFoundError.type)) return <NotFound />;
   if (article.data === undefined) {

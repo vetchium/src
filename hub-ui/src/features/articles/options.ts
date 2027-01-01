@@ -8,6 +8,8 @@ import remarkMath from "remark-math";
 import {
   articleImageID,
   footnotePrefix,
+  maxDepth,
+  maxFilledCells,
   safeArticleLinkURL,
   shiftedHeading,
 } from "./markdown.ts";
@@ -15,6 +17,7 @@ import {
 interface TreeNode {
   type: string;
   depth?: number;
+  align?: unknown[] | null;
   tagName?: string;
   value?: string;
   properties?: Record<string, unknown>;
@@ -44,6 +47,27 @@ export interface ArticleMarkdownSettings {
   highlight?: Pluggable;
   errorColor?: string;
 }
+
+function checkDepth(node: TreeNode, depth: number): void {
+  if (depth > maxDepth) throw new Error("Article text is nested too deep");
+  for (const child of node.children ?? []) checkDepth(child, depth + 1);
+}
+
+/** Refuses a text that would overflow the stack, and keeps a wide table of
+ * short rows from growing into millions of cells. */
+const limitTree = () => (tree: unknown) => {
+  checkDepth(tree as TreeNode, 0);
+  walk(tree as TreeNode, (node) => {
+    if (node.type !== "table" || !node.align) return;
+    const columns = node.align.length;
+    let filled = 0;
+    for (const row of node.children ?? []) {
+      filled += Math.max(0, columns - (row.children?.length ?? 0));
+    }
+    // Rows are filled up to the column count of `align`, and only then.
+    if (filled > maxFilledCells) node.align = undefined;
+  });
+};
 
 function walk(node: TreeNode, visit: (node: TreeNode) => void): void {
   visit(node);
@@ -164,7 +188,7 @@ export function articleMarkdownOptions({
   return {
     // ART-MD-002: no rehype-raw, and raw HTML renders as nothing.
     skipHtml: true,
-    remarkPlugins: [remarkGfm, remarkMath, shiftHeadings],
+    remarkPlugins: [remarkGfm, remarkMath, limitTree, shiftHeadings],
     remarkRehypeOptions: {
       clobberPrefix: prefix,
       footnoteLabel: labels.footnotes,

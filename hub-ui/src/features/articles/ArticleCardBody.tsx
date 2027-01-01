@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Flex, Typography, theme } from "antd";
-import { useCallback, useId, useRef } from "react";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { ArticleCard } from "typespec/hub/posts/article_card";
 import { DotList } from "../../components/common/DotList";
 import { postsQueryKey } from "../posts/queries";
 import { ArticleMarkdown } from "./ArticleMarkdown";
+import { useImageRenewal } from "./imageRenewal";
 
 /**
  * The title, excerpt, and reading time of an Article inside a post card or an
@@ -31,16 +32,12 @@ export function ArticleCardBody({
   const queryClient = useQueryClient();
   // One Article can be on a page twice, as a Repeat or inside a quote.
   const instance = useId();
-  // A signed image URL that stopped working is read again once (ART-IMG-007).
-  const reread = useRef(false);
-  const onImageError = useCallback(() => {
-    if (reread.current) return;
-    reread.current = true;
+  const onImageError = useImageRenewal(() => {
     void queryClient.invalidateQueries(
       { queryKey: postsQueryKey },
       { cancelRefetch: false },
     );
-  }, [queryClient]);
+  });
   return (
     <Flex vertical gap="small">
       <Typography.Title
@@ -53,7 +50,7 @@ export function ArticleCardBody({
       >
         {preview ? article.title : <Link to={path}>{article.title}</Link>}
       </Typography.Title>
-      <div inert={preview}>
+      <div className="article-excerpt" inert={preview}>
         <ArticleMarkdown
           idPrefix={`${postID}${instance}`}
           images={article.images}

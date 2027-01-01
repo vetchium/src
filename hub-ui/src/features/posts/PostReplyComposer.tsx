@@ -45,7 +45,7 @@ export function PostReplyComposer({
   const note = useReplyNote(ctx, allowReplies);
   const [posted, setPosted] = useState<Reply>();
   const label = ctx.isPostOwner
-    ? t("posts.reply.boxOwn")
+    ? t(ctx.onArticle ? "posts.reply.boxOwnArticle" : "posts.reply.boxOwn")
     : t("posts.reply.boxReply", { name: ownerName });
   return (
     <Flex vertical gap="small">

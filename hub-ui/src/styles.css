@@ -17,6 +17,13 @@
   height: auto;
 }
 
+/* A tall image must not fill a feed. */
+.article-excerpt .article-markdown img {
+  max-height: 480px;
+  object-fit: contain;
+  object-position: left;
+}
+
 .article-markdown pre {
   margin: 0;
   padding: 0 12px 12px;

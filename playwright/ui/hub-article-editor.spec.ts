@@ -126,6 +126,23 @@ test("the editor opens while something waits on the author", async ({
   await expect(saved(page)).toBeVisible({ timeout: 10_000 });
 });
 
+test("a text that cannot render shows its source and keeps the editor working (ART-MD-006)", async ({
+  page,
+  request,
+}) => {
+  const body = ">".repeat(20_000);
+  await openDraft(page, request, { title: "Too deep", body });
+
+  const preview = page.getByRole("region", { name: "Preview" });
+  await expect(preview).toHaveText(body);
+  await expect(textField(page)).toHaveValue(body);
+
+  // A text that renders replaces it.
+  await textField(page).fill("**Better**");
+  await expect(preview.locator("strong")).toHaveText("Better");
+  await expect(saved(page)).toBeVisible({ timeout: 10_000 });
+});
+
 test("the toolbar formats the selection and the preview follows (ART-UI-002)", async ({
   page,
   request,

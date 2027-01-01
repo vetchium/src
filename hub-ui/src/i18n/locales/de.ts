@@ -766,6 +766,7 @@ export const de = {
       button: "Auf diesen Beitrag antworten",
       boxReply: "Antwort an {{name}}",
       boxOwn: "Zu Ihrem Beitrag ergänzen",
+      boxOwnArticle: "Zu Ihrem Artikel ergänzen",
     },
     quote: {
       own: "Du kannst deinen eigenen Beitrag nicht zitieren",

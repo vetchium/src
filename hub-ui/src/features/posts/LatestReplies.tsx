@@ -35,7 +35,7 @@ function ReplyBox({
   }, [focusToken]);
   const own = ctx.isPostOwner;
   const label = own
-    ? t("posts.reply.boxOwn")
+    ? t(ctx.onArticle ? "posts.reply.boxOwnArticle" : "posts.reply.boxOwn")
     : t("posts.reply.boxReply", { name: post.owner.display_name });
   if (open) {
     return (

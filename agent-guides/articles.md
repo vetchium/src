@@ -168,8 +168,8 @@ quotes, Repeats, the Timeline, blocks, and mutes follow
 - **ART-IMG-007** Each read of a text or excerpt returns `images`: the ID, a
   signed `GET`/`HEAD` URL, the width, and the height of every active image it
   names. The author's tenant signs it for one hour, because reading takes
-  longer than ten minutes. The portal reads the Article again once when an
-  image fails to load.
+  longer than ten minutes. When an image fails to load, the portal reads the
+  Article again, at most once in five minutes.
 
 ## Reads
 
@@ -235,8 +235,10 @@ quotes, Repeats, the Timeline, blocks, and mutes follow
   `maxExpand` 1,000. Mermaid runs with `securityLevel: "strict"` and
   `htmlLabels: false`. Show its SVG as an `img` with a `data:` URL, so the
   diagram runs no script and the Content Security Policy stays as it is.
-- **ART-MD-006** A diagram or formula that does not parse shows its source. It
-  never breaks the page.
+- **ART-MD-006** A diagram, formula, or text that does not render shows its
+  source. It never breaks the page. A text nested more than 200 Markdown nodes
+  deep does not render. A table that needs more than 10,000 empty cells to fill
+  its short rows leaves them short. Every pattern over a text takes linear time.
 - **ART-MD-007** A code block has a Copy button and scrolls sideways inside
   itself. Tables and formulas do the same. The page never scrolls sideways.
 - **ART-MD-008** Colors follow the light and dark theme through Ant Design
@@ -256,7 +258,9 @@ quotes, Repeats, the Timeline, blocks, and mutes follow
 - **ART-UI-001** An Article card shows the post header, an "Article" tag, the
   title as a link to the Article, the rendered excerpt, "Read more" when
   `excerpt_truncated`, the reading time, the tags, and the controls of a post
-  card. "Read more" opens the Article in the same tab. An embed shows the same
+  card. "Read more" opens the Article in the same tab. An image in an excerpt is
+  at most 480 pixels high. On the author's own Article the reply box shows "Add
+  to your Article" (PST-UI-027). An embed shows the same
   without the controls.
 - **ART-UI-002** The editor has the title, the text with a Markdown toolbar
   (heading, bold, italic, link, list, quote, code, table, formula, image), and

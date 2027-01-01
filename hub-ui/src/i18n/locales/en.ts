@@ -722,6 +722,7 @@ export const en = {
       button: "Reply to this post",
       boxReply: "Reply to {{name}}",
       boxOwn: "Add to your post",
+      boxOwnArticle: "Add to your Article",
     },
     quote: {
       own: "You cannot quote your own post",

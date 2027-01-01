@@ -236,6 +236,25 @@ test("only the libraries a text needs load", () => {
   assert.equal(markdownFeatures("```\nx\n```").code, false);
 });
 
+test("a hostile text cannot freeze or flood a reader's page", () => {
+  // At the length limit, a quadratic pattern takes minutes here.
+  for (const run of ["`", "~", "$", "```", "``` ", "> "]) {
+    const started = performance.now();
+    markdownFeatures(run.repeat(200_000 / run.length));
+    assert.ok(performance.now() - started < 1_000, run);
+  }
+
+  // ArticleMarkdown shows the source of a text that throws.
+  assert.throws(() => render(">".repeat(1_000)));
+  assert.match(render(`${">".repeat(50)} deep`), /deep/);
+
+  const wide = (columns: number, rows: number) =>
+    `${"|a".repeat(columns)}|\n${"|-".repeat(columns)}|\n${"|b|\n".repeat(rows)}`;
+  assert.ok(render(wide(500, 4_000)).length < 200_000);
+  // A table of a usual size still has its empty cells.
+  assert.match(render(wide(3, 1)), /<td>b<\/td><td><\/td><td><\/td>/);
+});
+
 test("a diagram that names an external resource is not drawn", () => {
   for (const source of [
     'graph TD; A["<img src=https://evil.example/x>"]',

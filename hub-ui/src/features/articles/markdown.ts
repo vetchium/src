@@ -27,13 +27,25 @@ export interface MarkdownFeatures {
 }
 
 /** What a text needs loaded (ART-MD-004). It errs toward loading: a dollar sign
- * in prose loads KaTeX and changes nothing. */
+ * in prose loads KaTeX and changes nothing. A fence matches only at the start of
+ * its run: from every character, a long run would take quadratic time. */
 export function markdownFeatures(source: string): MarkdownFeatures {
   return {
-    math: /\$[^$]*\$|^[ \t>]*\$\$|(?:`{3,}|~{3,})[ \t]*math\b/m.test(source),
-    code: /(?:`{3,}|~{3,})[ \t]*(?!(?:mermaid|math)\b)[^\s`~]/.test(source),
+    math: /\$[^$]*\$|^[ \t>]*\$\$|(?<![`~])(?:`{3,}|~{3,})[ \t]*math\b/m.test(
+      source,
+    ),
+    code: /(?<![`~])(?:`{3,}|~{3,})[ \t]*(?!(?:mermaid|math)\b)[^\s`~]/.test(
+      source,
+    ),
   };
 }
+
+/** The deepest nesting of Markdown nodes that renders. A list level takes two.
+ * Deeper texts overflow the stack of the renderer or the browser. */
+export const maxDepth = 200;
+
+/** The most empty cells that short rows of one table are filled up with. */
+export const maxFilledCells = 10_000;
 
 /** The heading level a heading of the text renders at. The title is the level 1
  * heading (ART-MD-003). */
