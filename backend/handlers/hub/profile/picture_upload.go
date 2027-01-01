@@ -3,8 +3,6 @@ package profile
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +26,7 @@ import (
 	"backend/internal/middleware"
 	"backend/internal/profilepicture"
 	"backend/internal/shardtx"
+	"backend/internal/uploadkey"
 )
 
 const pictureUploadOperation = "hub:profile:upload-picture"
@@ -73,10 +72,8 @@ func UploadPicture(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.HubIdentityFromContext(r.Context())
-		digest := pictureRequestDigest(contentType, source)
-		// A keyed, UUID-shaped identifier lets a retry recover the same staged
-		// object after a crash without exposing a guessable storage key.
-		objectID := pictureObjectID(
+		digest := uploadkey.RequestDigest(string(contentType), source)
+		objectID := uploadkey.ObjectID(
 			s.CredentialSubkey("picture-object-id"), identity.UserDID, key,
 		)
 		replay, apiProblem, err := preparePictureUpload(
@@ -325,28 +322,4 @@ func entitledPicturePlans() []string {
 
 func pictureLockID(did pgtype.UUID, key common.IdempotencyKey) string {
 	return pictureUploadOperation + ":" + dbvalue.FormatUUID(did) + ":" + string(key)
-}
-
-func pictureRequestDigest(contentType profilespec.PictureContentType, source []byte) [32]byte {
-	hash := sha256.New()
-	_, _ = hash.Write([]byte(contentType))
-	_, _ = hash.Write([]byte{0})
-	_, _ = hash.Write(source)
-	var digest [32]byte
-	copy(digest[:], hash.Sum(nil))
-	return digest
-}
-
-func pictureObjectID(secret [32]byte, did pgtype.UUID, key common.IdempotencyKey) pgtype.UUID {
-	mac := hmac.New(sha256.New, secret[:])
-	_, _ = mac.Write(did.Bytes[:])
-	_, _ = mac.Write([]byte{0})
-	_, _ = mac.Write([]byte(key))
-	sum := mac.Sum(nil)
-	var id pgtype.UUID
-	copy(id.Bytes[:], sum[:16])
-	id.Bytes[6] = (id.Bytes[6] & 0x0f) | 0x40
-	id.Bytes[8] = (id.Bytes[8] & 0x3f) | 0x80
-	id.Valid = true
-	return id
 }

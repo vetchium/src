@@ -65,6 +65,9 @@ type Worker struct {
 	logoStore                         LogoStore
 	logoQueries                       logoDeletionQueries
 	logoWrite                         shardWrite[logoDeletionQueries]
+	articleImageStore                 ArticleImageStore
+	articleImageQueries               articleImageDeletionQueries
+	articleImageWrite                 shardWrite[articleImageDeletionQueries]
 	offerLetterStore                  OfferLetterStore
 	offerLetterQueries                offerLetterDeletionQueries
 	offerLetterWrite                  shardWrite[offerLetterDeletionQueries]
@@ -138,6 +141,8 @@ func New(
 		pictureWrite:                      poolWrite[pictureDeletionQueries](db),
 		logoQueries:                       queries,
 		logoWrite:                         poolWrite[logoDeletionQueries](db),
+		articleImageQueries:               queries,
+		articleImageWrite:                 poolWrite[articleImageDeletionQueries](db),
 		offerLetterQueries:                queries,
 		offerLetterWrite:                  poolWrite[offerLetterDeletionQueries](db),
 		offerExpiryDB:                     db,

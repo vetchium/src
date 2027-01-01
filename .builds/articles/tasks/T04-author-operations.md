@@ -70,3 +70,7 @@ later publish uses `SetHubArticlePostLive`. A duplicate slug is the unique
 violation of `hub_articles_author_slug_idx`. `InsertHubArticle` reports
 `inserted_rows`, `limit_reached`, and `user_active`. The database has no length
 checks for titles, texts, or slugs.
+From T03: `handlers/hub/articles` exists with `entitledPlans` and
+`planRequired` in `upload_image.go`. Sign image URLs with
+`s.ArticleImages.SignArticleImageGet` (one hour); read the named images with
+`ListActiveHubArticleImages`.

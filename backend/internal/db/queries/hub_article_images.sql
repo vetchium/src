@@ -5,7 +5,7 @@
 -- Stages an upload (ART-IMG-006). The statement counts the author's unused
 -- and staged images and inserts only below cap_limit (ART-LIM-001), with no
 -- lock. Zero inserted rows means the limit is reached (limit_reached) or the
--- user is not active or not entitled.
+-- user is not active or not entitled (plan_entitled).
 -- name: StageHubArticleImage :one
 WITH unused AS (
     SELECT count(*)::bigint AS images
@@ -43,7 +43,12 @@ WITH unused AS (
 SELECT (SELECT count(*) FROM inserted)::bigint AS inserted_rows,
     (SELECT count(*) FROM audit)::bigint AS audit_rows,
     ((SELECT unused.images FROM unused)
-        >= sqlc.arg(cap_limit)::bigint)::boolean AS limit_reached;
+        >= sqlc.arg(cap_limit)::bigint)::boolean AS limit_reached,
+    EXISTS (
+        SELECT 1 FROM vetchium.hub_users AS a
+        WHERE a.hub_user_did = sqlc.arg(hub_user_did)
+          AND a.hub_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[])
+    )::boolean AS plan_entitled;
 
 -- The staged or stored image of a retried upload, locked.
 -- name: GetHubArticleImageUpload :one

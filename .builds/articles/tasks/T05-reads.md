@@ -63,3 +63,6 @@ no kind filter on `ListHubPostsByAuthor`). `GetHubPostsByIDs` and
 `GetHubLivePostsByIDs` already return Article posts, with a NULL body; cards
 come from `GetHubArticleCards`. `articles/get` uses
 `GetHubPublishedArticleBySlug`, then `GetHubPostsByIDs`.
+From T03: `hubruntime.Server.ArticleImages` is set in `cmd/hub-api` only.
+`cmd/mesh-api` must set it (its `objectstorage` client is `pictures`) before it
+signs Article image URLs.

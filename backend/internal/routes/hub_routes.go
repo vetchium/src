@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	hubapplications "backend/handlers/hub/applications"
+	hubarticles "backend/handlers/hub/articles"
 	hubauth "backend/handlers/hub/auth"
 	hubblocks "backend/handlers/hub/blocks"
 	hubfollows "backend/handlers/hub/follows"
@@ -201,6 +202,8 @@ func RegisterHubRoutes(mux *http.ServeMux, s *hubruntime.Server) {
 		hubAuth(hubprofile.RemovePicture(s)))
 	mux.Handle("POST /api/hub/profile/picture/upload",
 		hubAuth(hubprofile.UploadPicture(s)))
+	mux.Handle("POST /api/hub/articles/upload-image",
+		hubAuth(hubarticles.UploadImage(s)))
 	mux.Handle("GET /api/hub/profile/alias/state",
 		hubAuth(hubprofile.AliasState(s)))
 	mux.Handle("POST /api/hub/profile/alias/set",

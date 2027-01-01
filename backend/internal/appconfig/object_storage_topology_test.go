@@ -231,7 +231,7 @@ func checkMediaRoute(t *testing.T, path, host, upstream string) {
 	router := dynamic.HTTP.Routers["media"]
 	for _, required := range []string{
 		"Host(`" + host + "`)", "(Method(`GET`) || Method(`HEAD`))",
-		"PathRegexp(`^/(hub-profile-pictures|org-logos|org-offer-letters)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)",
+		"PathRegexp(`^/(hub-profile-pictures|org-logos|org-offer-letters|hub-article-images)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)",
 	} {
 		if !strings.Contains(router.Rule, required) {
 			t.Errorf("%s media rule lacks %s", path, required)
