@@ -571,3 +571,15 @@ export async function expectRepeat(
   expect(response.headers()["cache-control"]).toBe("no-store");
   return (await response.json()) as RepeatPostResponse;
 }
+
+/** A post with words: every kind but an Article. */
+export type TextPost = Post & { body: string };
+
+export async function expectTextPost(
+  response: APIResponse,
+  status: number,
+): Promise<TextPost> {
+  const post = await expectPost(response, status);
+  expect(post.body).toBeDefined();
+  return post as TextPost;
+}

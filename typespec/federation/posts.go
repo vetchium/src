@@ -77,6 +77,9 @@ type HubPostReplyRegisterResult struct {
 	// ReplyToHandle is the stored handle of the answered sub-reply's author
 	// (PST-RPL-017).
 	ReplyToHandle *hub.HubHandle `json:"reply_to_handle,omitempty"`
+	// OnArticle says the post is an Article, whose replies have no age limit
+	// (ART-RET-002).
+	OnArticle bool `json:"on_article"`
 }
 
 // HubReplyEditedKind is the event the reply author's tenant enqueues for the

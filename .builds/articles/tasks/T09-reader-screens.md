@@ -46,3 +46,7 @@ and at 1280 px, in both themes.
 - Each click path in the "Hub portal" table works for a Free and a Silver user.
 
 ## Carried over
+From T01: `Post.body` is optional and `Post.article` carries the card.
+`PostCard`, `PostEmbed`, and `PostPage`'s editor render nothing for kind
+`article` yet. `ArticleImage` and `ArticleCard` are in
+`typespec/hub/posts/article_card`.

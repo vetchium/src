@@ -45,12 +45,14 @@ import { useMyInfoQuery } from "../features/profile/queries";
 function EditForm({ post, onDone }: { post: Post; onDone: () => void }) {
   const { t } = useTranslation();
   const edit = useEditPostMutation();
-  const [body, setBody] = useState(post.body);
+  // An Article has no body and is not edited here.
+  const original = post.body ?? "";
+  const [body, setBody] = useState(original);
   const [tags, setTags] = useState<string[]>(post.tags ?? []);
   const size = [...body].length;
   const savedTags = post.tags ?? [];
   useUnsavedChangesGuard(
-    body !== post.body ||
+    body !== original ||
       tags.length !== savedTags.length ||
       tags.some((tag, index) => tag !== savedTags[index]),
   );

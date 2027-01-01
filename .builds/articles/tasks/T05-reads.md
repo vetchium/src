@@ -56,3 +56,5 @@ over the mesh.
 - No list read selects `hub_article_versions.body`.
 
 ## Carried over
+From T01: `ListPostsRequest.Kind` and `MeshListPostsRequest.Kind` are validated
+(`article` only), but `posts/list` and `/api/mesh/posts/list` still ignore them.

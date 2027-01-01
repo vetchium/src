@@ -29,6 +29,7 @@ type MeshListPostsRequest struct {
 	OwnerHubUserDID  hub.HubUserDID        `json:"owner_hub_user_did"`
 	ViewerHubUserDID hub.HubUserDID        `json:"viewer_hub_user_did"`
 	ViewerHandle     hub.HubHandle         `json:"viewer_handle"`
+	Kind             *PostKind             `json:"kind,omitempty"`
 	PaginationKey    *common.PaginationKey `json:"pagination_key,omitempty"`
 	Limit            *int32                `json:"limit,omitempty"`
 }
@@ -49,6 +50,9 @@ func (r MeshListPostsRequest) Validate() []string {
 	}
 	if !hub.IsHubHandle(r.ViewerHandle) {
 		fields = append(fields, "viewer_handle")
+	}
+	if !ValidListKind(r.Kind) {
+		fields = append(fields, "kind")
 	}
 	return append(fields, ValidPage(r.PaginationKey, r.Limit)...)
 }

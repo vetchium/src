@@ -188,6 +188,23 @@ func TestListAndGetRequests(t *testing.T) {
 	if !reflect.DeepEqual(got, []string{"owner", "pagination_key"}) {
 		t.Fatalf("bad list: %v", got)
 	}
+	article, other := KindArticle, KindPost
+	filtered := ListPostsRequest{Owner: "abcde000-123456789ab", Kind: &article}
+	if got := filtered.Validate(); len(got) != 0 {
+		t.Fatalf("article filter: %v", got)
+	}
+	filtered.Kind = &other
+	if got := filtered.Validate(); !reflect.DeepEqual(got, []string{"kind"}) {
+		t.Fatalf("post filter: %v", got)
+	}
+	mesh := MeshListPostsRequest{
+		OwnerHubUserDID:  "01987aef-1234-7abc-8abc-123456789abc",
+		ViewerHubUserDID: "01987aef-1234-7abc-8abc-123456789abc",
+		ViewerHandle:     "abcde000-123456789ab", Kind: &other,
+	}
+	if got := mesh.Validate(); !reflect.DeepEqual(got, []string{"kind"}) {
+		t.Fatalf("mesh post filter: %v", got)
+	}
 	if got := (GetPostRequest{Owner: "abcde000-123456789ab", PostID: validID}).Validate(); len(got) != 0 {
 		t.Fatalf("get: %v", got)
 	}

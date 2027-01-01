@@ -35,6 +35,10 @@ model MeshListPostsRequest {
   owner_hub_user_did: Vetchium.Hub.HubUserDID;
   viewer_hub_user_did: Vetchium.Hub.HubUserDID;
   viewer_handle: Vetchium.Hub.HubHandle;
+
+  /** As `kind` of `list` (ART-RD-006). */
+  kind?: PostKind.Article;
+
   pagination_key?: Vetchium.PaginationKey;
 
   /** Default 20. */

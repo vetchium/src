@@ -1,14 +1,14 @@
 # Articles build progress
 
 branch: articles
-current: T01
+current: T02
 phase: implement
 
 ## Tasks
 
 ### M1 Contract and storage
 
-T01 todo Contracts: Declare Hub Articles and the Article kind of a post
+T01 done Contracts: Declare Hub Articles and the Article kind of a post
 T02 todo Database: Store Articles, versions, and image references
 T03 todo Hub API: Upload Article images and delete the unused ones
 

@@ -11,9 +11,11 @@ import {
   expectNoContent,
   expectPost,
   expectQuotes,
+  expectTextPost,
   HubPostsAPI,
   HubQuotesAPI,
   routeTestKeys,
+  type TextPost,
 } from "../lib/hub-posts.ts";
 import { login } from "../lib/hub-signup.ts";
 import { loginOrg, OrgsAPI } from "../lib/orgs-api.ts";
@@ -71,13 +73,17 @@ async function upgrade(s: Session): Promise<void> {
   expect(response.status(), await response.text()).toBe(200);
 }
 
-async function createPost(s: Session, body: string): Promise<Post> {
-  return expectPost(await s.posts.create({ body }, s), 201);
+async function createPost(s: Session, body: string): Promise<TextPost> {
+  return expectTextPost(await s.posts.create({ body }, s), 201);
 }
 
 /** Quotes `target` as `s` through the API. */
-async function quoteOf(s: Session, target: Post, body: string): Promise<Post> {
-  return expectPost(
+async function quoteOf(
+  s: Session,
+  target: Post,
+  body: string,
+): Promise<TextPost> {
+  return expectTextPost(
     await s.quotes.create(
       {
         target: {

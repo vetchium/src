@@ -71,6 +71,9 @@
     "./hub/posts/repeats": "./hub/posts/repeats.ts",
     "./hub/posts/replies": "./hub/posts/replies.ts",
     "./hub/posts/timeline": "./hub/posts/timeline.ts",
+    "./hub/posts/article_card": "./hub/posts/article_card.ts",
+    "./hub/articles/articles": "./hub/articles/articles.ts",
+    "./hub/articles/mesh": "./hub/articles/mesh.ts",
     "./hub/profile/cards": "./hub/profile/cards.ts",
     "./hub/types": "./hub/types.ts",
     "./hub/users/profile": "./hub/users/profile.ts",
@@ -107,6 +110,7 @@
     "./problem/global-coordinator/authentication": "./problem/global-coordinator/authentication.ts",
     "./problem/global-coordinator/directory": "./problem/global-coordinator/directory.ts",
     "./problem/hub/applications": "./problem/hub/applications.ts",
+    "./problem/hub/articles": "./problem/hub/articles.ts",
     "./problem/hub/authentication": "./problem/hub/authentication.ts",
     "./problem/hub/email": "./problem/hub/email.ts",
     "./problem/hub/operations": "./problem/hub/operations.ts",
@@ -173,7 +177,7 @@
     "format:check": "biome check --config-path=../biome.json .",
     "test:contract-files": "node --test scripts/check-contract-files.test.mjs",
     "test:openapi": "node --experimental-strip-types --test scripts/openapi-extensions.test.ts",
-    "test:ts": "node --experimental-strip-types --test admin/*.test.ts common/*.test.ts directory/*.test.ts federation/*.test.ts hub/*.test.ts hub/applications/*.test.ts hub/blocks/*.test.ts hub/follows/*.test.ts hub/operations/*.test.ts hub/posts/*.test.ts hub/profile/*.test.ts orgs/*.test.ts orgs/operations/*.test.ts",
+    "test:ts": "node --experimental-strip-types --test admin/*.test.ts common/*.test.ts directory/*.test.ts federation/*.test.ts hub/*.test.ts hub/applications/*.test.ts hub/articles/*.test.ts hub/blocks/*.test.ts hub/follows/*.test.ts hub/operations/*.test.ts hub/posts/*.test.ts hub/profile/*.test.ts orgs/*.test.ts orgs/operations/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

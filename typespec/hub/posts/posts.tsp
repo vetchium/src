@@ -13,6 +13,7 @@ import "../../problem/hub/profile.tsp";
 import "../../problem/hub/subscriptions.tsp";
 import "../types.tsp";
 import "../profile/public.tsp";
+import "./article_card.tsp";
 import "./quotes.tsp";
 import "./repeats.tsp";
 
@@ -31,6 +32,7 @@ scalar PostBody extends string;
 enum PostKind {
   Post: "post",
   Quote: "quote",
+  Article: "article",
 }
 
 /** The owner card fields come from the owner's tenant at read time. */
@@ -49,7 +51,13 @@ model EmbeddedPost {
   post_id: PostID;
   owner: PostOwner;
   kind: PostKind;
-  body: PostBody;
+
+  /** Absent only when `kind` is `article` (ART-RD-002). */
+  body?: PostBody;
+
+  /** Present only when `kind` is `article`. */
+  article?: ArticleCard;
+
   allow_replies: boolean;
 
   /** Omitted when none (PST-TAG-001). */
@@ -61,6 +69,7 @@ model EmbeddedPost {
 
   /** Live Repeats of this post, counted in the owner's tenant (PST-RPT-008). */
   repeat_count: int32;
+
   revision: int32;
   edited: boolean;
   created_at: utcDateTime;
@@ -130,6 +139,10 @@ model SetPostRepliesRequest {
 
 model ListPostsRequest {
   owner: Vetchium.Hub.Profile.ProfileAddress;
+
+  /** Lists only the owner's Articles, with no Repeats (ART-RD-006). */
+  kind?: PostKind.Article;
+
   pagination_key?: Vetchium.PaginationKey;
 
   /** Default 20. */

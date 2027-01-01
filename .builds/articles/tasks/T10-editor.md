@@ -51,3 +51,5 @@ unpublish, and delete an Article at 390 px and at 1280 px, in both themes.
   typing.
 
 ## Carried over
+From T01: `suggestSlug` returns "" for a title with no letter or digit; the
+Publish dialog must then let the author type a slug.

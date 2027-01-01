@@ -66,7 +66,8 @@ type EmbeddedPost struct {
 	PostID       PostID                 `json:"post_id"`
 	Owner        PostOwner              `json:"owner"`
 	Kind         PostKind               `json:"kind"`
-	Body         string                 `json:"body"`
+	Body         string                 `json:"body,omitempty"`
+	Article      *ArticleCard           `json:"article,omitempty"`
 	AllowReplies bool                   `json:"allow_replies"`
 	Tags         []common.OpeningTagOID `json:"tags,omitempty"`
 	ReplyCount   int32                  `json:"reply_count"`
@@ -85,6 +86,7 @@ type EmbeddedPost struct {
 func (p Post) Embedded() EmbeddedPost {
 	return EmbeddedPost{
 		PostID: p.PostID, Owner: p.Owner, Kind: p.Kind, Body: p.Body,
+		Article:      p.Article,
 		AllowReplies: p.AllowReplies, Tags: p.Tags,
 		ReplyCount: p.ReplyCount, QuoteCount: p.QuoteCount, RepeatCount: p.RepeatCount,
 		Revision: p.Revision, Edited: p.Edited, CreatedAt: p.CreatedAt,
