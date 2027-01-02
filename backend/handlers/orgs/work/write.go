@@ -125,6 +125,7 @@ var refusals = []problem.Details{
 	orgsproblem.InterviewStateConflictError,
 	orgsproblem.InterviewFeedbackExistsError,
 	orgsproblem.PermissionRequiredError,
+	orgsproblem.OpeningHiddenError,
 	problem.ValidationFailedError,
 }
 

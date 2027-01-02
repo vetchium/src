@@ -446,7 +446,8 @@ transition takes or returns one.
   or `ideal_job_text`, never suggestions, the home tenant's own results, or a
   failure. An entry holds no viewer data. `hubAPIServer.openingSearchCache`
   sets `ttl` (default `5m`, at most `7m`) and `maxBytes` (default 33554432);
-  the oldest entries go first. A closed Opening can stay listed for that time.
+  the oldest entries go first. A closed or hidden Opening can stay listed for
+  that time.
   Logo links are signed for 15 minutes so that they outlive an entry twice.
 - **OPN-SRCH-009** hub-ui `/openings`, with a navigation entry "Openings"
   after Home, offers every OPN-SRCH-004 filter: a keyword box; no region

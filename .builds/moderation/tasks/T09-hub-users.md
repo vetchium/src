@@ -62,6 +62,13 @@ From T01: `hubproblem.HubUserDisabledDetails` adds `reason_code` and
 what `login.go` returns. The event is `federation.HubAccountModeratedPayload`
 with aggregate `hub_account_moderation`.
 
+From T08: a new problem that crosses tenants as a command refusal must also be
+in the initiator's pass-on list (`handlers/orgs/work/write.go`,
+`handlers/hub/applications`), or the browser gets 500. A handler integration
+test does not see this; a Playwright test across regions does. The shared
+volumes of the CI stack keep an old schema after an edit of
+`00001_init.sql`: recreate them before the specs.
+
 From T02: `hub_suspended_accounts` is keyed by (`hub_user_did`, receiving
 `country_shard_id`), with `handle`, `account_country_shard_id`, `suspended`, and
 `version`. It has no foreign key; decide what `hub-account-deleted` does to it.

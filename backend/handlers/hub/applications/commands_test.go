@@ -25,6 +25,13 @@ func TestStoredRejectionsMapOnlyToDeclaredHubProblems(t *testing.T) {
 			hubproblem.ReferralAgencyNotEligibleError.Type: hubproblem.ReferralAgencyNotEligibleError.Type,
 			federationproblem.AuthorityNotFoundError.Type:  hubproblem.OrgNotFoundError.Type,
 		}},
+		// The applicant's offer, interview, and consent answers.
+		{"answer", offerRejections, map[string]string{
+			hubproblem.ApplicationNotFoundError.Type:      hubproblem.ApplicationNotFoundError.Type,
+			hubproblem.ApplicationStateConflictError.Type: hubproblem.ApplicationStateConflictError.Type,
+			hubproblem.OpeningHiddenError.Type:            hubproblem.OpeningHiddenError.Type,
+			federationproblem.AuthorityNotFoundError.Type: hubproblem.ApplicationNotFoundError.Type,
+		}},
 		{"withdraw", withdrawRejections, map[string]string{
 			hubproblem.ApplicationNotFoundError.Type:      hubproblem.ApplicationNotFoundError.Type,
 			hubproblem.ApplicationStateConflictError.Type: hubproblem.ApplicationStateConflictError.Type,

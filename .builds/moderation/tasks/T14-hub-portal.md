@@ -42,3 +42,8 @@ and in both themes.
 - Each Hub click path of MOD "Portals" works on the dev stack.
 
 ## Carried over
+
+From T08: an applicant's offer, interview, and consent answers can return
+`hub-opening-hidden`. A hidden Opening can stay in another region's cached
+search results until the cache entry ends (OPN-SRCH-018), while its detail is
+already not found. Reading a hidden Article answers `hub-post-not-found`.

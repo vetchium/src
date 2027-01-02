@@ -38,3 +38,6 @@ four exemplar spec files. Milestone checks: `make sql-check`,
 
 From T05: use `playwright/lib/moderation.ts` (`AdminModerationAPI`,
 `HubReportsAPI`, `seedAuthor`, the case cleanups).
+
+From T08: `expectDecided` and `AdminModerationAPI.version`, `hideCase`,
+`restoreCase`, and `deleteCase` are in the same file.

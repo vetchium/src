@@ -255,6 +255,51 @@ export class AdminModerationAPI {
     return (await response.json()) as ModerationCase;
   }
 
+  /** The version a decision on the case has to send now. */
+  async version(caseID: string, moderator: Moderator): Promise<number> {
+    return (await this.getCase({ case_id: caseID }, moderator)).version;
+  }
+
+  async hideCase(
+    caseID: string,
+    moderator: Moderator,
+    fields: Partial<ModerationDecisionRequest> = {},
+  ): Promise<void> {
+    await expectDecided(
+      await this.hide(
+        {
+          case_id: caseID,
+          version: await this.version(caseID, moderator),
+          reason_code: "V102",
+          ...fields,
+        },
+        moderator.token,
+      ),
+    );
+  }
+
+  async restoreCase(caseID: string, moderator: Moderator): Promise<void> {
+    await expectDecided(
+      await this.restore(
+        { case_id: caseID, version: await this.version(caseID, moderator) },
+        moderator.token,
+      ),
+    );
+  }
+
+  async deleteCase(caseID: string, moderator: Moderator): Promise<void> {
+    await expectDecided(
+      await this.remove(
+        {
+          case_id: caseID,
+          version: await this.version(caseID, moderator),
+          reason_code: "V401",
+        },
+        moderator.token,
+      ),
+    );
+  }
+
   async getCase(
     body: GetModerationCaseRequest,
     moderator: Moderator,
@@ -308,6 +353,12 @@ export class AdminModerationAPI {
     expect(response.headers()["cache-control"]).toBe("no-store");
     return (await response.json()) as CountModerationCasesResponse;
   }
+}
+
+/** Asserts that a decision was made. */
+export async function expectDecided(response: APIResponse): Promise<void> {
+  expect(response.status(), await response.text()).toBe(204);
+  expect(response.headers()["cache-control"]).toBe("no-store");
 }
 
 /** A user who may write posts and Articles. usa1 sells no paid plan, so the
