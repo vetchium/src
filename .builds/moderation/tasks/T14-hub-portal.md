@@ -55,3 +55,12 @@ Stellenanzeige`, and `நீக்கப்பட்ட வேலை வாய�
 From T19: moderation emails link to `/u/<handle>/posts/<id>` (also an Article),
 to the reply's permalink, and to `/articles/<id>/edit` for an unpublished
 Article. Each of these pages must show the label of a hidden item.
+
+From T13: `@vetchium/portal-ui/moderation` has `ReasonCodeSelect` (pass
+`moderationReportReasonCodes` and `{code, group}` names from the portal's
+translations), `reasonText(code, name)`, and `reasonsByGroup`. The Admin
+translations of the reason names and groups are under `moderation.reasons` and
+`moderation.reasonGroups` of `admin-ui/src/i18n/locales`; use the same words.
+The Article Markdown component is now `@vetchium/portal-ui/articles` (also
+`useImageRenewal`); `hub-ui/src/features/articles/ArticleMarkdown.tsx` only
+gives it the translations.

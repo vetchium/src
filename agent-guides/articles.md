@@ -223,8 +223,9 @@ last two states: only the author reads it, and every write but `delete` is
 
 ## Markdown
 
-- **ART-MD-001** Store the Markdown source. Render it in one hub-ui component
-  for the page, the cards, and the editor preview, with `react-markdown`,
+- **ART-MD-001** Store the Markdown source. Render it in one `portal-ui`
+  component for the page, the cards, the editor preview, and the Admin
+  moderation case page, with `react-markdown`,
   `remark-gfm`, `remark-math`, `rehype-katex`, `rehype-highlight`, and
   `mermaid`. Never add `rehype-raw`.
 - **ART-MD-002** Show raw HTML as nothing. Render a link only when it passes

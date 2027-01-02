@@ -1,3 +1,4 @@
+import { useImageRenewal } from "@vetchium/portal-ui/articles";
 import { useDateTimeFormat } from "@vetchium/portal-ui/date-time";
 import { Alert, Breadcrumb, Flex, Skeleton, Typography, theme } from "antd";
 import { useState } from "react";
@@ -13,7 +14,6 @@ import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { DotList } from "../components/common/DotList";
 import { NoIndex } from "../components/common/NoIndex";
 import { ArticleMarkdown } from "../features/articles/ArticleMarkdown";
-import { useImageRenewal } from "../features/articles/imageRenewal";
 import { articleEditPath } from "../features/articles/paths";
 import { useArticleQuery } from "../features/articles/queries";
 import { PostNames } from "../features/posts/names";

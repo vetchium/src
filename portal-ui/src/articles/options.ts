@@ -5,6 +5,7 @@ import { type ComponentType, createElement, type ReactNode } from "react";
 import type { Components, Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { inactiveLink } from "../inactive-link.ts";
 import {
   articleImageID,
   footnotePrefix,
@@ -41,6 +42,9 @@ export interface ArticleMarkdownSettings {
     taskDone: string;
     taskOpen: string;
   };
+  /** Links to other places show their address and cannot be followed. Links
+   * within the text, such as footnotes, still work. */
+  linksInactive?: boolean;
   /** rehype-katex, once the text needs it and it has loaded. */
   katex?: Pluggable;
   /** rehype-highlight, once the text needs it and it has loaded. */
@@ -108,6 +112,7 @@ export function articleMarkdownOptions({
   idPrefix,
   parts,
   labels,
+  linksInactive,
   katex,
   highlight,
   errorColor,
@@ -146,6 +151,7 @@ export function articleMarkdownOptions({
       }
       const url = href ? safeArticleLinkURL(href) : undefined;
       if (!url) return children;
+      if (linksInactive) return inactiveLink(url, children);
       return createElement(
         "a",
         {

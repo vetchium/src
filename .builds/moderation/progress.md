@@ -1,7 +1,7 @@
 # Moderation build progress
 
 branch: moderation
-current: T13
+current: T14
 phase: implement
 
 ## Tasks
@@ -34,7 +34,7 @@ T19 done Workers: Name the item in moderation emails
 
 ### M5 Portals
 
-T13 todo Admin portal: Work through moderation cases
+T13 done Admin portal: Work through moderation cases
 T14 todo Hub portal: Report items and show moderation labels
 T15 todo Orgs portal: Show hidden Openings and the suspension
 T16 todo Playwright: Cover the moderation screens

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { APIError, getProblemType } from "@vetchium/portal-ui/api";
+import { useImageRenewal } from "@vetchium/portal-ui/articles";
 import { useDateTimeFormat } from "@vetchium/portal-ui/date-time";
 import { SidePanel } from "@vetchium/portal-ui/shell";
 import { useUnsavedChangesGuard } from "@vetchium/portal-ui/unsaved-changes";
@@ -56,7 +57,6 @@ import {
   type WorkingCopy,
 } from "./autosave";
 import { ConflictDialog, NotSaved, SlugDialog } from "./EditorDialogs";
-import { useImageRenewal } from "./imageRenewal";
 import { MarkdownToolbar } from "./MarkdownToolbar";
 import { type MarkdownAction, markdownEdit } from "./markdownEdit";
 import { articlePath } from "./paths";

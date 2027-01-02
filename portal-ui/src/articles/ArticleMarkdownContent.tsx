@@ -1,14 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { theme } from "antd";
 import { type CSSProperties, memo, useMemo } from "react";
-import { useTranslation } from "react-i18next";
 import Markdown from "react-markdown";
-import { ArticleImage, ArticleImagesContext } from "./ArticleImage";
-import type { ArticleMarkdownProps } from "./ArticleMarkdown";
-import { CodeBlock } from "./CodeBlock";
-import { MermaidDiagram } from "./MermaidDiagram";
-import { markdownFeatures } from "./markdown";
-import { articleMarkdownOptions } from "./options";
+import { ArticleImage, ArticleTextContext } from "./ArticleImage.tsx";
+import type { ArticleMarkdownProps } from "./ArticleMarkdown.tsx";
+import { CodeBlock } from "./CodeBlock.tsx";
+import { MermaidDiagram } from "./MermaidDiagram.tsx";
+import { markdownFeatures } from "./markdown.ts";
+import { articleMarkdownOptions } from "./options.ts";
 
 const parts = {
   image: ArticleImage,
@@ -26,17 +25,18 @@ const forever = {
 const ParsedText = memo(function ParsedText({
   source,
   idPrefix,
-}: {
-  source: string;
-  idPrefix: string;
-}) {
-  const { t } = useTranslation();
+  labels,
+  linksInactive,
+}: Pick<
+  ArticleMarkdownProps,
+  "source" | "idPrefix" | "labels" | "linksInactive"
+>) {
   const { token } = theme.useToken();
   const features = useMemo(() => markdownFeatures(source), [source]);
   const katex = useQuery({
     queryKey: ["article-markdown", "katex"],
     queryFn: async () => ({
-      plugin: (await import("./katexPlugin")).default,
+      plugin: (await import("./katexPlugin.ts")).default,
     }),
     enabled: features.math,
     ...forever,
@@ -52,12 +52,8 @@ const ParsedText = memo(function ParsedText({
   const options = articleMarkdownOptions({
     idPrefix,
     parts,
-    labels: {
-      footnotes: t("articles.footnotes"),
-      footnoteBack: (reference) => t("articles.footnoteBack", { reference }),
-      taskDone: t("articles.taskDone"),
-      taskOpen: t("articles.taskOpen"),
-    },
+    labels,
+    linksInactive,
     katex: features.math ? (katex.data?.plugin as never) : undefined,
     highlight: features.code ? (highlight.data?.plugin as never) : undefined,
     errorColor: token.colorError,
@@ -69,10 +65,12 @@ export default function ArticleMarkdownContent({
   source,
   images,
   idPrefix,
+  labels,
+  linksInactive,
   onImageError,
 }: ArticleMarkdownProps) {
   const { token } = theme.useToken();
-  // ART-MD-008: the code colors of styles.css come from the theme's tokens.
+  // ART-MD-008: the code colors of articles.css come from the theme's tokens.
   const colors = {
     "--article-muted": token.colorTextSecondary,
     "--article-keyword": token.colorPrimaryText,
@@ -84,14 +82,19 @@ export default function ArticleMarkdownContent({
     color: token.colorText,
   } as CSSProperties;
   const context = useMemo(
-    () => ({ images, onImageError }),
-    [images, onImageError],
+    () => ({ images, labels, onImageError }),
+    [images, labels, onImageError],
   );
   return (
-    <ArticleImagesContext value={context}>
+    <ArticleTextContext value={context}>
       <div className="article-markdown" style={colors}>
-        <ParsedText idPrefix={idPrefix} source={source} />
+        <ParsedText
+          idPrefix={idPrefix}
+          labels={labels}
+          linksInactive={linksInactive}
+          source={source}
+        />
       </div>
-    </ArticleImagesContext>
+    </ArticleTextContext>
   );
 }

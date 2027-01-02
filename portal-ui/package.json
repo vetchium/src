@@ -9,6 +9,8 @@
   "exports": {
     "./account-lookup": "./src/account-lookup.ts",
     "./api": "./src/api.ts",
+    "./articles": "./src/articles/index.ts",
+    "./articles.css": "./src/articles/articles.css",
     "./auth": "./src/auth.tsx",
     "./check-email": "./src/check-email.tsx",
     "./data-location": "./src/data-location.tsx",
@@ -20,6 +22,7 @@
     "./inbox": "./src/inbox.tsx",
     "./localization": "./src/localization.ts",
     "./localized": "./src/localized.tsx",
+    "./moderation": "./src/moderation/index.ts",
     "./navigation": "./src/navigation.ts",
     "./openings": "./src/openings/index.ts",
     "./opening-tags": "./src/opening-tags/index.ts",
@@ -50,12 +53,38 @@
     "@tanstack/react-query": "5.101.4",
     "antd": "6.6.0",
     "i18next": "26.3.6",
+    "katex": "0.18.11",
+    "mermaid": "12.4.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-i18next": "17.0.11",
     "react-markdown": "10.1.0",
     "react-router": "8.5.3",
+    "rehype-highlight": "7.0.2",
+    "rehype-katex": "7.0.1",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
     "typespec": "0.1.0"
+  },
+  "peerDependenciesMeta": {
+    "katex": {
+      "optional": true
+    },
+    "mermaid": {
+      "optional": true
+    },
+    "rehype-highlight": {
+      "optional": true
+    },
+    "rehype-katex": {
+      "optional": true
+    },
+    "remark-gfm": {
+      "optional": true
+    },
+    "remark-math": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@ant-design/icons": "6.3.2",
@@ -66,18 +95,27 @@
     "@types/react-dom": "19.2.4",
     "antd": "6.6.0",
     "i18next": "26.3.6",
+    "katex": "0.18.11",
+    "mermaid": "12.4.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-i18next": "17.0.11",
     "react-markdown": "10.1.0",
     "react-router": "8.5.3",
+    "rehype-highlight": "7.0.2",
+    "rehype-katex": "7.0.1",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
     "typescript": "7.0.2",
     "typespec": "file:../typespec"
+  },
+  "overrides": {
+    "katex": "$katex"
   },
   "scripts": {
     "format": "biome check --write --config-path=../biome.json .",
     "format:check": "biome check --config-path=../biome.json .",
-    "test": "node --experimental-strip-types --test src/*.test.ts",
+    "test": "node --experimental-strip-types --test 'src/**/*.test.ts'",
     "typecheck": "tsc --noEmit"
   },
   "packageManager": "npm@12.0.2+sha512.b885e890b9418fa1693544d05f53e64f9a73ec194837d4258b15fecdd692347b1dd2a517b1b0cbaf9d31cd8e92c3b70956bd2ecc72833a57b4b3098f5bfa7943"

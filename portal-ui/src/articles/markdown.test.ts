@@ -81,6 +81,24 @@ test("raw HTML renders as nothing", () => {
   }
 });
 
+test("inactive links show their address and footnotes still work", () => {
+  const html = renderToStaticMarkup(
+    createElement(
+      Markdown,
+      articleMarkdownOptions({
+        idPrefix: "a1",
+        parts,
+        labels,
+        linksInactive: true,
+      }),
+      "[my site](https://example.com/offer) and a note.[^1]\n\n[^1]: Note.",
+    ),
+  );
+  assert.ok(!html.includes('href="https://'), html);
+  assert.ok(html.includes('title="https://example.com/offer"'), html);
+  assert.ok(html.includes('href="#'), html);
+});
+
 test("only a website URL becomes a link", () => {
   for (const url of [
     "javascript:alert(1)",

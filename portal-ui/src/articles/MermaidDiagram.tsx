@@ -1,15 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { Spin, theme } from "antd";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
-import { usePreferences } from "../../app/PreferencesContext";
-import { CodeBlock } from "./CodeBlock";
-import { mermaidMayRender, svgSize } from "./markdown";
+import { usePreferences } from "../preferences.tsx";
+import { useArticleText } from "./ArticleImage.tsx";
+import { CodeBlock } from "./CodeBlock.tsx";
+import { mermaidMayRender, svgSize } from "./markdown.ts";
 
 /** A `mermaid` block drawn as an image, which runs no script and loads nothing
  * (ART-MD-005). A diagram that does not parse shows its source (ART-MD-006). */
 export function MermaidDiagram({ source }: { source: string }) {
-  const { t } = useTranslation();
+  const { labels } = useArticleText();
   const { token } = theme.useToken();
   const { themeMode } = usePreferences();
   const [broken, setBroken] = useState<string>();
@@ -27,7 +27,7 @@ export function MermaidDiagram({ source }: { source: string }) {
   const svg = useQuery({
     queryKey: ["article-diagram", source, colors],
     queryFn: async () => {
-      const { renderDiagram } = await import("./mermaidRender");
+      const { renderDiagram } = await import("./mermaidRender.ts");
       return renderDiagram(source, {
         themeVariables: { ...colors, fontSize: `${token.fontSize}px` },
         darkMode: themeMode === "dark",
@@ -50,7 +50,7 @@ export function MermaidDiagram({ source }: { source: string }) {
   return (
     <div className="article-scroll">
       <img
-        alt={t("articles.diagram")}
+        alt={labels.diagram}
         height={size.height}
         onError={() => setBroken(url)}
         src={url}

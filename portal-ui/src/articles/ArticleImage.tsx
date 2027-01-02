@@ -1,12 +1,20 @@
 import { Typography } from "antd";
 import { createContext, useContext } from "react";
-import { useTranslation } from "react-i18next";
 import type { ArticleImage as Image } from "typespec/hub/articles/articles";
+import type { ArticleMarkdownLabels } from "./ArticleMarkdown.tsx";
 
-export const ArticleImagesContext = createContext<{
+/** What the parts of one rendered text share. */
+export const ArticleTextContext = createContext<{
   images: Image[];
+  labels: ArticleMarkdownLabels;
   onImageError?: () => void;
-}>({ images: [] });
+} | null>(null);
+
+export function useArticleText() {
+  const value = useContext(ArticleTextContext);
+  if (value === null) throw new Error("ArticleTextContext is missing");
+  return value;
+}
 
 /** An image of the text. A text names only images of its author; any other
  * source shows as its alt text (ART-IMG-001). */
@@ -17,14 +25,13 @@ export function ArticleImage({
   imageID?: string;
   alt: string;
 }) {
-  const { t } = useTranslation();
-  const { images, onImageError } = useContext(ArticleImagesContext);
+  const { images, labels, onImageError } = useArticleText();
   if (!imageID) return <span>{alt}</span>;
   const image = images.find((candidate) => candidate.image_id === imageID);
   if (!image) {
     return (
       <Typography.Text type="secondary" italic>
-        {t("articles.imageDeleted")}
+        {labels.imageDeleted}
       </Typography.Text>
     );
   }

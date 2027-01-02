@@ -43,3 +43,12 @@ From T12: every read of a suspended user's profile or post list answers
 region. Every Hub read of an `admin_suspended` Org answers `hub-org-not-found`.
 `playwright/api/admin-moderation-hub-users.spec.ts` and
 `admin-moderation-orgs.spec.ts` seed both kinds of suspension.
+
+From T13: the Admin screens are `/moderation` and `/moderation/:caseId`. Path:
+Home, sidebar `Moderation` (badge: open cases), then a count card or the Item
+link. A case without open reports is `closed` and is not in the default list.
+An administrator without `admin:view_moderation` is redirected to `/`. Buttons
+are named `Dismiss reports`, `Hide`, `Restore`, `Delete`, `Suspend`,
+`Reinstate`, `Open case`; the reference field is `Link, handle, or Org domain`.
+A seeded `AdminModerationAPI.moderator` signs in to the portal with
+`sessionStorage` key `vetchium.admin.session-token`.
