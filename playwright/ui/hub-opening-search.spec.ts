@@ -854,6 +854,9 @@ test("j and k move the focus through the results, and the keyword box keeps its 
   const items = page.getByRole("article");
   await expect(items).toHaveCount(3);
 
+  // A search leaves the focus in the keyword box, which keeps its letters.
+  await expect(keyword).toBeFocused();
+  await page.getByRole("heading", { name: "Results" }).click();
   await page.keyboard.press("j");
   await expect(items.nth(0)).toBeFocused();
   await page.keyboard.press("j");
