@@ -8,6 +8,11 @@ import type { PortalLocaleConfiguration } from "./localization";
 import { PendingOperationProvider } from "./pending-operations";
 import { PreferencesProvider, usePreferences } from "./preferences";
 
+// Ant Design's default light card border nearly matches its page background, so
+// card edges disappear. The dark defaults are distinct enough.
+const lightPageTokens = { colorBgLayout: "#f0f0f0" };
+const lightComponentTokens = { Card: { colorBorderSecondary: "#d9d9d9" } };
+
 const reducedMotionQuery = "(prefers-reduced-motion: reduce)";
 
 function subscribeToReducedMotion(onChange: () => void): () => void {
@@ -43,7 +48,12 @@ function ThemedApplication<Locale extends string>({
       theme={{
         algorithm:
           themeMode === "dark" ? theme.darkAlgorithm : theme.defaultAlgorithm,
-        token: { colorPrimary: primaryColor, motion: !reducedMotion },
+        token: {
+          colorPrimary: primaryColor,
+          motion: !reducedMotion,
+          ...(themeMode === "dark" ? {} : lightPageTokens),
+        },
+        components: themeMode === "dark" ? {} : lightComponentTokens,
       }}
     >
       <AntApp>
