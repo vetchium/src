@@ -26,6 +26,7 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/federation/commands"
 	"backend/internal/hubapplications"
+	"backend/internal/orgs/applicationchanges"
 )
 
 // Register adds both answer kinds to registry.
@@ -68,7 +69,7 @@ func answer(
 		return commands.Result{}, err
 	}
 	q := sqlc.New(tx)
-	locked, err := q.LockOrgApplicationForApplicant(ctx,
+	locked, hidden, err := applicationchanges.LockForApplicantAnswer(ctx, q,
 		sqlc.LockOrgApplicationForApplicantParams{
 			OrgDid:            command.Authority.DID,
 			OpeningNumber:     int32(payload.OpeningNumber),
@@ -80,6 +81,9 @@ func answer(
 	}
 	if err != nil {
 		return commands.Result{}, fmt.Errorf("lock application: %w", err)
+	}
+	if hidden {
+		return commands.Rejected(hubproblem.OpeningHiddenError), nil
 	}
 	historyID, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {

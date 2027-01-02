@@ -242,6 +242,21 @@ func problemType(t *testing.T, response commands.Response) string {
 	return strings.TrimPrefix(body.Type, "vetchium-problem-details/")
 }
 
+// The applicant can still leave a hidden Opening (MOD-OPN-004).
+func TestHubWithdrawFromAHiddenOpeningIntegration(t *testing.T) {
+	f := newFixture(t)
+	applicant := newDID(t)
+	f.seed(t, applicant, 1, "offered")
+	if _, err := f.owner.Exec(context.Background(), `UPDATE
+        vetchium.org_openings SET moderation_hidden_at = now()
+        WHERE org_opening_id = $1`, f.openingID); err != nil {
+		t.Fatal(err)
+	}
+	if response := f.withdraw(t, newDID(t), applicant, 1); response.Status != 200 {
+		t.Fatalf("response = %d %s", response.Status, response.Body)
+	}
+}
+
 func TestHubWithdrawFromEveryAllowedStateIntegration(t *testing.T) {
 	f := newFixture(t)
 	for index, state := range []string{

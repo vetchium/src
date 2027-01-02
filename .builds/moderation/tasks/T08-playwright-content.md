@@ -49,3 +49,12 @@ Repeats, and other users' Timelines do not. A hidden reply on a removed post
 becomes `post_removed`. A decision on a case without the needed state answers
 `moderation-state-conflict` (409), a stale version
 `moderation-case-version-conflict`.
+
+From T07: on a hidden or deleted Opening every Org write, and each provider
+write, answers `org-opening-hidden` (409) before its version check; duplicate
+is allowed and withdraw works. The applicant's accept, decline, interview, and
+consent answers give `hub-opening-hidden`, apply gives
+`hub-opening-not-accepting`, the public detail `hub-opening-not-found`. Delete
+sets the live title to `Removed Opening` and `deleted: true`; Hub list rows
+carry `opening_deleted`. Restore moves open offers' `respond_by` and adds the
+history action `offer_deadline_moved` with actor `admin`.

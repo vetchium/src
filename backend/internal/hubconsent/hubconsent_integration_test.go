@@ -378,6 +378,27 @@ func TestHubConsentRefusalsIntegration(t *testing.T) {
 				test.response.Body)
 		}
 	}
+	// A hidden Opening takes no answer (MOD-OPN-004).
+	hide := func(hidden bool) {
+		if _, err := f.owner.Exec(context.Background(), `UPDATE
+            vetchium.org_openings SET moderation_hidden_at =
+                CASE WHEN $2::boolean THEN now() END
+            WHERE org_opening_id = $1`, f.openingID, hidden); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hide(true)
+	for _, kind := range []federationspec.CommandKind{
+		give, federationspec.HubDeclineConsentKind,
+	} {
+		response := f.answer(t, kind, newDID(t), owner, 1, 1)
+		if response.Status != 409 ||
+			problemType(t, response) != "hub-opening-hidden" {
+			t.Errorf("%s on a hidden Opening = %d %s",
+				kind, response.Status, response.Body)
+		}
+	}
+	hide(false)
 	// An offered candidacy may still be asked and may still answer.
 	if response := f.answer(t, give, newDID(t), offered, 5, 1); response.Status != 200 {
 		t.Errorf("offered candidacy: %d %s", response.Status, response.Body)

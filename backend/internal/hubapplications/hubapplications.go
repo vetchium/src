@@ -153,6 +153,9 @@ func NoticeFor(
 		return federationspec.NoticeOfferExtended
 	case sqlc.VetchiumOrgApplicationHistoryActionOfferWithdrawn:
 		return federationspec.NoticeOfferWithdrawn
+	// A restored Opening moves a deadline, which no email announces.
+	case sqlc.VetchiumOrgApplicationHistoryActionOfferDeadlineMoved:
+		return ""
 	default:
 		return federationspec.NoticeStatusChanged
 	}
@@ -196,6 +199,7 @@ func EnqueueNotifiedChanges(
 				OrgDisplayName:    common.DisplayName(row.OrgDisplayName),
 				OpeningNumber:     openings.OpeningNumber(row.OpeningNumber),
 				OpeningTitle:      row.OpeningTitle,
+				OpeningDeleted:    row.OpeningDeleted,
 				ApplicationNumber: orgapplications.ApplicationNumber(row.ApplicationNumber),
 				Status:            status,
 				PendingActions: PendingActions(
@@ -291,8 +295,10 @@ func ReadForApplicant(
 				row.ApplicationState, row.OfferAwaitsAnswer,
 				row.InterviewAwaitsResponse, row.ConsentAwaitsResponse,
 			),
+			OpeningDeleted: row.OpeningDeleted,
 		},
-		Interviews: []hubspec.MyApplicationInterview{},
+		OpeningHidden: row.OpeningHidden,
+		Interviews:    []hubspec.MyApplicationInterview{},
 	}
 	if row.IdealJob != "" {
 		idealJob := hub.IdealJob(row.IdealJob)
@@ -416,6 +422,7 @@ func Project(ctx context.Context, tx pgx.Tx, event events.Event) error {
 			OrgDisplayName:    string(payload.OrgDisplayName),
 			OpeningNumber:     int32(payload.OpeningNumber),
 			OpeningTitle:      payload.OpeningTitle,
+			OpeningDeleted:    payload.OpeningDeleted,
 			ApplicationNumber: int32(payload.ApplicationNumber),
 			HubStatus:         string(payload.Status),
 			PendingActions:    actions,

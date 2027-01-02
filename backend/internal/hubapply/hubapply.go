@@ -67,6 +67,10 @@ func Handle(
 		target.OpeningState != sqlc.VetchiumOrgOpeningStatePublished {
 		return commands.Rejected(hubproblem.OpeningNotAcceptingError), nil
 	}
+	// A hidden Opening takes no application (MOD-OPN-002).
+	if target.Hidden {
+		return commands.Rejected(hubproblem.OpeningNotAcceptingError), nil
+	}
 	encodedQuestions, err := q.GetOrgOpeningLiveQuestions(ctx, target.OrgOpeningID)
 	if err != nil {
 		return commands.Result{}, fmt.Errorf("read live questions: %w", err)

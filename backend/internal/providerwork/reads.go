@@ -211,7 +211,7 @@ func (r Reader) Get(
 
 func jobOf(
 	engagementID pgtype.UUID, domain, displayName string,
-	number int32, title string, country pgtype.Text,
+	number int32, title string, deleted bool, country pgtype.Text,
 	state sqlc.VetchiumOrgOpeningState, assigned time.Time,
 	creditedCount int32,
 ) work.Job {
@@ -220,7 +220,10 @@ func jobOf(
 		Client: marketplace.EngagementCounterparty{
 			Domain: orgs.OrgDomain(domain), DisplayName: displayName,
 		},
-		Opening:       work.WorkOpening{Number: openings.OpeningNumber(number), Title: title},
+		Opening: work.WorkOpening{
+			Number: openings.OpeningNumber(number), Title: title,
+			Deleted: deleted,
+		},
 		State:         openings.OpeningState(state),
 		AssignedAt:    assigned.UTC(),
 		CreditedCount: creditedCount,
@@ -293,7 +296,7 @@ func (r Reader) ListJobs(
 			},
 			Job: jobOf(row.EngagementID, row.ConsumerDomain,
 				row.ConsumerDisplayName, row.OpeningNumber, row.OpeningTitle,
-				row.EmployingCountry, row.OpeningState, row.AssignedAt.Time,
+				row.OpeningDeleted, row.EmployingCountry, row.OpeningState, row.AssignedAt.Time,
 				row.CreditedCount),
 		})
 	}
@@ -325,7 +328,8 @@ func (r Reader) GetJob(
 	detail := work.JobDetail{
 		Job: jobOf(row.EngagementID,
 			row.ConsumerDomain, row.ConsumerDisplayName, row.OpeningNumber,
-			row.OpeningTitle, row.EmployingCountry, row.OpeningState,
+			row.OpeningTitle, row.OpeningDeleted, row.EmployingCountry,
+			row.OpeningState,
 			row.AssignedAt.Time, row.CreditedCount),
 		CreditedApplications: make([]work.JobCreditedApplication, 0),
 		SuggestedContacts:    make([]work.JobSuggestedContact, 0),
@@ -418,8 +422,9 @@ func (r Reader) ListCreditedApplications(
 				DisplayName: row.ConsumerDisplayName,
 			},
 			Opening: work.WorkOpening{
-				Number: openings.OpeningNumber(row.OpeningNumber),
-				Title:  row.OpeningTitle,
+				Number:  openings.OpeningNumber(row.OpeningNumber),
+				Title:   row.OpeningTitle,
+				Deleted: row.OpeningDeleted,
 			},
 			ApplicationNumber: applications.ApplicationNumber(row.ApplicationNumber),
 			Route:             marketplace.ReferralRoute(row.ReferralRoute),
@@ -609,6 +614,7 @@ func (r Reader) ReadActivityStatement(
 			ApplicationNumber:    row.ApplicationNumber,
 			ApplicantDisplayName: row.ApplicantDisplayName,
 			Corrected:            row.Corrected,
+			OpeningDeleted:       row.OpeningDeleted,
 		})
 	}
 

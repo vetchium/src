@@ -318,6 +318,20 @@ func TestHubApplyReplaysTheStoredOutcomeIntegration(t *testing.T) {
 	}
 }
 
+func TestHubApplyToAHiddenOpeningIntegration(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.owner.Exec(context.Background(), `UPDATE
+        vetchium.org_openings SET moderation_hidden_at = now()
+        WHERE org_did = $1`, f.orgDID); err != nil {
+		t.Fatal(err)
+	}
+	response := f.apply(t, newDID(t), newDID(t), 1, nil)
+	if response.Status != 409 || problemType(t, response) !=
+		"vetchium-problem-details/hub-opening-not-accepting" {
+		t.Fatalf("apply = %d %s", response.Status, response.Body)
+	}
+}
+
 func TestHubApplyRefusesASecondApplicationIntegration(t *testing.T) {
 	f := newFixture(t)
 	applicant := newDID(t)

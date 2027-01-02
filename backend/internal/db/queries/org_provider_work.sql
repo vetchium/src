@@ -514,6 +514,7 @@ WHERE rt.route_id = sqlc.arg(work_id)
 SELECT asg.assignment_id, eng.engagement_id,
     snap.consumer_domain, snap.consumer_display_name,
     o.opening_number, COALESCE(c.title, '')::text AS opening_title,
+    (o.moderation_deleted_at IS NOT NULL)::boolean AS opening_deleted,
     c.employing_country, o.opening_state, asg.assigned_at,
     (
         SELECT count(*)
@@ -561,6 +562,7 @@ SELECT asg.assignment_id, eng.engagement_id,
     snap.consumer_domain, snap.consumer_display_name,
     o.opening_number,
     COALESCE(c.title, '')::text AS opening_title,
+    (o.moderation_deleted_at IS NOT NULL)::boolean AS opening_deleted,
     c.employing_country, o.opening_state, asg.assigned_at,
     (
         SELECT count(*)
@@ -665,6 +667,7 @@ WITH credited AS (
         a.created_at AS applied_at, eng.engagement_id,
         snap.consumer_domain, snap.consumer_display_name, o.opening_number,
         COALESCE(c.title, '')::text AS opening_title, c.employing_country,
+        (o.moderation_deleted_at IS NOT NULL)::boolean AS opening_deleted,
         app.hub_user_did AS applicant_did,
         vetchium.hub_application_status(a.application_state, st.stage_kind)
             AS hub_status
@@ -698,7 +701,7 @@ SELECT credited.application_number, credited.referral_route,
     credited.applied_at, credited.engagement_id, credited.consumer_domain,
     credited.consumer_display_name, credited.opening_number,
     credited.opening_title, credited.employing_country,
-    credited.applicant_did, credited.hub_status::text AS hub_status
+    credited.opening_deleted, credited.applicant_did, credited.hub_status::text AS hub_status
 FROM credited
 WHERE (sqlc.narg(hub_status)::text IS NULL
       OR credited.hub_status = sqlc.narg(hub_status)::text)

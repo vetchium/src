@@ -41,3 +41,8 @@ The build as a whole.
 - `make test` passes, or only `video-demos-check-ready` fails.
 
 ## Carried over
+
+From T07: the query inventory of `docs/query-locking.md` section 6 does not list
+the moderation queries (`moderation_openings.sql`, `moderation_decisions.sql`,
+`IsOrgApplicationOpeningHidden`). The emails of a deleted Opening's applicants
+name it `Removed Opening` in every language.

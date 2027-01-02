@@ -421,6 +421,27 @@ func TestHubInterviewAnswerRefusalsIntegration(t *testing.T) {
 				test.response.Body)
 		}
 	}
+	// A hidden Opening takes no answer (MOD-OPN-004).
+	hide := func(hidden bool) {
+		if _, err := f.owner.Exec(context.Background(), `UPDATE
+            vetchium.org_openings SET moderation_hidden_at =
+                CASE WHEN $2::boolean THEN now() END
+            WHERE org_opening_id = $1`, f.openingID, hidden); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hide(true)
+	for name, response := range map[string]commands.Response{
+		"accept":     f.accept(t, newDID(t), owner, 1, 1),
+		"reschedule": f.reschedule(t, newDID(t), owner, 1, 1, "Later"),
+	} {
+		if response.Status != 409 ||
+			problemType(t, response) != "hub-opening-hidden" {
+			t.Errorf("%s on a hidden Opening = %d %s",
+				name, response.Status, response.Body)
+		}
+	}
+	hide(false)
 	// An accept payload carries no note, and no payload an extra field.
 	applicantText := dbvalue.FormatUUID(owner)
 	for name, body := range map[string]string{

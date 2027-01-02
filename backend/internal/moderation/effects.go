@@ -20,8 +20,9 @@ import (
 // (MOD-PST-001 to MOD-PST-003).
 func postEffect(
 	ctx context.Context, q *sqlc.Queries,
-	target sqlc.LockModerationCaseByIDRow, action moderationspec.Action,
+	target sqlc.LockModerationCaseByIDRow, d Decision,
 ) error {
+	action := d.Action
 	article := common.ModerationTargetType(target.TargetType) ==
 		common.ModerationTargetArticle
 	var published bool
@@ -136,8 +137,9 @@ func deletePost(
 // tenant (MOD-PST-003, MOD-PST-004).
 func replyEffect(
 	ctx context.Context, q *sqlc.Queries,
-	target sqlc.LockModerationCaseByIDRow, action moderationspec.Action,
+	target sqlc.LockModerationCaseByIDRow, d Decision,
 ) error {
+	action := d.Action
 	reply, err := q.LockModerationReply(ctx, sqlc.LockModerationReplyParams{
 		ReplyID: target.TargetKey, OwnerDid: target.OwnerDid,
 	})

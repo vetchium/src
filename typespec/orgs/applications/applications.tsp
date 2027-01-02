@@ -284,7 +284,8 @@ scalar StageStatus extends string;
     "background_check_consent_declined",
     "background_check_result_recorded",
     "routed",
-    "removed"
+    "removed",
+    "offer_deadline_moved"
   ]
 )
 scalar ApplicationHistoryAction extends string;
@@ -295,7 +296,7 @@ scalar ApplicationHistoryAction extends string;
  */
 @TypeSpec.OpenAPI.extension(
   "x-vetchium-known-values",
-  #["applicant", "org_user", "provider", "system"]
+  #["applicant", "org_user", "provider", "system", "admin"]
 )
 scalar ApplicationActorKind extends string;
 

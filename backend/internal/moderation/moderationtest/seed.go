@@ -34,6 +34,9 @@ type Org struct {
 	userID pgtype.UUID
 }
 
+// UserID is the Org's one user, who created its Openings.
+func (o Org) UserID() pgtype.UUID { return o.userID }
+
 // Exec runs sql as the schema owner.
 func (s *Seeder) Exec(sql string, args ...any) {
 	s.t.Helper()
@@ -138,6 +141,93 @@ func (s *Seeder) Org(state string) Org {
         VALUES ($1, $2, 'abcdefghijklmnopqrstuvwxyz', now(), now(),
             now() + interval '1 day')`, org.DID, org.Domain)
 	return org
+}
+
+// The numbers of a HiringOpening's applications, by the state each starts in.
+const (
+	ApplicationSubmitted = iota + 1
+	ApplicationInPipeline
+	ApplicationOffered
+	ApplicationEnded
+	ApplicationAccepted
+)
+
+// HiringOpening is a seeded Opening with hiring under way.
+type HiringOpening struct {
+	ID      pgtype.UUID
+	StageID pgtype.UUID
+}
+
+// HiringOpening seeds an Opening that was published, now in state, with live
+// and working content, one review stage, a pending pause request, and one
+// application in each of the states above, the offered one with an open offer.
+// Grant the Org's user permissions before acting as that user.
+func (s *Seeder) HiringOpening(org Org, number int, state string) HiringOpening {
+	s.t.Helper()
+	f := HiringOpening{ID: commandtest.NewID(s.t), StageID: commandtest.NewID(s.t)}
+	s.Exec(`INSERT INTO vetchium.org_openings (org_opening_id, org_did,
+            opening_number, opening_state, created_by, first_published_at,
+            expires_at, ended_at)
+        VALUES ($1, $2, $3, $4::text::vetchium.org_opening_state, $5, now(),
+            now() + interval '180 days',
+            CASE WHEN $4::text IN ('closed', 'expired') THEN now() END)`,
+		f.ID, org.DID, number, state, org.userID)
+	for _, slot := range []string{"live", "working"} {
+		s.Exec(`INSERT INTO vetchium.org_opening_contents (org_opening_id, slot,
+                title, description, language, employing_country,
+                work_arrangement, employment_type, positions, updated_by)
+            VALUES ($1, $2::text::vetchium.org_opening_content_slot,
+                'Engineer', 'Build things', 'en', 'DE', 'on_site', 'full_time',
+                1, $3)`, f.ID, slot, org.userID)
+	}
+	s.Exec(`INSERT INTO vetchium.org_opening_stages (org_opening_stage_id,
+            org_opening_id, position, name, stage_kind)
+        VALUES ($1, $2, 1, 'Review', 'review')`, f.StageID, f.ID)
+	s.Exec(`INSERT INTO vetchium.org_opening_requests (org_opening_request_id,
+            org_opening_id, request_kind, requested_by)
+        VALUES (gen_random_uuid(), $1, 'pause', $2)`, f.ID, org.userID)
+	for application, applicationState := range map[int]string{
+		ApplicationSubmitted: "submitted", ApplicationInPipeline: "in_pipeline",
+		ApplicationOffered: "offered", ApplicationEnded: "not_progressing",
+		ApplicationAccepted: "offer_accepted",
+	} {
+		s.Exec(`WITH applicant AS (
+                INSERT INTO vetchium.org_applicants (org_applicant_id, org_did,
+                    applicant_kind, hub_user_did)
+                VALUES (gen_random_uuid(), $1, 'hub_user', $6)
+                RETURNING org_applicant_id
+            )
+            INSERT INTO vetchium.org_applications (org_application_id,
+                org_opening_id, application_number, org_applicant_id,
+                application_state, snapshot, current_stage_id,
+                offer_extended_at)
+            SELECT gen_random_uuid(), $2, $3, org_applicant_id,
+                $4::text::vetchium.org_application_state,
+                '{"display_name":"Ada Lovelace"}'::jsonb,
+                CASE WHEN $4::text IN ('in_pipeline', 'offered',
+                    'offer_accepted') THEN $5::uuid END,
+                CASE WHEN $4::text IN ('offered', 'offer_accepted')
+                    THEN now() END
+            FROM applicant`,
+			org.DID, f.ID, application, applicationState, f.StageID,
+			commandtest.NewID(s.t))
+	}
+	s.Exec(`WITH letter AS (
+            INSERT INTO vetchium.org_offer_letter_objects (object_id, org_did,
+                byte_size, content_sha256, state)
+            VALUES (gen_random_uuid(), $1, 10, sha256('letter'::bytea),
+                'active')
+            RETURNING object_id
+        )
+        INSERT INTO vetchium.org_application_offers (org_application_offer_id,
+            org_application_id, offer_number, letter_object_id, respond_by,
+            extended_at)
+        SELECT gen_random_uuid(), a.org_application_id, 1, letter.object_id,
+            now() + interval '2 days', now()
+        FROM vetchium.org_applications AS a, letter
+        WHERE a.org_opening_id = $2 AND a.application_number = $3`,
+		org.DID, f.ID, ApplicationOffered)
+	return f
 }
 
 // Opening seeds an Opening of a seeded Org in state, hidden by moderation when

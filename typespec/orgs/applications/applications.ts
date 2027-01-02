@@ -375,6 +375,7 @@ export const applicationHistoryActionValues = [
   "background_check_result_recorded",
   "routed",
   "removed",
+  "offer_deadline_moved",
 ] as const;
 
 export type ApplicationHistoryAction =
@@ -385,6 +386,7 @@ export const applicationActorKindValues = [
   "org_user",
   "provider",
   "system",
+  "admin",
 ] as const;
 
 export type ApplicationActorKind = (typeof applicationActorKindValues)[number];

@@ -117,6 +117,7 @@ func List(s *hubruntime.Server) http.HandlerFunc {
 					PendingActions:    row.PendingActions,
 					AppliedAt:         row.AppliedAt,
 					LastActivityAt:    row.LastActivityAt,
+					OpeningDeleted:    row.OpeningDeleted,
 				}))
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -188,6 +189,7 @@ func projectedSummary(
 			OrgDisplayName:    common.DisplayName(row.OrgDisplayName),
 			OpeningNumber:     openings.OpeningNumber(row.OpeningNumber),
 			OpeningTitle:      row.OpeningTitle,
+			OpeningDeleted:    row.OpeningDeleted,
 			ApplicationNumber: orgapplications.ApplicationNumber(row.ApplicationNumber),
 			Status:            applicationspec.ApplicationStatus(row.HubStatus),
 			PendingActions:    actions,

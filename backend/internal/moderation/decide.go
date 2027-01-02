@@ -79,7 +79,7 @@ var transitions = map[moderationspec.Action]transition{
 // its author may have removed it.
 type effect func(
 	ctx context.Context, q *sqlc.Queries,
-	target sqlc.LockModerationCaseByIDRow, action moderationspec.Action,
+	target sqlc.LockModerationCaseByIDRow, d Decision,
 ) error
 
 // effects names the effect of each target type that hide, restore, and delete
@@ -88,6 +88,7 @@ var effects = map[common.ModerationTargetType]effect{
 	common.ModerationTargetPost:    postEffect,
 	common.ModerationTargetArticle: postEffect,
 	common.ModerationTargetReply:   replyEffect,
+	common.ModerationTargetOpening: openingEffect,
 }
 
 // Decide makes one decision and commits its row, effect, events, notice, ended
@@ -150,7 +151,7 @@ func decide(
 		if !ok {
 			return ErrStateConflict
 		}
-		if err := apply(ctx, q, locked, d.Action); err != nil {
+		if err := apply(ctx, q, locked, d); err != nil {
 			return err
 		}
 	}

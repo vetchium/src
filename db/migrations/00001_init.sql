@@ -2883,6 +2883,9 @@ CREATE TABLE vetchium.org_opening_contents (
     questions jsonb,
     -- Opening tag OIDs in the Org's chosen order (OPN-TAG-007); NULL means none.
     tag_oids text[],
+    -- Set on the live content of an Opening Vetchium deleted, whose words are
+    -- cleared (MOD-OPN-007).
+    moderation_removed boolean NOT NULL DEFAULT false,
     updated_by uuid NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now(),
     complete boolean GENERATED ALWAYS AS (
@@ -2965,7 +2968,7 @@ CREATE TABLE vetchium.org_opening_contents (
                 ~ '^[a-z0-9]+(-[a-z0-9]+)*(,[a-z0-9]+(-[a-z0-9]+)*)*$')
     ),
     CONSTRAINT org_opening_contents_live_complete_check CHECK (
-        slot <> 'live' OR complete
+        slot <> 'live' OR complete OR moderation_removed
     ),
     country_shard_id integer NOT NULL
         DEFAULT vetchium.current_country_shard_id()
@@ -3457,10 +3460,11 @@ CREATE TYPE vetchium.org_application_history_action AS ENUM (
     'interview_reschedule_requested', 'interview_feedback_submitted',
     'assessment_recorded', 'background_check_consent_requested',
     'background_check_consent_given', 'background_check_consent_declined',
-    'background_check_result_recorded', 'routed', 'removed'
+    'background_check_result_recorded', 'routed', 'removed',
+    'offer_deadline_moved'
 );
 CREATE TYPE vetchium.org_application_actor_kind AS ENUM (
-    'applicant', 'org_user', 'provider', 'system'
+    'applicant', 'org_user', 'provider', 'system', 'admin'
 );
 
 CREATE TABLE vetchium.org_applicants (

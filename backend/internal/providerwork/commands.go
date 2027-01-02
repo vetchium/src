@@ -97,6 +97,13 @@ func execute[P commands.Payload](
 	if err != nil {
 		return commands.Result{}, fmt.Errorf("lock provider work: %w", err)
 	}
+	hidden, err := q.IsOrgApplicationOpeningHidden(ctx, locked.OrgApplicationID)
+	if err != nil {
+		return commands.Result{}, fmt.Errorf("read Opening state: %w", err)
+	}
+	if hidden {
+		return commands.Rejected(orgsproblem.OpeningHiddenError), nil
+	}
 	result, err := apply(ctx, q, locked, payload, time.Now())
 	if err != nil {
 		return commands.Result{}, err

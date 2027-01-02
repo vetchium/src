@@ -19,8 +19,11 @@ import (
 type Change struct {
 	// Action is the history action, also the audit action's suffix.
 	Action sqlc.VetchiumOrgApplicationHistoryAction
-	// ActorID is the Org user who acted.
+	// ActorID is the Org user who acted, or with ByAdmin the administrator.
 	ActorID pgtype.UUID
+	// ByAdmin records an administrator's moderation decision, which has no
+	// request to correlate.
+	ByAdmin bool
 	// StageID, JoinedOn, and SeparatedOn record what the action concerns.
 	StageID     pgtype.UUID
 	JoinedOn    pgtype.Date
@@ -42,14 +45,18 @@ func Record(
 	if len(applicationIDs) == 0 {
 		return nil
 	}
-	row, err := q.RecordOrgApplicationChanges(ctx,
-		sqlc.RecordOrgApplicationChangesParams{
-			ApplicationIds: applicationIDs, Action: string(change.Action),
-			ActorID: change.ActorID, StageID: change.StageID,
-			JoinedOn: change.JoinedOn, SeparatedOn: change.SeparatedOn,
-			InterviewNumber: change.InterviewNumber,
-			TenantID:        change.TenantID, IdempotencyKey: dbvalue.Text(change.IdempotencyKey),
-		})
+	params := sqlc.RecordOrgApplicationChangesParams{
+		ApplicationIds: applicationIDs, Action: string(change.Action),
+		ActorKind: "org_user",
+		ActorID:   change.ActorID, StageID: change.StageID,
+		JoinedOn: change.JoinedOn, SeparatedOn: change.SeparatedOn,
+		InterviewNumber: change.InterviewNumber,
+		TenantID:        change.TenantID, IdempotencyKey: dbvalue.Text(change.IdempotencyKey),
+	}
+	if change.ByAdmin {
+		params.ActorKind, params.IdempotencyKey = "admin", pgtype.Text{}
+	}
+	row, err := q.RecordOrgApplicationChanges(ctx, params)
 	if err != nil {
 		return fmt.Errorf("record application changes: %w", err)
 	}
@@ -122,4 +129,22 @@ func RecordProvider(
 	}
 	return hubapplications.EnqueueNotifiedChanges(ctx, q,
 		[]pgtype.UUID{applicationID}, hubapplications.NoticeFor(change.Action))
+}
+
+// LockForApplicantAnswer takes the lock of an applicant's answer to an offer,
+// an interview, or a consent request, and reports whether the Opening is
+// hidden, which refuses every answer but a withdrawal (MOD-OPN-004).
+func LockForApplicantAnswer(
+	ctx context.Context, q sqlc.Querier,
+	params sqlc.LockOrgApplicationForApplicantParams,
+) (sqlc.LockOrgApplicationForApplicantRow, bool, error) {
+	locked, err := q.LockOrgApplicationForApplicant(ctx, params)
+	if err != nil {
+		return locked, false, err
+	}
+	hidden, err := q.IsOrgApplicationOpeningHidden(ctx, locked.OrgApplicationID)
+	if err != nil {
+		return locked, false, fmt.Errorf("read Opening state: %w", err)
+	}
+	return locked, hidden, nil
 }

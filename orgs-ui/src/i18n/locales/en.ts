@@ -1753,6 +1753,7 @@ export const en = {
         org_user: "Org user",
         provider: "Provider",
         system: "System",
+        admin: "Vetchium",
       },
       actions: {
         applied: "Applied",
@@ -1786,6 +1787,7 @@ export const en = {
         background_check_result_recorded: "Background check result recorded",
         routed: "Work routed",
         removed: "Applicant data removed",
+        offer_deadline_moved: "Offer deadline moved",
       },
     },
     interview: {

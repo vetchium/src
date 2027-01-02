@@ -52,8 +52,12 @@ DO UPDATE SET
 
 -- name: ListActivityStatementFacts :many
 SELECT f.fact_id, f.fact_date, f.fact_kind, f.opening_number, f.opening_title,
-    f.application_number, f.applicant_display_name, f.corrected
+    f.application_number, f.applicant_display_name, f.corrected,
+    (o.moderation_deleted_at IS NOT NULL)::boolean AS opening_deleted
 FROM vetchium.org_activity_facts AS f
+LEFT JOIN vetchium.org_applications AS a
+    ON a.org_application_id = f.org_application_id
+LEFT JOIN vetchium.org_openings AS o ON o.org_opening_id = a.org_opening_id
 WHERE f.engagement_id = sqlc.arg(engagement_id)
   AND f.fact_date >= sqlc.arg(start_date)::date
   AND f.fact_date <= sqlc.arg(end_date)::date

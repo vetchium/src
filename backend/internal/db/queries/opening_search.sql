@@ -47,6 +47,7 @@ FROM (
     CROSS JOIN wanted
     WHERE o.opening_state = 'published'
       AND o.expires_at > now()
+      AND o.moderation_hidden_at IS NULL
       AND (sqlc.narg(ideal_job_text)::text IS NULL
           OR (wanted.tsq IS NOT NULL AND c.search_document @@ wanted.tsq))
       AND (sqlc.narg(keyword)::text IS NULL
@@ -126,7 +127,8 @@ WHERE org.org_state = 'active'
         ON c.org_opening_id = o.org_opening_id AND c.slot = 'live'
       WHERE o.org_did = org.org_did
         AND o.opening_state = 'published'
-        AND o.expires_at > now())
+        AND o.expires_at > now()
+        AND o.moderation_hidden_at IS NULL)
 ORDER BY lower(org.display_name COLLATE "pg_c_utf8") COLLATE "C",
     d.domain COLLATE "C"
 LIMIT sqlc.arg(max_orgs)::integer;

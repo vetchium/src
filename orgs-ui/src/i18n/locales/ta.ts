@@ -1746,6 +1746,7 @@ export const ta = {
         org_user: "அமைப்புப் பயனர்",
         provider: "வழங்குநர்",
         system: "அமைப்பு",
+        admin: "Vetchium",
       },
       actions: {
         applied: "விண்ணப்பித்தார்",
@@ -1780,6 +1781,7 @@ export const ta = {
           "பின்னணிச் சரிபார்ப்பு முடிவு பதிவு செய்யப்பட்டது",
         routed: "பணி ஒதுக்கப்பட்டது",
         removed: "விண்ணப்பதாரர் தரவு நீக்கப்பட்டது",
+        offer_deadline_moved: "சலுகைக் காலக்கெடு நகர்த்தப்பட்டது",
       },
     },
     interview: {

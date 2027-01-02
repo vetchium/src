@@ -37,3 +37,8 @@ and in both themes.
 - No enabled button leads to `org-opening-hidden`, except after a race.
 
 ## Carried over
+
+From T07: the history labels for `offer_deadline_moved` and actor `admin` are
+already in the three orgs-ui locales. A deleted Opening arrives with the title
+`Removed Opening` and `deleted: true`; show a localized title. Its Opening
+history has no `closed` entry.

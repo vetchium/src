@@ -72,3 +72,6 @@ build. Account deletion is not built; T17 records this in `docs/todo.md`.
 From T06: add suspend and reinstate to the `transitions` map in
 `internal/moderation/decide.go`; accounts have no entry in `effects`, which
 `decide` uses for every action but dismiss, so add their effect too.
+
+From T07: an `effect` now receives the whole `Decision` (action, admin user,
+tenant), not only the action.

@@ -77,7 +77,9 @@ source-specific fields to it.
   text.
 - **OPN-CNT-005** Vetchium does not verify Opening content. It may remove an
   Opening it finds unlawful, discriminatory, misleading, or abusive, as the Org
-  terms disclose ([`moderation.md`](moderation.md), MOD-OPN).
+  terms disclose ([`moderation.md`](moderation.md), MOD-OPN). While it is
+  hidden, no Org or provider write on it succeeds but duplication, and deletion
+  is final.
 
 ## Tags
 
@@ -235,6 +237,10 @@ transition takes or returns one.
   and audit. The Orgs portal shows the expiry date.
 - **OPN-LIFE-010** Org suspension changes no Opening state. Hub reads hide every
   Opening of a suspended Org (OPN-HUB-004); expiry keeps running.
+- **OPN-LIFE-011** A moderation hide changes no Opening state but freezes the
+  writes of this table and of the working copy, team, and pipeline
+  (`org-opening-hidden`); expiry keeps running. Every write checks it under the
+  lock it already takes ([`moderation.md`](moderation.md), MOD-OPN-003).
 
 ## Working copy and revisions
 

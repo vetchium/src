@@ -1801,6 +1801,7 @@ export const de = {
         org_user: "Organisationsmitglied",
         provider: "Dienstleister",
         system: "System",
+        admin: "Vetchium",
       },
       actions: {
         applied: "Beworben",
@@ -1837,6 +1838,7 @@ export const de = {
           "Ergebnis der Hintergrundprüfung erfasst",
         routed: "Aufgabe zugewiesen",
         removed: "Bewerberdaten entfernt",
+        offer_deadline_moved: "Angebotsfrist verschoben",
       },
     },
     interview: {

@@ -51,9 +51,28 @@ SELECT jsonb_strip_nulls(jsonb_build_object(
     'first_published_at', o.first_published_at,
     'expires_at', o.expires_at,
     'last_revised_at', o.last_revised_at,
-    'ended_at', o.ended_at
+    'ended_at', o.ended_at,
+    'deleted', CASE WHEN o.moderation_deleted_at IS NOT NULL THEN true END,
+    -- The label shows while the Opening is hidden and not yet deleted
+    -- (MOD-OPN-006).
+    'moderation', label.body
 )) AS body
 FROM visible AS o
+LEFT JOIN LATERAL (
+    SELECT jsonb_strip_nulls(jsonb_build_object(
+        'reason_code', d.reason_code,
+        'author_text', d.author_text,
+        'decided_at', d.decided_at
+    )) AS body
+    FROM vetchium.moderation_cases AS c
+    JOIN vetchium.moderation_decisions AS d
+        ON d.decision_id = c.current_decision_id
+    WHERE c.target_type = 'opening'
+      AND c.target_key = o.org_did::text || ':' || o.opening_number::text
+      AND c.owner_did = o.org_did
+      AND c.status = 'hidden'
+) AS label ON o.moderation_hidden_at IS NOT NULL
+    AND o.moderation_deleted_at IS NULL
 JOIN vetchium.org_users AS creator ON creator.org_user_id = o.created_by
 LEFT JOIN vetchium.org_users AS manager
     ON manager.org_user_id = o.hiring_manager_id
@@ -153,7 +172,10 @@ SELECT
     recruiter.email_address AS recruiter_email,
     pending.request_kind AS pending_request_kind,
     o.updated_at,
-    o.expires_at
+    o.expires_at,
+    (o.moderation_hidden_at IS NOT NULL
+        AND o.moderation_deleted_at IS NULL)::boolean AS hidden,
+    (o.moderation_deleted_at IS NOT NULL)::boolean AS deleted
 FROM vetchium.org_openings AS o
 LEFT JOIN vetchium.org_opening_contents AS c
     ON c.org_opening_id = o.org_opening_id
@@ -556,6 +578,7 @@ FROM usage CROSS JOIN template_missing;
 -- Used only after a guarded write affects no row, to choose its problem.
 -- name: GetOrgOpeningChangeState :one
 SELECT o.opening_state, o.version,
+    (o.moderation_hidden_at IS NOT NULL)::boolean AS frozen,
     EXISTS (
         SELECT 1 FROM vetchium.org_opening_requests AS r
         WHERE r.org_opening_id = o.org_opening_id
@@ -655,6 +678,8 @@ WITH input AS (
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.opening_number = sqlc.arg(opening_number)::integer
       AND o.version = sqlc.arg(version)::integer
+      -- Hiring on a hidden Opening is frozen (MOD-OPN-003).
+      AND o.moderation_hidden_at IS NULL
       AND o.opening_state IN ('draft', 'published', 'paused')
       AND NOT EXISTS (SELECT 1 FROM unknown_questions)
       AND NOT EXISTS (SELECT 1 FROM unknown_tags)
@@ -747,6 +772,8 @@ WITH updated AS (
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.opening_number = sqlc.arg(opening_number)::integer
       AND o.version = sqlc.arg(version)::integer
+      -- Hiring on a hidden Opening is frozen (MOD-OPN-003).
+      AND o.moderation_hidden_at IS NULL
       AND o.opening_state IN ('published', 'paused')
       AND EXISTS (
           SELECT 1 FROM vetchium.org_opening_contents AS c
@@ -801,6 +828,8 @@ WITH updated AS (
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.opening_number = sqlc.arg(opening_number)::integer
       AND o.version = sqlc.arg(version)::integer
+      -- Hiring on a hidden Opening is frozen (MOD-OPN-003).
+      AND o.moderation_hidden_at IS NULL
       AND o.opening_state = 'draft'
       AND NOT EXISTS (
           SELECT 1 FROM vetchium.org_opening_requests AS r
@@ -883,6 +912,8 @@ WITH wanted AS (
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.opening_number = sqlc.arg(opening_number)::integer
       AND o.version = sqlc.arg(version)::integer
+      -- Hiring on a hidden Opening is frozen (MOD-OPN-003).
+      AND o.moderation_hidden_at IS NULL
       AND o.opening_state IN ('draft', 'published', 'paused')
       AND cardinality(invalid.addresses) = 0
     RETURNING o.org_opening_id, o.opening_number, o.version
