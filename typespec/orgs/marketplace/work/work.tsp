@@ -473,8 +473,7 @@ interface WorkOperations {
     | Vetchium.Problem.OrgEngagementWorkNotFoundErrorResponse
     | Vetchium.Problem.OrgJobOwnerInvalidErrorResponse
     | Vetchium.Problem.OrgJobOwnerLimitReachedErrorResponse
-    | Vetchium.Problem.OrgJobOwnerVersionConflictErrorResponse
-    | Vetchium.Problem.OrgOpeningHiddenErrorResponse;
+    | Vetchium.Problem.OrgJobOwnerVersionConflictErrorResponse;
 
   /** Suggests the agency users who may own a Job, for an autocomplete. */
   @route("/suggest-job-owners")

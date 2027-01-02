@@ -1266,7 +1266,6 @@ export const ta = {
       "இந்தத் திருத்த வரைவை கைவிடவா? வெளியிடப்பட்ட உள்ளடக்கம் நீடிக்கும்.",
     disabledMember: "முடக்கப்பட்டது",
     history: "வரலாறு",
-    systemActor: "அமைப்பு",
     editor: {
       optional: "விருப்பத்தேர்வு",
       newIntro:
@@ -1472,6 +1471,7 @@ export const ta = {
       superseded: "மாற்றப்பட்டது",
       cancelled: "ரத்து செய்யப்பட்டது",
       expired: "காலாவதியானது",
+      deleted: "நீக்கப்பட்டது",
     },
   },
   applications: {

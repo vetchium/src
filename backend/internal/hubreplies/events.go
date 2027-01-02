@@ -36,11 +36,10 @@ func RegisterEvents(registry *events.Registry) {
 			func(p *federationspec.HubReplyModeratedPayload) string {
 				return string(p.AuthorHubUserDID)
 			}))
-	// An edit delayed past a removal must not bring the copy back, and an
-	// event delayed past a later decision must not undo it (MOD-PST-004).
+	// An edit delayed past a removal must not bring the copy back. A decision
+	// has a watermark of its own: it and an edit change different fields, and
+	// each must apply when it arrives after the other (MOD-PST-004).
 	registry.ShareWatermark(federationspec.HubReplyRemovedKind,
-		federationspec.HubReplyEditedKind)
-	registry.ShareWatermark(federationspec.HubReplyModeratedKind,
 		federationspec.HubReplyEditedKind)
 	registry.Register(federationspec.HubPostRemovedKind, applyPostRemoved,
 		events.PayloadOrigin(directoryspec.PrincipalHubUser,

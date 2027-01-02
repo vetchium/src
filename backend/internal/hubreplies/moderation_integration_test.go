@@ -108,17 +108,35 @@ func TestReplyModeratedWithLaterAndEarlierEventsIntegration(t *testing.T) {
 	owner, replier := f.newUser(), f.newUser()
 	post, top, sub := f.thread(owner, replier)
 
-	// An edit delayed past a hide does not reach the copy.
+	hidden := func() string {
+		return f.scalar(`SELECT hidden_by_moderation::text
+            FROM vetchium.hub_post_replies
+            WHERE post_id = $1 AND reply_id = $2`, post, top)
+	}
+
+	// An edit delayed past a hide still reaches the copy, which stays hidden.
 	f.moderated(owner, replier, post, top, 3, true)
-	if got := f.edited(owner, replier, post, top, 2, "late words", 2); got != federationspec.EventSuperseded {
+	if got := f.edited(owner, replier, post, top, 2, "late words", 2); got != federationspec.EventApplied {
 		t.Fatalf("late edit = %s", got)
 	}
+	if got := f.copyState(post, top) + " " + hidden(); got != "live:late words:2 true" {
+		t.Fatalf("copy after the late edit = %s", got)
+	}
+	// A restore delayed past a later edit still shows the copy.
+	f.edited(owner, replier, post, top, 5, "newer words", 3)
+	if got := f.moderated(owner, replier, post, top, 4, false); got != federationspec.EventApplied {
+		t.Fatalf("late restore = %s", got)
+	}
+	if got := f.copyState(post, top) + " " + hidden(); got != "live:newer words:3 false" {
+		t.Fatalf("copy after the late restore = %s", got)
+	}
 	// The removal of a hidden reply lowers no count a second time.
+	f.moderated(owner, replier, post, top, 6, true)
 	if got := f.counts(post); got != "1" {
 		t.Fatalf("count after hide = %s", got)
 	}
-	f.removed(owner, replier, post, top, 4)
-	if got := f.copyState(post, top) + " " + f.counts(post); got != "author_removed:-:1 1" {
+	f.removed(owner, replier, post, top, 8)
+	if got := f.copyState(post, top) + " " + f.counts(post); got != "author_removed:-:3 1" {
 		t.Fatalf("after removal = %s", got)
 	}
 

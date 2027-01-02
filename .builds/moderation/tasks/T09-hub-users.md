@@ -82,3 +82,8 @@ From T06: add suspend and reinstate to the `transitions` map in
 
 From T07: an `effect` now receives the whole `Decision` (action, admin user,
 tenant), not only the action.
+
+From T18: `hub-reply-moderated` has its own watermark, apart from edit and
+removal. Share a watermark only when one event ends what the other projects. The
+fan-out job (`fan_out_hub_posts.go`) also handles a hidden post; check what it
+must do for a suspended author, since reinstatement adds no entry.

@@ -14,6 +14,7 @@ type OpeningRequestKind string
 type OpeningRequestState string
 type OpeningDecision string
 type OpeningHistoryAction string
+type OpeningActorKind string
 
 const (
 	Draft     OpeningState = "draft"
@@ -54,6 +55,13 @@ const (
 	HistorySuperseded        OpeningHistoryAction = "superseded"
 	HistoryCancelled         OpeningHistoryAction = "cancelled"
 	HistoryExpired           OpeningHistoryAction = "expired"
+	// HistoryDeleted is Vetchium's deletion of the Opening (MOD-OPN-007).
+	HistoryDeleted OpeningHistoryAction = "deleted"
+
+	OrgUserActor OpeningActorKind = "org_user"
+	SystemActor  OpeningActorKind = "system"
+	// AdminActor is a Vetchium administrator's moderation decision.
+	AdminActor OpeningActorKind = "admin"
 )
 
 func IsOpeningState(value OpeningState) bool {
@@ -143,6 +151,7 @@ type OpeningQuotaUsage struct {
 
 type OpeningHistoryEntry struct {
 	Action              OpeningHistoryAction `json:"action"`
+	Actor               OpeningActorKind     `json:"actor"`
 	ActorEmail          *common.EmailAddress `json:"actor_email,omitempty"`
 	RequestKind         *OpeningRequestKind  `json:"request_kind,omitempty"`
 	RequestState        *OpeningRequestState `json:"request_state,omitempty"`

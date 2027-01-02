@@ -102,6 +102,7 @@ func TestProjectionNoticesAndRemovalIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	deleted := false
 	change := func(version int64, status hubspec.ApplicationStatus,
 		notice federationspec.ApplicationNotice) {
 		t.Helper()
@@ -109,8 +110,9 @@ func TestProjectionNoticesAndRemovalIntegration(t *testing.T) {
 			federationspec.HubApplicationChangedPayload{
 				OrgDID:    orgs.OrgDID(dbvalue.FormatUUID(orgDID)),
 				OrgDomain: "notices.example", OrgDisplayName: "Notices Org",
-				OpeningNumber: 4, OpeningTitle: "Engineer", ApplicationNumber: application,
-				Status: status, PendingActions: []hubspec.PendingActionKind{},
+				OpeningNumber: 4, OpeningTitle: "Engineer", OpeningDeleted: deleted,
+				ApplicationNumber: application,
+				Status:            status, PendingActions: []hubspec.PendingActionKind{},
 				AppliedAt:      applied,
 				LastActivityAt: applied.Add(time.Duration(version) * time.Hour),
 				Notice:         notice,
@@ -191,5 +193,19 @@ func TestProjectionNoticesAndRemovalIntegration(t *testing.T) {
 	want = append(want, "status_changed:Notices Org:Engineer")
 	if got := notices(); len(got) != 3 || got[2] != want[2] {
 		t.Fatalf("notices after an overtaken apply = %v, want %v", got, want)
+	}
+
+	// The notice of a deleted Opening says so, for its email (MOD-OPN-007).
+	deleted = true
+	change(3, hubspec.NotSelected, federationspec.NoticeStatusChanged)
+	var marked string
+	if err := owner.QueryRow(ctx, `SELECT string_agg(opening_deleted::text, ' '
+            ORDER BY created_at, notice_id)
+        FROM vetchium.hub_application_notices WHERE hub_user_did = $1`,
+		did).Scan(&marked); err != nil {
+		t.Fatal(err)
+	}
+	if marked != "false false false true" {
+		t.Fatalf("deleted marks of the notices = %s", marked)
 	}
 }

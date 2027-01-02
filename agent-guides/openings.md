@@ -26,7 +26,8 @@ pipelines are in [`hiring-pipeline.md`](hiring-pipeline.md); providers in
 - **OPN-GEN-004** Every committed write appends an Opening history entry and an
   audit event in the same transaction. Neither stores description, notes, or
   salary text; they hold the opening number, action, request kind, outcome, and
-  version.
+  version. The entry's `actor` is `org_user`, `system` (expiry), or `admin` (a
+  moderation delete). Only an `org_user` entry has `actor_email`.
 - **OPN-GEN-005** Every API rule applies to every caller. Validation,
   completeness, permissions, and the approval flow live in orgs-api, never only
   in orgs-ui, so a later MCP or AI-drafting client goes through the same
@@ -261,9 +262,10 @@ transition takes or returns one.
   never reused and the slot stays counted. The Orgs portal lists discarded
   Openings only under an explicit state filter.
 - **OPN-WC-006** A manager duplicating any Opening of the Org other than a
-  discarded one creates a new draft with a new number, copying content,
-  internal notes, and the hiring-team members who are still active. Create and
-  duplicate require an `Idempotency-Key`; a replay takes no second slot.
+  discarded one, or one that Vetchium deleted (MOD-OPN-003), creates a new draft
+  with a new number, copying content, internal notes, and the hiring-team members
+  who are still active. Create and duplicate require an `Idempotency-Key`; a
+  replay takes no second slot.
 
 ## Quota
 

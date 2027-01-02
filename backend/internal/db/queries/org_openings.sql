@@ -420,11 +420,14 @@ SELECT usage.used,
     (SELECT count(*) FROM audit) AS audit_rows
 FROM usage CROSS JOIN invalid CROSS JOIN template_missing;
 
+-- A hidden Opening is copied, and a deleted one has no words to copy
+-- (MOD-OPN-003).
 -- name: DuplicateOrgOpening :one
 WITH source AS (
     SELECT o.org_opening_id, o.org_did, o.opening_number,
         o.opening_state, o.hiring_manager_id, o.recruiter_id,
-        o.internal_notes
+        o.internal_notes,
+        o.moderation_deleted_at IS NOT NULL AS deleted
     FROM vetchium.org_openings AS o
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.opening_number = sqlc.arg(duplicate_number)::integer
@@ -471,6 +474,7 @@ WITH source AS (
     FROM usage, source, template_missing
     WHERE o.org_did = sqlc.arg(org_did)
       AND source.opening_state <> 'discarded'
+      AND NOT source.deleted
       AND EXISTS (SELECT 1 FROM source_content)
       AND NOT template_missing.missing
       AND usage.used < sqlc.arg(quota)::integer
@@ -565,6 +569,7 @@ WITH source AS (
 SELECT usage.used,
     COALESCE((SELECT opening_state::text FROM source), '')::text
         AS source_state,
+    COALESCE((SELECT deleted FROM source), false)::boolean AS source_deleted,
     COALESCE(template_missing.missing, false)::boolean AS template_missing,
     COALESCE((SELECT opening_number FROM created), 0)::integer
         AS opening_number,
@@ -1037,6 +1042,7 @@ SELECT
     h.created_at,
     jsonb_strip_nulls(jsonb_build_object(
         'action', h.action,
+        'actor', h.actor_kind,
         'actor_email', actor.email_address,
         'request_kind', h.request_kind,
         'request_state', h.request_state,

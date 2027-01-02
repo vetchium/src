@@ -221,6 +221,8 @@ interface OpeningOperations {
     | Vetchium.Problem.OrgPipelineTemplateNotFoundErrorResponse
     | Vetchium.Problem.OrgOpeningsQuotaExceededErrorResponse;
 
+  /** Copies an Opening into a new draft. A hidden one is copied too, and one
+   * that Vetchium deleted is `org-opening-hidden`. */
   @route("/duplicate-opening")
   @post
   @useAuth(BearerAuth)
@@ -250,6 +252,7 @@ interface OpeningOperations {
     | OpeningWriteErrors
     | Vetchium.Problem.OrgOpeningNotFoundErrorResponse
     | Vetchium.Problem.OrgOpeningStateConflictErrorResponse
+    | Vetchium.Problem.OrgOpeningHiddenErrorResponse
     | Vetchium.Problem.OrgPipelineTemplateNotFoundErrorResponse
     | Vetchium.Problem.OrgOpeningsQuotaExceededErrorResponse;
 

@@ -58,7 +58,20 @@ enum OpeningHistoryAction {
   Superseded: "superseded",
   Cancelled: "cancelled",
   Expired: "expired",
+
+  /** Vetchium deleted the Opening (MOD-OPN-007). */
+  Deleted: "deleted",
 }
+
+/**
+ * Who caused a history entry. A portal older than its API shows an actor it
+ * does not recognize as the raw value.
+ */
+@TypeSpec.OpenAPI.extension(
+  "x-vetchium-known-values",
+  #["org_user", "system", "admin"]
+)
+scalar OpeningActorKind extends string;
 
 model OpeningTeamUser {
   email: Vetchium.EmailAddress;
@@ -136,7 +149,11 @@ model OpeningQuotaUsage {
 
 model OpeningHistoryEntry {
   action: OpeningHistoryAction;
+  actor: OpeningActorKind;
+
+  /** Present for an Org user who is still in the Org. */
   actor_email?: Vetchium.EmailAddress;
+
   request_kind?: OpeningRequestKind;
   request_state?: OpeningRequestState;
   request_note?: string;

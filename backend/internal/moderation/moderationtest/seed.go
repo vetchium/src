@@ -172,6 +172,9 @@ func (s *Seeder) HiringOpening(org Org, number int, state string) HiringOpening 
             now() + interval '180 days',
             CASE WHEN $4::text IN ('closed', 'expired') THEN now() END)`,
 		f.ID, org.DID, number, state, org.userID)
+	s.Exec(`UPDATE vetchium.orgs
+        SET next_opening_number = greatest(next_opening_number, $2::integer + 1)
+        WHERE org_did = $1`, org.DID, number)
 	for _, slot := range []string{"live", "working"} {
 		s.Exec(`INSERT INTO vetchium.org_opening_contents (org_opening_id, slot,
                 title, description, language, employing_country,

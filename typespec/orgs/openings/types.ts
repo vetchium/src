@@ -58,8 +58,12 @@ export const openingHistoryActions = [
   "superseded",
   "cancelled",
   "expired",
+  "deleted",
 ] as const;
 export type OpeningHistoryAction = (typeof openingHistoryActions)[number];
+
+export const openingActorKindValues = ["org_user", "system", "admin"] as const;
+export type OpeningActorKind = (typeof openingActorKindValues)[number];
 
 export interface OpeningTeamUser {
   email: EmailAddress;
@@ -129,6 +133,7 @@ export interface OpeningQuotaUsage {
 
 export interface OpeningHistoryEntry {
   action: OpeningHistoryAction;
+  actor: OpeningActorKind;
   actor_email?: EmailAddress;
   request_kind?: OpeningRequestKind;
   request_state?: OpeningRequestState;

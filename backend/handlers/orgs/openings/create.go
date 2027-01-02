@@ -241,6 +241,9 @@ func DuplicateOpening(s *orgsruntime.Server) http.HandlerFunc {
 				if row.SourceState == string(openings.Discarded) {
 					return handlerauth.Failure[openings.OrgOpening](orgsproblem.OpeningStateConflictError)
 				}
+				if row.SourceDeleted {
+					return handlerauth.Failure[openings.OrgOpening](orgsproblem.OpeningHiddenError)
+				}
 				if row.TemplateMissing {
 					return handlerauth.Failure[openings.OrgOpening](orgsproblem.PipelineTemplateNotFoundError)
 				}

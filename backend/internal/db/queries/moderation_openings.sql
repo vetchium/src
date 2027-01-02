@@ -60,7 +60,8 @@ WHERE org_opening_id = sqlc.arg(org_opening_id)
 
 -- Deletes a locked hidden Opening (MOD-OPN-007): a published or paused one
 -- closes, the working copy goes, the live words are cleared, and a pending
--- request is cancelled with its history and audit. The number stays used.
+-- request is cancelled with its history and audit. The history names no
+-- administrator. The number stays used.
 -- Activity statements keep their facts without the title.
 -- name: DeleteModerationOpeningContent :one
 WITH deleted AS (
@@ -94,12 +95,20 @@ WITH deleted AS (
     WHERE r.org_opening_id = deleted.org_opening_id
       AND r.request_state = 'pending'
     RETURNING r.org_opening_id, r.org_opening_request_id, r.request_kind
+), deleted_history AS (
+    INSERT INTO vetchium.org_opening_history (
+        org_opening_history_id, org_opening_id, action, actor_kind,
+        opening_version
+    )
+    SELECT gen_random_uuid(), deleted.org_opening_id, 'deleted', 'admin',
+        deleted.version
+    FROM deleted
 ), cancelled_history AS (
     INSERT INTO vetchium.org_opening_history (
-        org_opening_history_id, org_opening_id, action,
+        org_opening_history_id, org_opening_id, action, actor_kind,
         org_opening_request_id, request_kind, request_state, opening_version
     )
-    SELECT gen_random_uuid(), cancelled.org_opening_id, 'cancelled',
+    SELECT gen_random_uuid(), cancelled.org_opening_id, 'cancelled', 'admin',
         cancelled.org_opening_request_id, cancelled.request_kind,
         'cancelled', deleted.version
     FROM cancelled JOIN deleted USING (org_opening_id)

@@ -176,7 +176,8 @@ handlers, commands, events, workers, and the screens of all three portals.
   `hidden`. `hidden` is not live: every read, reply, quote, and Repeat by
   another user treats it as missing. Cleanup never takes it. Replies, quotes,
   Repeats, and counts stay. The `purge-hub-posts` job retires a hidden post and
-  a hidden reply as it does a live one.
+  a hidden reply as it does a live one. The fan-out job also handles a hidden
+  post as a live one, because restore inserts no row for it.
 - **MOD-PST-002** Restore sets the state back to `live`, or to `unpublished` for
   an Article that was not published when it was hidden. It inserts no fan-out
   row and no Timeline entry.
@@ -185,10 +186,12 @@ handlers, commands, events, workers, and the screens of all three portals.
   (PST-RPL-013), and a quote or a Repeat enqueues the event of its removal. For
   an Article it also deletes the rows that ART-PUB-008 names.
 - **MOD-PST-004** Hiding or restoring a reply adds 1 to its `version` and
-  enqueues `hub-reply-moderated` to the post owner with `hidden`. It shares the
-  watermark of `hub-reply-edited`. The receiver sets `hidden_by_moderation` on
-  the structure row, keeps the copy, and applies the count rule only when the
-  row is otherwise `live`. Deleting a reply enqueues `hub-reply-removed`.
+  enqueues `hub-reply-moderated` to the post owner with `hidden`. It has a
+  watermark of its own, because a decision and an edit change different fields
+  and each must apply in any order of arrival. The receiver sets
+  `hidden_by_moderation` on the structure row, keeps the copy, and applies the
+  count rule only when the row is otherwise `live`. Deleting a reply enqueues
+  `hub-reply-removed`.
 - **MOD-PST-005** A row with `hidden_by_moderation` shows as PST-THR-004 says to
   everyone, the post owner included. It shows its words only to its author, with
   the label of MOD-PST-006. The post owner cannot unhide it.
@@ -210,12 +213,17 @@ handlers, commands, events, workers, and the screens of all three portals.
   Opening state. A draft or a discarded Opening is never a target.
 - **MOD-OPN-002** Every Hub read, search, quote target, and embed leaves a hidden
   Opening out. Its detail is `hub-opening-not-found`.
-  `hub-apply` answers `hub-opening-not-accepting`.
+  `hub-apply` answers `hub-opening-not-accepting`. Search results that another
+  region keeps in memory can list it for the `ttl` of OPN-SRCH-018.
 - **MOD-OPN-003** While an Opening is hidden, hiring on it is frozen. Every Org
   write on the Opening, its pipeline, its requests, and its applications, and
   every provider write on its work, answers `org-opening-hidden` (`409`). Check
   it under the lock that the write already takes, in one shared place for each
-  lock. Duplicating the Opening into a new draft stays allowed.
+  lock. Three writes stay open:
+  - Duplicate of a hidden Opening into a new draft. Duplicate of a deleted one
+    answers `org-opening-hidden`.
+  - `set-job-owner`, because the job owner is the agency's own record.
+  - The end of an engagement, with its cascade to the routed work (MKT-ENG-004).
 - **MOD-OPN-004** The applicant can withdraw from a hidden Opening. Every other
   answer of the applicant (offer, interview, consent) is
   `hub-opening-hidden` (`409`). `MyApplicationDetail` carries `opening_hidden`.
@@ -231,8 +239,9 @@ handlers, commands, events, workers, and the screens of all three portals.
   description, location details, and questions, cancels a pending request, and
   marks every application that is not terminal `not_progressing`, with the
   effects of HP-STA-002. The number stays used. Applications keep their
-  retention (HP-RET-001). Responses carry `deleted: true`, and the portals show
-  their own localized title.
+  retention (HP-RET-001). The history gets a `deleted` entry with the actor
+  `admin`. Responses carry `deleted: true`. Portals and emails show a title in
+  the reader's language, never the stored one.
 
 ## Suspended Hub users
 

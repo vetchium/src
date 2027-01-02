@@ -84,10 +84,11 @@ type hubEmailPayload struct {
 	DataCountry common.CountryCode `json:"data_country"`
 	Location    string             `json:"location"`
 	SignInURL   string             `json:"sign_in_url"`
-	// OrgName, OpeningTitle, and ApplicationURL carry an application
-	// notice's subject and link; unused by every other kind.
+	// OrgName, OpeningTitle, OpeningDeleted, and ApplicationURL carry an
+	// application notice's subject and link; unused by every other kind.
 	OrgName        string `json:"org_name"`
 	OpeningTitle   string `json:"opening_title"`
+	OpeningDeleted bool   `json:"opening_deleted,omitempty"`
 	ApplicationURL string `json:"application_url"`
 	// AgencyName and MessagesURL carry an agency message or chat request
 	// notice's agency and link; unused by every other kind.
@@ -189,16 +190,17 @@ func (w *Worker) sendClaimedHubEmail(
 		kind,
 		row.PreferredLanguage,
 		email.TemplateData{
-			DisplayName:  payload.DisplayName,
-			ActionURL:    actionURL,
-			ExpiresAt:    payload.ExpiresAt,
-			Code:         payload.Code,
-			LeadDays:     payload.LeadDays,
-			DataCountry:  payload.DataCountry,
-			Location:     payload.Location,
-			OrgName:      payload.OrgName,
-			OpeningTitle: payload.OpeningTitle,
-			AgencyName:   payload.AgencyName,
+			DisplayName:    payload.DisplayName,
+			ActionURL:      actionURL,
+			ExpiresAt:      payload.ExpiresAt,
+			Code:           payload.Code,
+			LeadDays:       payload.LeadDays,
+			DataCountry:    payload.DataCountry,
+			Location:       payload.Location,
+			OrgName:        payload.OrgName,
+			OpeningTitle:   payload.OpeningTitle,
+			OpeningDeleted: payload.OpeningDeleted,
+			AgencyName:     payload.AgencyName,
 		},
 	)
 	if err != nil {

@@ -30,16 +30,21 @@ import (
 	"backend/internal/moderation"
 	"backend/internal/moderation/moderationtest"
 	orgsruntime "backend/internal/orgs"
+	"backend/internal/shardtest"
 )
 
 type object = map[string]any
 
-// hide opens a case on the Org's Opening and hides it.
+// hide opens a case on the Org's Opening and hides it. The result deletes it.
 func hide(
 	t *testing.T, app, owner *pgxpool.Pool, org moderationtest.Org, number int32,
-) {
+) func() {
 	t.Helper()
 	ctx := context.Background()
+	t.Cleanup(func() {
+		_, _ = owner.Exec(ctx, `DELETE FROM vetchium.federation_outbox
+            WHERE aggregate_id LIKE $1`, dbvalue.FormatUUID(org.DID)+":%")
+	})
 	admin, caseID := commandtest.NewID(t), commandtest.NewID(t)
 	if _, err := owner.Exec(ctx, `INSERT INTO vetchium.admin_users
         (admin_user_id, email_address, display_name, password_hash)
@@ -62,13 +67,23 @@ func hide(
 		}); err != nil {
 		t.Fatal(err)
 	}
-	reason := common.ModerationReasonCode("V101")
-	if err := moderation.Decide(ctx, app, sqlc.New(app), moderation.Decision{
-		CaseID: caseID, Version: 1, Action: moderationspec.ActionHide,
-		ReasonCode: &reason, AdminUserID: admin, TenantID: "sgp",
-		Permissions: []string{string(adminauthz.ModerateContent)},
-	}); err != nil {
-		t.Fatal(err)
+	decide := func(
+		version int32, action moderationspec.Action,
+		permission adminauthz.AdminPermission,
+	) {
+		t.Helper()
+		reason := common.ModerationReasonCode("V101")
+		if err := moderation.Decide(ctx, app, sqlc.New(app), moderation.Decision{
+			CaseID: caseID, Version: version, Action: action,
+			ReasonCode: &reason, AdminUserID: admin, TenantID: "sgp",
+			Permissions: []string{string(permission)},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decide(1, moderationspec.ActionHide, adminauthz.ModerateContent)
+	return func() {
+		decide(2, moderationspec.ActionDelete, adminauthz.DeleteContent)
 	}
 }
 
@@ -82,13 +97,13 @@ func TestOrgWritesOnAHiddenOpeningIntegration(t *testing.T) {
         VALUES ($1, 'org:superadmin')`, org.UserID())
 	seeded := s.HiringOpening(org, 1, "published")
 	// A real decision, since the label the handlers read comes from the case.
-	hide(t, app, owner, org, 1)
+	deleteIt := hide(t, app, owner, org, 1)
 
 	server := &orgsruntime.Server{
 		Runtime: apiserver.New(app,
 			slog.New(slog.NewTextHandler(io.Discard, nil))),
 		Queries: sqlc.New(app), TenantID: "sgp",
-		CredentialKey: sha256.Sum256([]byte("test")),
+		CredentialKey: sha256.Sum256([]byte("test")), Keys: shardtest.Keys{},
 	}
 	identity := middleware.OrgIdentity{
 		UserID: org.UserID(), OrgDID: org.DID,
@@ -140,6 +155,24 @@ func TestOrgWritesOnAHiddenOpeningIntegration(t *testing.T) {
 	provider := object{
 		"opening_number": 1, "engagement_id": dbvalue.FormatUUID(org.DID),
 	}
+	send := func(
+		handler http.HandlerFunc, body object,
+	) *httptest.ResponseRecorder {
+		payload, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(
+			http.MethodPost, "/", bytes.NewReader(payload))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Idempotency-Key",
+			dbvalue.FormatUUID(commandtest.NewID(t)))
+		request = request.WithContext(
+			middleware.ContextWithOrgIdentity(request.Context(), identity))
+		response := httptest.NewRecorder()
+		handler(response, request)
+		return response
+	}
 	for _, write := range []struct {
 		name    string
 		handler http.HandlerFunc
@@ -170,19 +203,7 @@ func TestOrgWritesOnAHiddenOpeningIntegration(t *testing.T) {
 		{"withdraw offer", applications.WithdrawApplicationOffer(server),
 			application(moderationtest.ApplicationOffered, nil)},
 	} {
-		payload, err := json.Marshal(write.body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		request := httptest.NewRequest(
-			http.MethodPost, "/", bytes.NewReader(payload))
-		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set("Idempotency-Key",
-			dbvalue.FormatUUID(commandtest.NewID(t)))
-		request = request.WithContext(
-			middleware.ContextWithOrgIdentity(request.Context(), identity))
-		response := httptest.NewRecorder()
-		write.handler(response, request)
+		response := send(write.handler, write.body)
 		if response.Code != http.StatusConflict ||
 			!strings.Contains(response.Body.String(), "org-opening-hidden") {
 			t.Errorf("%s = %d %s", write.name, response.Code, response.Body)
@@ -190,5 +211,33 @@ func TestOrgWritesOnAHiddenOpeningIntegration(t *testing.T) {
 	}
 	if got := everything(); got != before {
 		t.Fatalf("a refused write changed the Opening: %s, was %s", got, before)
+	}
+
+	// The Org may copy a hidden Opening, and not a deleted one.
+	source := object{"opening_number": 1}
+	if response := send(openings.DuplicateOpening(server), source); response.Code !=
+		http.StatusCreated {
+		t.Fatalf("duplicate of a hidden Opening = %d %s",
+			response.Code, response.Body)
+	}
+	deleteIt()
+	copies := func() int {
+		var count int
+		if err := owner.QueryRow(context.Background(), `SELECT count(*)
+            FROM vetchium.org_openings WHERE org_did = $1`,
+			org.DID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	want := copies()
+	response := send(openings.DuplicateOpening(server), source)
+	if response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "org-opening-hidden") {
+		t.Errorf("duplicate of a deleted Opening = %d %s",
+			response.Code, response.Body)
+	}
+	if got := copies(); got != want {
+		t.Errorf("Openings after the refused duplicate = %d, want %d", got, want)
 	}
 }

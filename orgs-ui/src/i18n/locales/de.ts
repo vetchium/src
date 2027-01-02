@@ -1314,7 +1314,6 @@ export const de = {
       "Diese Arbeitskopie verwerfen? Der veröffentlichte Inhalt bleibt bestehen.",
     disabledMember: "Deaktiviert",
     history: "Verlauf",
-    systemActor: "System",
     editor: {
       optional: "Optional",
       newIntro:
@@ -1525,6 +1524,7 @@ export const de = {
       superseded: "Ersetzt",
       cancelled: "Storniert",
       expired: "Abgelaufen",
+      deleted: "Gelöscht",
     },
   },
   applications: {

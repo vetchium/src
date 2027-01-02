@@ -368,14 +368,24 @@ func TestFanOutHubPostsStopsAnUndoneRepeatIntegration(t *testing.T) {
 // ART-PUB-007, PST-TL-003: an Article unpublished before its fan-out runs still
 // reaches the follower, so a later publish shows it in the entry.
 func TestFanOutHubPostsReachesFollowersOfAnUnpublishedArticleIntegration(t *testing.T) {
+	fanOutWhileNotLive(t,
+		`kind = 'article', body = NULL, state = 'unpublished'`)
+}
+
+// MOD-PST-001, PST-TL-003: a post hidden before its fan-out runs still reaches
+// the follower, since a restore adds no entry.
+func TestFanOutHubPostsReachesFollowersOfAHiddenPostIntegration(t *testing.T) {
+	fanOutWhileNotLive(t, `state = 'hidden'`)
+}
+
+func fanOutWhileNotLive(t *testing.T, change string) {
+	t.Helper()
 	f := newPostsFixture(t)
 	f.clearFanOutAudit()
 	t.Cleanup(f.clearFanOutAudit)
 	author, reader := f.newUser(), f.newUser()
 	post := f.newPost(author, false)
-	f.exec(`UPDATE vetchium.hub_posts
-        SET kind = 'article', body = NULL, state = 'unpublished'
-        WHERE post_id = $1`, post)
+	f.exec(`UPDATE vetchium.hub_posts SET `+change+` WHERE post_id = $1`, post)
 	f.exec(`INSERT INTO vetchium.hub_relationship_copies
         (local_hub_user_did, remote_hub_user_did, remote_handle,
          remote_country_shard_id, follow_state, follow_seq, followed_at)

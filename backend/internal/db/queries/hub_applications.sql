@@ -74,11 +74,11 @@ WHERE hub_user_did = sqlc.arg(hub_user_did)
 -- audited transaction.
 -- name: InsertHubApplicationNotice :exec
 INSERT INTO vetchium.hub_application_notices (
-    hub_user_did, notice, org_display_name, opening_title
+    hub_user_did, notice, org_display_name, opening_title, opening_deleted
 )
 VALUES (
     sqlc.arg(hub_user_did), sqlc.arg(notice), sqlc.arg(org_display_name),
-    sqlc.arg(opening_title)
+    sqlc.arg(opening_title), sqlc.arg(opening_deleted)
 );
 
 -- name: DeleteHubApplicationProjection :execrows

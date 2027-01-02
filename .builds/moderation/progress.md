@@ -22,6 +22,7 @@ T05 done Playwright: Cover reports and moderation cases
 T06 done Admin API: Hide, restore, and delete posts, replies, and Articles
 T07 done Admin API: Hide, restore, and delete Openings
 T08 done Playwright: Cover decisions on content
+T18 done Moderation: Close the gaps in hidden and deleted content
 
 ### M4 Account decisions
 

@@ -1274,7 +1274,6 @@ export const en = {
       "Discard this working copy? Live content stays published.",
     disabledMember: "Disabled",
     history: "History",
-    systemActor: "System",
     editor: {
       optional: "Optional",
       newIntro:
@@ -1481,6 +1480,7 @@ export const en = {
       superseded: "Superseded",
       cancelled: "Cancelled",
       expired: "Expired",
+      deleted: "Deleted",
     },
   },
   applications: {

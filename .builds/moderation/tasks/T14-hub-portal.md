@@ -47,3 +47,7 @@ From T08: an applicant's offer, interview, and consent answers can return
 `hub-opening-hidden`. A hidden Opening can stay in another region's cached
 search results until the cache entry ends (OPN-SRCH-018), while its detail is
 already not found. Reading a hidden Article answers `hub-post-not-found`.
+
+From T18: emails call a deleted Opening `Removed Opening`, `Entfernte
+Stellenanzeige`, and `நீக்கப்பட்ட வேலை வாய்ப்பு` (`deletedOpeningTitles` in
+`backend/internal/email/renderer.go`). Use the same titles.

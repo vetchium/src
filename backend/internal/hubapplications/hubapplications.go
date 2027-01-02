@@ -439,6 +439,7 @@ func Project(ctx context.Context, tx pgx.Tx, event events.Event) error {
 			HubUserDid: event.Destination.DID, Notice: string(payload.Notice),
 			OrgDisplayName: string(payload.OrgDisplayName),
 			OpeningTitle:   payload.OpeningTitle,
+			OpeningDeleted: payload.OpeningDeleted,
 		})
 }
 

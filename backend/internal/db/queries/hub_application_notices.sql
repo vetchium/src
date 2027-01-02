@@ -15,11 +15,11 @@ WITH candidate AS (
     USING candidate
     WHERE n.notice_id = candidate.notice_id
     RETURNING n.notice_id, n.hub_user_did, n.notice, n.org_display_name,
-        n.opening_title
+        n.opening_title, n.opening_deleted
 )
 SELECT claimed.notice_id, claimed.hub_user_did, claimed.notice, claimed.org_display_name,
-    claimed.opening_title, u.email_address, u.display_name,
-    u.preferred_language, u.hub_user_state
+    claimed.opening_title, claimed.opening_deleted, u.email_address,
+    u.display_name, u.preferred_language, u.hub_user_state
 FROM claimed
 JOIN vetchium.hub_users AS u ON u.hub_user_did = claimed.hub_user_did;
 

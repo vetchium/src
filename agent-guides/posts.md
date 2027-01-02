@@ -273,9 +273,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
     compact in the active locale (`1.2K`, `3.4M`).
 - **PST-RPL-015** `hub-reply-edited`, `hub-reply-removed`, and
   `hub-reply-moderated` (MOD-PST-004) use aggregate type `hub_reply`, the
-  reply ID, and the reply's `version`. They share a watermark
-  (`Registry.ShareWatermark`). Their origin is the reply author,
-  named in the payload field `author_hub_user_did`.
+  reply ID, and the reply's `version`. The first two share a watermark
+  (`Registry.ShareWatermark`); `hub-reply-moderated` has its own. Their origin
+  is the reply author, named in the payload field `author_hub_user_did`.
   `hub-post-removed` uses aggregate type `hub_post`, the post ID, and the
   post's `version`. Its origin is the post owner, named in the payload field
   `owner_hub_user_did`.
@@ -724,8 +724,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   cost follows the number of numbers, not of followers), inserts the entries
   of the author's own number as PST-TL-005 does, enqueues one
   `hub-timeline-post-added` event for each other number, deletes the post's
-  row, and audits it, all in that commit. A post that is no longer live deletes
-  the row without enqueuing. The job locks only `hub_post_fanouts` rows and
+  row, and audits it, all in that commit. An `unpublished` or `hidden` post
+  counts as live here (ART-PUB-007, MOD-PST-001). Any other post deletes the row
+  without enqueuing. The job locks only `hub_post_fanouts` rows and
   reads `hub_posts` without a lock, so it never blocks a reply or a removal.
   - The authority stores `remote_country_shard_id` from the number of the
     sender of each `hub-follow-set` command: its own row for a local sender,

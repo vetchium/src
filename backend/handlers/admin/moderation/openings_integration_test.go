@@ -45,6 +45,13 @@ func TestDecideOpeningIntegration(t *testing.T) {
                 ORDER BY application_number)
             FROM vetchium.org_applications WHERE org_opening_id = $1`, f.ID)
 	}
+	// What no Org user did, with who did it.
+	history := func(f moderationtest.HiringOpening) string {
+		return h.text(`SELECT COALESCE(string_agg(action::text || ':' ||
+                actor_kind::text, ' ' ORDER BY action::text), '-')
+            FROM vetchium.org_opening_history
+            WHERE org_opening_id = $1 AND actor_kind <> 'org_user'`, f.ID)
+	}
 	// state, live title, live description, content rows, and request state.
 	opening := func(f moderationtest.HiringOpening) string {
 		return h.text(`SELECT o.opening_state::text || ' ' || c.title || ' ' ||
@@ -133,6 +140,9 @@ func TestDecideOpeningIntegration(t *testing.T) {
 	if public(1) {
 		t.Fatal("public read shows a deleted Opening")
 	}
+	if got := history(published); got != "cancelled:admin deleted:admin" {
+		t.Fatalf("history after delete = %s", got)
+	}
 	// Every application is reported again with the deleted mark.
 	if got := h.text(`SELECT count(DISTINCT aggregate_id)::text
         FROM vetchium.federation_outbox
@@ -160,6 +170,9 @@ func TestDecideOpeningIntegration(t *testing.T) {
 	}
 	if got := opening(expiring); got != "expired Engineer Build things 1 cancelled" {
 		t.Fatalf("hidden Opening after expiry = %s", got)
+	}
+	if got := history(expiring); got != "cancelled:system expired:system" {
+		t.Fatalf("history after expiry = %s", got)
 	}
 
 	// A paused Opening closes; a closed or expired one keeps its state.

@@ -25,7 +25,7 @@ import (
 )
 
 // frozen reports an Opening Vetchium hides or deleted, on which every write
-// but a duplicate is refused (MOD-OPN-003).
+// but the duplicate of a hidden one is refused (MOD-OPN-003).
 func frozen(current openings.OrgOpening) bool {
 	return current.Moderation != nil || current.Deleted
 }

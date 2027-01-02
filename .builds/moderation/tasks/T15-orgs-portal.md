@@ -42,3 +42,11 @@ From T07: the history labels for `offer_deadline_moved` and actor `admin` are
 already in the three orgs-ui locales. A deleted Opening arrives with the title
 `Removed Opening` and `deleted: true`; show a localized title. Its Opening
 history has no `closed` entry.
+
+From T18: that history has a `deleted` entry instead. Each entry has the
+required field `actor` (`org_user`, `system`, `admin`); its labels and the page
+are done. Duplicate of a hidden Opening stays enabled; duplicate of a deleted one
+answers `org-opening-hidden`, so disable it. Keep set job owner and the end of an
+engagement enabled. Use the titles of `deletedOpeningTitles` in
+`backend/internal/email/renderer.go`. The activity statement and its CSV are made
+in the browser and also show the stored title.

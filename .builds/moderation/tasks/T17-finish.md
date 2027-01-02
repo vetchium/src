@@ -46,3 +46,8 @@ From T07: the query inventory of `docs/query-locking.md` section 6 does not list
 the moderation queries (`moderation_openings.sql`, `moderation_decisions.sql`,
 `IsOrgApplicationOpeningHidden`). The emails of a deleted Opening's applicants
 name it `Removed Opening` in every language.
+
+From T18: those emails now use a translated title; nothing is left to do there.
+`playwright/ui/orgs-openings.spec.ts` "rejection requires a note" can fail: its
+text `Please add detail` is in two history rows once the history reloads. It
+failed one of six runs in T18.

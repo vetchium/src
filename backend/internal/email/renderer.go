@@ -92,9 +92,11 @@ type TemplateData struct {
 	ReleaseAfter time.Time
 
 	// OrgName and OpeningTitle name the application an application notice
-	// is about. Unused by every other kind.
-	OrgName      string
-	OpeningTitle string
+	// is about. When Vetchium deleted the Opening, Render replaces the title
+	// with a translated one (MOD-OPN-007). Unused by every other kind.
+	OrgName        string
+	OpeningTitle   string
+	OpeningDeleted bool
 
 	// DataCountry and Location name the account of a signup-already-registered
 	// notice; Render gives the template their names. Unused by every other
@@ -183,6 +185,14 @@ func (r *Renderer) Render(
 		}
 		data.CountryName, data.LocationName = country, location
 	}
+	if data.OpeningDeleted {
+		title, ok := deletedOpeningTitles[locale]
+		if !ok {
+			return Message{}, fmt.Errorf(
+				"no %s title for a deleted Opening", locale)
+		}
+		data.OpeningTitle = title
+	}
 	var subject bytes.Buffer
 	if err := set.subject.Execute(&subject, data); err != nil {
 		return Message{}, fmt.Errorf("render %s %s subject: %w", locale, kind, err)
@@ -234,6 +244,12 @@ func parseTemplateSet(
 		return templateSet{}, fmt.Errorf("parse %s HTML: %w", directory, err)
 	}
 	return templateSet{subject: subject, text: textBody, html: htmlBody}, nil
+}
+
+var deletedOpeningTitles = map[string]string{
+	"en-US": "Removed Opening",
+	"de-DE": "Entfernte Stellenanzeige",
+	"ta":    "நீக்கப்பட்ட வேலை வாய்ப்பு",
 }
 
 // A location is the slug of a tenant in the country table.

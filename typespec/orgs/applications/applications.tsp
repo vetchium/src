@@ -1272,7 +1272,6 @@ interface ApplicationOperations {
     | Vetchium.Problem.OrgOfferLetterInvalidErrorResponse
     | Vetchium.Problem.OrgOfferLetterTooLargeErrorResponse
     | Vetchium.Problem.OrgOfferLetterConflictErrorResponse
-    | Vetchium.Problem.OrgOpeningHiddenErrorResponse
     | Vetchium.Problem.RateLimitExceededErrorResponse
     | Vetchium.Problem.InternalServerErrorResponse;
 

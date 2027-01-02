@@ -6,7 +6,10 @@ import type {
   ListApplicationHistoryResponse,
 } from "typespec/orgs/applications/applications";
 import type { ListWorkQueueResponse } from "typespec/orgs/marketplace/work/work";
-import type { ListOpeningsResponse } from "typespec/orgs/openings/openings";
+import type {
+  ListOpeningHistoryResponse,
+  ListOpeningsResponse,
+} from "typespec/orgs/openings/openings";
 import type { OrgOpening } from "typespec/orgs/openings/types";
 import { OpeningNotAcceptingError } from "typespec/problem/hub/applications";
 import {
@@ -116,6 +119,19 @@ test("hides, restores, and deletes an Opening", async ({ request }) => {
         const engagement = await activate(pair, "assessment");
         await asProvider(pair, engagement.id, engagement.version);
         await assign(world, engagement.id, world.assess);
+        const sourcing = await activate(pair, "sourcing");
+        await asProvider(pair, sourcing.id, sourcing.version);
+        await assign(world, sourcing.id);
+        // The job owner is the agency's own record (MOD-OPN-003).
+        const setJobOwner = async (owner_version: number) => {
+          const response = await provider.api.setJobOwner(provider.owner, {
+            engagement_id: sourcing.id,
+            opening_number: number,
+            owner_version,
+            owner_email: provider.org.emailAddress,
+          });
+          expect(response.status(), await response.text()).toBe(200);
+        };
         const assessed = await routed(
           world,
           await candidate(world, world.assess, "Assessed Applicant"),
@@ -486,6 +502,7 @@ test("hides, restores, and deletes an Opening", async ({ request }) => {
           opening_number: number,
         });
         expect(copy.status(), await copy.text()).toBe(201);
+        await setJobOwner(0);
 
         await admin.restoreCase(found.case_id, moderator);
         expect((await opening(world)).moderation).toBeUndefined();
@@ -529,6 +546,24 @@ test("hides, restores, and deletes an Opening", async ({ request }) => {
           expect(await hubReads(world, viewer)).toEqual(leftOut);
         }
         expect(await embed()).toBe("unavailable");
+        await expectProblem(
+          await api.duplicateOpening(owner, { opening_number: number }),
+          409,
+          OpeningHiddenError.type,
+        );
+        await setJobOwner(1);
+        const openingHistory = await api.listOpeningHistory(owner, {
+          opening_number: number,
+        });
+        expect(openingHistory.status(), await openingHistory.text()).toBe(200);
+        const { entries } =
+          (await openingHistory.json()) as ListOpeningHistoryResponse;
+        expect(entries[0]).toMatchObject({ action: "deleted", actor: "admin" });
+        expect(entries[0]?.actor_email).toBeUndefined();
+        expect(entries.at(-1)).toMatchObject({
+          action: "created",
+          actor: "org_user",
+        });
         for (const [application, applicant] of [
           [submitted.number, submitted.applicant],
           [offered.number, offered.applicant],

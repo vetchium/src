@@ -2596,7 +2596,10 @@ CREATE TYPE vetchium.org_opening_history_action AS ENUM (
     'created', 'duplicated', 'working_copy_saved', 'team_changed',
     'pipeline_changed', 'revision_discarded',
     'discarded', 'requested', 'approved', 'self_approved', 'rejected',
-    'withdrawn', 'superseded', 'cancelled', 'expired'
+    'withdrawn', 'superseded', 'cancelled', 'expired', 'deleted'
+);
+CREATE TYPE vetchium.org_opening_actor_kind AS ENUM (
+    'org_user', 'system', 'admin'
 );
 
 -- Opening tag OIDs (OPN-TAG-001), identical in every tenant and read-only to
@@ -3063,6 +3066,8 @@ CREATE TABLE vetchium.org_opening_history (
     org_opening_history_id uuid NOT NULL,
     org_opening_id uuid NOT NULL,
     action vetchium.org_opening_history_action NOT NULL,
+    -- Only a job or an administrator writes another kind than the default.
+    actor_kind vetchium.org_opening_actor_kind NOT NULL DEFAULT 'org_user',
     actor_org_user_id uuid,
     org_opening_request_id uuid,
     request_kind vetchium.org_opening_request_kind,
@@ -3070,6 +3075,9 @@ CREATE TABLE vetchium.org_opening_history (
     opening_version integer NOT NULL CHECK (opening_version >= 1),
     source_opening_number integer CHECK (source_opening_number >= 1),
     created_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT org_opening_history_actor_check CHECK (
+        actor_org_user_id IS NULL OR actor_kind = 'org_user'
+    ),
     country_shard_id integer NOT NULL
         DEFAULT vetchium.current_country_shard_id()
         CHECK (country_shard_id > 0),
@@ -4437,6 +4445,9 @@ CREATE TABLE vetchium.hub_application_notices (
     )),
     org_display_name text NOT NULL CHECK (length(btrim(org_display_name)) > 0),
     opening_title text NOT NULL CHECK (length(btrim(opening_title)) > 0),
+    -- Vetchium deleted the Opening: the email shows a translated title
+    -- (MOD-OPN-007).
+    opening_deleted boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     country_shard_id integer NOT NULL
         DEFAULT vetchium.current_country_shard_id()
@@ -6426,6 +6437,7 @@ DROP FUNCTION IF EXISTS vetchium.opening_search_document(text, text[], text);
 DROP TABLE IF EXISTS vetchium.opening_tag_names;
 DROP TABLE IF EXISTS vetchium.opening_tags;
 DROP FUNCTION IF EXISTS vetchium.check_opening_tag_oids();
+DROP TYPE IF EXISTS vetchium.org_opening_actor_kind;
 DROP TYPE IF EXISTS vetchium.org_opening_history_action;
 DROP TYPE IF EXISTS vetchium.org_opening_request_state;
 DROP TYPE IF EXISTS vetchium.org_opening_request_kind;

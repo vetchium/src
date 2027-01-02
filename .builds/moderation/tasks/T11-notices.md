@@ -56,3 +56,9 @@ the target row is missing or no longer hidden (MOD-RET-001). Widen
 
 From T03: `DeleteHubSentReport` deletes one row by ID, for a refused report. The
 purge needs its own query by age.
+
+From T18: an email names a deleted Opening by `deletedOpeningTitles` in
+`internal/email/renderer.go`, when `TemplateData.OpeningDeleted` is set. Use it
+for a notice that names an Opening. `mailbox` in
+`internal/workers/queue_hub_application_emails_integration_test.go` keeps sent
+emails by recipient.

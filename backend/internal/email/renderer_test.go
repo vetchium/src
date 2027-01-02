@@ -148,6 +148,42 @@ func TestOrgRendererLoadsEveryLocalizedTemplate(t *testing.T) {
 	}
 }
 
+// A deleted Opening keeps an English title in the database; an email names it
+// in the reader's language (MOD-OPN-007).
+func TestApplicationNoticesTranslateTheTitleOfADeletedOpening(t *testing.T) {
+	renderer, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"en-US": "Removed Opening", "de-DE": "Entfernte Stellenanzeige",
+		"ta": "நீக்கப்பட்ட வேலை வாய்ப்பு",
+	}
+	for _, locale := range hub.FrontendLocales() {
+		title := want[string(locale)]
+		if title == "" {
+			t.Fatalf("no title of a deleted Opening for %s", locale)
+		}
+		message, err := renderer.Render(ApplicationStatusChanged, string(locale),
+			TemplateData{
+				DisplayName: "Ada", OrgName: "Acme", OpeningTitle: "Stored title",
+				OpeningDeleted: true, ActionURL: "https://hub.example/applications",
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range []string{message.TextBody, message.HTMLBody} {
+			if !strings.Contains(part, title) ||
+				strings.Contains(part, "Stored title") {
+				t.Errorf("%s names the deleted Opening wrongly: %s", locale, part)
+			}
+		}
+		if strings.Contains(message.Subject, "Stored title") {
+			t.Errorf("%s subject = %s", locale, message.Subject)
+		}
+	}
+}
+
 func TestApplicationNoticesNameOrgAndOpeningOnly(t *testing.T) {
 	renderer, err := NewRenderer()
 	if err != nil {
