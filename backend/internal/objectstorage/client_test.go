@@ -91,6 +91,28 @@ func TestSignOfferLetterGetUsesItsOwnBucket(t *testing.T) {
 	}
 }
 
+// An Article image is read for longer than other media (ART-IMG-007).
+func TestSignArticleImageGetLastsAnHour(t *testing.T) {
+	client, err := New(
+		"http://seaweedfs-sgp:8333", "https://media.sgp.vetchium.com",
+		"testaccesskey1234", "testsecretkey1234567890123456789012",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := pgtype.UUID{Bytes: [16]byte{1, 2, 3}, Valid: true}
+	signed, err := client.SignArticleImageGet(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(signed)
+	if err != nil || u.Host != "media.sgp.vetchium.com" ||
+		u.Path != "/hub-article-images/01020300-0000-0000-0000-000000000000" ||
+		u.Query().Get("X-Amz-Expires") != "3600" {
+		t.Fatalf("signed Article image URL: %s, %v", signed, err)
+	}
+}
+
 func TestClientRejectsMissingCredentialsAndUnsafeOrigins(t *testing.T) {
 	for _, tc := range []struct {
 		private string

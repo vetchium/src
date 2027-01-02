@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -36,14 +35,8 @@ import (
 	"backend/internal/middleware"
 	"backend/internal/postid"
 	"backend/internal/postread"
+	"backend/internal/postwrite"
 	"backend/internal/shardtx"
-)
-
-const (
-	// dailyLimit is the most posts of any state and kind one user creates in
-	// a rolling 24 hours (PST-POS-003).
-	dailyLimit = 100
-	window     = 24 * time.Hour
 )
 
 const listPurpose = "hub:posts:list"
@@ -83,20 +76,33 @@ func verifyKey(
 	return inner, common.IsPaginationKey(inner)
 }
 
+// listScope binds a signed key to one owner and one kind filter.
+func listScope(ownerDID pgtype.UUID, kind *postsspec.PostKind) string {
+	scope := dbvalue.FormatUUID(ownerDID)
+	if kind != nil {
+		scope += "/" + string(*kind)
+	}
+	return scope
+}
+
 func signListKey(
-	s *hubruntime.Server, ownerDID pgtype.UUID, key common.PaginationKey,
+	s *hubruntime.Server, ownerDID pgtype.UUID, kind *postsspec.PostKind,
+	key common.PaginationKey,
 ) (common.PaginationKey, error) {
-	return signKey(s, listPurpose, dbvalue.FormatUUID(ownerDID), key)
+	return signKey(s, listPurpose, listScope(ownerDID, kind), key)
 }
 
 func verifyListKey(
-	s *hubruntime.Server, ownerDID pgtype.UUID, key common.PaginationKey,
+	s *hubruntime.Server, ownerDID pgtype.UUID, kind *postsspec.PostKind,
+	key common.PaginationKey,
 ) (common.PaginationKey, bool) {
-	return verifyKey(s, listPurpose, dbvalue.FormatUUID(ownerDID), key)
+	return verifyKey(s, listPurpose, listScope(ownerDID, kind), key)
 }
 
 func reader(s *hubruntime.Server) postread.Reader {
-	return postread.Reader{Queries: s.Queries, Pictures: s.PictureURLs}
+	return postread.Reader{
+		Queries: s.Queries, Pictures: s.PictureURLs, Images: s.ArticleImages,
+	}
 }
 
 // entitledPlans lists the plans that create and edit top-level posts
@@ -120,44 +126,32 @@ func allowReplies(value *bool) bool {
 	return value == nil || *value
 }
 
-// tagOIDs is the stored tag array; NULL when there are none (PST-TAG-004).
-func tagOIDs(tags []common.OpeningTagOID) []string {
-	if len(tags) == 0 {
-		return nil
-	}
-	oids := make([]string, len(tags))
-	for index, tag := range tags {
-		oids[index] = string(tag)
-	}
-	return oids
+// Location is the author an address names, for the reads of another feature.
+type Location struct {
+	DID   pgtype.UUID
+	Local bool
 }
 
-// tagRefusal turns the catalog misses of a write into the refusal, or nil
-// when every tag is in the catalog (PST-TAG-003).
-func tagRefusal(unknown []string) problem.Body {
-	if len(unknown) == 0 {
-		return nil
-	}
-	oids := make([]common.OpeningTagOID, len(unknown))
-	for index, oid := range unknown {
-		oids[index] = common.OpeningTagOID(oid)
-	}
-	return hubproblem.HubPostTagUnknownError(oids)
+// Locate finds the author of address as the post reads do. A failure is
+// reported as the notFound or unavailable problem of the caller's operation.
+func Locate(
+	ctx context.Context, s *hubruntime.Server,
+	address profilespec.ProfileAddress, notFound, unavailable problem.Body,
+) (Location, problem.Body) {
+	target, details := resolveOwner(ctx, s, address, notFound, unavailable)
+	return Location{DID: target.did, Local: target.local}, details
 }
 
-// unknownTags reads the tags the Opening catalog lacks and answers the
-// refusal for them. A write without tags reads nothing.
-func unknownTags(
-	ctx context.Context, q sqlc.Querier, tags []common.OpeningTagOID,
-) (problem.Body, error) {
-	if len(tags) == 0 {
-		return nil, nil
+// MarkViewerState sets what only the viewer's tenant knows about posts:
+// blocked_by_owner and viewer_repeated.
+func MarkViewerState(
+	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID,
+	posts []postsspec.Post,
+) error {
+	if err := markBlockedOwners(ctx, s, viewer, posts); err != nil {
+		return err
 	}
-	unknown, err := q.UnknownOpeningTags(ctx, tagOIDs(tags))
-	if err != nil {
-		return nil, fmt.Errorf("read unknown post tags: %w", err)
-	}
-	return tagRefusal(unknown), nil
+	return markViewerRepeats(ctx, s, viewer, posts)
 }
 
 // ownPost reads one live post of the caller after a write.
@@ -198,14 +192,6 @@ func writePost(
 // first answer (PST-POS-001).
 const replayWindow = 24 * time.Hour
 
-// postCap is the 24-hour cap (PST-POS-003) as the insert statements take it:
-// the start of the rolling window and the limit. The statement counts and
-// inserts with no lock, so parallel requests of one author can overshoot the
-// cap by the number in flight.
-func postCap(s *hubruntime.Server) (pgtype.Timestamptz, int64) {
-	return dbvalue.Timestamp(s.CurrentTime().Add(-window)), dailyLimit
-}
-
 // createdPost reads a new post in the transaction that wrote it, so the
 // replay record holds the same post the first answer did.
 func createdPost(
@@ -221,16 +207,6 @@ func createdPost(
 		return postsspec.Post{}, errors.New("post missing after write")
 	}
 	return found[0], nil
-}
-
-// addOwnEntry puts a new post or quote on its author's own Timeline in the
-// post's transaction (PST-TL-002).
-func addOwnEntry(
-	ctx context.Context, q *sqlc.Queries,
-	author hubfollows.User, post postsspec.Post,
-) error {
-	return hubfollows.AddTimelinePost(ctx, q, author.DID, author,
-		string(post.PostID), post.CreatedAt)
 }
 
 // Create writes a top-level post. A repeat of the Idempotency-Key answers
@@ -258,7 +234,7 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 			func(q *sqlc.Queries) (
 				handlerauth.Result[postsspec.Post], *handlerauth.Problem, error,
 			) {
-				if refusal, err := unknownTags(ctx, q, request.Tags); err != nil {
+				if refusal, err := postwrite.UnknownTags(ctx, q, request.Tags); err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				} else if refusal != nil {
 					return handlerauth.Failure[postsspec.Post](refusal)
@@ -267,12 +243,12 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
-				since, capLimit := postCap(s)
+				since, capLimit := postwrite.Cap(s.CurrentTime())
 				inserted, err := q.InsertHubPost(ctx, sqlc.InsertHubPostParams{
 					Since: since, CapLimit: capLimit,
 					PostID: id, Body: dbvalue.Text(request.Body),
 					AllowReplies:     allowReplies(request.AllowReplies),
-					TagOids:          tagOIDs(request.Tags),
+					TagOids:          postwrite.TagOIDs(request.Tags),
 					AuthorHubUserDid: identity.UserDID,
 					EntitledPlanOids: entitledPlans(),
 					TenantID:         s.TenantID,
@@ -297,10 +273,10 @@ func Create(s *hubruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
-				if err := addOwnEntry(ctx, q, hubfollows.User{
+				if err := postwrite.AddOwnEntry(ctx, q, hubfollows.User{
 					DID: identity.UserDID, Handle: string(authorHandle),
 					CountryShardID: identity.CountryShardID,
-				}, post); err != nil {
+				}, string(post.PostID), post.CreatedAt); err != nil {
 					return handlerauth.Result[postsspec.Post]{}, nil, err
 				}
 				return handlerauth.Result[postsspec.Post]{
@@ -338,7 +314,7 @@ func Edit(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		refusal, err := unknownTags(ctx, s.Queries, request.Tags)
+		refusal, err := postwrite.UnknownTags(ctx, s.Queries, request.Tags)
 		if err != nil {
 			s.InternalError(ctx, w, "check post tags", err)
 			return
@@ -352,7 +328,7 @@ func Edit(s *hubruntime.Server) http.HandlerFunc {
 				return q.EditHubPost(ctx, sqlc.EditHubPostParams{
 					PostID: string(request.PostID), AuthorHubUserDid: identity.UserDID,
 					Revision: request.Revision, EntitledPlanOids: entitledPlans(),
-					Body: dbvalue.Text(request.Body), TagOids: tagOIDs(request.Tags),
+					Body: dbvalue.Text(request.Body), TagOids: postwrite.TagOIDs(request.Tags),
 					TenantID: s.TenantID,
 				})
 			})
@@ -591,7 +567,8 @@ func fill(
 	response *postsspec.ListPostsResponse,
 ) ([]postsspec.MeshPostListItem, hubspec.HubHandle, problem.Body, error) {
 	if request.PaginationKey != nil {
-		inner, valid := verifyListKey(s, target.did, *request.PaginationKey)
+		inner, valid := verifyListKey(
+			s, target.did, request.Kind, *request.PaginationKey)
 		if !valid {
 			return nil, "", problem.InvalidPaginationKeyError, nil
 		}
@@ -599,7 +576,8 @@ func fill(
 	}
 	if target.local {
 		page, next, err := reader(s).List(
-			ctx, target.did, request.PaginationKey, request.EffectiveLimit(),
+			ctx, target.did, request.Kind, request.PaginationKey,
+			request.EffectiveLimit(),
 		)
 		switch {
 		case errors.Is(err, postread.ErrInvalidKey):
@@ -617,7 +595,8 @@ func fill(
 			}
 			handle = hubspec.HubHandle(stored)
 		}
-		return page, handle, nil, wrapNext(s, target.did, next, response)
+		return page, handle, nil, wrapNext(
+			s, target.did, request.Kind, next, response)
 	}
 	viewerDID, viewerHandle, err := viewerFields(ctx, s, viewer)
 	if err != nil {
@@ -626,7 +605,8 @@ func fill(
 	outcome, err := s.Posts.List(ctx, postsspec.MeshListPostsRequest{
 		OwnerHubUserDID:  hubspec.HubUserDID(dbvalue.FormatUUID(target.did)),
 		ViewerHubUserDID: viewerDID, ViewerHandle: viewerHandle,
-		PaginationKey: request.PaginationKey, Limit: request.Limit,
+		Kind: request.Kind, PaginationKey: request.PaginationKey,
+		Limit: request.Limit,
 	})
 	if err != nil {
 		return nil, "", hubproblem.HubPostUnavailableError, nil
@@ -642,18 +622,18 @@ func fill(
 		}
 	}
 	return outcome.List.Items, outcome.List.OwnerHandle, nil, wrapNext(
-		s, target.did, outcome.List.NextPaginationKey, response)
+		s, target.did, request.Kind, outcome.List.NextPaginationKey, response)
 }
 
 // wrapNext signs the owner tenant's next key for the browser.
 func wrapNext(
-	s *hubruntime.Server, ownerDID pgtype.UUID, next *common.PaginationKey,
-	response *postsspec.ListPostsResponse,
+	s *hubruntime.Server, ownerDID pgtype.UUID, kind *postsspec.PostKind,
+	next *common.PaginationKey, response *postsspec.ListPostsResponse,
 ) error {
 	if next == nil {
 		return nil
 	}
-	signed, err := signListKey(s, ownerDID, *next)
+	signed, err := signListKey(s, ownerDID, kind, *next)
 	if err != nil {
 		return err
 	}

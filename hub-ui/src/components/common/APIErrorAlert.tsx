@@ -14,6 +14,17 @@ import {
   OpeningNotAcceptingError,
 } from "typespec/problem/hub/applications";
 import {
+  HubArticleConflictError,
+  HubArticleImageInvalidError,
+  HubArticleImageLimitReachedError,
+  HubArticleImageTooLargeError,
+  type HubArticleIncompleteDetails,
+  HubArticleIncompleteErrorType,
+  HubArticleLimitReachedError,
+  HubArticleNotFoundError,
+  HubArticleSlugTakenError,
+} from "typespec/problem/hub/articles";
+import {
   HubUserDisabledError,
   IncorrectPasswordError,
   IncorrectTOTPCodeError,
@@ -154,6 +165,13 @@ export const problemKeys: Record<string, string> = {
   [HubFollowConflictError.type]: "errors.followConflict",
   [HubFollowUnavailableError.type]: "errors.followUnavailable",
   [HubUserSearchUnavailableError.type]: "errors.userSearchUnavailable",
+  [HubArticleNotFoundError.type]: "errors.articleNotFound",
+  [HubArticleConflictError.type]: "errors.articleConflict",
+  [HubArticleSlugTakenError.type]: "errors.articleSlugTaken",
+  [HubArticleLimitReachedError.type]: "errors.articleLimitReached",
+  [HubArticleImageInvalidError.type]: "errors.articleImageInvalid",
+  [HubArticleImageTooLargeError.type]: "errors.articleImageTooLarge",
+  [HubArticleImageLimitReachedError.type]: "errors.articleImageLimitReached",
 };
 
 export function APIErrorAlert({ error }: { error: unknown }) {
@@ -171,6 +189,21 @@ export function APIErrorAlert({ error }: { error: unknown }) {
             ? "errors.followLimitFollowing"
             : "errors.followLimitDaily",
         )}
+      />
+    );
+  }
+  // The Article lacks fields that publishing needs, each named (ART-PUB-001).
+  if (problem?.type === HubArticleIncompleteErrorType) {
+    const { missing } = problem as unknown as HubArticleIncompleteDetails;
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title={t("errors.articleIncomplete", {
+          fields: missing
+            .map((field) => t(`articles.field.${field}`))
+            .join(", "),
+        })}
       />
     );
   }

@@ -19,11 +19,15 @@ import (
 
 	directoryspec "github.com/vetchium/src/typespec/directory"
 	hubspec "github.com/vetchium/src/typespec/hub"
+	articlesspec "github.com/vetchium/src/typespec/hub/articles"
 	postsspec "github.com/vetchium/src/typespec/hub/posts"
 	"github.com/vetchium/src/typespec/problem"
 )
 
-const maxResponseBytes = 1 << 20
+// maxResponseBytes holds an Article with its full text (ART-RD-005): 200,000
+// code points take 1.2 MB when JSON escapes each. It also holds a page of 50
+// Article cards with their signed image URLs.
+const maxResponseBytes = 4 << 20
 
 var ErrInvalidResponse = errors.New("invalid posts response")
 
@@ -249,7 +253,39 @@ func (c *Client) PeerListQuotes(
 		})
 }
 
+// GetArticle asks the local mesh-api for an Article by its author and slug.
+func (c *Client) GetArticle(
+	ctx context.Context, request articlesspec.MeshGetArticleRequest,
+) (Outcome[articlesspec.MeshArticle], error) {
+	return read(ctx, c, c.baseURL+"/mesh/articles/get", request, nil,
+		func(response *articlesspec.MeshArticle) bool {
+			return validArticle(request, response)
+		})
+}
+
+// PeerGetArticle asks the author's home tenant over the mesh.
+func (c *Client) PeerGetArticle(
+	ctx context.Context, tenant directoryspec.TenantID,
+	request articlesspec.MeshGetArticleRequest,
+) (Outcome[articlesspec.MeshArticle], error) {
+	endpoint, tlsConfig, err := c.peerPath(tenant, "articles/get")
+	if err != nil {
+		return Outcome[articlesspec.MeshArticle]{}, err
+	}
+	return read(ctx, c, endpoint, request, tlsConfig,
+		func(response *articlesspec.MeshArticle) bool {
+			return validArticle(request, response)
+		})
+}
+
 func (c *Client) peer(
+	tenant directoryspec.TenantID, operation string,
+) (string, *tls.Config, error) {
+	return c.peerPath(tenant, "posts/"+operation)
+}
+
+// peerPath is the URL of a tenant's peer operation below /api/mesh/.
+func (c *Client) peerPath(
 	tenant directoryspec.TenantID, operation string,
 ) (string, *tls.Config, error) {
 	if !directoryspec.IsTenantID(tenant) || c.baseTLS == nil {
@@ -258,10 +294,34 @@ func (c *Client) peer(
 	name := string(tenant) + ".mesh.vetchium.com"
 	tlsConfig := c.baseTLS.Clone()
 	tlsConfig.ServerName = name
-	return "https://" + name + ":8443/api/mesh/posts/" + operation, tlsConfig, nil
+	return "https://" + name + ":8443/api/mesh/" + operation, tlsConfig, nil
 }
 
-func validList(response *postsspec.MeshListPostsResponse) bool {
+// validPost holds the shape of ART-RD-002: an Article post carries its card
+// and no words, and every other post carries words and no card.
+func validPost(post postsspec.Post) bool {
+	if post.Kind == postsspec.KindArticle {
+		return post.Article != nil && post.Body == ""
+	}
+	return post.Article == nil && post.Body != ""
+}
+
+func validArticle(
+	request articlesspec.MeshGetArticleRequest,
+	response *articlesspec.MeshArticle,
+) bool {
+	post := response.Post
+	return post.OwnerHubUserDID == request.OwnerHubUserDID &&
+		post.Kind == postsspec.KindArticle && postsspec.IsPostID(post.PostID) &&
+		validPost(post.Post) && post.Article.Slug == request.Slug &&
+		response.Images != nil
+}
+
+// validList holds the answer to the question: items of the asked kind only.
+func validList(
+	request postsspec.MeshListPostsRequest,
+	response *postsspec.MeshListPostsResponse,
+) bool {
 	if response.Items == nil || !hubspec.IsHubHandle(response.OwnerHandle) {
 		return false
 	}
@@ -269,7 +329,12 @@ func validList(response *postsspec.MeshListPostsResponse) bool {
 		if !item.Valid() {
 			return false
 		}
-		if item.Post != nil && !postsspec.IsPostID(item.Post.PostID) {
+		if item.Post != nil && (!postsspec.IsPostID(item.Post.PostID) ||
+			!validPost(item.Post.Post)) {
+			return false
+		}
+		if request.Kind != nil &&
+			(item.Post == nil || item.Post.Kind != *request.Kind) {
 			return false
 		}
 		if item.Repeat != nil &&
@@ -298,7 +363,8 @@ func validGetMany(
 		}
 		switch result.Status {
 		case postsspec.MeshPostFound:
-			if result.Post == nil || result.Post.PostID != result.PostID {
+			if result.Post == nil || result.Post.PostID != result.PostID ||
+				!validPost(result.Post.Post) {
 				return false
 			}
 		case postsspec.MeshPostNotFound, postsspec.MeshPostNotHomed,
@@ -369,7 +435,8 @@ func validQuoteTarget(
 	request postsspec.MeshReadQuoteTargetRequest, response *postsspec.MeshPost,
 ) bool {
 	return response.PostID == request.TargetPostID &&
-		response.OwnerHubUserDID == request.OwnerHubUserDID
+		response.OwnerHubUserDID == request.OwnerHubUserDID &&
+		validPost(response.Post)
 }
 
 // validEmbeds holds the answer to the question: one result for each item,
@@ -390,7 +457,8 @@ func validEmbeds(
 		switch result.Status {
 		case postsspec.MeshEmbedPost:
 			if result.Post == nil || result.Post.PostID != item.TargetPostID ||
-				result.Post.OwnerHubUserDID != item.OwnerHubUserDID {
+				result.Post.OwnerHubUserDID != item.OwnerHubUserDID ||
+				!validPost(result.Post.Post) {
 				return false
 			}
 		case postsspec.MeshEmbedUnavailable:
@@ -493,7 +561,7 @@ func (c *Client) list(
 	if err := decode(body, &response); err != nil {
 		return ListOutcome{}, err
 	}
-	if !validList(&response) {
+	if !validList(request, &response) {
 		return ListOutcome{}, fmt.Errorf("%w: unexpected content", ErrInvalidResponse)
 	}
 	return ListOutcome{List: &response}, nil

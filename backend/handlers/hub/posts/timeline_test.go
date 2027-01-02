@@ -133,7 +133,7 @@ func mesh(t *testing.T, live map[string]string) *httptest.Server {
 				results[index].Status = postsspec.MeshPostFound
 				results[index].Post = &postsspec.MeshPost{
 					Post: postsspec.Post{
-						PostID: ref.PostID, Kind: postsspec.KindPost,
+						PostID: ref.PostID, Kind: postsspec.KindPost, Body: "text",
 						Owner: postsspec.PostOwner{Handle: hubspec.HubHandle(handle)},
 					},
 					OwnerHubUserDID: ref.OwnerHubUserDID,
@@ -216,7 +216,7 @@ func TestTimelineKeyBindsTheReaderAndTheLastEntryRead(t *testing.T) {
 		t.Fatal("a tampered key was accepted")
 	}
 	// A key of another list does not page the Timeline.
-	foreign, err := signListKey(s, viewer, "inner")
+	foreign, err := signListKey(s, viewer, nil, "inner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,9 @@ func TestReadQuotePostsKeepsReadablePostsBesideAnUnavailableOwner(t *testing.T) 
 			if string(ref.OwnerHubUserDID) != timelineDownDID {
 				results[index].Status = postsspec.MeshPostFound
 				results[index].Post = &postsspec.MeshPost{
-					Post:            postsspec.Post{PostID: ref.PostID, Kind: postsspec.KindPost},
+					Post: postsspec.Post{
+						PostID: ref.PostID, Kind: postsspec.KindPost, Body: "text",
+					},
 					OwnerHubUserDID: ref.OwnerHubUserDID,
 				}
 			}

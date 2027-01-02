@@ -6,7 +6,14 @@ import {
   isHubHandle,
   isHubUserDID,
 } from "../types.ts";
-import { isPostID, type Post, type PostID, validatePage } from "./posts.ts";
+import {
+  isListPostKind,
+  isPostID,
+  type ListPostKind,
+  type Post,
+  type PostID,
+  validatePage,
+} from "./posts.ts";
 import {
   type AuthorReply,
   type Reply,
@@ -29,6 +36,7 @@ export interface MeshListPostsRequest {
   owner_hub_user_did: HubUserDID;
   viewer_hub_user_did: HubUserDID;
   viewer_handle: HubHandle;
+  kind?: ListPostKind;
   pagination_key?: PaginationKey;
   limit?: number;
 }
@@ -42,6 +50,7 @@ export function validateMeshListPostsRequest(
   if (!isHubUserDID(request.viewer_hub_user_did))
     fields.push("viewer_hub_user_did");
   if (!isHubHandle(request.viewer_handle)) fields.push("viewer_handle");
+  if (!isListPostKind(request.kind)) fields.push("kind");
   return [...fields, ...validatePage(request.pagination_key, request.limit)];
 }
 

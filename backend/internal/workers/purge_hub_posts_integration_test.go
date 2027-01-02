@@ -282,3 +282,78 @@ func TestPurgeHubPostsRetiredRepeatEnqueuesUnrepeatedIntegration(t *testing.T) {
 		t.Fatalf("unquoted events = %s", got)
 	}
 }
+
+// Neither an old Article post nor a live reply to it has an age limit, and an
+// unpublished one keeps its replies, is not cleaned up, and still fans out
+// (ART-PUB-006, ART-PUB-007, ART-RET-001, ART-RET-002).
+func TestArticlePostsOutliveRetentionAndCleanupIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	f.clearPurgeAudit()
+	t.Cleanup(f.clearPurgeAudit)
+	owner, other := f.newUser(), f.newUser()
+
+	article := func(state string) string {
+		id := f.newID()
+		f.exec(`INSERT INTO vetchium.hub_posts
+                (post_id, author_hub_user_did, kind, state, created_at)
+            VALUES ($1, $2, 'article', $3, now() - interval '`+oldAge+`')`,
+			id, owner, state)
+		return id
+	}
+	published, unpublished := article("live"), article("unpublished")
+	// A post of the same age goes (PST-RET-001).
+	ordinary := f.newPost(owner, false)
+	f.age("hub_posts", "post_id", ordinary, oldAge)
+	f.exec(`INSERT INTO vetchium.hub_post_fanouts (post_id, created_at)
+        VALUES ($1, now())`, unpublished)
+	t.Cleanup(func() {
+		f.exec(`DELETE FROM vetchium.federation_outbox WHERE aggregate_id = $1`,
+			unpublished)
+	})
+	f.followersIn(owner, 101, 1)
+	reply := f.newReplyRow(unpublished, "", other.Bytes, oldAge)
+	text := f.newReplyText(other, owner, unpublished, false, "")
+	f.age("hub_reply_texts", "reply_id", text, oldAge)
+	f.exec(`UPDATE vetchium.hub_reply_texts SET on_article = true
+        WHERE reply_id = $1`, text)
+	f.exec(`INSERT INTO vetchium.hub_reply_revisions (reply_id, revision, body)
+        VALUES ($1, 2, 'earlier')`, text)
+
+	worker := f.worker()
+	for _, run := range []func() error{
+		func() error { return worker.purgeHubPosts(f.ctx) },
+		func() error { return worker.cleanRemovedHubPosts(f.ctx) },
+		func() error { return worker.fanOutHubPosts(f.ctx) },
+	} {
+		if err := run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.count(`SELECT count(*) FROM vetchium.hub_posts
+        WHERE post_id = $1 AND state = 'live'`, ordinary); got != 0 {
+		t.Error("an old post is still live")
+	}
+	for id, want := range map[string]string{
+		published: "live", unpublished: "unpublished",
+	} {
+		if got := f.scalar(`SELECT state::text FROM vetchium.hub_posts
+            WHERE post_id = $1`, id); got != want {
+			t.Errorf("article post = %s, want %s", got, want)
+		}
+	}
+	for name, check := range map[string]struct {
+		sql, arg string
+		want     int
+	}{
+		"reply row":      {`SELECT count(*) FROM vetchium.hub_post_replies WHERE reply_id = $1`, reply, 1},
+		"reply text":     {`SELECT count(*) FROM vetchium.hub_reply_texts WHERE reply_id = $1`, text, 1},
+		"reply revision": {`SELECT count(*) FROM vetchium.hub_reply_revisions WHERE reply_id = $1`, text, 1},
+		"removed event":  {`SELECT count(*) FROM vetchium.federation_outbox WHERE aggregate_id = $1 AND kind = 'hub-post-removed'`, unpublished, 0},
+		"pending fanout": {`SELECT count(*) FROM vetchium.hub_post_fanouts WHERE post_id = $1`, unpublished, 0},
+		"follower event": {`SELECT count(*) FROM vetchium.federation_outbox WHERE aggregate_id = $1 AND kind <> 'hub-post-removed'`, unpublished, 1},
+	} {
+		if got := f.count(check.sql, check.arg); got != check.want {
+			t.Errorf("%s: %d rows, want %d", name, got, check.want)
+		}
+	}
+}

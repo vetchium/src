@@ -24,7 +24,9 @@ import (
 )
 
 func postReader(s *meshapi.Server) postread.Reader {
-	return postread.Reader{Queries: s.Queries, Pictures: s.Pictures}
+	return postread.Reader{
+		Queries: s.Queries, Pictures: s.Pictures, Images: s.ArticleImages,
+	}
 }
 
 // relayViewer checks that the viewer the local hub-api names is a user this
@@ -112,7 +114,8 @@ func serveList(
 		return
 	}
 	items, next, err := postReader(s).List(
-		r.Context(), owner, request.PaginationKey, request.EffectiveLimit(),
+		r.Context(), owner, request.Kind, request.PaginationKey,
+		request.EffectiveLimit(),
 	)
 	switch {
 	case errors.Is(err, postread.ErrInvalidKey):

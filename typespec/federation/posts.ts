@@ -74,6 +74,9 @@ export interface HubPostReplyRegisterResult {
   created_at: string;
   /** The stored handle of the answered sub-reply's author (PST-RPL-017). */
   reply_to_handle?: HubHandle;
+  /** The post is an Article, whose replies have no age limit
+   * (ART-RET-002). */
+  on_article: boolean;
 }
 
 /**

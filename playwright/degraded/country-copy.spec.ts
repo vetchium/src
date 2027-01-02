@@ -34,6 +34,7 @@ import {
 } from "../lib/country-copy.ts";
 import { HubAPI, hubIdempotencyKey } from "../lib/hub-api.ts";
 import { type Applicant, apply } from "../lib/hub-applicant.ts";
+import { HubArticlesAPI } from "../lib/hub-articles.ts";
 import { HubFollowsAPI } from "../lib/hub-follows.ts";
 import { HubPostsAPI } from "../lib/hub-posts.ts";
 import { login, signup } from "../lib/hub-signup.ts";
@@ -207,6 +208,12 @@ async function populate(
   );
   await ok(
     await hub.uploadPicture("image/png", makePNG(500, 500), {
+      token: author.token,
+      idempotencyKey: hubIdempotencyKey(),
+    }),
+  );
+  await ok(
+    await new HubArticlesAPI(hub).upload("image/png", makePNG(200, 200), {
       token: author.token,
       idempotencyKey: hubIdempotencyKey(),
     }),
@@ -397,6 +404,7 @@ test("one data country's rows and files arrive in an empty tenant and are usable
     for (const [table, where] of [
       ["hub_users", "totp_enabled"],
       ["hub_profile_picture_objects", "state = 'active'"],
+      ["hub_article_image_objects", "state = 'active'"],
       ["org_logo_objects", "state = 'active'"],
       ["org_offer_letter_objects", "state = 'active'"],
       ["org_applications", "true"],

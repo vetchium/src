@@ -165,3 +165,21 @@ test("mesh requests validate identities and references", () => {
   assert.deepEqual(many([]), ["posts"]);
   assert.deepEqual(many([{ ...reference, post_id: "x" }]), ["posts"]);
 });
+
+test("lists filter only on Articles", () => {
+  const owner = handle;
+  assert.deepEqual(validateListPostsRequest({ owner, kind: "article" }), []);
+  assert.deepEqual(
+    validateListPostsRequest({ owner, kind: "post" as "article" }),
+    ["kind"],
+  );
+  assert.deepEqual(
+    validateMeshListPostsRequest({
+      owner_hub_user_did: did,
+      viewer_hub_user_did: did,
+      viewer_handle: handle,
+      kind: "quote" as "article",
+    }),
+    ["kind"],
+  );
+});

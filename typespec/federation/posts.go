@@ -1,6 +1,8 @@
 package federation
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -77,6 +79,28 @@ type HubPostReplyRegisterResult struct {
 	// ReplyToHandle is the stored handle of the answered sub-reply's author
 	// (PST-RPL-017).
 	ReplyToHandle *hub.HubHandle `json:"reply_to_handle,omitempty"`
+	// OnArticle says the post is an Article, whose replies have no age limit
+	// (ART-RET-002).
+	OnArticle bool `json:"on_article"`
+}
+
+// UnmarshalJSON refuses a result without on_article: reading it as false
+// would let the purge delete a reply to an Article.
+func (r *HubPostReplyRegisterResult) UnmarshalJSON(data []byte) error {
+	type plain HubPostReplyRegisterResult
+	var decoded struct {
+		plain
+		OnArticle *bool `json:"on_article"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if decoded.OnArticle == nil {
+		return errors.New("hub-post-reply-register result has no on_article")
+	}
+	*r = HubPostReplyRegisterResult(decoded.plain)
+	r.OnArticle = *decoded.OnArticle
+	return nil
 }
 
 // HubReplyEditedKind is the event the reply author's tenant enqueues for the

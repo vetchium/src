@@ -8,6 +8,7 @@ import { isPaginationKey } from "../../common/pagination.ts";
 import type { HubAlias } from "../../directory/directory.ts";
 import { isProfileAddress, type ProfileAddress } from "../profile/public.ts";
 import type { HubHandle } from "../types.ts";
+import type { ArticleCard } from "./article_card.ts";
 import type { PostEmbed, QuoteTarget } from "./quotes.ts";
 
 export const defaultLimit = 20;
@@ -19,9 +20,16 @@ export const MaxBodyLength = 512;
 
 export type PostID = string;
 
-export type PostKind = "post" | "quote";
+export type PostKind = "post" | "quote" | "article";
 
-export const postKinds: readonly PostKind[] = ["post", "quote"];
+export const postKinds: readonly PostKind[] = ["post", "quote", "article"];
+
+/** The only kind a list filters on (ART-RD-006). */
+export type ListPostKind = Extract<PostKind, "article">;
+
+export function isListPostKind(value: unknown): boolean {
+  return value === undefined || value === "article";
+}
 
 export function isPostID(value: unknown): value is PostID {
   return typeof value === "string" && /^[0-9a-v]{20}[0-9a-z]{20}$/.test(value);
@@ -69,7 +77,10 @@ export interface EmbeddedPost {
   post_id: PostID;
   owner: PostOwner;
   kind: PostKind;
-  body: string;
+  /** Absent only when `kind` is `article` (ART-RD-002). */
+  body?: string;
+  /** Present only when `kind` is `article`. */
+  article?: ArticleCard;
   allow_replies: boolean;
   /** Omitted when none (PST-TAG-001). */
   tags?: OpeningTagOID[];
@@ -191,6 +202,7 @@ export function validatePage(
 
 export interface ListPostsRequest {
   owner: ProfileAddress;
+  kind?: ListPostKind;
   pagination_key?: PaginationKey;
   limit?: number;
 }
@@ -204,6 +216,7 @@ export function normalizeListPostsRequest(
 export function validateListPostsRequest(request: ListPostsRequest): string[] {
   const fields: string[] = [];
   if (!isProfileAddress(request.owner)) fields.push("owner");
+  if (!isListPostKind(request.kind)) fields.push("kind");
   return [...fields, ...validatePage(request.pagination_key, request.limit)];
 }
 

@@ -183,6 +183,28 @@ Each item: what is not done, and what must be decided first.
   cleanup events go out, and only those events accept it. Decide how long.
 - Tags on posts have no tag pages and no Timeline or post filters by tag;
   tags come only from the catalog.
+- Articles with co-authors, comments on the text, and approval: decide whose
+  tenant keeps the shared text, and who may publish, unpublish, and delete.
+  Decide the plan each co-author needs, what a comment anchors to after an edit,
+  and what happens when a co-author leaves or blocks another.
+- Articles as books that other users can get without DRM: decide the file
+  formats, how chapters hold more than one Article's limits, and the licence a
+  reader gets. Decide who may get a book, whether it is sold, and whether a
+  reader keeps a copy after the author unpublishes or deletes it.
+- Article search: decide whether it covers one tenant or all. A search across
+  tenants needs a fan-out or a global index, and no tenant keeps a copy of a
+  remote text (ART-RD-001). Decide the languages and who can find what.
+- Notifications about Articles: decide which events notify (reply, quote,
+  Repeat, new Article of a followed user), the channels, and the opt-out. Posts
+  have no notifications either, so decide both together.
+- Org Articles: decide the permission that writes and publishes, the plan and
+  its limits, the public address, and which Org user the audit trail names.
+- No quota limits the images of one user: 200 Articles with 25 images of 8 MiB
+  allow 40 GB. Decide the quota for each plan, what counts (an image that only
+  an old version names is deleted already), and what happens after a downgrade.
+- Admin takedown of Articles: decide with the takedown of posts. Decide also
+  whether a takedown removes the versions and images, whether the author can
+  edit and publish again, and how the author appeals.
 
 ## Retention
 

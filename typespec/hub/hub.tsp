@@ -27,4 +27,6 @@ import "./posts/posts.tsp";
 import "./posts/mesh.tsp";
 import "./posts/replies.tsp";
 import "./posts/timeline.tsp";
+import "./articles/articles.tsp";
+import "./articles/mesh.tsp";
 import "./profile/cards.tsp";

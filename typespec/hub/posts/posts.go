@@ -30,7 +30,15 @@ type PostKind string
 const (
 	KindPost  PostKind = "post"
 	KindQuote PostKind = "quote"
+	// KindArticle is the post of a published Article. It has no body.
+	KindArticle PostKind = "article"
 )
+
+// ValidListKind reports whether a list filter is absent or `article`, the only
+// kind a list filters on (ART-RD-006).
+func ValidListKind(kind *PostKind) bool {
+	return kind == nil || *kind == KindArticle
+}
 
 var postIDPattern = regexp.MustCompile(`^[0-9a-v]{20}[0-9a-z]{20}$`)
 
@@ -80,10 +88,13 @@ type RepeatedBy struct {
 // Post is a timeline post or a quote. QuoteTarget is set when Kind is
 // `quote`; Embed is the target as read at response time (PST-QTE-009).
 type Post struct {
-	PostID       PostID                 `json:"post_id"`
-	Owner        PostOwner              `json:"owner"`
-	Kind         PostKind               `json:"kind"`
-	Body         string                 `json:"body"`
+	PostID PostID    `json:"post_id"`
+	Owner  PostOwner `json:"owner"`
+	Kind   PostKind  `json:"kind"`
+	// Body is empty, and left out, only when Kind is `article`.
+	Body string `json:"body,omitempty"`
+	// Article is set only when Kind is `article`.
+	Article      *ArticleCard           `json:"article,omitempty"`
 	AllowReplies bool                   `json:"allow_replies"`
 	Tags         []common.OpeningTagOID `json:"tags,omitempty"`
 	ReplyCount   int32                  `json:"reply_count"`
@@ -200,6 +211,7 @@ func effectiveLimit(limit *int32) int32 {
 
 type ListPostsRequest struct {
 	Owner         profile.ProfileAddress `json:"owner"`
+	Kind          *PostKind              `json:"kind,omitempty"`
 	PaginationKey *common.PaginationKey  `json:"pagination_key,omitempty"`
 	Limit         *int32                 `json:"limit,omitempty"`
 }
@@ -216,6 +228,9 @@ func (r ListPostsRequest) Validate() []string {
 	fields := []string{}
 	if !profile.IsProfileAddress(r.Owner) {
 		fields = append(fields, "owner")
+	}
+	if !ValidListKind(r.Kind) {
+		fields = append(fields, "kind")
 	}
 	return append(fields, ValidPage(r.PaginationKey, r.Limit)...)
 }

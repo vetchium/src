@@ -18,8 +18,12 @@ import (
 )
 
 const (
-	bucketName     = "hub-profile-pictures"
-	logoBucketName = "org-logos"
+	bucketName             = "hub-profile-pictures"
+	logoBucketName         = "org-logos"
+	articleImageBucketName = "hub-article-images"
+	// articleImageURLTTL is long because reading an Article takes longer than
+	// ten minutes (ART-IMG-007).
+	articleImageURLTTL = time.Hour
 	// Offer letters are PDFs served only as downloads, so a browser never
 	// renders one on the media origin.
 	offerLetterBucketName  = "org-offer-letters"
@@ -70,7 +74,7 @@ func New(privateOrigin, mediaOrigin, accessKey, secretKey string) (*Client, erro
 // EnsureBucket creates every bucket this tenant uses if it is missing.
 func (c *Client) EnsureBucket(ctx context.Context) error {
 	for _, bucket := range []string{
-		bucketName, logoBucketName, offerLetterBucketName,
+		bucketName, logoBucketName, offerLetterBucketName, articleImageBucketName,
 	} {
 		if err := c.ensureBucket(ctx, bucket); err != nil {
 			return err
@@ -222,6 +226,49 @@ func (c *Client) SignOfferLetterGet(ctx context.Context, id pgtype.UUID) (string
 	)
 	if err != nil {
 		return "", fmt.Errorf("sign offer letter read URL: %w", err)
+	}
+	return signed.String(), nil
+}
+
+// PutArticleImage stores a sanitized Article image.
+func (c *Client) PutArticleImage(
+	ctx context.Context, id pgtype.UUID, picture imagesanitize.Image,
+) error {
+	if !id.Valid || len(picture.Bytes) == 0 {
+		return fmt.Errorf("invalid Article image object")
+	}
+	_, err := c.private.PutObject(
+		ctx, articleImageBucketName, dbvalue.FormatUUID(id),
+		bytes.NewReader(picture.Bytes), int64(len(picture.Bytes)),
+		minio.PutObjectOptions{ContentType: picture.ContentType},
+	)
+	if err != nil {
+		return fmt.Errorf("store Article image: %w", err)
+	}
+	return nil
+}
+
+func (c *Client) DeleteArticleImage(ctx context.Context, id pgtype.UUID) error {
+	if !id.Valid {
+		return fmt.Errorf("invalid Article image object id")
+	}
+	if err := c.private.RemoveObject(ctx, articleImageBucketName,
+		dbvalue.FormatUUID(id), minio.RemoveObjectOptions{}); err != nil {
+		return fmt.Errorf("delete Article image: %w", err)
+	}
+	return nil
+}
+
+// SignArticleImageGet signs a read URL for the browser-visible origin.
+func (c *Client) SignArticleImageGet(ctx context.Context, id pgtype.UUID) (string, error) {
+	if !id.Valid {
+		return "", fmt.Errorf("invalid Article image object id")
+	}
+	signed, err := c.media.PresignedGetObject(
+		ctx, articleImageBucketName, dbvalue.FormatUUID(id), articleImageURLTTL, nil,
+	)
+	if err != nil {
+		return "", fmt.Errorf("sign Article image read URL: %w", err)
 	}
 	return signed.String(), nil
 }

@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/vetchium/src/typespec/common"
 	hubspec "github.com/vetchium/src/typespec/hub"
 	postsspec "github.com/vetchium/src/typespec/hub/posts"
 	subscriptionspec "github.com/vetchium/src/typespec/hub/subscriptions"
@@ -23,21 +22,33 @@ func TestListKeyBindsOwner(t *testing.T) {
 	s := &hubruntime.Server{CredentialKey: [32]byte{1}}
 	owner := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
 	other := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
-	signed, err := signListKey(s, owner, "inner")
+	signed, err := signListKey(s, owner, nil, "inner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inner, ok := verifyListKey(s, owner, signed); !ok || inner != "inner" {
+	if inner, ok := verifyListKey(s, owner, nil, signed); !ok || inner != "inner" {
 		t.Fatalf("verify = %q, %v", inner, ok)
 	}
-	if _, ok := verifyListKey(s, other, signed); ok {
+	if _, ok := verifyListKey(s, other, nil, signed); ok {
 		t.Fatal("a foreign owner accepted the key")
 	}
-	if _, ok := verifyListKey(s, owner, signed+"x"); ok {
+	if _, ok := verifyListKey(s, owner, nil, signed+"x"); ok {
 		t.Fatal("a tampered key was accepted")
 	}
-	if _, ok := verifyListKey(s, owner, "inner"); ok {
+	if _, ok := verifyListKey(s, owner, nil, "inner"); ok {
 		t.Fatal("an unsigned key was accepted")
+	}
+	// A key of one kind filter does not page the other (ART-RD-006).
+	article := postsspec.KindArticle
+	if _, ok := verifyListKey(s, owner, &article, signed); ok {
+		t.Fatal("an unfiltered key paged the Article list")
+	}
+	filtered, err := signListKey(s, owner, &article, "inner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := verifyListKey(s, owner, nil, filtered); ok {
+		t.Fatal("an Article key paged the unfiltered list")
 	}
 }
 
@@ -96,17 +107,6 @@ func TestAllowRepliesDefaultsToTrue(t *testing.T) {
 	}
 }
 
-func TestTagOIDsStoreNullWhenNone(t *testing.T) {
-	t.Parallel()
-	if tagOIDs(nil) != nil || tagOIDs([]common.OpeningTagOID{}) != nil {
-		t.Error("no tags must store NULL")
-	}
-	got := tagOIDs([]common.OpeningTagOID{"golang", "rust"})
-	if len(got) != 2 || got[0] != "golang" || got[1] != "rust" {
-		t.Errorf("tagOIDs = %v", got)
-	}
-}
-
 func TestEntitledPlansStartAtSilver(t *testing.T) {
 	t.Parallel()
 	plans := entitledPlans()
@@ -117,22 +117,6 @@ func TestEntitledPlansStartAtSilver(t *testing.T) {
 		if plan == "hub-free-tier" {
 			t.Errorf("free plan entitled: %v", plans)
 		}
-	}
-}
-
-func TestTagRefusalListsEachUnknownTag(t *testing.T) {
-	t.Parallel()
-	if tagRefusal(nil) != nil {
-		t.Fatal("no unknown tags refused")
-	}
-	refusal := tagRefusal([]string{"no-such-tag", "other-tag"})
-	if refusal == nil || refusal.ProblemDetails().Type != hubproblem.HubPostTagUnknownError(nil).Type ||
-		refusal.ProblemDetails().Status != 422 {
-		t.Fatalf("refusal = %v", refusal)
-	}
-	details, ok := refusal.(hubproblem.HubPostTagUnknownDetails)
-	if !ok || len(details.UnknownTags) != 2 || details.UnknownTags[0] != "no-such-tag" {
-		t.Fatalf("details = %#v", refusal)
 	}
 }
 

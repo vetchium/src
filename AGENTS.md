@@ -67,6 +67,7 @@ Read every guide that applies before changing files.
 | [`hub-profile.md`](agent-guides/hub-profile.md) | Hub profiles, evidence, aliases, pictures |
 | [`hub-subscriptions.md`](agent-guides/hub-subscriptions.md) | Hub plans, subscriptions, payments |
 | [`posts.md`](agent-guides/posts.md) | Hub timeline posts, replies, quotes, repeats, tags, follows, the Timeline feed, blocks and mutes |
+| [`articles.md`](agent-guides/articles.md) | Hub Articles: drafts, versions, publishing, slugs, images, Markdown |
 | [`orgs.md`](agent-guides/orgs.md) | Org signup, sign-in, domain verification |
 | [`org-subscriptions.md`](agent-guides/org-subscriptions.md) | Org plans, billing, seats, user management, logo |
 | [`openings.md`](agent-guides/openings.md) | Openings: creation, approval, lifecycle, Org and Hub display |

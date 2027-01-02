@@ -46,10 +46,12 @@ import {
   expectPost,
   expectProblem,
   expectRepeat,
+  expectTextPost,
   HubPostsAPI,
   HubRepeatsAPI,
   type KeyedCaller,
   type PostOperation,
+  type TextPost,
 } from "../lib/hub-posts.ts";
 import { meshPeerRequest, meshRelayRequest } from "../lib/mesh.ts";
 
@@ -76,8 +78,8 @@ async function created(
   api: HubPostsAPI,
   author: KeyedCaller,
   body: string,
-): Promise<Post> {
-  return expectPost(await api.create({ body }, author), 201);
+): Promise<TextPost> {
+  return expectTextPost(await api.create({ body }, author), 201);
 }
 
 test("create makes a post on Silver, trims the body, keeps inner whitespace, and audits without words", async ({

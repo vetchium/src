@@ -9,6 +9,7 @@ import (
 	federationspec "github.com/vetchium/src/typespec/federation"
 
 	"backend/internal/apiserver"
+	"backend/internal/articles"
 	"backend/internal/blocksclient"
 	"backend/internal/conversationclient"
 	"backend/internal/db/sqlc"
@@ -79,12 +80,14 @@ type Server struct {
 	ConversationPeers *conversationclient.Client
 	ProviderWork      providerwork.Reader
 	Pictures          PictureSigner
-	OfferLetters      OfferLetterSigner
-	Queries           sqlc.Querier
-	Credential        string
-	Commands          *commands.Executor
-	CommandPeers      CommandPeers
-	Events            *events.Receiver
+	// ArticleImages signs the images of this tenant's authors.
+	ArticleImages articles.ImageSigner
+	OfferLetters  OfferLetterSigner
+	Queries       sqlc.Querier
+	Credential    string
+	Commands      *commands.Executor
+	CommandPeers  CommandPeers
+	Events        *events.Receiver
 	// Shards gives the tenant of a number, and loads the table again for a
 	// message that the copy refuses.
 	Shards     msgcheck.Table

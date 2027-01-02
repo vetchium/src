@@ -5247,8 +5247,11 @@ CREATE INDEX hub_user_mutes_list_idx ON vetchium.hub_user_mutes
 
 -- Hub timeline posts (agent-guides/posts.md, Posts). The author's home tenant
 -- holds the words; removal clears them and keeps the row.
-CREATE TYPE vetchium.hub_post_kind AS ENUM ('post', 'quote', 'repeat');
-CREATE TYPE vetchium.hub_post_state AS ENUM ('live', 'removed', 'taken_down');
+CREATE TYPE vetchium.hub_post_kind AS ENUM ('post', 'quote', 'repeat', 'article');
+-- Only an Article post is ever `unpublished` (ART-PUB-005).
+CREATE TYPE vetchium.hub_post_state AS ENUM (
+    'live', 'removed', 'taken_down', 'unpublished'
+);
 CREATE TYPE vetchium.hub_quote_target_type AS ENUM ('timeline_post', 'opening');
 
 CREATE TABLE vetchium.hub_posts (
@@ -5309,6 +5312,9 @@ CREATE TABLE vetchium.hub_posts (
                 AND quote_target_id IS NULL
         END
     ),
+    -- An Article post has no body, and only it can be unpublished.
+    CHECK (kind <> 'article' OR body IS NULL),
+    CHECK (state <> 'unpublished' OR kind = 'article'),
     CONSTRAINT hub_posts_tags_check CHECK (
         tag_oids IS NULL OR (cardinality(tag_oids) BETWEEN 1 AND 3
             AND array_position(tag_oids, NULL) IS NULL
@@ -5317,10 +5323,11 @@ CREATE TABLE vetchium.hub_posts (
                 ~ '^[a-z0-9]+(-[a-z0-9]+)*(,[a-z0-9]+(-[a-z0-9]+)*)*$')
     ),
     -- A live body holds 1 to 512 code points with no surrounding whitespace
-    -- (PST-GEN-003); a removed body is NULL (PST-POS-007).
+    -- (PST-GEN-003); a removed body is NULL (PST-POS-007). The words of an
+    -- Article are in its own tables.
     CHECK (
         CASE state
-            WHEN 'live' THEN kind = 'repeat' OR (body IS NOT NULL
+            WHEN 'live' THEN kind IN ('repeat', 'article') OR (body IS NOT NULL
                 AND char_length(body) BETWEEN 1 AND 512
                 AND body !~ '^\s|\s$')
             WHEN 'removed' THEN body IS NULL
@@ -5348,7 +5355,11 @@ CREATE INDEX hub_posts_author_created_idx ON vetchium.hub_posts
 CREATE INDEX hub_posts_created_idx ON vetchium.hub_posts (created_at, post_id);
 -- The post cleanup scan (PST-RPL-013).
 CREATE INDEX hub_posts_cleanup_idx ON vetchium.hub_posts (removed_at, post_id)
-    WHERE state <> 'live' AND cleanup_done_at IS NULL;
+    WHERE state IN ('removed', 'taken_down') AND cleanup_done_at IS NULL;
+-- An author's published Articles (ART-RD-006).
+CREATE INDEX hub_posts_author_article_idx ON vetchium.hub_posts
+    (author_hub_user_did, created_at DESC, post_id DESC)
+    WHERE state = 'live' AND kind = 'article';
 -- One live Repeat of a post for each author (PST-RPT-004).
 CREATE UNIQUE INDEX hub_posts_live_repeat_idx ON vetchium.hub_posts
     (author_hub_user_did, quote_target_id)
@@ -5534,6 +5545,9 @@ CREATE TABLE vetchium.hub_reply_texts (
     created_at timestamptz NOT NULL DEFAULT now(),
     edited_at timestamptz,
     removed_at timestamptz,
+    -- The reply's post is an Article, so a live reply has no age limit
+    -- (ART-RET-002).
+    on_article boolean NOT NULL DEFAULT false,
     CHECK ((state = 'pending') = (operation_id IS NOT NULL)),
     CHECK ((parent_reply_id IS NULL) = (parent_author_hub_user_did IS NULL)),
     CHECK (reply_to_author_hub_user_did IS NULL OR parent_reply_id IS NOT NULL),
@@ -5632,6 +5646,178 @@ CREATE INDEX hub_post_replies_children_idx ON vetchium.hub_post_replies
     WHERE parent_reply_id IS NOT NULL;
 CREATE INDEX hub_post_replies_author_idx ON vetchium.hub_post_replies
     (post_id, author_hub_user_did);
+
+-- Hub Articles (agent-guides/articles.md). The author's home tenant holds the
+-- texts. An Article is a post once it was first published: the hub_posts row
+-- of kind `article` has the Article's ID. Limits of titles, texts, and slugs
+-- have one home, the contract, so no constraint repeats them (ART-LIM-001).
+CREATE TYPE vetchium.hub_article_state AS ENUM (
+    'draft', 'published', 'unpublished'
+);
+
+CREATE TABLE vetchium.hub_articles (
+    article_id text COLLATE "C" NOT NULL
+        CHECK (article_id ~ '^[0-9a-v]{20}[0-9a-z]{20}$'),
+    author_hub_user_did uuid NOT NULL,
+    state vetchium.hub_article_state NOT NULL DEFAULT 'draft',
+    slug text CHECK (slug <> ''),
+    -- The title and tags of the working copy; its text is in
+    -- hub_article_texts.
+    title text NOT NULL,
+    tag_oids text[],
+    -- The revision of the working copy, the one that the newest version
+    -- copied (0 before the first version), and that version's number.
+    revision integer NOT NULL DEFAULT 1,
+    saved_revision integer NOT NULL DEFAULT 0,
+    latest_version integer NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    first_published_at timestamptz,
+    CHECK ((state = 'draft') = (first_published_at IS NULL)),
+    CHECK (state = 'draft' OR (slug IS NOT NULL AND latest_version > 0)),
+    CONSTRAINT hub_articles_tags_check CHECK (
+        tag_oids IS NULL OR (cardinality(tag_oids) BETWEEN 1 AND 3
+            AND array_position(tag_oids, NULL) IS NULL
+            AND vetchium.array_is_distinct(tag_oids)
+            AND array_to_string(tag_oids, ',')
+                ~ '^[a-z0-9]+(-[a-z0-9]+)*(,[a-z0-9]+(-[a-z0-9]+)*)*$')
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (article_id, country_shard_id),
+    UNIQUE (article_id),
+    FOREIGN KEY (author_hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
+);
+CREATE TRIGGER hub_articles_check_tag_oids
+BEFORE INSERT OR UPDATE OF tag_oids ON vetchium.hub_articles
+FOR EACH ROW EXECUTE FUNCTION vetchium.check_opening_tag_oids();
+-- One slug for each author, over all states (ART-SLG-002).
+CREATE UNIQUE INDEX hub_articles_author_slug_idx ON vetchium.hub_articles
+    (author_hub_user_did, slug);
+-- The author's own list (ART-RD-007).
+CREATE INDEX hub_articles_author_updated_idx ON vetchium.hub_articles
+    (author_hub_user_did, updated_at DESC, article_id DESC);
+
+CREATE TABLE vetchium.hub_article_texts (
+    article_id text COLLATE "C" NOT NULL,
+    body text NOT NULL,
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (article_id, country_shard_id),
+    FOREIGN KEY (article_id, country_shard_id)
+        REFERENCES vetchium.hub_articles (article_id, country_shard_id)
+        ON DELETE CASCADE
+);
+
+CREATE TABLE vetchium.hub_article_versions (
+    article_id text COLLATE "C" NOT NULL,
+    version integer NOT NULL CHECK (version > 0),
+    title text NOT NULL,
+    body text NOT NULL,
+    tag_oids text[],
+    -- The first part of body, which a card renders (ART-RD-003).
+    excerpt text NOT NULL,
+    excerpt_truncated boolean NOT NULL,
+    reading_minutes integer NOT NULL CHECK (reading_minutes > 0),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (article_id, version, country_shard_id),
+    FOREIGN KEY (article_id, country_shard_id)
+        REFERENCES vetchium.hub_articles (article_id, country_shard_id)
+        ON DELETE CASCADE
+);
+
+CREATE TYPE vetchium.hub_article_image_format AS ENUM ('jpeg', 'png');
+CREATE TYPE vetchium.hub_article_image_state AS ENUM (
+    'uploading',
+    'active',
+    'pending_delete'
+);
+
+-- An image belongs to its author, not to one Article (ART-IMG-002).
+CREATE TABLE vetchium.hub_article_image_objects (
+    object_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    hub_user_did uuid NOT NULL,
+    format vetchium.hub_article_image_format NOT NULL,
+    byte_size integer NOT NULL CHECK (byte_size > 0),
+    width integer NOT NULL CHECK (width BETWEEN 16 AND 7680),
+    height integer NOT NULL CHECK (height BETWEEN 16 AND 7680),
+    content_sha256 bytea NOT NULL CHECK (octet_length(content_sha256) = 32),
+    state vetchium.hub_article_image_state NOT NULL DEFAULT 'uploading',
+    -- When the last reference ended (ART-IMG-003).
+    unreferenced_at timestamptz,
+    attempt_count integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    lease_token uuid,
+    leased_until timestamptz,
+    last_error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    upload_expires_at timestamptz,
+    delete_requested_at timestamptz,
+    CONSTRAINT hub_article_image_objects_dimensions_check CHECK (
+        width::bigint * height::bigint <= 33177600
+    ),
+    CONSTRAINT hub_article_image_objects_state_check CHECK (
+        (state = 'uploading' AND upload_expires_at IS NOT NULL AND
+            delete_requested_at IS NULL) OR
+        (state = 'active' AND upload_expires_at IS NULL AND
+            delete_requested_at IS NULL) OR
+        (state = 'pending_delete' AND upload_expires_at IS NULL AND
+            delete_requested_at IS NOT NULL)
+    ),
+    CONSTRAINT hub_article_image_objects_unreferenced_check CHECK (
+        unreferenced_at IS NULL OR state = 'active'
+    ),
+    CONSTRAINT hub_article_image_objects_lease_check CHECK (
+        (lease_token IS NULL) = (leased_until IS NULL)
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (object_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
+);
+-- The count of one user's unused images (ART-LIM-001).
+CREATE INDEX hub_article_image_objects_unused_user_idx
+    ON vetchium.hub_article_image_objects (hub_user_did)
+    WHERE state = 'uploading' OR unreferenced_at IS NOT NULL;
+-- The scans of the delete-hub-article-images job (ART-IMG-004).
+CREATE INDEX hub_article_image_objects_unreferenced_idx
+    ON vetchium.hub_article_image_objects (unreferenced_at)
+    WHERE unreferenced_at IS NOT NULL;
+CREATE INDEX hub_article_image_objects_uploading_idx
+    ON vetchium.hub_article_image_objects (upload_expires_at)
+    WHERE state = 'uploading';
+CREATE INDEX hub_article_image_objects_deletion_idx
+    ON vetchium.hub_article_image_objects (next_attempt_at)
+    WHERE state = 'pending_delete';
+
+-- The images that an Article's working copy or newest version names.
+CREATE TABLE vetchium.hub_article_image_refs (
+    article_id text COLLATE "C" NOT NULL,
+    object_id uuid NOT NULL,
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (article_id, object_id, country_shard_id),
+    FOREIGN KEY (article_id, country_shard_id)
+        REFERENCES vetchium.hub_articles (article_id, country_shard_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (object_id, country_shard_id)
+        REFERENCES vetchium.hub_article_image_objects
+            (object_id, country_shard_id)
+        ON DELETE CASCADE
+);
+CREATE INDEX hub_article_image_refs_object_idx
+    ON vetchium.hub_article_image_refs (object_id);
 
 -- Billable facts derived from recording actions (MKT-STM-001).
 -- Authoritative on consumer tenant; outlives applicant retention with numbers only
@@ -5882,6 +6068,14 @@ $$;
 DROP TABLE IF EXISTS vetchium.country_shard_keys;
 DROP TABLE IF EXISTS vetchium.account_country_shards;
 DROP TABLE IF EXISTS vetchium.country_shards;
+DROP TABLE IF EXISTS vetchium.hub_article_image_refs;
+DROP TABLE IF EXISTS vetchium.hub_article_image_objects;
+DROP TYPE IF EXISTS vetchium.hub_article_image_state;
+DROP TYPE IF EXISTS vetchium.hub_article_image_format;
+DROP TABLE IF EXISTS vetchium.hub_article_versions;
+DROP TABLE IF EXISTS vetchium.hub_article_texts;
+DROP TABLE IF EXISTS vetchium.hub_articles;
+DROP TYPE IF EXISTS vetchium.hub_article_state;
 DROP TABLE IF EXISTS vetchium.hub_user_count_deltas;
 DROP TABLE IF EXISTS vetchium.hub_user_counters;
 DROP TABLE IF EXISTS vetchium.hub_post_count_deltas;

@@ -159,9 +159,11 @@ TLS; there is no VPN. The deploy targets do not check the items below.
   are created together; a partial set stops deployment. Rotate all three
   together and roll `seaweedfs` and its clients (`hub-api`, `mesh-api`,
   `workers`) at once. The identity grants the `hub-profile-pictures`,
-  `org-logos`, and `org-offer-letters` buckets; a region deployed before the
-  last existed keeps its old grants, so rotate its S3 secrets once before
-  rolling an image that stores offer letters.
+  `org-logos`, `org-offer-letters`, and `hub-article-images` buckets; a region
+  deployed before the last existed keeps its old grants, so rotate its S3
+  secrets once before rolling an image that stores Article images. The
+  SeaweedFS entrypoint refuses the old identity config, so `seaweedfs` does not
+  start until the rotation.
 - **Mesh certificates** (external): the CA bundle, the coordinator server and
   healthcheck key pairs, and a client and a server key pair per region's
   `mesh-api`. To rotate the CA: deploy a bundle with old and new CAs, roll leaf

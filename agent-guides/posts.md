@@ -8,7 +8,7 @@ mesh reads, commands, events, workers, and Hub portal screens.
 
 | Term | Meaning |
 | --- | --- |
-| Post | A top-level timeline post (`kind` `post`) or a quote post (`kind` `quote`) |
+| Post | A top-level timeline post (`kind` `post`), a quote post (`kind` `quote`), or a published Article (`kind` `article`, [`articles.md`](articles.md)) |
 | Repeat | A `hub_posts` row with `kind` `repeat` and no words that shares a post with the repeater's followers. It is not a Post. |
 | Original | The post a Repeat shares |
 | Reply | Text below a post. A sub-reply is a reply below a top-level reply. |
@@ -41,7 +41,12 @@ mesh reads, commands, events, workers, and Hub portal screens.
   clears the words and changes the state (PST-POS-007, PST-RPL-011).
 - **PST-GEN-006** No notifications, mentions, media, reactions, follow
   requests, private accounts, Org follows, search across all regions at
-  once, follow suggestions, or tag pages in this build.
+  once, follow suggestions, or tag pages in this build. Only an Article has
+  images.
+- **PST-GEN-007** [`articles.md`](articles.md) wins for a post of kind
+  `article`. Its state `unpublished` is not live: every read, reply, quote, and
+  Repeat treats it as missing. Cleanup and retention select the states
+  `removed` and `taken_down`, never "not live".
 
 ## IDs
 

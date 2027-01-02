@@ -1,3 +1,4 @@
+import { useDateTimeFormat } from "@vetchium/portal-ui/date-time";
 import { Card, Flex, Tag, Typography, theme } from "antd";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -5,6 +6,7 @@ import { Link } from "react-router";
 import type { Post } from "typespec/hub/posts/posts";
 import { DotList } from "../../components/common/DotList";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
+import { ArticleCardBody } from "../articles/ArticleCardBody";
 import { useMyInfoQuery } from "../profile/queries";
 import { formatCount } from "./count";
 import { LatestReplies } from "./LatestReplies";
@@ -71,16 +73,21 @@ export function postPath(post: Post): string {
   return `/u/${post.owner.handle}/posts/${post.post_id}`;
 }
 
-/** One post: owner, time, plain-text words, and the counts (PST-POS-009). */
+/** One post: owner, time, plain-text words or an Article's card, and the counts
+ * (PST-POS-009, ART-UI-001). */
 export function PostCard({
   post,
   link = true,
   showEmbed = true,
   onEdit,
   onRemoved,
+  fullArticle,
   children,
 }: {
   post: Post;
+  /** The Article page passes the whole text in place of the card's excerpt,
+   * and the card then shows the date of the first publish. */
+  fullArticle?: ReactNode;
   /** The quotes list sits under its target, so it passes false. */
   showEmbed?: boolean;
   /** Shows the new-tab link to the post page. The post page passes false. */
@@ -114,6 +121,7 @@ export function PostCard({
   // On a card the icon opens the reply box; the post page has the composer.
   const [focusToken, setFocusToken] = useState(0);
   const repeater = useDisplayName(post.repeated_by?.handle ?? "");
+  const { date } = useDateTimeFormat();
   return (
     <Card size="small">
       <Flex gap="middle" align="start">
@@ -143,7 +151,9 @@ export function PostCard({
                 </Typography.Text>
               </Link>
               <Small>
-                <time dateTime={post.created_at}>{when}</time>
+                <time dateTime={post.created_at}>
+                  {fullArticle ? date(post.created_at, "long") : when}
+                </time>
                 {link ? (
                   <>
                     {" "}
@@ -151,7 +161,12 @@ export function PostCard({
                   </>
                 ) : null}
               </Small>
-              {post.edited ? <Tag>{t("posts.edited")}</Tag> : null}
+              {post.kind === "article" && !fullArticle ? (
+                <Tag>{t("articles.tag")}</Tag>
+              ) : null}
+              {post.edited && post.kind !== "article" ? (
+                <Tag>{t("posts.edited")}</Tag>
+              ) : null}
             </DotList>
             {me?.handle === post.owner.handle ? (
               <PostOwnerMenu
@@ -161,15 +176,24 @@ export function PostCard({
               />
             ) : null}
           </Flex>
-          <Typography.Paragraph
-            style={{
-              marginBottom: 0,
-              whiteSpace: "pre-wrap",
-              overflowWrap: "anywhere",
-            }}
-          >
-            {post.body}
-          </Typography.Paragraph>
+          {fullArticle ??
+            (post.article ? (
+              <ArticleCardBody
+                article={post.article}
+                path={postPath(post)}
+                postID={post.post_id}
+              />
+            ) : (
+              <Typography.Paragraph
+                style={{
+                  marginBottom: 0,
+                  whiteSpace: "pre-wrap",
+                  overflowWrap: "anywhere",
+                }}
+              >
+                {post.body}
+              </Typography.Paragraph>
+            ))}
           <PostTags tags={post.tags} />
           {showEmbed && post.kind === "quote" ? (
             <PostEmbed embed={post.embed} />

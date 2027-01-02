@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -184,5 +185,24 @@ func TestRepeatEventPayloads(t *testing.T) {
 	want = []string{"original_post_id", "repeat_post_id", "repeater_hub_user_did"}
 	if got := (HubPostUnrepeatedPayload{}).Validate(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("empty unrepeated: %v", got)
+	}
+}
+
+// ART-RET-002: a result that does not say on_article is not read as false.
+func TestReplyRegisterResultNeedsOnArticle(t *testing.T) {
+	t.Parallel()
+	var result HubPostReplyRegisterResult
+	if err := json.Unmarshal(
+		[]byte(`{"reply_id":"x","created_at":"2027-01-01T00:00:00Z"}`),
+		&result); err == nil {
+		t.Fatal("a result without on_article was read")
+	}
+	if err := json.Unmarshal(
+		[]byte(`{"reply_id":"x","created_at":"2027-01-01T00:00:00Z",`+
+			`"on_article":true}`), &result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.OnArticle || result.ReplyID != "x" {
+		t.Fatalf("result = %+v", result)
 	}
 }

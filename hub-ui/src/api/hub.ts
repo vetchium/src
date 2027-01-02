@@ -17,6 +17,29 @@ import type {
   WithdrawApplicationRequest,
 } from "typespec/hub/applications/applications";
 import type {
+  Article,
+  ArticleCounts,
+  ArticleImage,
+  ArticleStatus,
+  ArticleVersion,
+  AutosaveArticleRequest,
+  CreateArticleRequest,
+  DeleteArticleRequest,
+  GetArticleRequest,
+  GetArticleVersionRequest,
+  GetMyArticleRequest,
+  ImageContentType,
+  ListArticleVersionsRequest,
+  ListArticleVersionsResponse,
+  ListMyArticlesRequest,
+  ListMyArticlesResponse,
+  MyArticle,
+  PublishArticleRequest,
+  SaveArticleVersionRequest,
+  SetArticleSlugRequest,
+  UnpublishArticleRequest,
+} from "typespec/hub/articles/articles";
+import type {
   FindHubAccountRequest,
   FindHubAccountResponse,
 } from "typespec/hub/auth/account_lookup";
@@ -527,6 +550,50 @@ export const hubAPI = {
     apiRequest<void>(`${base}/mutes/unmute`, { body }),
   listMutedUsers: (body: ListMutedUsersRequest) =>
     apiRequest<ListMutedUsersResponse>(`${base}/mutes/list`, { body }),
+  createArticle: (body: CreateArticleRequest, idempotencyKey: IdempotencyKey) =>
+    apiRequest<MyArticle>(`${base}/articles/create`, { body, idempotencyKey }),
+  autosaveArticle: (body: AutosaveArticleRequest) =>
+    apiRequest<ArticleStatus>(`${base}/articles/autosave`, { body }),
+  saveArticleVersion: (
+    body: SaveArticleVersionRequest,
+    idempotencyKey: IdempotencyKey,
+  ) =>
+    apiRequest<ArticleStatus>(`${base}/articles/save-version`, {
+      body,
+      idempotencyKey,
+    }),
+  setArticleSlug: (body: SetArticleSlugRequest) =>
+    apiRequest<ArticleStatus>(`${base}/articles/set-slug`, { body }),
+  publishArticle: (body: PublishArticleRequest) =>
+    apiRequest<ArticleStatus>(`${base}/articles/publish`, { body }),
+  unpublishArticle: (body: UnpublishArticleRequest) =>
+    apiRequest<void>(`${base}/articles/unpublish`, { body }),
+  deleteArticle: (body: DeleteArticleRequest) =>
+    apiRequest<void>(`${base}/articles/delete`, { body }),
+  listMyArticles: (body: ListMyArticlesRequest) =>
+    apiRequest<ListMyArticlesResponse>(`${base}/articles/list-mine`, { body }),
+  countMyArticles: () =>
+    apiRequest<ArticleCounts>(`${base}/articles/count-mine`, { body: {} }),
+  getMyArticle: (body: GetMyArticleRequest) =>
+    apiRequest<MyArticle>(`${base}/articles/get-mine`, { body }),
+  listArticleVersions: (body: ListArticleVersionsRequest) =>
+    apiRequest<ListArticleVersionsResponse>(`${base}/articles/list-versions`, {
+      body,
+    }),
+  getArticleVersion: (body: GetArticleVersionRequest) =>
+    apiRequest<ArticleVersion>(`${base}/articles/get-version`, { body }),
+  uploadArticleImage: (
+    body: Blob,
+    contentType: ImageContentType,
+    idempotencyKey: IdempotencyKey,
+  ) =>
+    apiRequest<ArticleImage>(`${base}/articles/upload-image`, {
+      body,
+      idempotencyKey,
+      headers: { "Content-Type": contentType },
+    }),
+  getArticle: (body: GetArticleRequest) =>
+    apiRequest<Article>(`${base}/articles/get`, { body }),
   createPost: (body: CreatePostRequest, idempotencyKey: IdempotencyKey) =>
     apiRequest<Post>(`${base}/posts/create`, { body, idempotencyKey }),
   editPost: (body: EditPostRequest) =>

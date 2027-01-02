@@ -22,6 +22,7 @@ import (
 	"backend/internal/hub/emailchange"
 	"backend/internal/hub/signupcompletion"
 	"backend/internal/hubapplicationclient"
+	"backend/internal/imagesanitize"
 	"backend/internal/openingsearch"
 	"backend/internal/postread"
 	"backend/internal/postsclient"
@@ -34,6 +35,12 @@ import (
 
 type PictureStorage interface {
 	Put(context.Context, pgtype.UUID, profilepicture.Sanitized) error
+}
+
+// ArticleImageStorage stores and signs the images of this tenant's authors.
+type ArticleImageStorage interface {
+	PutArticleImage(context.Context, pgtype.UUID, imagesanitize.Image) error
+	SignArticleImageGet(context.Context, pgtype.UUID) (string, error)
 }
 
 // AccountEmailDigester is satisfied structurally by identitydigest.Key. This
@@ -69,6 +76,7 @@ type Server struct {
 	// OpeningSearch asks every tenant; it needs no directory.
 	OpeningSearch openingsearch.Searcher
 	Pictures      PictureStorage
+	ArticleImages ArticleImageStorage
 	// PictureURLs signs read URLs for the cards of users this tenant homes.
 	PictureURLs postread.PictureSigner
 	// OfferLetters signs the letters of local Orgs' offers to this tenant's

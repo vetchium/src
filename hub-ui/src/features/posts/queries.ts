@@ -15,6 +15,7 @@ import type { PendingOperation } from "typespec/hub/operations/operations";
 import {
   type CreatePostRequest,
   type EditPostRequest,
+  type ListPostKind,
   normalizeCreatePostRequest,
   normalizeEditPostRequest,
   type Post,
@@ -51,13 +52,19 @@ export const postsQueryKey = ["hub", "posts"] as const;
 const pageSize = 20;
 
 /** The live posts of one profile, newest first (PST-POS-011). */
-export function usePostsQuery(owner: string, enabled: boolean) {
+export function usePostsQuery(
+  owner: string,
+  enabled: boolean,
+  /** Only the owner's published Articles, with no Repeats (ART-RD-006). */
+  kind?: ListPostKind,
+) {
   return useInfiniteQuery({
-    queryKey: [...postsQueryKey, "list", owner],
+    queryKey: [...postsQueryKey, "list", owner, kind ?? "all"],
     queryFn: ({ pageParam }) =>
       hubAPI.listPosts({
         owner,
         limit: pageSize,
+        ...(kind !== undefined && { kind }),
         ...(pageParam !== undefined && { pagination_key: pageParam }),
       }),
     initialPageParam: undefined as PaginationKey | undefined,

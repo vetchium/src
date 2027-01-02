@@ -281,7 +281,13 @@ function RelationshipControls({ profile }: { profile: PublicProfile }) {
   );
 }
 
-const profileTabs = ["profile", "posts", "replies", "following"] as const;
+const profileTabs = [
+  "profile",
+  "posts",
+  "articles",
+  "replies",
+  "following",
+] as const;
 type ProfileTab = (typeof profileTabs)[number];
 
 function isProfileTab(value: string | null): value is ProfileTab {
@@ -536,6 +542,17 @@ function ProfileContents({ profile }: { profile: PublicProfile }) {
               <PostsTab
                 handle={profile.handle}
                 isOwner={me?.handle === profile.handle}
+              />
+            ),
+          },
+          {
+            key: "articles",
+            label: t("profileView.tabs.articles"),
+            children: (
+              <PostsTab
+                handle={profile.handle}
+                isOwner={isOwn}
+                kind="article"
               />
             ),
           },

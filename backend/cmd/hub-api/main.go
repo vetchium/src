@@ -191,6 +191,7 @@ func run(log *slog.Logger, address string) error {
 			Log:    log,
 		},
 		Pictures:         pictures,
+		ArticleImages:    pictures,
 		PictureURLs:      pictures,
 		OfferLetters:     pictures,
 		SignupCompletion: signupCompletion,

@@ -14,9 +14,11 @@ import { chooseMenuItem, expectMenuItem } from "../lib/hub-post-menu.ts";
 import {
   expectPost,
   expectReply,
+  expectTextPost,
   HubPostsAPI,
   HubRepliesAPI,
   routeTestKeys,
+  type TextPost,
 } from "../lib/hub-posts.ts";
 import { login } from "../lib/hub-signup.ts";
 import { HUB_PORTAL } from "../lib/portals.ts";
@@ -73,10 +75,10 @@ async function upgrade(s: Session): Promise<void> {
   expect(response.status(), await response.text()).toBe(200);
 }
 
-async function createPost(s: Session, body: string): Promise<Post> {
+async function createPost(s: Session, body: string): Promise<TextPost> {
   const key = hubIdempotencyKey();
   s.user.keys.push(key);
-  return expectPost(
+  return expectTextPost(
     await s.posts.create({ body }, { token: s.token, keys: s.user.keys }, key),
     201,
   );

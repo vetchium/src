@@ -77,7 +77,8 @@ type postSeeder struct {
 
 // runPostSeed gives the tenant's Hub users posts, threads across two regions,
 // quotes of a post and of a published Opening, Repeats, one block, and one
-// mute, all through the Hub APIs. It needs the Hub profiles and Orgs seeded.
+// mute, then Articles, all through the Hub APIs. It needs the Hub profiles and
+// Orgs seeded.
 func runPostSeed() error {
 	tenant := strings.TrimSpace(os.Getenv("DEV_SEED_TENANT"))
 	profilesDir := strings.TrimSpace(os.Getenv("DEV_SEED_HUB_PROFILES_DIR"))
@@ -167,9 +168,17 @@ func (s *postSeeder) seed(ctx context.Context) error {
 	}
 	if len(existing.Posts) > 0 {
 		log.Printf("posts of %s already seeded; skipping", s.tenant)
-		return nil
+	} else if err := s.seedPosts(ctx, silver, free, remoteSilver, remote); err != nil {
+		return err
 	}
+	// Both are Free users: a post of the next region's first Silver user would
+	// make that region's seed skip its posts.
+	return s.seedArticles(ctx, silver[0], remote[0], remote[1])
+}
 
+func (s *postSeeder) seedPosts(
+	ctx context.Context, silver, free, remoteSilver, remote []postSeedUser,
+) error {
 	written := make([][]posts.Post, len(silver))
 	for index, author := range silver {
 		for number, body := range seedPostBodies {

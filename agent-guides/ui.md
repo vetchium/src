@@ -7,8 +7,9 @@ design (layout, saving, states, copy) is in [`ux.md`](ux.md).
 
 - React 19, Vite, strict TypeScript, Ant Design 6 (the only component library
   without explicit approval), TanStack Query for server state, React Router,
-  react-i18next, react-markdown 10.1.0 (approved for Opening descriptions),
-  Ajv when an API supplies a JSON Schema.
+  react-i18next, react-markdown 10.1.0 (approved for Opening descriptions and
+  Articles), Ajv when an API supplies a JSON Schema. Only hub-ui's Articles use
+  the Markdown libraries of [`articles.md`](articles.md) ART-MD-001.
 - Import wire types from `typespec/<path>`.
 - Every user-visible string goes through react-i18next, including titles,
   placeholders, validation, empty and loading states, alt text, and

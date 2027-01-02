@@ -34,6 +34,10 @@ model HubPostReplyRegisterResult {
   /** The stored permanent handle of the answered sub-reply's author
    * (PST-RPL-017). */
   reply_to_handle?: Vetchium.Hub.HubHandle;
+
+  /** The post is an Article, whose replies have no age limit
+   * (ART-RET-002). */
+  on_article: boolean;
 }
 
 /**
@@ -98,6 +102,7 @@ model HubPostQuotedPayload {
 
   /** The origin: the quoter, whom the sending tenant must home. */
   quoter_hub_user_did: Vetchium.Hub.HubUserDID;
+
   quoter_handle: Vetchium.Hub.HubHandle;
   created_at: utcDateTime;
 }
@@ -123,6 +128,7 @@ model HubPostRepeatedPayload {
 
   /** The origin: the repeater, whom the sending tenant must home. */
   repeater_hub_user_did: Vetchium.Hub.HubUserDID;
+
   repeater_handle: Vetchium.Hub.HubHandle;
   created_at: utcDateTime;
 }

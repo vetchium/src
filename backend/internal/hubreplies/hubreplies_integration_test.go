@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -637,7 +638,10 @@ func TestSettleChangesNoRowInAnotherStateIntegration(t *testing.T) {
 		}
 		err = settle(f.ctx, tx, commands.Command{
 			SourceTenantID: "sgp", Payload: payload,
-		}, operation, commands.Outcome{OperationID: operation, State: state})
+		}, operation, commands.Outcome{
+			OperationID: operation, State: state,
+			Response: commands.Response{Body: []byte(`{"on_article":false}`)},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1293,5 +1297,62 @@ func TestCountJobSkipsAPostBeingDeleted(t *testing.T) {
 	f.applyCounts()
 	if got := f.scalar(deltas, postID); got != "0" {
 		t.Fatalf("deltas of a deleted post = %s", got)
+	}
+}
+
+// ART-RET-002, PST-RPL-008: the post owner's tenant says that a reply answers
+// an Article, and the replier's settle stores it.
+func TestRegisterAndSettleMarkAReplyToAnArticleIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner, replier := f.newUser(), f.newUser()
+	article := f.newPost(owner, "kind = 'article', body = NULL")
+	post := f.newPost(owner, "")
+	for id, want := range map[string]bool{article: true, post: false} {
+		reply := f.newID()
+		response := f.register(owner, f.payload(id, reply, "", replier))
+		var result federationspec.HubPostReplyRegisterResult
+		if err := json.Unmarshal(response.Body, &result); err != nil {
+			t.Fatal(err)
+		}
+		if response.Status != 200 || result.OnArticle != want {
+			t.Fatalf("register = %d %s, want on_article %v",
+				response.Status, response.Body, want)
+		}
+		settled := f.newID()
+		outcome, err := f.send(
+			owner, replier, id, settled, f.key(), time.Now())
+		if err != nil || outcome.State != commands.StateSucceeded {
+			t.Fatalf("outcome = %+v, %v", outcome, err)
+		}
+		if got := f.scalar(`SELECT state::text || ':' || on_article::text
+            FROM vetchium.hub_reply_texts WHERE reply_id = $1`,
+			settled); got != fmt.Sprintf("live:%v", want) {
+			t.Fatalf("reply text = %s, want on_article %v", got, want)
+		}
+	}
+}
+
+// ART-PUB-005, ART-PUB-006: an unpublished Article takes no new reply, and an
+// edit or removal of a reply still changes the copy.
+func TestReplyEventsChangeTheCopyOfAnUnpublishedArticleIntegration(t *testing.T) {
+	f := newFixture(t)
+	owner, replier := f.newUser(), f.newUser()
+	post, top, sub := f.thread(owner, replier)
+	f.exec(`UPDATE vetchium.hub_posts
+        SET kind = 'article', body = NULL, state = 'unpublished'
+        WHERE post_id = $1`, post)
+	response := f.register(owner, f.payload(post, f.newID(), "", replier))
+	if response.Status != 404 {
+		t.Fatalf("register = %d %s", response.Status, response.Body)
+	}
+	f.edited(owner, replier, post, top, 2, "changed", 2)
+	if got := f.scalar(`SELECT body FROM vetchium.hub_post_replies
+        WHERE post_id = $1 AND reply_id = $2`, post, top); got != "changed" {
+		t.Fatalf("body of the edited copy = %q", got)
+	}
+	f.removed(owner, replier, post, sub, 2)
+	if got := f.scalar(`SELECT state::text FROM vetchium.hub_post_replies
+        WHERE post_id = $1 AND reply_id = $2`, post, sub); got != "author_removed" {
+		t.Fatalf("state of the removed copy = %q", got)
 	}
 }

@@ -4,7 +4,7 @@ This document lists which SQL queries take locks, which rows are shared, and
 which changes remove waits. Use it to pick query optimizations. The candidates
 in section 3 are built, except Q5, which is a measurement.
 
-The inventory covers every query in `backend/internal/db/queries/` (779,
+The inventory covers every query in `backend/internal/db/queries/` (817,
 tenant) and `backend/internal/globaldb/queries/` (40, coordinator). It leaves
 out the profiling seeder. `country_shard_id` is now part of primary keys and
 foreign keys ([`shard-design/README.md`](shard-design/README.md)). That changed
@@ -25,17 +25,17 @@ Each query has one class: the strongest lock behavior in its text.
 
 | Class | Queries | Can it wait for another transaction? |
 | --- | ---: | --- |
-| Read, no lock | 352 | No |
-| Insert, no upsert | 55 | On a duplicate key, or on a parent row locked `FOR UPDATE` |
+| Read, no lock | 365 | No |
+| Insert, no upsert | 58 | On a duplicate key, or on a parent row locked `FOR UPDATE` |
 | Upsert (`ON CONFLICT DO UPDATE`) | 27 | On the same key, or on a parent row locked `FOR UPDATE` |
-| `UPDATE` or `DELETE`, no locking clause | 209 | On the same row |
-| Locking clause that waits | 123 | On the same row |
-| `SKIP LOCKED` (workers) | 46 | The claim skips locked rows. Later writes in the statement can wait |
+| `UPDATE` or `DELETE`, no locking clause | 226 | On the same row |
+| Locking clause that waits | 126 | On the same row |
+| `SKIP LOCKED` (workers) | 48 | The claim skips locked rows. Later writes in the statement can wait |
 | Advisory lock | 5 | 4 wait on the same key. `TryLockHubCountApplication` never waits |
 | Partition maintenance | 2 | Yes, for at most the 1 s `lock_timeout` |
-| Total | 819 | |
+| Total | 857 | |
 
-About 400 queries (reads and inserts) run without a row-lock wait in normal
+About 420 queries (reads and inserts) run without a row-lock wait in normal
 use. An insert often runs in a transaction that already holds a lock, such as
 the idempotency lock.
 
@@ -257,6 +257,7 @@ A query appears once for each table it locks or writes. Find a query with
 The lock is `FOR UPDATE`, with these exceptions. A query takes `FOR NO KEY
 UPDATE` on an `orgs` row, on a `hub_users` row (but not
 `ApplyHubProfileAlias` or `SaveHubSubscriptionStates`), on a `hub_posts` row,
+on a `hub_articles` row, on a `hub_article_image_objects` row,
 and on a `hub_post_replies` row (but not `DeleteHubPostReplyLeaves`). `(share)`
 marks `FOR SHARE`.
 
@@ -265,6 +266,8 @@ marks `FOR SHARE`.
 | `hub_users` | 36 | `ApplyHubProfileAlias`, `GetHubAliasMutationState`, `CreateHubLoginChallenge`, `LockHubUserCredentialMutation`, `LockHubEmailCredentialMutation`, `IssueHubEmailChangeChallenge`, `AcceptHubEmailChange`, `SetHubPublicProfile`, `CreateHubWorkExperience`, `UpdateHubWorkExperience`, `DeleteHubWorkExperience`, `CreateHubCertification`, `UpdateHubCertification`, `DeleteHubCertification`, `CreateHubWebsite`, `UpdateHubWebsite`, `DeleteHubWebsite`, `AddHubLanguageAbility`, `DeleteHubLanguageAbility`, `CreateHubEducationalQualification`, `UpdateHubEducationalQualification`, `DeleteHubEducationalQualification`, `CreateHubProfessionalEmail`, `DeleteHubProfessionalEmail`, `SupersedeHubProfessionalEmailChallenges`, `IssueHubProfessionalEmailChallenge`, `PrepareHubProfilePictureUpload`, `LockHubUserForPictureChange`, `GetHubProfilePictureUpload`, `SupersedeHubProfilePictureUploads`, `RetireHubProfilePictureForReplacement`, `ActivateHubProfilePicture`, `RemoveHubProfilePicture`, `LockHubSubscriptionForChange` (no key update), `SaveHubSubscriptionStates`, `RegenerateHubTOTPRecoveryCodes` |
 | `orgs` | 15 | `SetOrgCompanyDetails` (no key update), `LockOrgForContacts`, `LockOrgSeatPolicy`, `LockOrgForInvitation`, `LockOrgForListings`, `PrepareOrgLogoUpload`, `LockOrgForLogoChange`, `GetOrgLogoUpload`, `SupersedeOrgLogoUploads`, `RetireOrgLogoForReplacement`, `ActivateOrgLogo`, `RemoveOrgLogo`, `LockOrgOpeningPolicy`, `LockOrgForPipelineTemplates`, `LockOrgForBilling` |
 | `hub_posts` | 5 | `EditHubPost`, `RemoveHubPost`, `GetHubPostQuoteRefForRemoval`, `RemoveHubRepeat`, `GetHubPostForCleanup` (no key update) |
+| `hub_article_image_objects` | 2 | `GetHubArticleImageUpload`, `LockHubArticleImagesForRefs` (both no key update) |
+| `hub_articles` | 1 | `LockHubArticle` (no key update) |
 | `org_users` | 5 | `CreateOrgLoginChallenge`, `LockOrgUserCredentialMutation`, `LockOrgUserByEmail`, `LockOrgUserForOfferLetter`, `RegenerateOrgTOTPRecoveryCodes` |
 | `admin_users` | 4 | `CreateAdminLoginChallenge`, `LockAdminUserCredentialMutation`, `LockAdminEmailCredentialMutation`, `RegenerateAdminTOTPRecoveryCodes` |
 | `hub_post_replies` | 4 | `GetHubPostReplyForUpdate` (no key update), `SetHubPostReplyState` (no key update), `ClearHubPostReplyCopy` (no key update), `DeleteHubPostReplyLeaves` |
@@ -328,7 +331,7 @@ marks `FOR SHARE`.
 | `hub_account_email_changes` | 5 | `MarkHubAccountEmailChangeReserved`, `FailHubAccountEmailChangeDirectly`, `MarkHubAccountEmailChangeCancelling`, `MarkHubAccountEmailChangeSucceeded`, `MarkHubAccountEmailChangeFailed` |
 | `org_conversations` | 5 | `SetConversationActivity`, `AddOrgConversationMessage`, `MarkOrgConversationRead`, `MarkOrgConversationsHubUserDeleted`, `RetainOrgConversation` |
 | `org_login_challenges` | 5 | `CompleteOrgTOTPLogin`, `PruneOrgEphemeralData`, `ChangeOrgPassword`, `DisableOrgTOTP`, `DisableOrgUsers` |
-| `org_users` | 5 | `CreateOrgSession`, `CompleteOrgTOTPLogin`, `DisableOrgUsers`, `EnableOrgUsers`, `SetOrgUserPermissions` |
+| `org_users` | 6 | `CreateOrgSession`, `CompleteOrgTOTPLogin`, `DisableOrgUsers`, `EnableOrgUsers`, `SetOrgUserPermissions`, `DismissOrgHomeSetup` |
 | `orgs` | 5 | `BeginOrgDomainRelease`, `CompleteOrgDomainReclaim`, `CreateOrgOpening`, `DuplicateOrgOpening`, `SaveOrgSubscription` |
 | `federation_operations` | 4 | `RecordFederationOperationRetry`, `ResolveFederationOperation`, `DeleteExpiredFederationCommandOperation`, `AbandonUnsentFederationOperation` |
 | `hub_reply_texts` | 4 | `SettleHubReplyTextLive`, `DeletePendingHubReplyText`, `MarkHubRepliesPostRemoved`, `DeleteHubReplyTextsByIDs` |
@@ -345,7 +348,12 @@ marks `FOR SHARE`.
 | `hub_agency_pointers` | 3 | `MarkHubAgencyPointerRead`, `SetHubAgencyPointerAnsweredRequest`, `DeleteHubAgencyPointer` |
 | `hub_email_outbox` | 3 | `MarkHubEmailSent`, `ScheduleHubEmailRetry`, `MarkHubEmailFailed` |
 | `hub_login_challenges` | 3 | `CompleteHubTOTPLogin`, `ChangeHubPassword`, `DisableHubTOTP` |
-| `hub_posts` | 3 | `SetHubPostAllowReplies`, `SetHubPostCleanupCursor`, `MarkHubPostCleanupDone` |
+| `hub_posts` | 7 | `SetHubPostAllowReplies`, `SetHubPostCleanupCursor`, `MarkHubPostCleanupDone`, `SetHubArticlePostLive`, `SetHubArticlePostUnpublished`, `UpdateHubArticlePostForVersion`, `RemoveHubArticlePost` |
+| `hub_articles` | 6 | `UpdateHubArticleWorkingCopy`, `InsertHubArticleVersion`, `SetHubArticleSlug`, `PublishHubArticle`, `UnpublishHubArticle`, `DeleteHubArticle` |
+| `hub_article_image_objects` | 5 | `ReplaceHubArticleImageRefs`, `ActivateHubArticleImage`, `QueueExpiredHubArticleImageUploads`, `RetryHubArticleImageDeletion`, `CompleteHubArticleImageDeletion` |
+| `hub_article_image_refs` | 1 | `ReplaceHubArticleImageRefs` |
+| `hub_article_texts` | 1 | `UpdateHubArticleWorkingCopy` |
+| `hub_article_versions` | 1 | `PruneHubArticleVersions` |
 | `hub_profile_picture_objects` | 3 | `QueueExpiredHubProfilePictureUploads`, `RetryHubProfilePictureDeletion`, `CompleteHubProfilePictureDeletion` |
 | `hub_relationship_copies` | 3 | `SetHubRelationshipCopyFollow`, `SettleHubFollow`, `ExpirePendingHubFollow` |
 | `hub_relationships` | 3 | `DeleteHubUserBlock`, `SetHubFollower`, `ClearHubFollower` |
@@ -411,8 +419,8 @@ marks `FOR SHARE`.
 
 | Class | Count | Queries |
 | --- | ---: | --- |
-| `SKIP LOCKED` | 46 | `PruneExpiredAdminSessions`, `PruneAdminLoginChallenges`, `PruneAdminTOTPEnrollments`, `PruneAdminPasswordResets`, `PruneAdminInvitations`, `PruneConsumedAdminTOTPRecoveryCodes`, `PruneAdminEmailOutbox`, `PruneExpiredFederationOperations`, `ClaimFederationOutboxEvents`, `ClaimHubApplicationNotice`, `ApplyHubPostCountDeltas`, `ApplyHubUserCountDeltas`, `ClaimHubEmail`, `ScrubIdleHubRelationships`, `DeleteIdleHubRelationshipCopies`, `PurgeHubPostRevisions`, `RetireHubPosts`, `PurgeHubPosts`, `PurgeHubReplyRevisions`, `PurgeHubReplyTexts`, `ClaimHubProfilePictureDeletion`, `ClaimDueHubSubscriptions`, `DeleteOldHubTimelineEntries`, `DeleteOldHubFollowLog`, `ClaimHubPostFanout`, `PruneExpiredIdempotency`, `AbandonOrgAIReservations`, `DeleteExpiredOrgAIUsageTexts`, `LockOrgApplicationsDueForHubRefresh`, `LockOrgApplicationsWithExpiringOffers`, `LockDueOrgApplicationOffers`, `ExpirePendingChatRequests`, `LiftChatRequestSenderBlocks`, `ClaimHubMessageNotice`, `ClaimOrgEmail`, `LockDueOrgEngagements`, `ClaimOrgLogoDeletion`, `ClaimOrgOfferLetterDeletion`, `ExpireOrgOpenings`, `DeleteExpiredFederationInbox`, `DeleteStaleFederationEventWatermarks`, `DeleteStaleFederationShardEventWatermarks`, `DeleteExpiredFederationOutbox`, `ReapExpiredHubPrincipalReservations`, `PruneTerminalHubAccountEmailChangeReservations`, `ReapExpiredOrgPrincipalReservations` |
-| Insert | 39 | `CreateFederationOperation`, `CreateFederationCommandOperation`, `CreateFederationOutboxEvent`, `CreateFederationOutboxEvents`, `RecordFederationInboxReceipt`, `QueueHubApplicationEmail`, `AuditDroppedHubApplicationNotice`, `InsertHubApplicationNotice`, `InsertHubFollowerDelta`, `InsertHubFollowLog`, `InsertHubPost`, `InsertHubQuotePost`, `InsertHubPostQuoteDelta`, `InsertHubPostRepeatDelta`, `InsertHubPostAuditEvent`, `InsertPendingHubReplyText`, `InsertHubPostReplyDelta`, `CreateIdempotency`, `CreateOrgAIUsageReservation`, `BuyOrgAICreditPack`, `ReadOrgAIUsageTextForAdmin`, `RecordOrgApplicationChanges`, `AssignOrgEngagement`, `CreateOrgContactForHubRequest`, `AuditHubAgencyMessageDeleted`, `InsertHubMessageNotice`, `QueueHubMessageEmail`, `CreateOrgConversationFromRequest`, `PrepareOrgOfferLetterUpload`, `CreateOrgPipelineTemplate`, `RecordProviderApplicationChange`, `ReserveHubPrincipal`, `InsertHubAlias`, `InsertCommandResult`, `InsertGlobalAuditEvent`, `InsertGlobalOutboxEvent`, `InsertAbandonedHubAccountEmailChangeTombstone`, `ReserveOrgPrincipal`, `AddCountryShards` |
+| `SKIP LOCKED` | 48 | `PruneExpiredAdminSessions`, `PruneAdminLoginChallenges`, `PruneAdminTOTPEnrollments`, `PruneAdminPasswordResets`, `PruneAdminInvitations`, `PruneConsumedAdminTOTPRecoveryCodes`, `PruneAdminEmailOutbox`, `PruneExpiredFederationOperations`, `ClaimFederationOutboxEvents`, `ClaimHubApplicationNotice`, `ApplyHubPostCountDeltas`, `ApplyHubUserCountDeltas`, `ClaimHubEmail`, `ScrubIdleHubRelationships`, `DeleteIdleHubRelationshipCopies`, `PurgeHubPostRevisions`, `RetireHubPosts`, `PurgeHubPosts`, `PurgeHubReplyRevisions`, `PurgeHubReplyTexts`, `ClaimHubProfilePictureDeletion`, `ClaimDueHubSubscriptions`, `DeleteOldHubTimelineEntries`, `DeleteOldHubFollowLog`, `ClaimHubPostFanout`, `PruneExpiredIdempotency`, `AbandonOrgAIReservations`, `DeleteExpiredOrgAIUsageTexts`, `LockOrgApplicationsDueForHubRefresh`, `LockOrgApplicationsWithExpiringOffers`, `LockDueOrgApplicationOffers`, `ExpirePendingChatRequests`, `LiftChatRequestSenderBlocks`, `ClaimHubMessageNotice`, `ClaimOrgEmail`, `LockDueOrgEngagements`, `ClaimOrgLogoDeletion`, `ClaimOrgOfferLetterDeletion`, `ExpireOrgOpenings`, `DeleteExpiredFederationInbox`, `DeleteStaleFederationEventWatermarks`, `DeleteStaleFederationShardEventWatermarks`, `DeleteExpiredFederationOutbox`, `ReapExpiredHubPrincipalReservations`, `PruneTerminalHubAccountEmailChangeReservations`, `ReapExpiredOrgPrincipalReservations`, `QueueUnusedHubArticleImages`, `ClaimHubArticleImageDeletion` |
+| Insert | 42 | `CreateFederationOperation`, `CreateFederationCommandOperation`, `CreateFederationOutboxEvent`, `CreateFederationOutboxEvents`, `RecordFederationInboxReceipt`, `QueueHubApplicationEmail`, `AuditDroppedHubApplicationNotice`, `InsertHubApplicationNotice`, `InsertHubFollowerDelta`, `InsertHubFollowLog`, `InsertHubPost`, `InsertHubQuotePost`, `InsertHubPostQuoteDelta`, `InsertHubPostRepeatDelta`, `InsertHubPostAuditEvent`, `InsertPendingHubReplyText`, `InsertHubPostReplyDelta`, `CreateIdempotency`, `CreateOrgAIUsageReservation`, `BuyOrgAICreditPack`, `ReadOrgAIUsageTextForAdmin`, `RecordOrgApplicationChanges`, `AssignOrgEngagement`, `CreateOrgContactForHubRequest`, `AuditHubAgencyMessageDeleted`, `InsertHubMessageNotice`, `QueueHubMessageEmail`, `CreateOrgConversationFromRequest`, `PrepareOrgOfferLetterUpload`, `CreateOrgPipelineTemplate`, `RecordProviderApplicationChange`, `ReserveHubPrincipal`, `InsertHubAlias`, `InsertCommandResult`, `InsertGlobalAuditEvent`, `InsertGlobalOutboxEvent`, `InsertAbandonedHubAccountEmailChangeTombstone`, `ReserveOrgPrincipal`, `AddCountryShards`, `InsertHubArticle`, `InsertHubArticlePost`, `StageHubArticleImage` |
 | Upsert | 27 | `CreateAdminInvitation`, `CreateAdminPasswordReset`, `CreateAdminTOTPEnrollment`, `RecordFederationCommandResult`, `AdvanceFederationEventWatermark`, `AdvanceFederationShardEventWatermark`, `UpsertHubApplicationProjection`, `InsertHubUserBlock`, `IncrementHubChatRequestCreations`, `ApplyHubRelationshipChanged`, `CreateHubPasswordReset`, `CreateHubSignupRequest`, `InsertHubTimelineEntry`, `InsertHubTimelineEntries`, `CreateHubTOTPEnrollment`, `UpsertCorrectedActivityFact`, `EnsureOrgApplicant`, `CreateOrgContact`, `UpsertHubAgencyPointer`, `RecordHubSentChatRequest`, `UpsertOrgEngagementProjection`, `InviteOrgUsers`, `CreateOrgPasswordReset`, `CreateOrgSignupRequest`, `CreateOrgTOTPEnrollment`, `RememberAccountCountryShard`, `StoreCountryShards` |
-| Insert, `ON CONFLICT DO NOTHING` | 16 | `InsertHubUserMute`, `RecordHubChatRequestSend`, `EnsureHubRelationship`, `InsertHubPostQuote`, `InsertHubRepeatPost`, `InsertHubPostRepeat`, `InsertHubPostReply`, `CreateHubSignupDomain`, `RecordHubSubscriptionExpiryNotice`, `InsertActivityFact`, `GrantOrgAICredits`, `CreateOrgChatRequestOpeningBlock`, `CreateOrgEngagement`, `CreateOrgListing`, `CreateCountryShardKey`, `EnsureHubRelationshipCopy` |
+| Insert, `ON CONFLICT DO NOTHING` | 17 | `InsertHubUserMute`, `RecordHubChatRequestSend`, `EnsureHubRelationship`, `InsertHubPostQuote`, `InsertHubRepeatPost`, `InsertHubPostRepeat`, `InsertHubPostReply`, `CreateHubSignupDomain`, `RecordHubSubscriptionExpiryNotice`, `InsertActivityFact`, `GrantOrgAICredits`, `CreateOrgChatRequestOpeningBlock`, `CreateOrgEngagement`, `CreateOrgListing`, `CreateCountryShardKey`, `EnsureHubRelationshipCopy`, `ReplaceHubArticleImageRefs` |
 | Advisory lock | 5 | `TryLockHubCountApplication`, `LockIdempotency`, `LockOrgAICredits`, `AcquireCommandLock`, `LockOrgDomain` |
