@@ -297,3 +297,61 @@ test("a followed user's region that does not answer leaves its posts out with no
     await expect(page.getByText(words)).toBeVisible({ timeout: 3_000 });
   }).toPass({ timeout: 30_000 });
 });
+
+test("j and k move the focus through the posts, and a field keeps its letters (PST-UI-034)", async ({
+  page,
+  request,
+  hubUser,
+}) => {
+  const me = await session(request, await hubUser("sgp"));
+  await upgrade(me);
+  for (let index = 1; index <= 8; index++) {
+    await createPost(me, `Post ${index}`);
+  }
+  await signIn(page, me.user);
+  await openTimeline(page);
+  const items = page.getByRole("article");
+  await expect(items).toHaveCount(8);
+  await expect(items.first()).toContainText("Post 8");
+
+  // The sidebar entry that opened the page still has the focus.
+  await page.keyboard.press("j");
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press("k");
+  await expect(items.first()).toBeFocused();
+  for (let index = 1; index < 8; index++) {
+    await page.keyboard.press("j");
+    await expect(items.nth(index)).toBeFocused();
+    await expect(items.nth(index)).toBeInViewport({ ratio: 1 });
+  }
+  await page.keyboard.press("j");
+  await expect(items.last()).toBeFocused();
+  await page.keyboard.press("k");
+  await expect(items.nth(6)).toBeFocused();
+  await page.keyboard.press("Control+j");
+  await expect(items.nth(6)).toBeFocused();
+
+  // From a control inside a card, the move starts at that card.
+  await newTabLink(items.nth(2)).focus();
+  await page.keyboard.press("j");
+  await expect(items.nth(3)).toBeFocused();
+
+  // An open menu keeps the focus where it is.
+  const reshare = items.nth(3).getByRole("button", { name: "Repeat or quote" });
+  await reshare.click();
+  await expect(
+    page.getByRole("menuitem", { name: "Repeat", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("j");
+  await expect(reshare).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("menuitem", { name: "Repeat", exact: true }),
+  ).toBeHidden();
+
+  await page.getByRole("button", { name: "New post" }).click();
+  const field = page.getByRole("textbox", { name: "Write a post" });
+  await field.pressSequentially("jk");
+  await expect(field).toHaveValue("jk");
+  await expect(field).toBeFocused();
+});

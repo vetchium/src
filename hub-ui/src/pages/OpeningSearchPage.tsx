@@ -40,6 +40,7 @@ import type { FrontendLocale } from "typespec/hub/types";
 import { IdealJobMissingError } from "typespec/problem/hub/openings";
 import { isProblem } from "../api/client";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
+import { ItemList } from "../components/common/ItemList";
 import { NoIndex } from "../components/common/NoIndex";
 import { useLocationList } from "../features/openings/locations";
 import { OpeningCard } from "../features/openings/OpeningCard";
@@ -523,7 +524,7 @@ export function OpeningSearchPage() {
               )}
             </Empty>
           ) : (
-            <Flex vertical gap="middle">
+            <ItemList gap="middle">
               {results.openings.map(({ org, opening }) => (
                 <OpeningCard
                   key={`${org.domain}/${opening.opening_number}`}
@@ -533,7 +534,7 @@ export function OpeningSearchPage() {
                   newTab
                 />
               ))}
-            </Flex>
+            </ItemList>
           )}
           <Space>
             {pages.length > 1 && (

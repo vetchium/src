@@ -18,6 +18,7 @@
     "src/**/*.test.ts",
     "src/i18n/locales/*.ts",
     "src/app/hub-region-settings.ts",
+    "src/components/common/itemKeys.ts",
     "src/features/subscriptions/prices.ts",
     "src/features/openings/searchParams.ts",
     "src/features/follows/followKey.ts",

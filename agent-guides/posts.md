@@ -973,3 +973,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
     once and refreshes the following list.
   - The following list is the profile's Following tab, which stays on the
     owner's profile.
+- **PST-UI-034** On `/timeline`, `j` and `k` move the focus to the next and the
+  previous post card and scroll it into view (`ItemList` in hub-ui). Without a
+  focused card in view, the move starts from what the window shows. The keys do
+  nothing at the ends of the loaded list, with Ctrl, Alt, or Meta, in a field,
+  or while a dialog or a menu is open.

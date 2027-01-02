@@ -497,6 +497,8 @@ transition takes or returns one.
 - **OPN-SRCH-019** On `/openings`, a result's title and the new-tab icon beside
   it are one link (`NewTabLink`) that opens the Opening in a new tab. Other
   Opening cards open it in the same tab.
+- **OPN-SRCH-020** On `/openings`, `j` and `k` move the focus to the next and
+  the previous result of the page, as in PST-UI-034.
 
 ## Problem types
 

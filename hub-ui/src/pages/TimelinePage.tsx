@@ -2,6 +2,7 @@ import { Button, Empty, Flex, Skeleton, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import { planIncludes, SilverTier } from "typespec/hub/subscriptions/plans";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
+import { ItemList } from "../components/common/ItemList";
 import { PostNames } from "../features/posts/names";
 import { OwnerComposer } from "../features/posts/OwnerComposer";
 import { PostCard } from "../features/posts/PostCard";
@@ -45,14 +46,16 @@ export function TimelinePage() {
               </Flex>
             }
           />
-        ) : (
-          list.map((post) => (
-            <PostCard
-              key={`${post.post_id}:${post.repeated_by?.repeated_at ?? ""}`}
-              post={post}
-            />
-          ))
-        )}
+        ) : list.length > 0 ? (
+          <ItemList gap="large">
+            {list.map((post) => (
+              <PostCard
+                key={`${post.post_id}:${post.repeated_by?.repeated_at ?? ""}`}
+                post={post}
+              />
+            ))}
+          </ItemList>
+        ) : null}
         {timeline.hasNextPage ? (
           <Flex justify="center">
             <Button

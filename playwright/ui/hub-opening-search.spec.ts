@@ -833,3 +833,43 @@ test("a hub-ideal-job-missing answer links to Preferences", async ({
     .click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/settings/preferences`);
 });
+
+test("j and k move the focus through the results, and the keyword box keeps its letters (OPN-SRCH-020)", async ({
+  hubUser,
+  org,
+  page,
+  request,
+}) => {
+  const word = token();
+  await publish(new OrgsAPI(request, "sgp"), await org("sgp"), [
+    content(`${word} First`),
+    content(`${word} Second`),
+    content(`${word} Third`),
+  ]);
+  await signIn(page, await hubUser("sgp"));
+  await page.getByRole("menuitem", { name: "Openings" }).click();
+  const keyword = page.getByRole("searchbox", { name: "Keyword" });
+  await keyword.fill(word);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const items = page.getByRole("article");
+  await expect(items).toHaveCount(3);
+
+  await page.keyboard.press("j");
+  await expect(items.nth(0)).toBeFocused();
+  await page.keyboard.press("j");
+  await expect(items.nth(1)).toBeFocused();
+  await expect(items.nth(1)).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("k");
+  await expect(items.nth(0)).toBeFocused();
+
+  // Tab goes on to the links of the focused result.
+  await page.keyboard.press("Tab");
+  await expect(
+    items.nth(0).getByRole("link", { name: "Playwright Org" }),
+  ).toBeFocused();
+
+  await keyword.fill("");
+  await keyword.pressSequentially("jk");
+  await expect(keyword).toHaveValue("jk");
+  await expect(keyword).toBeFocused();
+});
