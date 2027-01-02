@@ -188,6 +188,13 @@ by the `workers` schedule and check-now.
 
 ## Suspended Orgs
 
+- Two states suspend an Org: `suspended`, after a lost domain, and
+  `admin_suspended`, after a decision of Vetchium
+  ([`moderation.md`](moderation.md) Suspended Orgs). "A suspended Org" in the
+  rules below is a lost domain.
+- An `admin_suspended` Org has no session and gets none. Reads that need
+  `org_state = 'active'` hide it. Its domain checks, release, and re-claim run,
+  and only a reinstatement changes its state.
 - A suspended Org's users may sign in, sign out, manage their own credentials,
   read my-info, run check-now, and use the billing routes of
   [`org-subscriptions.md`](org-subscriptions.md). Every other Org route must

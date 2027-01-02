@@ -104,6 +104,7 @@ var (
 	}
 	accountEffects = map[common.ModerationTargetType]effect{
 		common.ModerationTargetHubUser: hubUserEffect,
+		common.ModerationTargetOrg:     orgEffect,
 	}
 )
 

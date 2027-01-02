@@ -46,3 +46,9 @@ From T09: the withdraw job runs every 1s in CI. A suspended user's thread and
 quote reads answer as a missing post; replies to it are `hub-post-not-found`;
 a follow is `hub-follow-refused`. Replies and Repeats of the user in another
 tenant disappear once `hub-account-moderated` arrives, so poll.
+
+From T10: `login` of an `admin_suspended` Org answers `org-admin-suspended`
+(`403`) with `reason_code` and `author_text` for the right password, before any
+TOTP step, and `invalid-credentials` for a wrong one. Its sessions answer
+`authentication-required`, its password reset requests still answer `202` and
+send nothing, and its page, Openings, and Listings answer as not found.

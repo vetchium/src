@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/vetchium/src/typespec/common"
 	"github.com/vetchium/src/typespec/orgs"
 	orgsauth "github.com/vetchium/src/typespec/orgs/auth"
 	orgsproblem "github.com/vetchium/src/typespec/problem/orgs"
@@ -61,6 +62,10 @@ func Login(s *orgsruntime.Server) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		if user.OrgState == sqlc.VetchiumOrgStateAdminSuspended {
+			refuseAdminSuspended(s, w, r, user.OrgDid)
+			return
+		}
 		if user.TotpEnabled {
 			loginWithTOTP(s, w, r, user)
 			return
@@ -76,6 +81,37 @@ func invalidCredentials(
 		r.Context(), w, orgsproblem.InvalidCredentialsError,
 		orgsauthn.LoginChallenge,
 	)
+}
+
+// refuseAdminSuspended says why Vetchium suspended the Org (MOD-ORG-002). Only
+// a caller with the user's password reaches it.
+func refuseAdminSuspended(
+	s *orgsruntime.Server, w http.ResponseWriter, r *http.Request,
+	orgDID pgtype.UUID,
+) {
+	suspension, err := s.Queries.GetOrgSuspension(
+		r.Context(), dbvalue.FormatUUID(orgDID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		// A reinstatement committed after the read of the user.
+		s.Problem(r.Context(), w, orgsproblem.AdminSuspendedError)
+		return
+	}
+	if err != nil {
+		s.InternalError(r.Context(), w, "get Org suspension", err)
+		return
+	}
+	details := orgsproblem.AdminSuspendedDetails{
+		Details: orgsproblem.AdminSuspendedError,
+	}
+	if suspension.ReasonCode.Valid {
+		code := common.ModerationReasonCode(suspension.ReasonCode.String)
+		details.ReasonCode = &code
+	}
+	if suspension.AuthorText.Valid {
+		text := common.ModerationAuthorText(suspension.AuthorText.String)
+		details.AuthorText = &text
+	}
+	s.Problem(r.Context(), w, details)
 }
 
 func loginWithoutTOTP(

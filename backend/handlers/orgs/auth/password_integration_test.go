@@ -185,6 +185,47 @@ func TestPasswordChangeEndsASessionThatRacesItIntegration(t *testing.T) {
 	}
 }
 
+// Vetchium's suspension is open when a sign-in with the right password
+// arrives: the sign-in waits for it, and leaves no session (MOD-ORG-001).
+func TestSignInDuringASuspensionMakesNoSessionIntegration(t *testing.T) {
+	f := newPasswordRace(t)
+	suspending, err := f.pool.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = suspending.Rollback(context.Background()) }()
+	var orgDID pgtype.UUID
+	if err := suspending.QueryRow(f.ctx, `SELECT org_did
+        FROM vetchium.org_users WHERE org_user_id = $1`,
+		f.userID).Scan(&orgDID); err != nil {
+		t.Fatal(err)
+	}
+	q := sqlc.New(suspending)
+	if _, err := q.LockModerationOrg(f.ctx, orgDID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.LockModerationOrgUsers(f.ctx, orgDID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.SuspendModerationOrg(f.ctx, orgDID); err != nil {
+		t.Fatal(err)
+	}
+
+	done := f.serve(auth.Login(f.server), `{"domain":"`+f.domain+
+		`","email_address":"owner@`+f.domain+
+		`","password":"`+oldPassword+`"}`)
+	if err := suspending.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if response := <-done; response.Code != http.StatusUnauthorized {
+		t.Fatalf("sign-in = %d %s", response.Code, response.Body)
+	}
+	if n := f.count(`SELECT count(*)::int FROM vetchium.org_sessions
+        WHERE org_user_id = $1`, f.userID); n != 0 {
+		t.Fatalf("sessions of a suspended Org = %d, want 0", n)
+	}
+}
+
 // The change is open when a sign-in with the old password arrives.
 func TestSignInDuringAPasswordChangeIsRefusedIntegration(t *testing.T) {
 	f := newPasswordRace(t)

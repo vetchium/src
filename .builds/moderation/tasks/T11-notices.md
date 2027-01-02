@@ -67,3 +67,7 @@ From T09: `internal/workers/suspended_accounts_integration_test.go` has
 `suspendedUser`, which seeds a disabled user with its case and decision. The
 config key `workers.withdrawSuspendedApplicationsTimer` is in every tenant
 `config.json` and in both documents of `appconfig/config_test.go`.
+
+From T10: an Org case's `owner_did` is the Org's DID. An Org's superadmins still
+exist while it is `admin_suspended`; mail them whatever the `org_state`.
+`internal/moderation/moderationtest` seeds an Org with one user and no password.

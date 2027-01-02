@@ -266,6 +266,18 @@ WHERE state = 'pending' AND target_authority = 'tenant'
             AND u.hub_user_state = 'disabled'
       )
   )
+  -- So do the commands of the users of an Org that Vetchium suspended
+  -- (MOD-ORG-001). A lost domain holds none.
+  AND NOT EXISTS (
+      SELECT 1 FROM vetchium.org_users AS u
+      JOIN vetchium.orgs AS o ON o.org_did = u.org_did
+      WHERE u.org_user_id = CASE
+                WHEN federation_operations.owner_principal_type = 'org_user'
+                THEN federation_operations.owner_principal_id::uuid
+            END
+        AND u.country_shard_id = federation_operations.country_shard_id
+        AND o.org_state = 'admin_suspended'
+  )
 ORDER BY next_attempt_at, created_at, operation_id
 LIMIT sqlc.arg(batch_size);
 

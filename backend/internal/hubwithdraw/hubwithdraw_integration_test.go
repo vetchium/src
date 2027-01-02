@@ -257,6 +257,21 @@ func TestHubWithdrawFromAHiddenOpeningIntegration(t *testing.T) {
 	}
 }
 
+// The applicant can still leave an Org that Vetchium suspended (MOD-ORG-003).
+func TestHubWithdrawFromASuspendedOrgIntegration(t *testing.T) {
+	f := newFixture(t)
+	applicant := newDID(t)
+	f.seed(t, applicant, 1, "in_pipeline")
+	if _, err := f.owner.Exec(context.Background(), `UPDATE vetchium.orgs
+        SET org_state = 'admin_suspended' WHERE org_did = $1`,
+		f.orgDID); err != nil {
+		t.Fatal(err)
+	}
+	if response := f.withdraw(t, newDID(t), applicant, 1); response.Status != 200 {
+		t.Fatalf("response = %d %s", response.Status, response.Body)
+	}
+}
+
 func TestHubWithdrawFromEveryAllowedStateIntegration(t *testing.T) {
 	f := newFixture(t)
 	for index, state := range []string{

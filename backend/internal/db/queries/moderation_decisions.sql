@@ -200,6 +200,86 @@ WHERE c.target_type = 'hub_user'
   AND c.target_key = sqlc.arg(target_key)
   AND c.status = 'suspended';
 
+-- The domain row locks before the Org row, as a domain's release and re-claim
+-- take them, so neither changes the domain while a decision reads it.
+-- name: LockModerationOrgDomain :one
+SELECT domain
+FROM vetchium.org_domains
+WHERE org_did = sqlc.arg(org_did)
+FOR NO KEY UPDATE;
+
+-- name: LockModerationOrg :one
+SELECT org_state
+FROM vetchium.orgs
+WHERE org_did = sqlc.arg(org_did)
+FOR NO KEY UPDATE;
+
+-- The lock that sign-in, the second factor, and a password reset take on one
+-- user, so whatever they committed is there for the next statement to delete,
+-- and whatever starts later reads the Org's new state.
+-- name: LockModerationOrgUsers :many
+SELECT org_user_id
+FROM vetchium.org_users
+WHERE org_did = sqlc.arg(org_did)
+ORDER BY org_user_id
+FOR UPDATE;
+
+-- Ends every user's access (MOD-ORG-001). suspended_at stays: it records a
+-- domain suspension, which a reinstatement may return to.
+-- name: SuspendModerationOrg :execrows
+WITH updated AS (
+    UPDATE vetchium.orgs AS o
+    SET org_state = 'admin_suspended', updated_at = now()
+    WHERE o.org_did = sqlc.arg(org_did)
+    RETURNING o.org_did
+), users AS (
+    SELECT u.org_user_id
+    FROM vetchium.org_users AS u
+    JOIN updated ON updated.org_did = u.org_did
+), sessions AS (
+    DELETE FROM vetchium.org_sessions AS s
+    USING users
+    WHERE s.org_user_id = users.org_user_id
+), challenges AS (
+    DELETE FROM vetchium.org_login_challenges AS c
+    USING users
+    WHERE c.org_user_id = users.org_user_id
+), resets AS (
+    DELETE FROM vetchium.org_password_reset_tokens AS t
+    USING users
+    WHERE t.org_user_id = users.org_user_id
+)
+SELECT org_did FROM updated;
+
+-- An Org whose domain is verified or failing returns to active, any other to
+-- the suspension of a lost domain (MOD-ORG-004). It restores no session.
+-- name: ReinstateModerationOrg :execrows
+UPDATE vetchium.orgs AS o
+SET org_state = CASE
+        WHEN d.domain_state IN ('verified', 'failing')
+        THEN 'active'::vetchium.org_state
+        ELSE 'suspended'::vetchium.org_state
+    END,
+    suspended_at = CASE
+        WHEN d.domain_state IN ('verified', 'failing') THEN NULL
+        ELSE COALESCE(o.suspended_at, now())
+    END,
+    updated_at = now()
+FROM vetchium.org_domains AS d
+WHERE o.org_did = sqlc.arg(org_did)
+  AND d.org_did = o.org_did;
+
+-- Why an Org suspended by Vetchium cannot sign in (MOD-ORG-002). Read it only
+-- after the correct password.
+-- name: GetOrgSuspension :one
+SELECT d.reason_code, d.author_text
+FROM vetchium.moderation_cases AS c
+JOIN vetchium.moderation_decisions AS d
+    ON d.decision_id = c.current_decision_id
+WHERE c.target_type = 'org'
+  AND c.target_key = sqlc.arg(target_key)
+  AND c.status = 'suspended';
+
 -- One page of the open Applications of suspended Hub users in one
 -- `country_shard`, for the job that withdraws them (MOD-USR-005).
 -- name: ListSuspendedHubApplications :many

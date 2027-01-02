@@ -1,9 +1,12 @@
--- A suspended Org's users can still sign in, to restore the domain. When a
--- released domain was claimed by another local Org, the current owner wins.
+-- A suspended Org's users can still sign in, to restore the domain. The user
+-- of an Org that Vetchium suspended is found only to say so after the
+-- password. When a released domain was claimed by another local Org, the
+-- current owner wins.
 -- name: GetOrgUserForLogin :one
 SELECT
     u.org_user_id,
     u.org_did,
+    o.org_state,
     u.org_user_state,
     u.preferred_language,
     u.country_shard_id,
@@ -18,7 +21,7 @@ JOIN vetchium.org_user_passwords AS p ON p.org_user_id = u.org_user_id
 LEFT JOIN vetchium.org_user_totp_credentials AS t
     ON t.org_user_id = u.org_user_id
 WHERE d.domain = sqlc.arg(domain)
-  AND o.org_state IN ('active', 'suspended')
+  AND o.org_state IN ('active', 'suspended', 'admin_suspended')
   AND u.org_user_state IN ('active', 'disabled')
 ORDER BY (d.domain_state = 'released'), d.created_at DESC
 LIMIT 1;
@@ -28,9 +31,11 @@ WITH updated_user AS (
     UPDATE vetchium.org_users AS u
     SET last_login_at = now(),
         updated_at = now()
-    FROM vetchium.org_user_passwords AS p
+    FROM vetchium.org_user_passwords AS p, vetchium.orgs AS o
     WHERE u.org_user_id = sqlc.arg(org_user_id)
       AND p.org_user_id = u.org_user_id
+      AND o.org_did = u.org_did
+      AND o.org_state IN ('active', 'suspended')
       AND u.org_user_state = 'active'
       AND p.password_hash = sqlc.arg(verified_password_hash)
       AND NOT EXISTS (
@@ -78,9 +83,11 @@ WITH eligible_user AS (
     FROM vetchium.org_users AS u
     JOIN vetchium.org_user_passwords AS p USING (org_user_id)
     JOIN vetchium.org_user_totp_credentials AS t USING (org_user_id)
+    JOIN vetchium.orgs AS o ON o.org_did = u.org_did
     WHERE u.org_user_id = sqlc.arg(org_user_id)
       AND p.password_hash = sqlc.arg(verified_password_hash)
       AND u.org_user_state = 'active'
+      AND o.org_state IN ('active', 'suspended')
     FOR UPDATE OF u
 ), challenge AS (
     INSERT INTO vetchium.org_login_challenges (

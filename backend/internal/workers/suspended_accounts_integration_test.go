@@ -15,6 +15,7 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/email"
 	"backend/internal/federation/commands"
+	"backend/internal/moderation/moderationtest"
 	"backend/internal/shardtest"
 )
 
@@ -191,6 +192,52 @@ func TestRecoveryHoldsASuspendedUsersCommandsIntegration(t *testing.T) {
         WHERE hub_user_did = $1`, suspended)
 	if got := recoverable(); len(got) != 2 {
 		t.Errorf("recoverable after reinstatement: %v", got)
+	}
+}
+
+// The pending commands of a user of an Org that Vetchium suspended wait
+// (MOD-ORG-001). A lost domain holds none.
+func TestRecoveryHoldsASuspendedOrgsCommandsIntegration(t *testing.T) {
+	f := newPostsFixture(t)
+	org := moderationtest.New(t, f.owner, shardtest.Number).Org("active")
+	owner := dbvalue.FormatUUID(org.UserID())
+	t.Cleanup(func() {
+		_, _ = f.owner.Exec(context.Background(),
+			`DELETE FROM vetchium.federation_operations
+             WHERE owner_principal_id = $1`, owner)
+	})
+	f.exec(`INSERT INTO vetchium.federation_operations (operation_id,
+            command_id, kind, target_authority, aggregate_id,
+            owner_principal_type, owner_principal_id, idempotency_key,
+            request_digest, payload_bytes, expires_at,
+            authority_principal_type, authority_principal_did)
+        VALUES (gen_random_uuid(), gen_random_uuid(), 'engagement-accept',
+            'tenant', $1, 'org_user', $1, $1, sha256('x'), '{}',
+            now() + interval '1 hour', 'org', gen_random_uuid())`, owner)
+	recoverable := func() (found int) {
+		rows, err := sqlc.New(f.app).ListRecoverableFederationCommands(f.ctx,
+			sqlc.ListRecoverableFederationCommandsParams{
+				CountryShardID: shardtest.Number, BatchSize: 10000,
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row.OwnerPrincipalID == owner {
+				found++
+			}
+		}
+		return found
+	}
+	for state, want := range map[string]int{
+		"active": 1, "suspended": 1, "admin_suspended": 0,
+	} {
+		f.exec(`UPDATE vetchium.orgs SET org_state = $2::text::vetchium.org_state,
+                suspended_at = CASE WHEN $2::text = 'suspended' THEN now() END
+            WHERE org_did = $1`, org.DID, state)
+		if got := recoverable(); got != want {
+			t.Errorf("recoverable while %s = %d, want %d", state, got, want)
+		}
 	}
 }
 
