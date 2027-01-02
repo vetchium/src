@@ -30,6 +30,7 @@ T09 done Admin API: Suspend and reinstate Hub users
 T10 done Admin API: Suspend and reinstate Orgs
 T11 done Workers: Email moderation notices and purge old cases
 T12 done Playwright: Cover suspended accounts and notices
+T19 done Workers: Name the item in moderation emails
 
 ### M5 Portals
 

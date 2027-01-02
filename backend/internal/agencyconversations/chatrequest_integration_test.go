@@ -119,6 +119,32 @@ func TestHubChatRequestNeedsTheSourcingEngagementIntegration(t *testing.T) {
 	}
 }
 
+// An agency that lost its domain or that Vetchium suspended takes no request.
+// The rejection is the command's outcome, so nothing retries it (MOD-ORG-003).
+func TestHubChatRequestToAnInactiveAgencyIsRejectedIntegration(t *testing.T) {
+	for _, state := range []string{"suspended", "admin_suspended"} {
+		t.Run(state, func(t *testing.T) {
+			f := newFixture(t)
+			f.sourcing(t)
+			f.exec(t, `UPDATE vetchium.orgs
+                SET org_state = $2::text::vetchium.org_state,
+                    suspended_at =
+                        CASE WHEN $2::text = 'suspended' THEN now() END
+                WHERE org_did = $1`, f.orgDID, state)
+			response, _ := f.hubRequest(t, newID(t), 7, "")
+			if got := problemType(t, response); response.Status != 404 ||
+				got != "hub-org-not-found" {
+				t.Fatalf("response = %d %q", response.Status, got)
+			}
+			if got := f.scalar(t, `SELECT count(*)::text
+                FROM vetchium.org_contacts WHERE org_did = $1`,
+				f.orgDID); got != "0" {
+				t.Fatalf("Contacts = %s", got)
+			}
+		})
+	}
+}
+
 func TestHubChatRequestRefusalsIntegration(t *testing.T) {
 	f := newFixture(t)
 	f.sourcing(t)

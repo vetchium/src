@@ -1,6 +1,9 @@
 Vetchium ஒரு மதிப்பாய்வு முடிவை எடுத்துள்ளது.
 
 தொடர்புடையது: {{.ItemName}}
+{{- if not .PublishedAt.IsZero}}
+வெளியிடப்பட்ட நாள்: {{.PublishedAt.UTC.Format "02 Jan 2006"}}
+{{- end}}
 முடிவு: {{.ActionName}}
 {{- if .ReasonCode}}
 காரணம்: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}
@@ -9,4 +12,8 @@ Vetchium ஒரு மதிப்பாய்வு முடிவை எட�
 
 Vetchium தெரிவிப்பது:
 {{.AuthorText}}
+{{- end}}
+{{- if .ActionURL}}
+
+{{.ActionURL}}
 {{- end}}

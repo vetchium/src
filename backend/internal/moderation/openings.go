@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -25,13 +23,12 @@ func openingEffect(
 	ctx context.Context, q *sqlc.Queries,
 	target sqlc.LockModerationCaseByIDRow, d Decision,
 ) error {
-	_, numberText, _ := strings.Cut(target.TargetKey, ":")
-	number, err := strconv.ParseInt(numberText, 10, 32)
+	number, err := OpeningNumber(target.TargetKey)
 	if err != nil {
-		return fmt.Errorf("parse Opening case key: %w", err)
+		return err
 	}
 	opening, err := q.LockModerationOpening(ctx, sqlc.LockModerationOpeningParams{
-		OrgDid: target.OwnerDid, OpeningNumber: int32(number),
+		OrgDid: target.OwnerDid, OpeningNumber: number,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrStateConflict

@@ -91,10 +91,15 @@ func (w *Worker) queueHubModerationEmail(
 	if err != nil {
 		return 0, err
 	}
+	item, err := w.hubNoticeItem(ctx, q, number, notice)
+	if err != nil {
+		return 0, err
+	}
 	payload, err := json.Marshal(hubEmailPayload{
 		ModerationItem: notice.TargetType, ModerationAction: notice.Action,
-		ReasonCode: notice.ReasonCode.String,
-		AuthorText: notice.AuthorText.String,
+		ReasonCode:    notice.ReasonCode.String,
+		AuthorText:    notice.AuthorText.String,
+		ModerationURL: item.link, PublishedAt: item.publishedAt,
 	})
 	if err != nil {
 		return 0, err
@@ -131,6 +136,10 @@ func (w *Worker) queueOrgModerationEmails(
 	if err != nil || len(recipients) == 0 {
 		return 0, err
 	}
+	item, err := w.orgNoticeItem(ctx, q, number, notice)
+	if err != nil {
+		return 0, err
+	}
 	key, err := w.orgs.work.Email.Keys.Subkey(ctx, number, "outbox")
 	if err != nil {
 		return 0, err
@@ -138,8 +147,9 @@ func (w *Worker) queueOrgModerationEmails(
 	ciphertext, err := orgmail.Encrypt(key, orgmail.Payload{
 		Domain:         recipients[0].Domain,
 		ModerationItem: notice.TargetType, ModerationAction: notice.Action,
-		ReasonCode: notice.ReasonCode.String,
-		AuthorText: notice.AuthorText.String,
+		ReasonCode:    notice.ReasonCode.String,
+		AuthorText:    notice.AuthorText.String,
+		OpeningNumber: item.openingNumber, ActionURL: item.link,
 	})
 	if err != nil {
 		return 0, err

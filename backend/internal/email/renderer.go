@@ -126,6 +126,11 @@ type TemplateData struct {
 	ItemName         string
 	ActionName       string
 	ReasonName       string
+	// A moderation notice names its item by ActionURL, and by these where the
+	// item has them: the number of an Opening, and the date of publication of
+	// content that has no page any more.
+	OpeningNumber int32
+	PublishedAt   time.Time
 }
 
 type Message struct {

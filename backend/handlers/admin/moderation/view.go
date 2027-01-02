@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,6 +22,7 @@ import (
 	"backend/internal/articles"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
+	"backend/internal/moderation"
 )
 
 // caseRow is what the list and the read of one case select alike.
@@ -257,14 +256,13 @@ func readArticle(
 func readOpening(
 	ctx context.Context, s *adminruntime.Server, row caseRow,
 ) (contentView, error) {
-	_, text, ok := strings.Cut(row.targetKey, ":")
-	number, err := strconv.ParseInt(text, 10, 32)
-	if !ok || err != nil {
-		return contentView{}, fmt.Errorf("malformed Opening key %q", row.targetKey)
+	number, err := moderation.OpeningNumber(row.targetKey)
+	if err != nil {
+		return contentView{}, err
 	}
 	opening, err := s.Queries.GetModerationOpeningTarget(ctx,
 		sqlc.GetModerationOpeningTargetParams{
-			OwnerDid: row.ownerDID, OpeningNumber: int32(number),
+			OwnerDid: row.ownerDID, OpeningNumber: number,
 		})
 	if err != nil {
 		return contentView{}, fmt.Errorf("read Opening target: %w", err)

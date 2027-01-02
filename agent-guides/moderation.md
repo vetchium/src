@@ -289,7 +289,14 @@ handlers, commands, events, workers, and the screens of all three portals.
 - **MOD-NTC-002** The email goes to the Hub user's account address, or to each
   active Org user with `org:superadmin`. It has the kind of item, the action,
   the code with its translated name, and the text for the author. It never has
-  the words of the item, the reporter, or the internal note.
+  the title or words of the item, the reporter, or the internal note. It names
+  the item as follows.
+
+  | Item | Stored | Deleted |
+  | --- | --- | --- |
+  | Opening | number and link to its Orgs portal page | number |
+  | Post, reply, Article | link to its Hub portal page | date of publication |
+  | Hub user, Org | nothing more | nothing more |
 - **MOD-NTC-003** The kinds are `moderation-decision` (hub) and
   `moderation-decision` (org), each in every email locale.
 

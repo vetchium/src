@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -37,6 +38,16 @@ type Target struct {
 // its Org.
 func OpeningKey(orgDID pgtype.UUID, number int32) string {
 	return dbvalue.FormatUUID(orgDID) + ":" + strconv.Itoa(int(number))
+}
+
+// OpeningNumber reads the number back from an OpeningKey.
+func OpeningNumber(key string) (int32, error) {
+	_, text, ok := strings.Cut(key, ":")
+	number, err := strconv.ParseInt(text, 10, 32)
+	if !ok || err != nil {
+		return 0, fmt.Errorf("malformed Opening key %q", key)
+	}
+	return int32(number), nil
 }
 
 // FindReportable finds the valid, normalized target among what owner owns in

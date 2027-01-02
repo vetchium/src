@@ -63,7 +63,13 @@ type CountryShards interface {
 }
 
 func (d *HubEmailDelivery) dataCountry(number int32) (common.CountryCode, error) {
-	shard, known := d.Shards.Info(countryshards.ID(number))
+	return dataCountry(d.Shards, number)
+}
+
+func dataCountry(
+	shards CountryShards, number int32,
+) (common.CountryCode, error) {
+	shard, known := shards.Info(countryshards.ID(number))
 	if !known {
 		return "", fmt.Errorf("unknown country_shard %d", number)
 	}
@@ -95,11 +101,14 @@ type hubEmailPayload struct {
 	AgencyName  string `json:"agency_name,omitempty"`
 	MessagesURL string `json:"messages_url,omitempty"`
 	// A moderation decision's notice: the kind of item, the action, the code,
-	// and the text for the author.
-	ModerationItem   string `json:"moderation_item,omitempty"`
-	ModerationAction string `json:"moderation_action,omitempty"`
-	ReasonCode       string `json:"reason_code,omitempty"`
-	AuthorText       string `json:"author_text,omitempty"`
+	// and the text for the author. ModerationURL links to stored content, and
+	// PublishedAt names content that has no page any more.
+	ModerationItem   string    `json:"moderation_item,omitempty"`
+	ModerationAction string    `json:"moderation_action,omitempty"`
+	ReasonCode       string    `json:"reason_code,omitempty"`
+	AuthorText       string    `json:"author_text,omitempty"`
+	ModerationURL    string    `json:"moderation_url,omitempty"`
+	PublishedAt      time.Time `json:"published_at,omitzero"`
 }
 
 func (w *Worker) deliverHubEmail(ctx context.Context) error {
@@ -212,7 +221,8 @@ func (w *Worker) sendClaimedHubEmail(
 			ModerationAction: payload.ModerationAction,
 			ReasonCode: common.ModerationReasonCode(
 				payload.ReasonCode),
-			AuthorText: payload.AuthorText,
+			AuthorText:  payload.AuthorText,
+			PublishedAt: payload.PublishedAt,
 		},
 	)
 	if err != nil {
@@ -331,7 +341,7 @@ func hubEmailKind(
 		if payload.ModerationItem == "" || payload.ModerationAction == "" {
 			return "", "", fmt.Errorf("%s email is missing its decision", kind)
 		}
-		return email.ModerationDecision, "", nil
+		return email.ModerationDecision, payload.ModerationURL, nil
 	default:
 		return "", "", fmt.Errorf("unsupported email kind %q", kind)
 	}

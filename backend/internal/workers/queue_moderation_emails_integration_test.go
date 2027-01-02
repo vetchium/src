@@ -14,6 +14,7 @@ import (
 	"backend/internal/appconfig"
 	"backend/internal/dbvalue"
 	"backend/internal/email"
+	"backend/internal/moderation"
 	"backend/internal/shardkeys"
 	"backend/internal/shardtest"
 )
@@ -65,6 +66,8 @@ func (f *postsFixture) noticeWorker(keys shardkeys.Source) (*Worker, inbox) {
 	w.EnableOrgs(appconfig.Workers{}, OrgWork{Email: OrgEmailDelivery{
 		Renderer: orgRenderer, Sender: sent, Keys: keys,
 		LeaseTTL: time.Minute, MaxAttempts: 3,
+		PublicBaseURL: "https://orgs.example", Location: "singapore",
+		Shards: anyShard{},
 	}})
 	f.t.Cleanup(func() {
 		f.exec(`DELETE FROM vetchium.audit_events
@@ -86,9 +89,20 @@ func (f *postsFixture) notice(
 	owner pgtype.UUID, targetType, action string,
 ) string {
 	f.t.Helper()
+	return f.noticeOf(owner, targetType, "", action)
+}
+
+// noticeOf is notice for the case of the item key. An empty key names no item.
+func (f *postsFixture) noticeOf(
+	owner pgtype.UUID, targetType, key, action string,
+) string {
+	f.t.Helper()
 	caseID, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
 		f.t.Fatal(err)
+	}
+	if key == "" {
+		key = dbvalue.FormatUUID(caseID)
 	}
 	decisionID, err := dbvalue.NewUUIDv7(time.Now())
 	if err != nil {
@@ -96,7 +110,7 @@ func (f *postsFixture) notice(
 	}
 	f.exec(`INSERT INTO vetchium.moderation_cases (case_id, target_type,
             target_key, owner_did)
-        VALUES ($1, $2, $1::uuid::text, $3)`, caseID, targetType, owner)
+        VALUES ($1, $2, $3, $4)`, caseID, targetType, key, owner)
 	f.t.Cleanup(func() {
 		f.exec(`DELETE FROM vetchium.moderation_cases WHERE case_id = $1`,
 			caseID)
@@ -205,10 +219,14 @@ func TestModerationNoticesEmailTheOrgSuperadminsIntegration(t *testing.T) {
 		{"org", "suspend"}, {"org", "reinstate"},
 	}
 	org, users := f.orgWithUsers()
-	for _, test := range cases {
+	for i, test := range cases {
 		t.Run(test.target+" "+test.action, func(t *testing.T) {
 			clear(sent)
-			f.notice(org, test.target, test.action)
+			key := ""
+			if test.target == "opening" {
+				key = moderation.OpeningKey(org, int32(i+1))
+			}
+			f.noticeOf(org, test.target, key, test.action)
 			f.runNotices(w)
 			item, german := "Your Org", "Ihre Organisation"
 			if test.target == "opening" {

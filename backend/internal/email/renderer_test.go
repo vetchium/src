@@ -130,7 +130,7 @@ func TestOrgRendererLoadsEveryLocalizedTemplate(t *testing.T) {
 				t.Errorf("render %s/%s did not HTML-escape the record", locale, kind)
 			}
 			link := kind == OrgSignupLink || kind == OrgPasswordReset ||
-				kind == OrgInvitation
+				kind == OrgInvitation || kind == OrgModerationDecision
 			if link != strings.Contains(message.TextBody, data.ActionURL) {
 				t.Errorf("render %s/%s link presence = %t", locale, kind, !link)
 			}

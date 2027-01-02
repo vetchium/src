@@ -159,8 +159,11 @@ func run(log *slog.Logger) error {
 	worker.EnableOrgs(cfg.Workers, workers.OrgWork{
 		Email: workers.OrgEmailDelivery{
 			Renderer: orgRenderer, Sender: sender, Keys: orgKeys,
-			LeaseTTL:    cfg.Workers.OrgEmailLeaseTTL,
-			MaxAttempts: cfg.Workers.OrgEmailMaxAttempts,
+			LeaseTTL:      cfg.Workers.OrgEmailLeaseTTL,
+			MaxAttempts:   cfg.Workers.OrgEmailMaxAttempts,
+			PublicBaseURL: cfg.OrgsAPIServer.PublicBaseURL,
+			Location:      countries.Location(cfg.TenantID),
+			Shards:        shards,
 		},
 		Signup: orgsignup.New(
 			pool, directory, checker, cfg.TenantID,

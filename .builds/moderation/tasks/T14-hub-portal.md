@@ -51,3 +51,7 @@ already not found. Reading a hidden Article answers `hub-post-not-found`.
 From T18: emails call a deleted Opening `Removed Opening`, `Entfernte
 Stellenanzeige`, and `நீக்கப்பட்ட வேலை வாய்ப்பு` (`deletedOpeningTitles` in
 `backend/internal/email/renderer.go`). Use the same titles.
+
+From T19: moderation emails link to `/u/<handle>/posts/<id>` (also an Article),
+to the reply's permalink, and to `/articles/<id>/edit` for an unpublished
+Article. Each of these pages must show the label of a hidden item.

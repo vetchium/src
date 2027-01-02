@@ -22,10 +22,36 @@ WITH candidate AS (
     RETURNING n.decision_id
 )
 SELECT d.decision_id, d.action, d.reason_code, d.author_text, c.target_type,
-    c.owner_did
+    c.target_key, c.owner_did
 FROM claimed
 JOIN vetchium.moderation_decisions AS d ON d.decision_id = claimed.decision_id
 JOIN vetchium.moderation_cases AS c ON c.case_id = d.case_id;
+
+-- The three reads below name the item of a notice (MOD-NTC-002). They read no
+-- title and no words. Content that is removed or taken down keeps only its date
+-- of publication.
+
+-- name: GetModerationNoticePost :one
+SELECT u.handle, p.created_at,
+    (p.state IN ('removed', 'taken_down'))::boolean AS gone,
+    (p.state = 'unpublished')::boolean AS unpublished
+FROM vetchium.hub_posts AS p
+JOIN vetchium.hub_users AS u ON u.hub_user_did = p.author_hub_user_did
+WHERE p.post_id = sqlc.arg(post_id)
+  AND p.author_hub_user_did = sqlc.arg(owner_did);
+
+-- name: GetModerationNoticeReply :one
+SELECT r.post_owner_handle, r.post_id, r.created_at,
+    (r.state IN ('removed', 'taken_down'))::boolean AS gone
+FROM vetchium.hub_reply_texts AS r
+WHERE r.reply_id = sqlc.arg(reply_id)
+  AND r.author_hub_user_did = sqlc.arg(owner_did);
+
+-- name: GetModerationNoticeOpening :one
+SELECT (o.moderation_deleted_at IS NOT NULL)::boolean AS gone
+FROM vetchium.org_openings AS o
+WHERE o.org_did = sqlc.arg(org_did)
+  AND o.opening_number = sqlc.arg(opening_number);
 
 -- The author's account in any state: a suspension is one of the decisions a
 -- notice tells of (MOD-NTC-002).

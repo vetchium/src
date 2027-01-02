@@ -57,6 +57,11 @@ type OrgEmailDelivery struct {
 	LeaseTTL    time.Duration
 	MaxAttempts int
 	Now         func() time.Time
+	// PublicBaseURL, Location, and Shards make the links of the Orgs portal
+	// that moderation notices carry.
+	PublicBaseURL string
+	Location      string
+	Shards        CountryShards
 }
 
 // OrgWork is everything the Org jobs need beyond the worker's own queries.
@@ -242,7 +247,8 @@ func (w *Worker) sendClaimedOrgEmail(
 			ModerationAction: payload.ModerationAction,
 			ReasonCode: common.ModerationReasonCode(
 				payload.ReasonCode),
-			AuthorText: payload.AuthorText,
+			AuthorText:    payload.AuthorText,
+			OpeningNumber: payload.OpeningNumber,
 		},
 	)
 	if err != nil {

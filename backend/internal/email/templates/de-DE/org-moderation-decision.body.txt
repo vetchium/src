@@ -2,6 +2,9 @@ Vetchium hat eine Moderationsentscheidung getroffen. Alle Superadmins Ihrer Orga
 
 Organisation: {{.Domain}}
 Betrifft: {{.ItemName}}
+{{- if .OpeningNumber}}
+Stellennummer: {{.OpeningNumber}}
+{{- end}}
 Entscheidung: {{.ActionName}}
 {{- if .ReasonCode}}
 Grund: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}
@@ -10,4 +13,8 @@ Grund: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}
 
 Von Vetchium:
 {{.AuthorText}}
+{{- end}}
+{{- if .ActionURL}}
+
+{{.ActionURL}}
 {{- end}}

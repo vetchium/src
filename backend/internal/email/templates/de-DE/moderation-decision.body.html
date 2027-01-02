@@ -2,10 +2,13 @@
 <html lang="de-DE">
   <body>
     <p>Vetchium hat eine Moderationsentscheidung getroffen.</p>
-    <p>Betrifft: {{.ItemName}}<br>Entscheidung: {{.ActionName}}{{if .ReasonCode}}<br>Grund: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}{{end}}</p>
+    <p>Betrifft: {{.ItemName}}{{if not .PublishedAt.IsZero}}<br>Veröffentlicht am: {{.PublishedAt.UTC.Format "02.01.2006"}}{{end}}<br>Entscheidung: {{.ActionName}}{{if .ReasonCode}}<br>Grund: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}{{end}}</p>
     {{- if .AuthorText}}
     <p>Von Vetchium:</p>
     <p style="white-space: pre-wrap">{{.AuthorText}}</p>
+    {{- end}}
+    {{- if .ActionURL}}
+    <p><a href="{{.ActionURL}}">Auf Vetchium öffnen</a></p>
     {{- end}}
   </body>
 </html>

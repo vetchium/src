@@ -2,6 +2,9 @@ Vetchium made a moderation decision. Every superadmin of your Org gets this emai
 
 Org: {{.Domain}}
 Concerns: {{.ItemName}}
+{{- if .OpeningNumber}}
+Opening number: {{.OpeningNumber}}
+{{- end}}
 Decision: {{.ActionName}}
 {{- if .ReasonCode}}
 Reason: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}
@@ -10,4 +13,8 @@ Reason: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}
 
 From Vetchium:
 {{.AuthorText}}
+{{- end}}
+{{- if .ActionURL}}
+
+{{.ActionURL}}
 {{- end}}

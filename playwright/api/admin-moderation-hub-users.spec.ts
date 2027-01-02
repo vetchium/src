@@ -184,6 +184,10 @@ test("suspends and reinstates a Hub user in both regions", async ({
     expect(hiddenNotice).toContain("Reason: V201 Harassment or hate");
     expect(hiddenNotice).toContain(SUSPENSION.author_text);
     expect(hiddenNotice).not.toContain("Unmistakable words");
+    // MOD-NTC-002: stored content is named by its link.
+    expect(hiddenNotice).toContain(
+      `${HUB_PORTAL}/u/${suspect.handle}/posts/${own.post_id}?`,
+    );
     await admin.restoreCase(postCase.case_id, content);
 
     const suspender = admin.moderator(["admin:suspend_accounts"]);

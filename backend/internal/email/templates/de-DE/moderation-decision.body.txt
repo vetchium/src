@@ -1,6 +1,9 @@
 Vetchium hat eine Moderationsentscheidung getroffen.
 
 Betrifft: {{.ItemName}}
+{{- if not .PublishedAt.IsZero}}
+Veröffentlicht am: {{.PublishedAt.UTC.Format "02.01.2006"}}
+{{- end}}
 Entscheidung: {{.ActionName}}
 {{- if .ReasonCode}}
 Grund: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}
@@ -9,4 +12,8 @@ Grund: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}
 
 Von Vetchium:
 {{.AuthorText}}
+{{- end}}
+{{- if .ActionURL}}
+
+{{.ActionURL}}
 {{- end}}
