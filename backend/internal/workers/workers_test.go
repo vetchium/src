@@ -47,8 +47,8 @@ func TestNewUsesConfiguredJobInterval(t *testing.T) {
 		PruneFederationHistoryTimer:  interval,
 	}, appconfig.Marketplace{}, appconfig.Retention{}, nil, nil, nil)
 
-	if len(worker.jobs) != 22 {
-		t.Fatalf("jobs = %d, want 22", len(worker.jobs))
+	if len(worker.jobs) != 23 {
+		t.Fatalf("jobs = %d, want 23", len(worker.jobs))
 	}
 	for _, job := range worker.jobs {
 		if got := job.interval; got != interval {

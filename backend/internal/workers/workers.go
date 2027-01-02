@@ -281,6 +281,12 @@ func New(
 			interval: config.PruneFederationHistoryTimer,
 			run:      w.pruneFederationHistory,
 		},
+		// A daily retention sweep, so it shares the cadence of the others.
+		{
+			name:     "purge-moderation-records",
+			interval: config.DropExpiredPartitionsTimer,
+			run:      w.purgeModerationRecords,
+		},
 	}
 	if hubEmailDelivery != nil {
 		w.hubEmailDelivery = hubEmailDelivery

@@ -21,6 +21,12 @@ type Payload struct {
 	ActionURL    string    `json:"action_url,omitempty"`
 	ExpiresAt    time.Time `json:"expires_at,omitzero"`
 	ReleaseAfter time.Time `json:"release_after,omitzero"`
+	// A moderation decision's notice: the kind of item, the action, the code,
+	// and the text for the author.
+	ModerationItem   string `json:"moderation_item,omitempty"`
+	ModerationAction string `json:"moderation_action,omitempty"`
+	ReasonCode       string `json:"reason_code,omitempty"`
+	AuthorText       string `json:"author_text,omitempty"`
 }
 
 func Encrypt(key [32]byte, payload Payload) ([]byte, error) {

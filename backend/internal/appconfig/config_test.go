@@ -529,7 +529,8 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
   },
   "retention": {
     "auditEvents": "8760h",
-    "federationHistory": "8760h"
+    "federationHistory": "8760h",
+    "moderationRecords": "8760h"
   },
   "marketplace": {
     "deletedPartyConversationRetention": "8760h",
@@ -830,6 +831,11 @@ func TestLoadFileBoundsFederationDeliveryConcurrencyAndPartitionTimer(t *testing
 			"federation retention", `"federationHistory": ""`,
 			`"federationHistory": "8760h"`,
 			"missing retention.federationHistory",
+		},
+		{
+			"moderation retention", `"moderationRecords": "0s"`,
+			`"moderationRecords": "8760h"`,
+			"retention.moderationRecords must be positive",
 		},
 	} {
 		path := writeConfig(t, passwordFile, "")
@@ -1219,7 +1225,8 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
   },
   "retention": {
     "auditEvents": "8760h",
-    "federationHistory": "8760h"
+    "federationHistory": "8760h",
+    "moderationRecords": "8760h"
   },
   "marketplace": {
     "deletedPartyConversationRetention": "8760h",

@@ -94,6 +94,12 @@ type hubEmailPayload struct {
 	// notice's agency and link; unused by every other kind.
 	AgencyName  string `json:"agency_name,omitempty"`
 	MessagesURL string `json:"messages_url,omitempty"`
+	// A moderation decision's notice: the kind of item, the action, the code,
+	// and the text for the author.
+	ModerationItem   string `json:"moderation_item,omitempty"`
+	ModerationAction string `json:"moderation_action,omitempty"`
+	ReasonCode       string `json:"reason_code,omitempty"`
+	AuthorText       string `json:"author_text,omitempty"`
 }
 
 func (w *Worker) deliverHubEmail(ctx context.Context) error {
@@ -201,6 +207,12 @@ func (w *Worker) sendClaimedHubEmail(
 			OpeningTitle:   payload.OpeningTitle,
 			OpeningDeleted: payload.OpeningDeleted,
 			AgencyName:     payload.AgencyName,
+			ModerationItem: common.ModerationTargetType(
+				payload.ModerationItem),
+			ModerationAction: payload.ModerationAction,
+			ReasonCode: common.ModerationReasonCode(
+				payload.ReasonCode),
+			AuthorText: payload.AuthorText,
 		},
 	)
 	if err != nil {
@@ -315,6 +327,11 @@ func hubEmailKind(
 			return "", "", fmt.Errorf("%s email is missing its application", kind)
 		}
 		return email.Kind(kind), payload.ApplicationURL, nil
+	case email.ModerationDecision:
+		if payload.ModerationItem == "" || payload.ModerationAction == "" {
+			return "", "", fmt.Errorf("%s email is missing its decision", kind)
+		}
+		return email.ModerationDecision, "", nil
 	default:
 		return "", "", fmt.Errorf("unsupported email kind %q", kind)
 	}

@@ -207,6 +207,9 @@ type Retention struct {
 	// FederationHistory covers delivered outbox rows, received-event
 	// receipts and watermarks, and failed outbox rows.
 	FederationHistory time.Duration
+	// ModerationRecords is how long a closed moderation case is kept after its
+	// last activity (MOD-RET-001). Rows, not partitions, are deleted.
+	ModerationRecords time.Duration
 }
 
 type Marketplace struct {
@@ -311,6 +314,7 @@ type fileConfig struct {
 type fileRetention struct {
 	AuditEvents       string `json:"auditEvents"`
 	FederationHistory string `json:"federationHistory"`
+	ModerationRecords string `json:"moderationRecords"`
 }
 
 type fileMarketplace struct {
@@ -1049,6 +1053,12 @@ func LoadFile(path string) (Config, error) {
 			"workers.federationEventMaxAge must not exceed half of "+
 				"retention.federationHistory"))
 	}
+	moderationRetention, err := positiveDuration(
+		"retention.moderationRecords", raw.Retention.ModerationRecords,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
 	orgWorkers, err := parseOrgWorkers(raw.Workers)
 	if err != nil {
 		return Config{}, configError(path, err)
@@ -1180,6 +1190,7 @@ func LoadFile(path string) (Config, error) {
 		Retention: Retention{
 			AuditEvents:       auditRetention,
 			FederationHistory: federationRetention,
+			ModerationRecords: moderationRetention,
 		},
 		AI:        aiConfig,
 		MCPServer: Server{},

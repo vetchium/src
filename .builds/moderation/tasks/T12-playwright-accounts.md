@@ -52,3 +52,11 @@ From T10: `login` of an `admin_suspended` Org answers `org-admin-suspended`
 TOTP step, and `invalid-credentials` for a wrong one. Its sessions answer
 `authentication-required`, its password reset requests still answer `202` and
 send nothing, and its page, Openings, and Listings answer as not found.
+
+From T11: the `queue-moderation-emails` job runs every
+`workers.deliverHubEmailTimer`. The subjects are `A moderation decision by
+Vetchium` (Hub) and `A moderation decision by Vetchium about your Org` (Org).
+The `en-US` text body has `Concerns: Your post|reply|Article|Opening|account|Org`,
+`Decision: Hidden|Restored|Deleted|Suspended|Reinstated`, `Reason: V101 Spam`,
+and `From Vetchium:` before the author text. An Org email also has `Org:
+<domain>`. It names no Opening. A restore or reinstatement has no reason.

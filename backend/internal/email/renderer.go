@@ -47,6 +47,12 @@ const (
 	ApplicationOfferExpiring      Kind = "application-offer-expiring"
 	ApplicationOfferExpired       Kind = "application-offer-expired"
 
+	// A moderation decision names the kind of item, the action, the code, and
+	// the text for the author, and never the item's words (MOD-NTC-002). The
+	// outboxes of both portals call it moderation-decision.
+	ModerationDecision    Kind = "moderation-decision"
+	OrgModerationDecision Kind = "org-moderation-decision"
+
 	OrgSignupDNSInstructions Kind = "org-signup-dns-instructions"
 	OrgSignupLink            Kind = "org-signup-link"
 	OrgPasswordReset         Kind = "org-password-reset"
@@ -64,12 +70,12 @@ var hubKinds = []Kind{
 	ApplicationInterviewChanged, ApplicationInterviewCancelled,
 	ApplicationConsentRequested, ApplicationOfferExtended,
 	ApplicationOfferWithdrawn, ApplicationOfferExpiring,
-	ApplicationOfferExpired,
+	ApplicationOfferExpired, ModerationDecision,
 }
 
 var orgKinds = []Kind{
 	OrgSignupDNSInstructions, OrgSignupLink, OrgPasswordReset,
-	OrgDomainFailing, OrgSuspended, OrgInvitation,
+	OrgDomainFailing, OrgSuspended, OrgInvitation, OrgModerationDecision,
 }
 
 //go:embed templates/*/*
@@ -109,6 +115,17 @@ type TemplateData struct {
 	// AgencyName names the agency of an agency message or chat request
 	// notice. Unused by every other kind.
 	AgencyName string
+
+	// A moderation decision. ModerationAction is the decision's action;
+	// ReasonCode and AuthorText are empty for a restore or a reinstatement.
+	// Render gives the template ItemName, ActionName, and ReasonName.
+	ModerationItem   common.ModerationTargetType
+	ModerationAction string
+	ReasonCode       common.ModerationReasonCode
+	AuthorText       string
+	ItemName         string
+	ActionName       string
+	ReasonName       string
 }
 
 type Message struct {
@@ -184,6 +201,11 @@ func (r *Renderer) Render(
 			)
 		}
 		data.CountryName, data.LocationName = country, location
+	}
+	if kind == ModerationDecision || kind == OrgModerationDecision {
+		if err := nameModeration(locale, &data); err != nil {
+			return Message{}, err
+		}
 	}
 	if data.OpeningDeleted {
 		title, ok := deletedOpeningTitles[locale]

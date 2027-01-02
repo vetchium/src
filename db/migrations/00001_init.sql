@@ -1547,7 +1547,8 @@ CREATE TABLE vetchium.hub_email_outbox (
         'application-offer-expired',
         'agency-message-received',
         'agency-chat-request-received',
-        'agency-chat-request-accepted'
+        'agency-chat-request-accepted',
+        'moderation-decision'
     )),
     recipient_email_address text NOT NULL,
     preferred_language vetchium.hub_frontend_locale NOT NULL,
@@ -2543,7 +2544,8 @@ CREATE TABLE vetchium.org_email_outbox (
         'password-reset',
         'domain-failing',
         'org-suspended',
-        'invitation'
+        'invitation',
+        'moderation-decision'
     )),
     recipient_email_address text NOT NULL,
     preferred_language vetchium.org_frontend_locale NOT NULL,
@@ -5980,7 +5982,7 @@ CREATE INDEX moderation_cases_open_idx ON vetchium.moderation_cases
 -- The retention scan (MOD-RET-001).
 CREATE INDEX moderation_cases_retention_idx ON vetchium.moderation_cases
     (last_activity_at, case_id)
-    WHERE state = 'closed' AND status IN ('visible', 'deleted');
+    WHERE state = 'closed' AND status IN ('visible', 'deleted', 'hidden');
 
 CREATE TABLE vetchium.moderation_reports (
     report_id uuid NOT NULL,

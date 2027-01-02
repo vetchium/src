@@ -1,0 +1,13 @@
+Vetchium hat eine Moderationsentscheidung getroffen. Alle Superadmins Ihrer Organisation erhalten diese E-Mail.
+
+Organisation: {{.Domain}}
+Betrifft: {{.ItemName}}
+Entscheidung: {{.ActionName}}
+{{- if .ReasonCode}}
+Grund: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}
+{{- end}}
+{{- if .AuthorText}}
+
+Von Vetchium:
+{{.AuthorText}}
+{{- end}}

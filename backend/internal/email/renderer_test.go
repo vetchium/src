@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vetchium/src/typespec/common"
 	"github.com/vetchium/src/typespec/hub"
 	"github.com/vetchium/src/typespec/orgs"
 )
@@ -22,6 +23,9 @@ func TestRendererLoadsEveryLocalizedTemplate(t *testing.T) {
 		LeadDays:    7,
 		DataCountry: "IN",
 		Location:    "singapore",
+
+		ModerationItem:   common.ModerationTargetPost,
+		ModerationAction: "hide",
 	}
 	for _, locale := range hub.FrontendLocales() {
 		for _, kind := range hubKinds {
@@ -104,6 +108,9 @@ func TestOrgRendererLoadsEveryLocalizedTemplate(t *testing.T) {
 		Domain:       "example.com",
 		RecordName:   "_vetchium.example.com",
 		RecordValue:  "vetchium-verify=<token>",
+
+		ModerationItem:   common.ModerationTargetOrg,
+		ModerationAction: "suspend",
 	}
 	for _, locale := range orgs.FrontendLocales() {
 		for _, kind := range orgKinds {

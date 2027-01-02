@@ -1,0 +1,12 @@
+Vetchium hat eine Moderationsentscheidung getroffen.
+
+Betrifft: {{.ItemName}}
+Entscheidung: {{.ActionName}}
+{{- if .ReasonCode}}
+Grund: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}
+{{- end}}
+{{- if .AuthorText}}
+
+Von Vetchium:
+{{.AuthorText}}
+{{- end}}

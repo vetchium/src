@@ -1,0 +1,13 @@
+Vetchium made a moderation decision. Every superadmin of your Org gets this email.
+
+Org: {{.Domain}}
+Concerns: {{.ItemName}}
+Decision: {{.ActionName}}
+{{- if .ReasonCode}}
+Reason: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}
+{{- end}}
+{{- if .AuthorText}}
+
+From Vetchium:
+{{.AuthorText}}
+{{- end}}

@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en-US">
+  <body>
+    <p>Vetchium made a moderation decision.</p>
+    <p>Concerns: {{.ItemName}}<br>Decision: {{.ActionName}}{{if .ReasonCode}}<br>Reason: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}{{end}}</p>
+    {{- if .AuthorText}}
+    <p>From Vetchium:</p>
+    <p style="white-space: pre-wrap">{{.AuthorText}}</p>
+    {{- end}}
+  </body>
+</html>
