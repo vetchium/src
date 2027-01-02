@@ -65,3 +65,9 @@ From T02: `ListModerationCases`, `CountOpenModerationCases`,
 exist. Case rows have `owner_did` and `target_key` but no handle, domain, title,
 or excerpt. `EnsureModerationCase` writes a closed case without reports and no
 audit event, so `open-moderation-case` must audit in the same transaction.
+
+From T03: `backend/internal/moderation` has `Target`, `OpeningKey`,
+`FindReportable` (visible targets only, so `open-moderation-case` needs its own
+reads), and `SubmitReport`. `backend/internal/moderation/moderationtest` seeds
+Hub users, posts, Articles, replies, Orgs, and Openings for database tests and
+removes their cases.

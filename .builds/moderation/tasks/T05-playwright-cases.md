@@ -34,3 +34,8 @@ Milestone checks: `make sql-check`, `make -k -j4 test-static-ready`.
   or a reason in `PLAYWRIGHT_UNTESTABLE_VARIANTS`.
 
 ## Carried over
+
+From T03: a report that ends in a problem, or that no tenant took, does not
+count toward the 20 (`hubreports` deletes its `hub_sent_reports` row). A second
+open report and each new idempotency key do count. A replay of one key answers
+the stored outcome, also when the target is gone.

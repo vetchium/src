@@ -17,6 +17,7 @@ import (
 	hubspec "github.com/vetchium/src/typespec/hub"
 	operationspec "github.com/vetchium/src/typespec/hub/operations"
 	postsspec "github.com/vetchium/src/typespec/hub/posts"
+	profilespec "github.com/vetchium/src/typespec/hub/profile"
 	"github.com/vetchium/src/typespec/problem"
 	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
@@ -113,6 +114,40 @@ func readReply(
 		}
 	}
 	return *outcome.Value, nil, nil
+}
+
+// ReplyAuthor reads a live reply of a post of address, as the viewer, and
+// names its author, for a report of it (MOD-REP-006). A failure is reported as
+// the notFound or unavailable problem of the caller's operation.
+func ReplyAuthor(
+	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID,
+	viewerHandle hubspec.HubHandle, address profilespec.ProfileAddress,
+	postID, replyID postsspec.PostID, notFound, unavailable problem.Body,
+) (pgtype.UUID, problem.Body, error) {
+	target, details := resolveOwner(ctx, s, address, notFound, unavailable)
+	if details != nil {
+		return pgtype.UUID{}, details, nil
+	}
+	found, details, err := readReply(
+		ctx, s, target, postID, replyID, viewer, viewerHandle)
+	if err != nil {
+		return pgtype.UUID{}, nil, err
+	}
+	if details != nil {
+		if details.ProblemDetails().Type ==
+			hubproblem.HubPostUnavailableError.Type {
+			return pgtype.UUID{}, unavailable, nil
+		}
+		return pgtype.UUID{}, notFound, nil
+	}
+	if found.State != postsspec.ThreadReplyLive {
+		return pgtype.UUID{}, notFound, nil
+	}
+	author, err := dbvalue.ParseUUID(string(found.AuthorHubUserDID))
+	if err != nil {
+		return pgtype.UUID{}, nil, err
+	}
+	return author, nil, nil
 }
 
 // readResult is one reply read from the post owner's tenant.

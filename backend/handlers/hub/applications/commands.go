@@ -69,6 +69,25 @@ func resolveOrg(
 	return did, nil
 }
 
+// LocateOrg finds the Org holding domain as an application write does. A
+// failure is reported as the notFound or unavailable problem of the caller's
+// operation.
+func LocateOrg(
+	ctx context.Context, s *hubruntime.Server, domain orgs.OrgDomain,
+	notFound, unavailable problem.Body,
+) (pgtype.UUID, problem.Body, error) {
+	orgDID, err := resolveOrg(ctx, s, domain)
+	switch {
+	case errors.Is(err, errOrgNotFound):
+		return pgtype.UUID{}, notFound, nil
+	case errors.Is(err, errOrgUnavailable):
+		return pgtype.UUID{}, unavailable, nil
+	case err != nil:
+		return pgtype.UUID{}, nil, err
+	}
+	return orgDID, nil, nil
+}
+
 // resolveOrgForWrite answers an unknown or unresolvable domain itself.
 func resolveOrgForWrite(
 	s *hubruntime.Server, w http.ResponseWriter, r *http.Request,

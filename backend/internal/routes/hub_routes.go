@@ -9,6 +9,7 @@ import (
 	hubblocks "backend/handlers/hub/blocks"
 	hubfollows "backend/handlers/hub/follows"
 	hubmessages "backend/handlers/hub/messages"
+	hubmoderation "backend/handlers/hub/moderation"
 	hubopenings "backend/handlers/hub/openings"
 	huboperations "backend/handlers/hub/operations"
 	hubposts "backend/handlers/hub/posts"
@@ -118,6 +119,7 @@ func RegisterHubRoutes(mux *http.ServeMux, s *hubruntime.Server) {
 		"POST /api/hub/posts/undo-repeat":         hubposts.UndoRepeat(s),
 		"POST /api/hub/timeline/list":             hubposts.ListTimeline(s),
 		"POST /api/hub/profile/read-cards":        hubprofile.ReadCards(s),
+		"POST /api/hub/moderation/report":         hubmoderation.Report(s),
 	} {
 		mux.Handle(path, hubAuth(handler))
 	}

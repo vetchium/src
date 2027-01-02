@@ -48,3 +48,11 @@ its case for the email. The purge has `moderation_cases_retention_idx` (closed,
 status `visible` or `deleted`) and `hub_sent_reports_created_idx`; reports,
 decisions, and notices cascade from the case. A hidden post that retention
 purges leaves its case `hidden`, which the purge then keeps forever.
+
+Decided: the purge joins a `hidden` case to its target and deletes the case when
+the target row is missing or no longer hidden (MOD-RET-001). Widen
+`moderation_cases_retention_idx` to fit. Test a hidden post that
+`purge-hub-posts` retired and one that its author removed.
+
+From T03: `DeleteHubSentReport` deletes one row by ID, for a refused report. The
+purge needs its own query by age.

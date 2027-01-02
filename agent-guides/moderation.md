@@ -288,8 +288,10 @@ handlers, commands, events, workers, and the screens of all three portals.
 
 - **MOD-RET-001** The daily `purge-moderation-records` job deletes a case, its
   reports, and its decisions 365 days (`retention.moderationRecords`) after its
-  last activity. It keeps a case that is open, whose content is hidden, or whose
-  account is suspended. It deletes `hub_sent_reports` rows older than 24 hours.
+  last activity. It keeps a case that is open, whose content is still stored as
+  hidden, or whose account is suspended. A case of status `hidden` whose content
+  its author or a retention job removed is not kept. It deletes
+  `hub_sent_reports` rows older than 24 hours.
 
 ## Portals
 

@@ -16,6 +16,69 @@ WHERE (
       AND s.created_at > sqlc.arg(since)::timestamptz
 ) < sqlc.arg(cap_limit)::bigint;
 
+-- A report that no tenant took does not count (MOD-REP-005). It runs beside
+-- the audit event of the command operation's outcome.
+-- name: DeleteHubSentReport :execrows
+DELETE FROM vetchium.hub_sent_reports
+WHERE sent_report_id = sqlc.arg(sent_report_id);
+
+-- The reads of what a Hub user can report (MOD-REP-001). Each finds the
+-- target by the DID of its owner only while others can read it, and gives the
+-- number that its case takes.
+
+-- A live post or quote post, or a published Article when article is set.
+-- name: FindReportablePost :one
+SELECT p.country_shard_id
+FROM vetchium.hub_posts AS p
+JOIN vetchium.hub_users AS u ON u.hub_user_did = p.author_hub_user_did
+WHERE p.post_id = sqlc.arg(post_id)
+  AND p.author_hub_user_did = sqlc.arg(owner_did)
+  AND p.kind <> 'repeat'
+  AND (p.kind = 'article') = sqlc.arg(article)::boolean
+  AND p.state = 'live'
+  AND u.hub_user_state = 'active';
+
+-- A live reply at its author's tenant, which owns its words. The reporter's
+-- tenant already read it live in the post owner's structure.
+-- name: FindReportableReply :one
+SELECT r.country_shard_id
+FROM vetchium.hub_reply_texts AS r
+JOIN vetchium.hub_users AS u ON u.hub_user_did = r.author_hub_user_did
+WHERE r.reply_id = sqlc.arg(reply_id)
+  AND r.post_id = sqlc.arg(post_id)
+  AND r.author_hub_user_did = sqlc.arg(owner_did)
+  AND r.state = 'live'
+  AND u.hub_user_state = 'active';
+
+-- An Opening that the Hub shows, by a domain of its active Org.
+-- name: FindReportableOpening :one
+SELECT o.country_shard_id
+FROM vetchium.org_openings AS o
+JOIN vetchium.orgs AS org ON org.org_did = o.org_did
+JOIN vetchium.org_domains AS d ON d.org_did = o.org_did
+WHERE o.org_did = sqlc.arg(owner_did)
+  AND o.opening_number = sqlc.arg(opening_number)::integer
+  AND o.opening_state IN ('published', 'paused', 'closed', 'expired')
+  AND o.moderation_hidden_at IS NULL
+  AND org.org_state = 'active'
+  AND d.domain = sqlc.arg(domain)
+  AND d.domain_state IN ('verified', 'failing', 'releasing');
+
+-- name: FindReportableOrg :one
+SELECT org.country_shard_id
+FROM vetchium.orgs AS org
+JOIN vetchium.org_domains AS d ON d.org_did = org.org_did
+WHERE org.org_did = sqlc.arg(owner_did)
+  AND org.org_state = 'active'
+  AND d.domain = sqlc.arg(domain)
+  AND d.domain_state IN ('verified', 'failing', 'releasing');
+
+-- name: FindReportableHubUser :one
+SELECT u.country_shard_id
+FROM vetchium.hub_users AS u
+WHERE u.hub_user_did = sqlc.arg(owner_did)
+  AND u.hub_user_state = 'active';
+
 -- The target's case, once (MOD-GEN-002). DO NOTHING rather than a no-op
 -- update: a repeated report then changes no row and needs no audit event.
 -- name: EnsureModerationCase :exec

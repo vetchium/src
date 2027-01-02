@@ -65,3 +65,6 @@ with aggregate `hub_account_moderation`.
 From T02: `hub_suspended_accounts` is keyed by (`hub_user_did`, receiving
 `country_shard_id`), with `handle`, `account_country_shard_id`, `suspended`, and
 `version`. It has no foreign key; decide what `hub-account-deleted` does to it.
+
+Decided: `hub-account-deleted` does not change `hub_suspended_accounts` in this
+build. Account deletion is not built; T17 records this in `docs/todo.md`.
