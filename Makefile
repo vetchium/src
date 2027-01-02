@@ -554,6 +554,7 @@ admin-ui-deps:
 admin-ui-check-ready: admin-ui-deps typespec-deps
 	cd admin-ui && npm run format:check
 	cd admin-ui && npm run typecheck
+	cd admin-ui && npm test
 	cd admin-ui && npm audit --audit-level=high
 	cd admin-ui && npm run build
 

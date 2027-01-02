@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="de-DE">
+  <body>
+    <p>Vetchium hat eine Moderationsentscheidung getroffen. Alle Superadmins Ihrer Organisation erhalten diese E-Mail.</p>
+    <p>Organisation: {{.Domain}}<br>Betrifft: {{.ItemName}}{{if .OpeningNumber}}<br>Stellennummer: {{.OpeningNumber}}{{end}}<br>Entscheidung: {{.ActionName}}{{if .ReasonCode}}<br>Grund: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}{{end}}</p>
+    {{- if .AuthorText}}
+    <p>Von Vetchium:</p>
+    <p style="white-space: pre-wrap">{{.AuthorText}}</p>
+    {{- end}}
+    {{- if .ActionURL}}
+    <p><a href="{{.ActionURL}}">Stellenanzeige öffnen</a></p>
+    {{- end}}
+  </body>
+</html>

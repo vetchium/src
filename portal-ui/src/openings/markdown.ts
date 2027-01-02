@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from "react";
 import type { Options } from "react-markdown";
 import { isWebsiteURL, normalizeWebsiteURL } from "typespec/hub/profile/public";
+import { inactiveLink } from "../inactive-link.ts";
 
 interface MarkdownNode {
   type: string;
@@ -68,7 +69,10 @@ function literalizeUnsupported(node: MarkdownNode, source: string): void {
   });
 }
 
-export function openingMarkdownOptions(source: string): Options {
+export function openingMarkdownOptions(
+  source: string,
+  linksInactive = false,
+): Options {
   return {
     allowedElements: openingAllowedElements,
     skipHtml: true,
@@ -84,6 +88,7 @@ export function openingMarkdownOptions(source: string): Options {
       a: ({ children, href }): ReactNode => {
         const safeURL = href ? safeOpeningLinkURL(href) : undefined;
         if (!safeURL) return children;
+        if (linksInactive) return inactiveLink(safeURL, children);
         return createElement(
           "a",
           {

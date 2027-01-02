@@ -4,16 +4,29 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"backend/internal/admin/auth"
 	"backend/internal/apiserver"
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
 )
 
+// MediaSigner signs the read links of what a moderation case shows.
+type MediaSigner interface {
+	SignGet(context.Context, pgtype.UUID) (string, error)
+	SignLogoReviewGet(context.Context, pgtype.UUID) (string, error)
+	SignArticleImageReviewGet(context.Context, pgtype.UUID) (string, error)
+}
+
 type Server struct {
 	*apiserver.Runtime
 
 	Queries sqlc.Querier
+	Media   MediaSigner
+	// HubHost is the host of the Hub portal's URLs, which an administrator
+	// pastes to open a case (MOD-CAS-006).
+	HubHost string
 
 	// Values below come from the shared application config.
 	TenantID         string

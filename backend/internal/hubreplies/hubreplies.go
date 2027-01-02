@@ -296,7 +296,7 @@ func handleRegister(
 	}
 	switch {
 	case post.AuthorHubUserDid != command.Authority.DID ||
-		post.State != sqlc.VetchiumHubPostStateLive:
+		post.State != sqlc.VetchiumHubPostStateLive || !post.OwnerActive:
 		return commands.Rejected(hubproblem.HubPostNotFoundError), nil
 	case !post.AllowReplies && replier != post.AuthorHubUserDid:
 		return commands.Rejected(hubproblem.HubPostRepliesClosedError), nil
@@ -322,7 +322,8 @@ func handleRegister(
 		if err != nil {
 			return commands.Result{}, fmt.Errorf("read parent reply: %w", err)
 		}
-		if parentRow.State != sqlc.VetchiumHubPostReplyStateLive {
+		if parentRow.State != sqlc.VetchiumHubPostReplyStateLive ||
+			parentRow.HiddenByModeration || parentRow.AuthorSuspended {
 			return commands.Rejected(hubproblem.HubReplyNotFoundError), nil
 		}
 		// A parent that is a sub-reply is refused (PST-RPL-002).
@@ -346,6 +347,7 @@ func handleRegister(
 			return commands.Result{}, fmt.Errorf("read reply target: %w", err)
 		}
 		if targetRow.State != sqlc.VetchiumHubPostReplyStateLive ||
+			targetRow.HiddenByModeration || targetRow.AuthorSuspended ||
 			targetRow.ParentReplyID != parent {
 			return commands.Rejected(hubproblem.HubReplyNotFoundError), nil
 		}

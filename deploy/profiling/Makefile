@@ -214,6 +214,7 @@ render:
 				printf 'GLOBAL_POSTGRES_PASSWORD=%s\n' "$$(cat $(SECRETS)/global_postgres_password)"; \
 			else \
 				printf 'TENANT=%s\nPOSTGRES_PASSWORD=%s\n' $$h "$$(cat $(SECRETS)/$${h}_postgres_password)"; \
+				printf 'TENANT_IP=%s\n' "$$ip"; \
 			fi; \
 		} > $$dir/.env; \
 		chmod 600 $$dir/.env; \

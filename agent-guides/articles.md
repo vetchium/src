@@ -111,6 +111,10 @@ quotes, Repeats, the Timeline, blocks, and mutes follow
 | `published` | `live` | The newest version |
 | `unpublished` | `unpublished` | `hub-post-not-found` |
 
+While an administrator hides an Article, its post is `hidden` in either of the
+last two states: only the author reads it, and every write but `delete` is
+`hub-content-hidden` (MOD-PST-006, MOD-PST-007).
+
 - **ART-PUB-001** `publish` carries `revision` and `allow_replies`. It needs a
   slug, a title, and a text that is not blank in the working copy. Else it
   returns `hub-article-incomplete` (`422`) with every missing field in
@@ -215,12 +219,13 @@ quotes, Repeats, the Timeline, blocks, and mutes follow
 - **ART-RET-002** A live reply to an Article stays as long as the Article. The
   result of `hub-post-reply-register` carries `on_article`. Settle stores it in
   `hub_reply_texts.on_article`. `purge-hub-posts` keeps those rows and their
-  revisions while the reply is `live`.
+  revisions while the reply is `live` or `hidden`.
 
 ## Markdown
 
-- **ART-MD-001** Store the Markdown source. Render it in one hub-ui component
-  for the page, the cards, and the editor preview, with `react-markdown`,
+- **ART-MD-001** Store the Markdown source. Render it in one `portal-ui`
+  component for the page, the cards, the editor preview, and the Admin
+  moderation case page, with `react-markdown`,
   `remark-gfm`, `remark-math`, `rehype-katex`, `rehype-highlight`, and
   `mermaid`. Never add `rehype-raw`.
 - **ART-MD-002** Show raw HTML as nothing. Render a link only when it passes
@@ -254,6 +259,11 @@ quotes, Repeats, the Timeline, blocks, and mutes follow
 | `/u/:address/articles/:slug/replies/:replyId` | The Article page, then a reply's time | The same page, scrolled to the reply (PST-THR-009) |
 | `/u/:address?tab=articles` | A profile, then the "Articles" tab | The user's published Articles as cards |
 | `/timeline`, `/u/:address?tab=posts` | As in `posts.md` | Article cards between the posts |
+
+The menu of another user's Article holds Report
+([`moderation.md`](moderation.md), MOD-UI-001). The author's own hidden Article
+shows the "Hidden by Vetchium" label in `/articles`, on its page, and in its
+read-only editor, and offers Delete in place of every other write (MOD-UI-002).
 
 - **ART-UI-001** An Article card shows the post header, an "Article" tag, the
   title as a link to the Article, the rendered excerpt, "Read more" when

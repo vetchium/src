@@ -8,6 +8,7 @@ import "../orgs/openings/types.tsp";
 import "../orgs/types.tsp";
 import "../problem/federation/commands.tsp";
 import "../problem/orgs/marketplace.tsp";
+import "../problem/orgs/openings.tsp";
 
 namespace Vetchium.Federation.Marketplace;
 
@@ -164,6 +165,7 @@ alias WorkRejections =
   | Vetchium.Problem.OrgInterviewStateConflictErrorResponse
   | Vetchium.Problem.OrgInterviewFeedbackExistsErrorResponse
   | Vetchium.Problem.OrgInterviewFeedbackAnswersInvalidErrorResponse
+  | Vetchium.Problem.OrgOpeningHiddenErrorResponse
   | Vetchium.Problem.ValidationFailedErrorResponse
   | Vetchium.Problem.FederationInitiatorMismatchErrorResponse;
 

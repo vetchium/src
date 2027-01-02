@@ -61,8 +61,10 @@ func Login(s *hubruntime.Server) http.HandlerFunc {
 			)
 			return
 		}
+		// Only now, after the correct password, may the answer differ
+		// (MOD-USR-002).
 		if user.HubUserState != sqlc.VetchiumHubUserStateActive {
-			s.Problem(r.Context(), w, problem.HubUserDisabledError)
+			refuseDisabled(s, w, r, user)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -72,6 +74,36 @@ func Login(s *hubruntime.Server) http.HandlerFunc {
 		}
 		loginWithoutTOTP(s, w, r, user, request.EffectiveRememberMe())
 	}
+}
+
+// refuseDisabled answers a user who may not sign in, with the reason of an
+// administrator's suspension when one is recorded (MOD-USR-002).
+func refuseDisabled(
+	s *hubruntime.Server, w http.ResponseWriter, r *http.Request,
+	user sqlc.GetHubUserForLoginRow,
+) {
+	suspension, err := s.Queries.GetHubUserSuspension(
+		r.Context(), dbvalue.FormatUUID(user.HubUserDid))
+	if errors.Is(err, pgx.ErrNoRows) {
+		s.Problem(r.Context(), w, problem.HubUserDisabledError)
+		return
+	}
+	if err != nil {
+		s.InternalError(r.Context(), w, "get Hub user suspension", err)
+		return
+	}
+	details := problem.HubUserDisabledDetails{
+		Details: problem.HubUserDisabledError,
+	}
+	if suspension.ReasonCode.Valid {
+		code := common.ModerationReasonCode(suspension.ReasonCode.String)
+		details.ReasonCode = &code
+	}
+	if suspension.AuthorText.Valid {
+		text := common.ModerationAuthorText(suspension.AuthorText.String)
+		details.AuthorText = &text
+	}
+	s.Problem(r.Context(), w, details)
 }
 
 func loginWithoutTOTP(

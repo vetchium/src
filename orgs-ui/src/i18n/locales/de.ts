@@ -1314,7 +1314,6 @@ export const de = {
       "Diese Arbeitskopie verwerfen? Der veröffentlichte Inhalt bleibt bestehen.",
     disabledMember: "Deaktiviert",
     history: "Verlauf",
-    systemActor: "System",
     editor: {
       optional: "Optional",
       newIntro:
@@ -1525,6 +1524,7 @@ export const de = {
       superseded: "Ersetzt",
       cancelled: "Storniert",
       expired: "Abgelaufen",
+      deleted: "Gelöscht",
     },
   },
   applications: {
@@ -1801,6 +1801,7 @@ export const de = {
         org_user: "Organisationsmitglied",
         provider: "Dienstleister",
         system: "System",
+        admin: "Vetchium",
       },
       actions: {
         applied: "Beworben",
@@ -1837,6 +1838,7 @@ export const de = {
           "Ergebnis der Hintergrundprüfung erfasst",
         routed: "Aufgabe zugewiesen",
         removed: "Bewerberdaten entfernt",
+        offer_deadline_moved: "Angebotsfrist verschoben",
       },
     },
     interview: {

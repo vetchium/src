@@ -48,10 +48,12 @@ func handleChatRequest(ctx context.Context, tx pgx.Tx, command commands.Command)
 		return commands.Result{}, fmt.Errorf("find sourcing engagement: %w", err)
 	}
 
+	// A command stores no 5xx outcome, so this rejects with not found. hub-api
+	// answers every rejection it does not name as hub-org-unavailable.
 	if active, err := q.OrgIsActive(ctx, orgDID); err != nil {
 		return commands.Result{}, fmt.Errorf("check Org: %w", err)
 	} else if !active {
-		return commands.Result{}, fmt.Errorf("agency Org is not active")
+		return commands.Rejected(hubproblem.OrgNotFoundError), nil
 	}
 	name, handle := string(payload.HubUserDisplayName), string(payload.HubUserHandle)
 	now := time.Now()

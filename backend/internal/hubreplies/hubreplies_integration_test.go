@@ -35,6 +35,7 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/federation/commands"
 	"backend/internal/federation/events"
+	"backend/internal/hubaccounts"
 	"backend/internal/postid"
 )
 
@@ -101,6 +102,7 @@ func newFixture(t *testing.T) *fixture {
 	})
 	eventRegistry := events.NewRegistry()
 	RegisterEvents(eventRegistry)
+	hubaccounts.RegisterEvents(eventRegistry)
 	f.receiver = events.NewReceiver(events.ReceiverConfig{
 		Pool: app, TenantID: "sgp", Source: "mesh-api", Registry: eventRegistry,
 		Shards: shardtest.Receiving("sgp"),

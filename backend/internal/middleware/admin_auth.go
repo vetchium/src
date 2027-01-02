@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -71,6 +72,14 @@ func RequireRecentAdminAuthentication(
 func RequireAdminPermission(
 	s *adminruntime.Server, permission string,
 ) func(http.Handler) http.Handler {
+	return RequireAnyAdminPermission(s, permission)
+}
+
+// RequireAnyAdminPermission admits an administrator who has at least one of
+// permissions.
+func RequireAnyAdminPermission(
+	s *adminruntime.Server, permissions ...string,
+) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			identity, ok := AdminIdentityFromContext(r.Context())
@@ -82,7 +91,9 @@ func RequireAdminPermission(
 				)
 				return
 			}
-			if !containsPermission(identity.Permissions, permission) {
+			if !slices.ContainsFunc(permissions, func(permission string) bool {
+				return slices.Contains(identity.Permissions, permission)
+			}) {
 				s.Problem(
 					r.Context(), w,
 					adminproblem.AdminPermissionRequiredError,
@@ -92,15 +103,6 @@ func RequireAdminPermission(
 			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-func containsPermission(permissions []string, wanted string) bool {
-	for _, permission := range permissions {
-		if permission == wanted {
-			return true
-		}
-	}
-	return false
 }
 
 func AdminIdentityFromContext(ctx context.Context) (AdminIdentity, bool) {

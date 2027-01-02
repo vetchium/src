@@ -14,10 +14,13 @@ export function ConsentCard({
   reference,
   orgName,
   consent,
+  frozen,
 }: {
   reference: ApplicationReference;
   orgName: string;
   consent: MyBackgroundCheckConsent;
+  /** Vetchium hides the Opening, so no answer is taken (MOD-OPN-004). */
+  frozen: boolean;
 }) {
   const { t } = useTranslation();
   const [declining, setDeclining] = useState(false);
@@ -84,12 +87,15 @@ export function ConsentCard({
           <Button
             type="primary"
             loading={give.isPending}
-            disabled={decline.isPending}
+            disabled={frozen || decline.isPending}
             onClick={() => give.mutate(consent.check_number)}
           >
             {t("applications.consent.give")}
           </Button>
-          <Button disabled={give.isPending} onClick={() => setDeclining(true)}>
+          <Button
+            disabled={frozen || give.isPending}
+            onClick={() => setDeclining(true)}
+          >
             {t("applications.consent.decline")}
           </Button>
         </Space>

@@ -1,3 +1,4 @@
+import type { ModerationLabel } from "../../common/moderation.ts";
 import type { OpeningTagOID } from "../../common/opening_tags.ts";
 import {
   isPaginationKey,
@@ -128,10 +129,13 @@ export interface MyArticle extends ArticleStatus {
   body: string;
   tags?: OpeningTagOID[];
   images: ArticleImage[];
+  /** Set while an administrator hides the Article (MOD-PST-006). */
+  moderation?: ModerationLabel;
 }
 
 export interface MyArticleSummary extends ArticleStatus {
   title: string;
+  moderation?: ModerationLabel;
 }
 
 export interface ArticleVersionSummary {

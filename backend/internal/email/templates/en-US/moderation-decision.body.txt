@@ -1,0 +1,19 @@
+Vetchium made a moderation decision.
+
+Concerns: {{.ItemName}}
+{{- if not .PublishedAt.IsZero}}
+Published: {{.PublishedAt.UTC.Format "02 Jan 2006"}}
+{{- end}}
+Decision: {{.ActionName}}
+{{- if .ReasonCode}}
+Reason: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}
+{{- end}}
+{{- if .AuthorText}}
+
+From Vetchium:
+{{.AuthorText}}
+{{- end}}
+{{- if .ActionURL}}
+
+{{.ActionURL}}
+{{- end}}

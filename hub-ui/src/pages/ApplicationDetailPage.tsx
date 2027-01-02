@@ -122,6 +122,12 @@ export function ApplicationDetailPage() {
   const conflict =
     withdraw.isError &&
     isProblem(withdraw.error, ApplicationStateConflictError.type);
+  const hidden = application.opening_hidden === true;
+  const title = application.opening_deleted
+    ? t("moderation.removedOpening")
+    : application.opening_title;
+  // The public page of a hidden or deleted Opening is gone.
+  const openingShown = !hidden && !application.opening_deleted;
 
   return (
     <Space orientation="vertical" size="large" className="full-width">
@@ -131,12 +137,12 @@ export function ApplicationDetailPage() {
           {
             title: <Link to="/applications">{t("applications.title")}</Link>,
           },
-          { title: application.opening_title },
+          { title },
         ]}
       />
       <Space align="center" wrap className="full-width">
         <Typography.Title level={1} style={{ margin: 0 }}>
-          {application.opening_title}
+          {title}
         </Typography.Title>
         <StatusTag status={application.status} />
         {withdrawableStatuses.includes(application.status) ? (
@@ -151,6 +157,9 @@ export function ApplicationDetailPage() {
         </Link>
         {` · ${application.org_domain}`}
       </Typography.Text>
+      {hidden ? (
+        <Alert type="warning" showIcon title={t("moderation.openingHidden")} />
+      ) : null}
       {statusIndex >= 0 ? (
         <Card>
           <Steps
@@ -189,12 +198,14 @@ export function ApplicationDetailPage() {
               reference={reference}
               orgName={application.org_display_name}
               interviews={application.interviews}
+              frozen={hidden}
             />
             {application.background_check_consent !== undefined ? (
               <ConsentCard
                 reference={reference}
                 orgName={application.org_display_name}
                 consent={application.background_check_consent}
+                frozen={hidden}
               />
             ) : null}
             {application.offer !== undefined ? (
@@ -203,6 +214,7 @@ export function ApplicationDetailPage() {
                 orgName={application.org_display_name}
                 offer={application.offer}
                 answerable={offerAnswerable}
+                frozen={hidden}
                 readLetterURL={readLetterURL}
               />
             ) : null}
@@ -230,13 +242,15 @@ export function ApplicationDetailPage() {
                 <Descriptions.Item label={t("applications.detail.number")}>
                   {`#${application.application_number}`}
                 </Descriptions.Item>
-                <Descriptions.Item label={t("applications.detail.opening")}>
-                  <Link
-                    to={`/org/${encodeURIComponent(application.org_domain)}/openings/${application.opening_number}`}
-                  >
-                    {t("applications.detail.viewOpening")}
-                  </Link>
-                </Descriptions.Item>
+                {openingShown ? (
+                  <Descriptions.Item label={t("applications.detail.opening")}>
+                    <Link
+                      to={`/org/${encodeURIComponent(application.org_domain)}/openings/${application.opening_number}`}
+                    >
+                      {t("applications.detail.viewOpening")}
+                    </Link>
+                  </Descriptions.Item>
+                ) : null}
               </Descriptions>
             </Card>
             {closed ? null : (

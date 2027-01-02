@@ -17,6 +17,23 @@ SELECT country_shard_id
 FROM vetchium.org_password_reset_tokens
 WHERE token_hash = $1;
 
+-- Taken before CreateOrgPasswordReset, which then reads the Org's state in a
+-- statement of its own: a suspension holds this lock and changes the Org's row,
+-- not the user's.
+-- name: LockOrgPasswordResetAccount :one
+SELECT u.org_user_id
+FROM vetchium.org_domains AS d
+JOIN vetchium.orgs AS o ON o.org_did = d.org_did
+JOIN vetchium.org_users AS u
+    ON u.org_did = o.org_did
+   AND u.email_address = sqlc.arg(email_address)
+WHERE d.domain = sqlc.arg(domain)
+  AND o.org_state IN ('active', 'suspended')
+  AND u.org_user_state = 'active'
+ORDER BY (d.domain_state = 'released'), d.created_at DESC
+LIMIT 1
+FOR NO KEY UPDATE OF u;
+
 -- name: CreateOrgPasswordReset :one
 WITH eligible_user AS (
     SELECT u.org_user_id, u.email_address, u.preferred_language

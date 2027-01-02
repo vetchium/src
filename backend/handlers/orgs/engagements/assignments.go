@@ -146,6 +146,9 @@ func AssignOpeningProvider(s *orgsruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return result{}, nil, err
 				}
+				if opening.Hidden {
+					return fail(orgsproblem.OpeningHiddenError)
+				}
 				if terminalOpening(opening.OpeningState) {
 					return fail(orgsproblem.OpeningStateConflictError)
 				}
@@ -245,6 +248,9 @@ func UnassignOpeningProvider(s *orgsruntime.Server) http.HandlerFunc {
 				}
 				if err != nil {
 					return result{}, nil, err
+				}
+				if opening.Hidden {
+					return handlerauth.Failure[marketplace.OpeningProviders](orgsproblem.OpeningHiddenError)
 				}
 				engagementID, err := dbvalue.ParseUUID(string(request.EngagementID))
 				if err != nil {

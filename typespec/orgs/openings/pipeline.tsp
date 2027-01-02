@@ -126,5 +126,6 @@ interface OpeningPipelineOperations {
     | OpeningPipelineErrors
     | Vetchium.Problem.IdempotencyKeyConflictErrorResponse
     | Vetchium.Problem.OrgOpeningVersionConflictErrorResponse
-    | Vetchium.Problem.OrgPipelineStageInUseErrorResponse;
+    | Vetchium.Problem.OrgPipelineStageInUseErrorResponse
+    | Vetchium.Problem.OrgOpeningHiddenErrorResponse;
 }

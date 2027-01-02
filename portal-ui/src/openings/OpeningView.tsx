@@ -93,6 +93,8 @@ export interface OpeningViewProps {
   /** Shown under the Opening in its column, after the aside on narrower
    * screens; the aside is fixed from `lg`, so nothing may go below the row. */
   below?: ReactNode;
+  /** For review: the description's links cannot be followed (MOD-UI-008). */
+  linksInactive?: boolean;
 }
 
 /**
@@ -107,6 +109,7 @@ export function OpeningView({
   titleLevel = 1,
   aside,
   below,
+  linksInactive,
 }: OpeningViewProps) {
   const { labels, formatters } = presentation;
 
@@ -240,7 +243,10 @@ export function OpeningView({
           <section aria-label={labels.description}>
             <Divider />
             <Typography>
-              <OpeningDescription source={content.description} />
+              <OpeningDescription
+                linksInactive={linksInactive}
+                source={content.description}
+              />
             </Typography>
           </section>
         )}

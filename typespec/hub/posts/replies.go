@@ -51,6 +51,9 @@ type Reply struct {
 	// order of the list: the oldest, or with newest_first the newest
 	// (PST-THR-013).
 	SubReplies []Reply `json:"sub_replies,omitempty"`
+	// Moderation is set only when the viewer wrote the reply and an
+	// administrator hid it (MOD-PST-005).
+	Moderation *common.ModerationLabel `json:"moderation,omitempty"`
 }
 
 func normalizeAddress(owner profile.ProfileAddress) profile.ProfileAddress {
@@ -261,6 +264,9 @@ type AuthorReply struct {
 	State     AuthorReplyState `json:"state"`
 	Edited    bool             `json:"edited"`
 	CreatedAt time.Time        `json:"created_at"`
+	// Moderation is set only on the author's own tab, for a hidden reply
+	// (MOD-PST-006).
+	Moderation *common.ModerationLabel `json:"moderation,omitempty"`
 }
 
 // LocateReplyRequest names one reply of one post, for a reply link

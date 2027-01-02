@@ -10,8 +10,11 @@ export interface ReplyContext {
   isPostOwner: boolean;
   /** The post is an Article, which the reply box names. */
   onArticle: boolean;
-  /** False for everyone but the post owner when replies are off (PST-UI-009). */
+  /** False for everyone but the post owner when replies are off (PST-UI-009),
+   * and for everyone while Vetchium hides the post. */
   canReply: boolean;
+  /** Vetchium hides the post, which only its author sees (MOD-PST-006). */
+  postHidden: boolean;
   /** The post owner blocked the viewer: no replying, no editing (PST-UI-012). */
   blockedByOwner: boolean;
   /** The reply a link names; the thread scrolls to it and highlights it. */
@@ -31,7 +34,9 @@ export function replyContextOf(
     viewer,
     isPostOwner,
     onArticle: post.kind === "article",
-    canReply: post.allow_replies || isPostOwner,
+    canReply:
+      post.moderation === undefined && (post.allow_replies || isPostOwner),
+    postHidden: post.moderation !== undefined,
     blockedByOwner: post.blocked_by_owner,
   };
 }

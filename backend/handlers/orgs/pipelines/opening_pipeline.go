@@ -25,21 +25,29 @@ import (
 func openingPipeline(
 	r *http.Request, q sqlc.Querier, identity middleware.OrgIdentity,
 	number openings.OpeningNumber,
-) (openings.OpeningPipeline, sqlc.VetchiumOrgOpeningState, error) {
+) (openings.OpeningPipeline, pipelineOpening, error) {
 	row, err := q.GetOrgOpeningPipeline(r.Context(), sqlc.GetOrgOpeningPipelineParams{
 		OrgDid: identity.OrgDID, OpeningNumber: int32(number),
 	})
 	if err != nil {
-		return openings.OpeningPipeline{}, "", err
+		return openings.OpeningPipeline{}, pipelineOpening{}, err
 	}
 	pipeline := openings.OpeningPipeline{
 		OpeningNumber: openings.OpeningNumber(row.OpeningNumber),
 		Version:       openings.OpeningVersion(row.Version),
 	}
 	if err := json.Unmarshal(row.Stages, &pipeline.Stages); err != nil {
-		return openings.OpeningPipeline{}, "", fmt.Errorf("decode Opening pipeline: %w", err)
+		return openings.OpeningPipeline{}, pipelineOpening{},
+			fmt.Errorf("decode Opening pipeline: %w", err)
 	}
-	return pipeline, row.OpeningState, nil
+	return pipeline, pipelineOpening{row.OpeningState, row.Frozen}, nil
+}
+
+// pipelineOpening is what a pipeline's Opening allows: its state, and whether
+// Vetchium froze it (MOD-OPN-003).
+type pipelineOpening struct {
+	state  sqlc.VetchiumOrgOpeningState
+	frozen bool
 }
 
 func GetOpeningPipeline(s *orgsruntime.Server) http.HandlerFunc {
@@ -49,7 +57,7 @@ func GetOpeningPipeline(s *orgsruntime.Server) http.HandlerFunc {
 			return
 		}
 		identity, _ := middleware.OrgIdentityFromContext(r.Context())
-		pipeline, state, err := openingPipeline(r, s.Queries, identity, request.OpeningNumber)
+		pipeline, opening, err := openingPipeline(r, s.Queries, identity, request.OpeningNumber)
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.Problem(r.Context(), w, orgsproblem.OpeningNotFoundError)
 			return
@@ -59,7 +67,7 @@ func GetOpeningPipeline(s *orgsruntime.Server) http.HandlerFunc {
 			return
 		}
 		// A discarded Opening keeps only a tombstone, so it has no pipeline.
-		if state == sqlc.VetchiumOrgOpeningStateDiscarded {
+		if opening.state == sqlc.VetchiumOrgOpeningStateDiscarded {
 			s.Problem(r.Context(), w, orgsproblem.OpeningStateConflictError)
 			return
 		}
@@ -105,11 +113,12 @@ func ReplaceOpeningPipeline(s *orgsruntime.Server) http.HandlerFunc {
 				// that then succeeds saw the same version, so no other edit
 				// changed the forms in between; any other outcome is refused
 				// by the guarded write as before.
-				current, state, err := openingPipeline(r, q, identity, request.OpeningNumber)
+				current, opening, err := openingPipeline(r, q, identity, request.OpeningNumber)
 				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 					return result{}, nil, err
 				}
-				checkable := err == nil && current.Version == request.Version && editable(state)
+				checkable := err == nil && current.Version == request.Version &&
+					editable(opening.state) && !opening.frozen
 				forms := map[hiring.PipelineStageID][]hiring.FeedbackCriterion{}
 				for _, stage := range current.Stages {
 					forms[stage.ID] = stage.FeedbackForm
@@ -190,17 +199,20 @@ func replaceFailure(
 	request openings.ReplaceOpeningPipelineRequest, unknownPositions, inUseStageIDs []byte,
 ) (handlerauth.Result[openings.OpeningPipeline], *handlerauth.Problem, error) {
 	type result = handlerauth.Result[openings.OpeningPipeline]
-	current, state, err := openingPipeline(r, q, identity, request.OpeningNumber)
+	current, opening, err := openingPipeline(r, q, identity, request.OpeningNumber)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return handlerauth.Failure[openings.OpeningPipeline](orgsproblem.OpeningNotFoundError)
 	}
 	if err != nil {
 		return result{}, nil, err
 	}
+	if opening.frozen {
+		return handlerauth.Failure[openings.OpeningPipeline](orgsproblem.OpeningHiddenError)
+	}
 	if current.Version != request.Version {
 		return handlerauth.Failure[openings.OpeningPipeline](orgsproblem.OpeningVersionConflictError)
 	}
-	if !editable(state) {
+	if !editable(opening.state) {
 		return handlerauth.Failure[openings.OpeningPipeline](orgsproblem.OpeningStateConflictError)
 	}
 	var positions []int

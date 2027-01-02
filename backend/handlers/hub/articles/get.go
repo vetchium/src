@@ -42,7 +42,8 @@ func Get(s *hubruntime.Server) http.HandlerFunc {
 		var article articlesspec.Article
 		var err error
 		if author.Local {
-			article, details, err = readLocal(ctx, s, author, request.Slug)
+			article, details, err = readLocal(
+				ctx, s, identity.UserDID, author, request.Slug)
 		} else {
 			article, details, err = readRemote(
 				ctx, s, identity.UserDID, author, request.Slug)
@@ -67,12 +68,13 @@ func Get(s *hubruntime.Server) http.HandlerFunc {
 }
 
 func readLocal(
-	ctx context.Context, s *hubruntime.Server, author posts.Location,
+	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID,
+	author posts.Location,
 	slug string,
 ) (articlesspec.Article, problem.Body, error) {
 	found, err := postread.Reader{
 		Queries: s.Queries, Pictures: s.PictureURLs, Images: s.ArticleImages,
-	}.Article(ctx, author.DID, slug)
+	}.Article(ctx, viewer, author.DID, slug)
 	if errors.Is(err, postread.ErrPostNotFound) {
 		return articlesspec.Article{}, hubproblem.HubPostNotFoundError, nil
 	}

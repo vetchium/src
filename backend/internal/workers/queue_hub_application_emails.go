@@ -90,7 +90,7 @@ func queueHubApplicationEmail(
 	}
 	payload, err := json.Marshal(hubEmailPayload{
 		DisplayName: row.DisplayName, OrgName: row.OrgDisplayName,
-		OpeningTitle: row.OpeningTitle,
+		OpeningTitle: row.OpeningTitle, OpeningDeleted: row.OpeningDeleted,
 		ApplicationURL: handlerauth.EmailLink(
 			delivery.PublicBaseURL, "/applications", country, delivery.Location, ""),
 	})

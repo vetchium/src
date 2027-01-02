@@ -2,12 +2,14 @@ import "@typespec/http";
 
 import "../../common/authentication.tsp";
 import "../../common/localization.tsp";
+import "../../common/moderation.tsp";
 import "../../common/opening_tags.tsp";
 import "../../common/pagination.tsp";
 import "../../directory/directory.tsp";
 import "../../problem/common.tsp";
 import "../../problem/details.tsp";
 import "../../problem/hub/authentication.tsp";
+import "../../problem/hub/moderation.tsp";
 import "../../problem/hub/posts.tsp";
 import "../../problem/hub/profile.tsp";
 import "../../problem/hub/subscriptions.tsp";
@@ -104,6 +106,9 @@ model Post {
   /** The target of a quote, read at response time (PST-QTE-009). Absent
    * when `kind` is `post`. */
   embed?: PostEmbed;
+
+  /** Set only on the author's own read of a hidden post (MOD-PST-006). */
+  moderation?: Vetchium.ModerationLabel;
 }
 
 model CreatePostRequest {
@@ -228,7 +233,8 @@ interface PostOperations {
     | Vetchium.Problem.HubPostEditClosedErrorResponse
     | Vetchium.Problem.HubPostConflictErrorResponse
     | Vetchium.Problem.HubPlanRequiredErrorResponse
-    | Vetchium.Problem.HubPostTagUnknownErrorResponse;
+    | Vetchium.Problem.HubPostTagUnknownErrorResponse
+    | Vetchium.Problem.HubContentHiddenErrorResponse;
 
   /** Clears the words and marks the post removed. */
   @route("/remove")
@@ -245,7 +251,8 @@ interface PostOperations {
   setReplies(@body request: SetPostRepliesRequest):
     | PostResult
     | PostErrors
-    | Vetchium.Problem.HubPostNotFoundErrorResponse;
+    | Vetchium.Problem.HubPostNotFoundErrorResponse
+    | Vetchium.Problem.HubContentHiddenErrorResponse;
 
   @route("/list")
   @post

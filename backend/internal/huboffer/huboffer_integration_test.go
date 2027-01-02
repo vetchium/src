@@ -400,6 +400,27 @@ func TestHubOfferAnswerRefusalsIntegration(t *testing.T) {
         WHERE aggregate_id LIKE $1`, dbvalue.FormatUUID(f.orgDID)+"%"); got != "0" {
 		t.Fatalf("refusals enqueued %s events", got)
 	}
+	// A hidden Opening takes no answer but a withdrawal (MOD-OPN-004).
+	hide := func(hidden bool) {
+		if _, err := f.owner.Exec(context.Background(), `UPDATE
+            vetchium.org_openings SET moderation_hidden_at =
+                CASE WHEN $2::boolean THEN now() END
+            WHERE org_opening_id = $1`, f.openingID, hidden); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hide(true)
+	for _, kind := range []federationspec.CommandKind{
+		federationspec.HubAcceptOfferKind, federationspec.HubDeclineOfferKind,
+	} {
+		response := f.answer(t, kind, newDID(t), owner, 1, 1)
+		if response.Status != 409 ||
+			problemType(t, response) != "hub-opening-hidden" {
+			t.Fatalf("%s on a hidden Opening = %d %s",
+				kind, response.Status, response.Body)
+		}
+	}
+	hide(false)
 	// The deadline binds even before the expiry job runs, which shares this
 	// database and may expire the offer first: the answer is refused either
 	// way.

@@ -38,6 +38,8 @@ LEFT JOIN LATERAL (
           ON c.org_opening_id = o.org_opening_id AND c.slot = 'live'
         WHERE o.org_did = org.org_did AND o.opening_state = 'published'
           AND o.expires_at > now()
+          -- A hidden Opening is left out of every Hub read (MOD-OPN-002).
+          AND o.moderation_hidden_at IS NULL
           AND (sqlc.narg(employing_country)::text IS NULL
               OR c.employing_country = sqlc.narg(employing_country)::text)
           AND (sqlc.narg(work_arrangement)::text IS NULL
@@ -128,6 +130,7 @@ LEFT JOIN LATERAL (
     WHERE o.org_did = org.org_did
       AND o.opening_number = sqlc.arg(opening_number)::integer
       AND o.opening_state IN ('published', 'paused', 'closed', 'expired')
+      AND o.moderation_hidden_at IS NULL
 ) AS opening ON true;
 
 -- The agencies a Hub user may ask about a `published` Opening (MKT-DAT-014):
@@ -148,6 +151,7 @@ WITH owning_org AS (
     WHERE o.opening_number = sqlc.arg(opening_number)::integer
       AND o.opening_state = 'published'
       AND o.expires_at > now()
+      AND o.moderation_hidden_at IS NULL
 )
 SELECT EXISTS (SELECT 1 FROM opening) AS published,
     COALESCE((

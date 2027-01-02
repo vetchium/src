@@ -63,6 +63,13 @@ func queueHubMessageEmail(
 		return false, err
 	}
 	if row.HubUserState != sqlc.VetchiumHubUserStateActive {
+		if err := q.AuditDroppedHubMessageNotice(ctx,
+			sqlc.AuditDroppedHubMessageNoticeParams{
+				TenantID:   tenantID,
+				HubUserDid: dbvalue.FormatUUID(row.HubUserDid),
+			}); err != nil {
+			return false, err
+		}
 		return true, tx.Commit(ctx)
 	}
 	kind, ok := noticeEmailKinds[row.Kind]

@@ -34,6 +34,9 @@ func changeFailure(q *sqlc.Queries, r *http.Request, identity middleware.OrgIden
 	if err != nil {
 		return handlerauth.Result[openings.OrgOpening]{}, nil, err
 	}
+	if state.Frozen {
+		return handlerauth.Failure[openings.OrgOpening](orgsproblem.OpeningHiddenError)
+	}
 	if state.Version != int32(version) {
 		return handlerauth.Failure[openings.OrgOpening](orgsproblem.OpeningVersionConflictError)
 	}
@@ -252,6 +255,9 @@ func SetOpeningTeam(s *orgsruntime.Server) http.HandlerFunc {
 					}
 					if err != nil {
 						return result{}, nil, err
+					}
+					if state.Frozen {
+						return handlerauth.Failure[openings.OrgOpening](orgsproblem.OpeningHiddenError)
 					}
 					if state.Version != int32(request.Version) {
 						return handlerauth.Failure[openings.OrgOpening](orgsproblem.OpeningVersionConflictError)

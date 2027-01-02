@@ -140,12 +140,16 @@ SELECT (SELECT count(*) FROM changed) AS changed_rows,
 -- Locks a batch of offered applications whose extended offer's deadline
 -- passed. ExpireOrgApplicationOffers then decides on fresh reads under these
 -- locks, so an offer withdrawn or replaced meanwhile is never expired.
+-- The applicant cannot answer on a hidden Opening, so its offers do not
+-- expire; a restore moves their deadlines (MOD-OPN-003).
 -- name: LockDueOrgApplicationOffers :many
 SELECT a.org_application_id
 FROM vetchium.org_application_offers AS o
 JOIN vetchium.org_applications AS a
     ON a.org_application_id = o.org_application_id
+JOIN vetchium.org_openings AS op ON op.org_opening_id = a.org_opening_id
 WHERE o.offer_status = 'extended'
+  AND op.moderation_hidden_at IS NULL
   AND o.respond_by <= now()
   AND a.application_state = 'offered'
   AND a.country_shard_id = sqlc.arg(country_shard_id)
@@ -166,6 +170,13 @@ WITH changed AS (
       AND o.org_application_id = a.org_application_id
       AND o.offer_status = 'extended'
       AND o.respond_by <= now()
+      -- Read again: a hide may have committed after the lock statement
+      -- took its snapshot.
+      AND NOT EXISTS (
+          SELECT 1 FROM vetchium.org_openings AS op
+          WHERE op.org_opening_id = a.org_opening_id
+            AND op.moderation_hidden_at IS NOT NULL
+      )
     RETURNING a.org_application_id, a.org_opening_id, a.application_number,
         a.application_state, a.version, o.org_application_offer_id,
         o.offer_number

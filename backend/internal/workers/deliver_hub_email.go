@@ -63,7 +63,13 @@ type CountryShards interface {
 }
 
 func (d *HubEmailDelivery) dataCountry(number int32) (common.CountryCode, error) {
-	shard, known := d.Shards.Info(countryshards.ID(number))
+	return dataCountry(d.Shards, number)
+}
+
+func dataCountry(
+	shards CountryShards, number int32,
+) (common.CountryCode, error) {
+	shard, known := shards.Info(countryshards.ID(number))
 	if !known {
 		return "", fmt.Errorf("unknown country_shard %d", number)
 	}
@@ -84,15 +90,25 @@ type hubEmailPayload struct {
 	DataCountry common.CountryCode `json:"data_country"`
 	Location    string             `json:"location"`
 	SignInURL   string             `json:"sign_in_url"`
-	// OrgName, OpeningTitle, and ApplicationURL carry an application
-	// notice's subject and link; unused by every other kind.
+	// OrgName, OpeningTitle, OpeningDeleted, and ApplicationURL carry an
+	// application notice's subject and link; unused by every other kind.
 	OrgName        string `json:"org_name"`
 	OpeningTitle   string `json:"opening_title"`
+	OpeningDeleted bool   `json:"opening_deleted,omitempty"`
 	ApplicationURL string `json:"application_url"`
 	// AgencyName and MessagesURL carry an agency message or chat request
 	// notice's agency and link; unused by every other kind.
 	AgencyName  string `json:"agency_name,omitempty"`
 	MessagesURL string `json:"messages_url,omitempty"`
+	// A moderation decision's notice: the kind of item, the action, the code,
+	// and the text for the author. ModerationURL links to stored content, and
+	// PublishedAt names content that has no page any more.
+	ModerationItem   string    `json:"moderation_item,omitempty"`
+	ModerationAction string    `json:"moderation_action,omitempty"`
+	ReasonCode       string    `json:"reason_code,omitempty"`
+	AuthorText       string    `json:"author_text,omitempty"`
+	ModerationURL    string    `json:"moderation_url,omitempty"`
+	PublishedAt      time.Time `json:"published_at,omitzero"`
 }
 
 func (w *Worker) deliverHubEmail(ctx context.Context) error {
@@ -189,16 +205,24 @@ func (w *Worker) sendClaimedHubEmail(
 		kind,
 		row.PreferredLanguage,
 		email.TemplateData{
-			DisplayName:  payload.DisplayName,
-			ActionURL:    actionURL,
-			ExpiresAt:    payload.ExpiresAt,
-			Code:         payload.Code,
-			LeadDays:     payload.LeadDays,
-			DataCountry:  payload.DataCountry,
-			Location:     payload.Location,
-			OrgName:      payload.OrgName,
-			OpeningTitle: payload.OpeningTitle,
-			AgencyName:   payload.AgencyName,
+			DisplayName:    payload.DisplayName,
+			ActionURL:      actionURL,
+			ExpiresAt:      payload.ExpiresAt,
+			Code:           payload.Code,
+			LeadDays:       payload.LeadDays,
+			DataCountry:    payload.DataCountry,
+			Location:       payload.Location,
+			OrgName:        payload.OrgName,
+			OpeningTitle:   payload.OpeningTitle,
+			OpeningDeleted: payload.OpeningDeleted,
+			AgencyName:     payload.AgencyName,
+			ModerationItem: common.ModerationTargetType(
+				payload.ModerationItem),
+			ModerationAction: payload.ModerationAction,
+			ReasonCode: common.ModerationReasonCode(
+				payload.ReasonCode),
+			AuthorText:  payload.AuthorText,
+			PublishedAt: payload.PublishedAt,
 		},
 	)
 	if err != nil {
@@ -313,6 +337,11 @@ func hubEmailKind(
 			return "", "", fmt.Errorf("%s email is missing its application", kind)
 		}
 		return email.Kind(kind), payload.ApplicationURL, nil
+	case email.ModerationDecision:
+		if payload.ModerationItem == "" || payload.ModerationAction == "" {
+			return "", "", fmt.Errorf("%s email is missing its decision", kind)
+		}
+		return email.ModerationDecision, payload.ModerationURL, nil
 	default:
 		return "", "", fmt.Errorf("unsupported email kind %q", kind)
 	}

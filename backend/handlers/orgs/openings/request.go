@@ -24,7 +24,16 @@ import (
 	"backend/internal/orgs/applicationchanges"
 )
 
+// frozen reports an Opening Vetchium hides or deleted, on which every write
+// but the duplicate of a hidden one is refused (MOD-OPN-003).
+func frozen(current openings.OrgOpening) bool {
+	return current.Moderation != nil || current.Deleted
+}
+
 func requestPrecondition(current openings.OrgOpening, request openings.RequestOpeningChangeRequest, canApprove bool) problem.Body {
+	if frozen(current) {
+		return orgsproblem.OpeningHiddenError
+	}
 	if current.Version != request.Version {
 		return orgsproblem.OpeningVersionConflictError
 	}
@@ -188,6 +197,9 @@ func RequestOpeningChange(s *orgsruntime.Server) http.HandlerFunc {
 }
 
 func decisionPrecondition(current openings.OrgOpening, request openings.DecideOpeningRequestRequest) problem.Body {
+	if frozen(current) {
+		return orgsproblem.OpeningHiddenError
+	}
 	if current.Version != request.Version {
 		return orgsproblem.OpeningVersionConflictError
 	}
@@ -335,6 +347,9 @@ func WithdrawOpeningRequest(s *orgsruntime.Server) http.HandlerFunc {
 				if err != nil {
 					return result{}, nil, err
 				}
+				if frozen(current) {
+					return handlerauth.Failure[openings.OrgOpening](orgsproblem.OpeningHiddenError)
+				}
 				if current.Version != request.Version {
 					return handlerauth.Failure[openings.OrgOpening](orgsproblem.OpeningVersionConflictError)
 				}
@@ -361,6 +376,9 @@ func WithdrawOpeningRequest(s *orgsruntime.Server) http.HandlerFunc {
 					}
 					if err != nil {
 						return result{}, nil, err
+					}
+					if frozen(fresh) {
+						return handlerauth.Failure[openings.OrgOpening](orgsproblem.OpeningHiddenError)
 					}
 					if fresh.Version != request.Version {
 						return handlerauth.Failure[openings.OrgOpening](orgsproblem.OpeningVersionConflictError)

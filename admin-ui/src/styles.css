@@ -1,4 +1,5 @@
 @import "@vetchium/portal-ui/styles.css";
+@import "@vetchium/portal-ui/articles.css";
 
 /* Prompts and answers keep their line breaks. */
 .ai-usage-text {

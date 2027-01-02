@@ -202,7 +202,8 @@ func TestHubRepeatRowsAreHiddenFromPostQueries(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].PostID != post {
 		t.Fatalf("by ids = %+v, %v", got, err)
 	}
-	live, err := h.q.GetHubLivePostsByIDs(h.ctx, []string{id})
+	live, err := h.q.GetHubLivePostsByIDs(h.ctx,
+		sqlc.GetHubLivePostsByIDsParams{PostIds: []string{id}})
 	if err != nil || len(live) != 0 {
 		t.Fatalf("live by ids = %+v, %v", live, err)
 	}

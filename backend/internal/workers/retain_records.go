@@ -13,6 +13,12 @@ import (
 // retentionBatch bounds the rows one commit deletes (D8).
 const retentionBatch = 1000
 
+// retentionAudit names the audit event of one retention job's commits.
+type retentionAudit struct {
+	action     string
+	entityType string
+}
+
 type retainedTable struct {
 	table string
 	keep  float64
@@ -122,7 +128,11 @@ func (w *Worker) pruneFederationHistory(ctx context.Context) error {
 		if err == nil {
 			err = eachCountryShard(ctx, numbers, drainShards,
 				func(number int32) (bool, error) {
-					count, err := w.pruneBatch(ctx, step, number, keep)
+					count, err := w.pruneBatch(ctx, step, number, keep,
+						retentionAudit{
+							action:     "federation.history.pruned",
+							entityType: "federation_table",
+						})
 					return count >= retentionBatch, err
 				})
 		}
@@ -135,6 +145,7 @@ func (w *Worker) pruneFederationHistory(ctx context.Context) error {
 
 func (w *Worker) pruneBatch(
 	ctx context.Context, step trimStep, number int32, keepSeconds float64,
+	audit retentionAudit,
 ) (int64, error) {
 	tx, err := shardtx.Begin(ctx, w.retentionDB, number)
 	if err != nil {
@@ -157,8 +168,8 @@ func (w *Worker) pruneBatch(
 		return 0, err
 	}
 	if err := q.InsertHubPostAuditEvent(ctx, sqlc.InsertHubPostAuditEventParams{
-		TenantID: w.tenantID, Action: "federation.history.pruned",
-		EntityType: "federation_table", EntityID: step.table,
+		TenantID: w.tenantID, Action: audit.action,
+		EntityType: audit.entityType, EntityID: step.table,
 		ActorType: "worker", ActorID: "workers", Source: "workers",
 		Payload: payload,
 	}); err != nil {

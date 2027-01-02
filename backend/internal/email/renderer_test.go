@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vetchium/src/typespec/common"
 	"github.com/vetchium/src/typespec/hub"
 	"github.com/vetchium/src/typespec/orgs"
 )
@@ -22,6 +23,9 @@ func TestRendererLoadsEveryLocalizedTemplate(t *testing.T) {
 		LeadDays:    7,
 		DataCountry: "IN",
 		Location:    "singapore",
+
+		ModerationItem:   common.ModerationTargetPost,
+		ModerationAction: "hide",
 	}
 	for _, locale := range hub.FrontendLocales() {
 		for _, kind := range hubKinds {
@@ -104,6 +108,9 @@ func TestOrgRendererLoadsEveryLocalizedTemplate(t *testing.T) {
 		Domain:       "example.com",
 		RecordName:   "_vetchium.example.com",
 		RecordValue:  "vetchium-verify=<token>",
+
+		ModerationItem:   common.ModerationTargetOrg,
+		ModerationAction: "suspend",
 	}
 	for _, locale := range orgs.FrontendLocales() {
 		for _, kind := range orgKinds {
@@ -123,7 +130,7 @@ func TestOrgRendererLoadsEveryLocalizedTemplate(t *testing.T) {
 				t.Errorf("render %s/%s did not HTML-escape the record", locale, kind)
 			}
 			link := kind == OrgSignupLink || kind == OrgPasswordReset ||
-				kind == OrgInvitation
+				kind == OrgInvitation || kind == OrgModerationDecision
 			if link != strings.Contains(message.TextBody, data.ActionURL) {
 				t.Errorf("render %s/%s link presence = %t", locale, kind, !link)
 			}
@@ -145,6 +152,42 @@ func TestOrgRendererLoadsEveryLocalizedTemplate(t *testing.T) {
 	}
 	if _, err := hubRenderer.Render(OrgSignupLink, "en-US", data); err == nil {
 		t.Fatal("the Hub renderer rendered an Org kind")
+	}
+}
+
+// A deleted Opening keeps an English title in the database; an email names it
+// in the reader's language (MOD-OPN-007).
+func TestApplicationNoticesTranslateTheTitleOfADeletedOpening(t *testing.T) {
+	renderer, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"en-US": "Removed Opening", "de-DE": "Entfernte Stellenanzeige",
+		"ta": "நீக்கப்பட்ட வேலை வாய்ப்பு",
+	}
+	for _, locale := range hub.FrontendLocales() {
+		title := want[string(locale)]
+		if title == "" {
+			t.Fatalf("no title of a deleted Opening for %s", locale)
+		}
+		message, err := renderer.Render(ApplicationStatusChanged, string(locale),
+			TemplateData{
+				DisplayName: "Ada", OrgName: "Acme", OpeningTitle: "Stored title",
+				OpeningDeleted: true, ActionURL: "https://hub.example/applications",
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range []string{message.TextBody, message.HTMLBody} {
+			if !strings.Contains(part, title) ||
+				strings.Contains(part, "Stored title") {
+				t.Errorf("%s names the deleted Opening wrongly: %s", locale, part)
+			}
+		}
+		if strings.Contains(message.Subject, "Stored title") {
+			t.Errorf("%s subject = %s", locale, message.Subject)
+		}
 	}
 }
 

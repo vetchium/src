@@ -3,9 +3,11 @@ package auth
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/vetchium/src/typespec/common"
@@ -86,6 +88,14 @@ func RequestPasswordReset(s *orgsruntime.Server) http.HandlerFunc {
 					},
 				)
 				if err != nil {
+					return handlerauth.Result[struct{}]{}, nil, err
+				}
+				if _, err := q.LockOrgPasswordResetAccount(
+					r.Context(), sqlc.LockOrgPasswordResetAccountParams{
+						Domain:       string(request.Domain),
+						EmailAddress: string(request.EmailAddress),
+					},
+				); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 					return handlerauth.Result[struct{}]{}, nil, err
 				}
 				if _, err := q.CreateOrgPasswordReset(

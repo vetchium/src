@@ -7,6 +7,7 @@ import (
 	"backend/internal/agencycontacts"
 	"backend/internal/engagements"
 	"backend/internal/federation/events"
+	"backend/internal/hubaccounts"
 	"backend/internal/hubapplications"
 	"backend/internal/hubfollows"
 	"backend/internal/hubquotes"
@@ -23,5 +24,6 @@ func Registry() *events.Registry {
 	hubquotes.RegisterEvents(registry)
 	hubrepeats.RegisterEvents(registry)
 	hubfollows.RegisterEvents(registry)
+	hubaccounts.RegisterEvents(registry)
 	return registry
 }

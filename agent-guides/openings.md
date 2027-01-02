@@ -26,7 +26,8 @@ pipelines are in [`hiring-pipeline.md`](hiring-pipeline.md); providers in
 - **OPN-GEN-004** Every committed write appends an Opening history entry and an
   audit event in the same transaction. Neither stores description, notes, or
   salary text; they hold the opening number, action, request kind, outcome, and
-  version.
+  version. The entry's `actor` is `org_user`, `system` (expiry), or `admin` (a
+  moderation delete). Only an `org_user` entry has `actor_email`.
 - **OPN-GEN-005** Every API rule applies to every caller. Validation,
   completeness, permissions, and the approval flow live in orgs-api, never only
   in orgs-ui, so a later MCP or AI-drafting client goes through the same
@@ -77,7 +78,9 @@ source-specific fields to it.
   text.
 - **OPN-CNT-005** Vetchium does not verify Opening content. It may remove an
   Opening it finds unlawful, discriminatory, misleading, or abusive, as the Org
-  terms disclose (moderation is in `docs/todo.md`).
+  terms disclose ([`moderation.md`](moderation.md), MOD-OPN). While it is
+  hidden, no Org or provider write on it succeeds but duplication, and deletion
+  is final.
 
 ## Tags
 
@@ -235,6 +238,10 @@ transition takes or returns one.
   and audit. The Orgs portal shows the expiry date.
 - **OPN-LIFE-010** Org suspension changes no Opening state. Hub reads hide every
   Opening of a suspended Org (OPN-HUB-004); expiry keeps running.
+- **OPN-LIFE-011** A moderation hide changes no Opening state but freezes the
+  writes of this table and of the working copy, team, and pipeline
+  (`org-opening-hidden`); expiry keeps running. Every write checks it under the
+  lock it already takes ([`moderation.md`](moderation.md), MOD-OPN-003).
 
 ## Working copy and revisions
 
@@ -255,9 +262,10 @@ transition takes or returns one.
   never reused and the slot stays counted. The Orgs portal lists discarded
   Openings only under an explicit state filter.
 - **OPN-WC-006** A manager duplicating any Opening of the Org other than a
-  discarded one creates a new draft with a new number, copying content,
-  internal notes, and the hiring-team members who are still active. Create and
-  duplicate require an `Idempotency-Key`; a replay takes no second slot.
+  discarded one, or one that Vetchium deleted (MOD-OPN-003), creates a new draft
+  with a new number, copying content, internal notes, and the hiring-team members
+  who are still active. Create and duplicate require an `Idempotency-Key`; a
+  replay takes no second slot.
 
 ## Quota
 
@@ -440,7 +448,8 @@ transition takes or returns one.
   or `ideal_job_text`, never suggestions, the home tenant's own results, or a
   failure. An entry holds no viewer data. `hubAPIServer.openingSearchCache`
   sets `ttl` (default `5m`, at most `7m`) and `maxBytes` (default 33554432);
-  the oldest entries go first. A closed Opening can stay listed for that time.
+  the oldest entries go first. A closed or hidden Opening can stay listed for
+  that time.
   Logo links are signed for 15 minutes so that they outlive an entry twice.
 - **OPN-SRCH-009** hub-ui `/openings`, with a navigation entry "Openings"
   after Home, offers every OPN-SRCH-004 filter: a keyword box; no region

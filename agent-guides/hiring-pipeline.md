@@ -184,6 +184,12 @@ Application states:
   moves them to `offer_declined` (offer `expired`) in one state-guarded
   statement with history (actor `system`) and audit, and enqueues their
   projection events in the same transaction.
+- **HP-STA-014** While the Opening is hidden by moderation, no transition above
+  happens but `withdraw`: every Org, provider, and applicant write refuses, and
+  offer expiry skips its offers. A restore moves each open offer's `respond_by`
+  (history `offer_deadline_moved`, actor `admin`), and a deletion marks every
+  application that is not terminal `not_progressing`
+  ([`moderation.md`](moderation.md), MOD-OPN).
 
 ## Pipelines
 

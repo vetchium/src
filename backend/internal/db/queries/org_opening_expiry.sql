@@ -31,18 +31,19 @@ WITH due AS (
     RETURNING r.org_opening_id, r.org_opening_request_id, r.request_kind
 ), expired_history AS (
     INSERT INTO vetchium.org_opening_history (
-        org_opening_history_id, org_opening_id, action, opening_version
+        org_opening_history_id, org_opening_id, action, actor_kind,
+        opening_version
     )
-    SELECT gen_random_uuid(), expired.org_opening_id, 'expired',
+    SELECT gen_random_uuid(), expired.org_opening_id, 'expired', 'system',
         expired.version
     FROM expired
     RETURNING org_opening_id
 ), cancelled_history AS (
     INSERT INTO vetchium.org_opening_history (
-        org_opening_history_id, org_opening_id, action,
+        org_opening_history_id, org_opening_id, action, actor_kind,
         org_opening_request_id, request_kind, request_state, opening_version
     )
-    SELECT gen_random_uuid(), cancelled.org_opening_id, 'cancelled',
+    SELECT gen_random_uuid(), cancelled.org_opening_id, 'cancelled', 'system',
         cancelled.org_opening_request_id, cancelled.request_kind,
         'cancelled', expired.version
     FROM cancelled JOIN expired USING (org_opening_id)

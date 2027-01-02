@@ -27,6 +27,7 @@ import { useMyOpeningApplicationQuery } from "../features/applications/queries";
 import { OpeningAgencies } from "../features/messages/OpeningAgencies";
 import { conversationPath } from "../features/messages/paths";
 import { useConversationsQuery } from "../features/messages/queries";
+import { ReportButton } from "../features/moderation/ReportButton";
 import { openingPresentation } from "../features/openings/presentation";
 import {
   useOpeningTags,
@@ -96,6 +97,13 @@ export function OrgOpeningPage() {
     opening.state === "published"
       ? (opening.content.title ?? "")
       : opening.title;
+  const report = auth.authenticated && (
+    <div>
+      <ReportButton
+        target={{ type: "opening", domain, opening_number: number }}
+      />
+    </div>
+  );
   const appliedNotice = applied !== undefined && (
     <Alert
       type="success"
@@ -125,6 +133,7 @@ export function OrgOpeningPage() {
             <Typography.Title level={1}>{title}</Typography.Title>
             {appliedNotice}
             <Alert type="info" showIcon title={t("orgPage.notAccepting")} />
+            {report}
           </Flex>
         </Card>
       ) : (
@@ -226,6 +235,7 @@ export function OrgOpeningPage() {
                         date: date(opening.first_published_at, "medium"),
                       })}
                 </Typography.Text>
+                {report}
               </Flex>
             </Card>
           }

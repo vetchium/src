@@ -21,9 +21,9 @@ import {
   type MyArticleSummary,
 } from "typespec/hub/articles/articles";
 import { planIncludes, SilverTier } from "typespec/hub/subscriptions/plans";
+import { useActionKey } from "../api/actionKey";
 import { hubAPI } from "../api/hub";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
-import { useActionKey } from "../features/articles/actionKey";
 import { articleEditPath, articlePath } from "../features/articles/paths";
 import {
   myArticlesQueryKey,
@@ -32,6 +32,7 @@ import {
   useMyArticlesQuery,
   useUnpublishArticleMutation,
 } from "../features/articles/queries";
+import { ModerationLabel } from "../features/moderation/ModerationLabel";
 import { useMyInfoQuery } from "../features/profile/queries";
 import { useMySubscriptionQuery } from "../features/subscriptions/queries";
 
@@ -181,6 +182,8 @@ function ArticleRow({
   });
   const title = article.title || t("articles.untitled");
   const published = article.state === "published";
+  // A hidden Article takes no write but its removal (MOD-PST-007).
+  const hidden = article.moderation !== undefined;
   const changed = () =>
     queryClient.invalidateQueries({ queryKey: myArticlesQueryKey });
 
@@ -203,8 +206,14 @@ function ArticleRow({
             })}
           </Typography.Text>
         </Flex>
+        {article.moderation ? (
+          <ModerationLabel
+            reasonCode={article.moderation.reason_code}
+            authorText={article.moderation.author_text}
+          />
+        ) : null}
         <Flex wrap gap="middle" align="center">
-          {entitled ? (
+          {entitled && !hidden ? (
             <Link
               to={articleEditPath(article.article_id)}
               aria-label={t("articles.list.editNamed", { title })}
@@ -220,7 +229,7 @@ function ArticleRow({
               {t("articles.list.view")}
             </Link>
           ) : null}
-          {!entitled && published ? (
+          {!entitled && published && !hidden ? (
             <Button
               size="small"
               onClick={() =>
@@ -240,7 +249,7 @@ function ArticleRow({
               {t("articles.unpublish")}
             </Button>
           ) : null}
-          {entitled ? null : (
+          {entitled && !hidden ? null : (
             <Button
               size="small"
               danger

@@ -41,6 +41,16 @@ const LoginPage = lazy(() =>
     default: LoginPage,
   })),
 );
+const ModerationCasePage = lazy(() =>
+  import("../pages/ModerationCasePage").then(({ ModerationCasePage }) => ({
+    default: ModerationCasePage,
+  })),
+);
+const ModerationPage = lazy(() =>
+  import("../pages/ModerationPage").then(({ ModerationPage }) => ({
+    default: ModerationPage,
+  })),
+);
 const NotFoundPage = lazy(() =>
   import("../pages/NotFoundPage").then(({ NotFoundPage }) => ({
     default: NotFoundPage,
@@ -177,6 +187,22 @@ export function App() {
             element={
               <Page>
                 <HubSignupDomainsPage />
+              </Page>
+            }
+          />
+          <Route
+            path="moderation"
+            element={
+              <Page>
+                <ModerationPage />
+              </Page>
+            }
+          />
+          <Route
+            path="moderation/:caseId"
+            element={
+              <Page>
+                <ModerationCasePage />
               </Page>
             }
           />

@@ -1,3 +1,7 @@
+import type {
+  ModerationAuthorText,
+  ModerationReasonCode,
+} from "../../common/moderation.ts";
 import type { Details } from "../details.ts";
 
 export const DomainUnknownError: Readonly<Details> = {
@@ -71,3 +75,16 @@ export const RecentAuthenticationRequiredError: Readonly<Details> = {
   detail:
     "Full authentication must have completed within the preceding five minutes",
 };
+
+export const AdminSuspendedError: Readonly<Details> = {
+  type: "vetchium-problem-details/org-admin-suspended",
+  title: "Org suspended by Vetchium",
+  status: 403,
+  detail: "Vetchium suspended the Org",
+};
+
+/** Why an administrator suspended the Org (MOD-ORG-002). */
+export interface AdminSuspendedDetails extends Details {
+  reason_code?: ModerationReasonCode;
+  author_text?: ModerationAuthorText;
+}

@@ -1266,7 +1266,6 @@ export const ta = {
       "இந்தத் திருத்த வரைவை கைவிடவா? வெளியிடப்பட்ட உள்ளடக்கம் நீடிக்கும்.",
     disabledMember: "முடக்கப்பட்டது",
     history: "வரலாறு",
-    systemActor: "அமைப்பு",
     editor: {
       optional: "விருப்பத்தேர்வு",
       newIntro:
@@ -1472,6 +1471,7 @@ export const ta = {
       superseded: "மாற்றப்பட்டது",
       cancelled: "ரத்து செய்யப்பட்டது",
       expired: "காலாவதியானது",
+      deleted: "நீக்கப்பட்டது",
     },
   },
   applications: {
@@ -1746,6 +1746,7 @@ export const ta = {
         org_user: "அமைப்புப் பயனர்",
         provider: "வழங்குநர்",
         system: "அமைப்பு",
+        admin: "Vetchium",
       },
       actions: {
         applied: "விண்ணப்பித்தார்",
@@ -1780,6 +1781,7 @@ export const ta = {
           "பின்னணிச் சரிபார்ப்பு முடிவு பதிவு செய்யப்பட்டது",
         routed: "பணி ஒதுக்கப்பட்டது",
         removed: "விண்ணப்பதாரர் தரவு நீக்கப்பட்டது",
+        offer_deadline_moved: "சலுகைக் காலக்கெடு நகர்த்தப்பட்டது",
       },
     },
     interview: {

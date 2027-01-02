@@ -28,7 +28,8 @@ func (r Reader) liveTarget(
 	target, err := r.Queries.GetHubPostForQuote(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) ||
 		(err == nil && (target.AuthorHubUserDid != owner ||
-			target.State != sqlc.VetchiumHubPostStateLive)) {
+			target.State != sqlc.VetchiumHubPostStateLive ||
+			!target.OwnerActive)) {
 		return target, ErrPostNotFound
 	}
 	return target, err
@@ -52,7 +53,9 @@ func (r Reader) QuoteTarget(
 	if blocked {
 		return postsspec.Post{}, ErrQuoteRefused
 	}
-	found, err := r.Get(ctx, owner, []postsspec.PostID{postsspec.PostID(id)})
+	// A hidden post is no quote target, also not for its author.
+	found, err := r.Get(
+		ctx, pgtype.UUID{}, owner, []postsspec.PostID{postsspec.PostID(id)})
 	if err != nil {
 		return postsspec.Post{}, err
 	}

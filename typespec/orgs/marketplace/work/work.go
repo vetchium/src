@@ -67,6 +67,7 @@ type WorkOpening struct {
 	Number           openings.OpeningNumber `json:"number"`
 	Title            string                 `json:"title"`
 	EmployingCountry *common.CountryCode    `json:"employing_country,omitempty"`
+	Deleted          bool                   `json:"deleted,omitempty"`
 }
 
 // WorkItem is one routed candidacy in a list.

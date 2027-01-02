@@ -1,3 +1,4 @@
+import "../../common/moderation.tsp";
 import "../details.tsp";
 
 namespace Vetchium.Problem;
@@ -42,7 +43,6 @@ const OrgUserDisabledError = #{
   detail: "The Org user is disabled",
 };
 alias OrgUserDisabledErrorResponse = Response<403, typeof OrgUserDisabledError>;
-
 
 const OrgAuthenticationRequiredError = #{
   type: "vetchium-problem-details/org-authentication-required",
@@ -113,3 +113,15 @@ alias OrgAuthenticationOrRecentRequiredErrorResponse = AuthenticationResponse<
   "Bearer realm=\"orgs\"",
   OrgAuthenticationOrRecentRequiredErrorBody
 >;
+
+/** An administrator suspended the Org (MOD-ORG-002). */
+model OrgAdminSuspendedDetails {
+  type: "vetchium-problem-details/org-admin-suspended";
+  title: "Org suspended by Vetchium";
+  status: 403;
+  detail: "Vetchium suspended the Org";
+  reason_code?: Vetchium.ModerationReasonCode;
+  author_text?: Vetchium.ModerationAuthorText;
+  instance?: string;
+}
+alias OrgAdminSuspendedErrorResponse = Response<403, OrgAdminSuspendedDetails>;

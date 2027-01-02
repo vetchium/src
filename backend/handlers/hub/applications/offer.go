@@ -23,6 +23,7 @@ var offerRejections = map[string]problem.Details{
 	hubproblem.ApplicationNotFoundError.Type:      hubproblem.ApplicationNotFoundError,
 	hubproblem.ApplicationStateConflictError.Type: hubproblem.ApplicationStateConflictError,
 	federationproblem.AuthorityNotFoundError.Type: hubproblem.ApplicationNotFoundError,
+	hubproblem.OpeningHiddenError.Type:            hubproblem.OpeningHiddenError,
 }
 
 // AcceptOffer answers the named offer through the hub-accept-offer command.

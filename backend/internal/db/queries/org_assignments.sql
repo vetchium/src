@@ -2,7 +2,8 @@
 -- statement cannot race a sibling request. Any Opening state is locked; the
 -- handler judges the state.
 -- name: LockOrgOpeningForProviders :one
-SELECT o.org_opening_id, o.opening_state::text AS opening_state
+SELECT o.org_opening_id, o.opening_state::text AS opening_state,
+    (o.moderation_hidden_at IS NOT NULL)::boolean AS hidden
 FROM vetchium.org_openings AS o
 WHERE o.org_did = sqlc.arg(org_did)
   AND o.opening_number = sqlc.arg(opening_number)::integer

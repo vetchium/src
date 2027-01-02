@@ -1,0 +1,145 @@
+/* Article text (ART-MD-007): wide content scrolls inside itself, and nothing a
+   formula draws leaves the text's box. */
+.article-markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  contain: paint;
+}
+
+.article-markdown img {
+  max-width: 100%;
+  height: auto;
+}
+
+.article-markdown pre {
+  margin: 0;
+  padding: 0 12px 12px;
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+
+.article-code,
+.article-scroll {
+  margin-block: 0 1em;
+  max-width: 100%;
+}
+
+.article-scroll {
+  overflow-x: auto;
+}
+
+.article-markdown table {
+  border-collapse: collapse;
+  overflow-wrap: normal;
+}
+
+.article-markdown th,
+.article-markdown td {
+  border: 1px solid var(--article-border);
+  padding: 4px 8px;
+}
+
+.article-markdown blockquote {
+  margin-inline: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--article-border);
+  color: var(--article-muted);
+}
+
+.article-markdown .katex-display {
+  overflow: auto hidden;
+  padding-block: 2px;
+}
+
+.article-markdown .contains-task-list {
+  list-style: none;
+  padding-inline-start: 4px;
+}
+
+/* The footnotes heading is for screen readers; a rule marks the section. */
+.article-markdown .footnotes {
+  border-block-start: 1px solid var(--article-border);
+}
+
+.article-markdown .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: var(--article-muted);
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag {
+  color: var(--article-keyword);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition {
+  color: var(--article-string);
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-attr,
+.hljs-attribute {
+  color: var(--article-number);
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-type,
+.hljs-built_in,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: var(--article-name);
+}
+
+.hljs-deletion {
+  color: var(--article-removed);
+}
+
+.article-markdown h2 {
+  font-size: 1.25em;
+}
+
+.article-markdown h3 {
+  font-size: 1.12em;
+}
+
+.article-markdown h4,
+.article-markdown h5,
+.article-markdown h6 {
+  font-size: 1em;
+}
+
+.article-markdown > :last-child {
+  margin-block-end: 0;
+}
+
+.article-markdown h2,
+.article-markdown h3,
+.article-markdown h4,
+.article-markdown h5,
+.article-markdown h6 {
+  font-weight: 600;
+}
+
+/* A diagram keeps its size, so its labels stay readable, and scrolls. */
+.article-markdown .article-scroll > img {
+  max-width: none;
+}

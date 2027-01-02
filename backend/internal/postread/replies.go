@@ -25,8 +25,10 @@ var (
 )
 
 // ShapeReply shapes one structure row for one viewer (PST-THR-003,
-// PST-THR-004). ok is false when the page leaves the row out. A hidden row
-// keeps its words for its author and for the post owner.
+// PST-THR-004). ok is false when the page leaves the row out. A row the owner
+// hid keeps its words for its author and for the post owner; a row an
+// administrator hid keeps them only for its author (MOD-PST-005), and a row of
+// a suspended author for nobody (MOD-USR-004).
 func ShapeReply(
 	postID string, owner, viewer pgtype.UUID, row sqlc.ListHubPostRepliesRow,
 ) (postsspec.MeshReply, bool) {
@@ -47,11 +49,12 @@ func ShapeReply(
 		handle := hubspec.HubHandle(row.ReplyToHandle.String)
 		reply.ReplyToHandle = &handle
 	}
+	shown := row.Body.Valid && !row.AuthorSuspended &&
+		(!row.HiddenByModeration || row.AuthorHubUserDid == viewer)
 	switch {
-	case row.State == sqlc.VetchiumHubPostReplyStateLive && row.Body.Valid:
+	case row.State == sqlc.VetchiumHubPostReplyStateLive && shown:
 		reply.State = postsspec.ThreadReplyLive
-	case row.State == sqlc.VetchiumHubPostReplyStateHiddenByOwner &&
-		row.Body.Valid &&
+	case row.State == sqlc.VetchiumHubPostReplyStateHiddenByOwner && shown &&
 		(row.AuthorHubUserDid == viewer || owner == viewer):
 		reply.State = postsspec.ThreadReplyHidden
 	case row.ChildRowCount > 0:
@@ -74,12 +77,13 @@ func ShapeReply(
 }
 
 // livePost holds the answer to the question: is this a live post of this
-// owner in this tenant?
+// owner in this tenant, or a hidden one that viewer owns?
 func (r Reader) livePost(
-	ctx context.Context, owner pgtype.UUID, postID string,
+	ctx context.Context, viewer, owner pgtype.UUID, postID string,
 ) error {
 	rows, err := r.Queries.GetHubPostsByIDs(ctx, sqlc.GetHubPostsByIDsParams{
 		AuthorHubUserDid: owner, PostIds: []string{postID},
+		IncludeHidden: viewer == owner,
 	})
 	if err != nil {
 		return err
@@ -115,7 +119,7 @@ func (r Reader) Thread(
 		params.AfterCreatedAt = pgtype.Timestamptz{Time: c.At, Valid: true}
 		params.AfterReplyID = pgtype.Text{String: c.PostID, Valid: true}
 	}
-	if err := r.livePost(ctx, owner, postID); err != nil {
+	if err := r.livePost(ctx, viewer, owner, postID); err != nil {
 		return nil, nil, err
 	}
 	if from != nil {
@@ -270,7 +274,8 @@ func threadState(state sqlc.VetchiumHubPostReplyState) postsspec.ThreadReplyStat
 func (r Reader) Reply(
 	ctx context.Context, owner pgtype.UUID, postID, replyID string,
 ) (postsspec.MeshGetReplyResponse, error) {
-	if err := r.livePost(ctx, owner, postID); err != nil {
+	// Nobody replies to, reports, or quotes a hidden post through this read.
+	if err := r.livePost(ctx, pgtype.UUID{}, owner, postID); err != nil {
 		return postsspec.MeshGetReplyResponse{}, err
 	}
 	row, err := r.Queries.GetHubPostReply(ctx, sqlc.GetHubPostReplyParams{
@@ -290,6 +295,11 @@ func (r Reader) Reply(
 		AuthorHandle: hubspec.HubHandle(row.AuthorHandle),
 		State:        threadState(row.State),
 	}
+	// A reply an administrator hid, or of a suspended author, takes no answer
+	// and no report.
+	if row.HiddenByModeration || row.AuthorSuspended {
+		response.State = postsspec.ThreadReplyPlaceholder
+	}
 	if row.ParentReplyID.Valid {
 		parent := postsspec.PostID(row.ParentReplyID.String)
 		response.ParentReplyID = &parent
@@ -298,15 +308,17 @@ func (r Reader) Reply(
 }
 
 // AuthorReplies reads one page of the replies of an author this tenant
-// homes, newest first (PST-TAB-001). It returns pgx.ErrNoRows when the
+// homes, newest first (PST-TAB-001). The author as viewer also gets the hidden
+// ones, with their label (MOD-PST-006). It returns pgx.ErrNoRows when the
 // tenant does not home the author. A removed post leaves the item without
 // words (PST-TAB-003).
 func (r Reader) AuthorReplies(
-	ctx context.Context, author pgtype.UUID, key *common.PaginationKey,
-	limit int32,
+	ctx context.Context, viewer, author pgtype.UUID,
+	key *common.PaginationKey, limit int32,
 ) ([]postsspec.AuthorReply, *common.PaginationKey, error) {
 	params := sqlc.ListHubReplyTextsByAuthorParams{
 		AuthorHubUserDid: author, PageLimit: limit + 1,
+		IncludeHidden: viewer == author,
 	}
 	if key != nil {
 		c, err := decodeKey(*key)
@@ -325,6 +337,7 @@ func (r Reader) AuthorReplies(
 	}
 	replies := []postsspec.AuthorReply{}
 	var next *common.PaginationKey
+	hidden := []string{}
 	for index, row := range rows {
 		if index == int(limit) {
 			last := rows[index-1]
@@ -337,7 +350,18 @@ func (r Reader) AuthorReplies(
 			next = &encoded
 			break
 		}
+		if row.State == sqlc.VetchiumHubReplyTextStateHidden {
+			hidden = append(hidden, row.ReplyID)
+		}
 		replies = append(replies, authorReply(row))
+	}
+	labels, err := Labels(
+		ctx, r.Queries, author, hidden, common.ModerationTargetReply)
+	if err != nil {
+		return nil, nil, err
+	}
+	for index := range replies {
+		replies[index].Moderation = labels[string(replies[index].ReplyID)]
 	}
 	return replies, next, nil
 }
@@ -350,7 +374,9 @@ func authorReply(row sqlc.ListHubReplyTextsByAuthorRow) postsspec.AuthorReply {
 		Edited:          row.Revision > 1,
 		CreatedAt:       row.CreatedAt.Time.UTC(),
 	}
-	if row.State == sqlc.VetchiumHubReplyTextStateLive {
+	// A hidden row is listed only for its author, who reads it as before.
+	if row.State == sqlc.VetchiumHubReplyTextStateLive ||
+		row.State == sqlc.VetchiumHubReplyTextStateHidden {
 		item.State = postsspec.AuthorReplyLive
 		body := row.Body.String
 		item.Body = &body

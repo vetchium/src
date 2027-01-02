@@ -16,8 +16,10 @@ export const postReplyFieldID = "reply-body-post";
 export function useReplyNote(
   ctx: ReplyContext,
   postAllowsReplies: boolean,
-): { text: string; blocks: boolean } | undefined {
+): { text?: string; blocks: boolean } | undefined {
   const { t } = useTranslation();
+  // The label on the post already says why there is no composer.
+  if (ctx.postHidden) return { blocks: true };
   if (ctx.blockedByOwner) {
     return { text: t("follows.blockedByThem"), blocks: true };
   }
@@ -49,7 +51,7 @@ export function PostReplyComposer({
     : t("posts.reply.boxReply", { name: ownerName });
   return (
     <Flex vertical gap="small">
-      {note ? (
+      {note?.text ? (
         <Typography.Text type="secondary">{note.text}</Typography.Text>
       ) : null}
       {note?.blocks ? null : (

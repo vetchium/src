@@ -30,6 +30,7 @@ import (
 	"backend/internal/dbvalue"
 	"backend/internal/federation/commands"
 	"backend/internal/hubapplications"
+	"backend/internal/orgs/applicationchanges"
 )
 
 const (
@@ -104,7 +105,7 @@ func answer(
 	ctx context.Context, tx pgx.Tx, command commands.Command, t target,
 ) (commands.Result, error) {
 	q := sqlc.New(tx)
-	locked, err := q.LockOrgApplicationForApplicant(ctx,
+	locked, hidden, err := applicationchanges.LockForApplicantAnswer(ctx, q,
 		sqlc.LockOrgApplicationForApplicantParams{
 			OrgDid: command.Authority.DID, OpeningNumber: t.openingNumber,
 			ApplicationNumber: t.applicationNumber, HubUserDid: t.applicantDID,
@@ -114,6 +115,9 @@ func answer(
 	}
 	if err != nil {
 		return commands.Result{}, fmt.Errorf("lock application: %w", err)
+	}
+	if hidden {
+		return commands.Rejected(hubproblem.OpeningHiddenError), nil
 	}
 	known, err := q.OrgInterviewExists(ctx, sqlc.OrgInterviewExistsParams{
 		ApplicationID: locked.OrgApplicationID, InterviewNumber: t.interviewNumber,

@@ -1,5 +1,6 @@
 import type { EmailAddress } from "../../common/common.ts";
 import type { CountryCode } from "../../common/localization.ts";
+import type { ModerationLabel } from "../../common/moderation.ts";
 import type {
   OpeningContent,
   OpeningEmploymentType,
@@ -57,8 +58,12 @@ export const openingHistoryActions = [
   "superseded",
   "cancelled",
   "expired",
+  "deleted",
 ] as const;
 export type OpeningHistoryAction = (typeof openingHistoryActions)[number];
+
+export const openingActorKindValues = ["org_user", "system", "admin"] as const;
+export type OpeningActorKind = (typeof openingActorKindValues)[number];
 
 export interface OpeningTeamUser {
   email: EmailAddress;
@@ -92,6 +97,11 @@ export interface OrgOpening {
   expires_at?: string;
   last_revised_at?: string;
   ended_at?: string;
+  /** Set while Vetchium hides the Opening (MOD-OPN-006). */
+  moderation?: ModerationLabel;
+  /** Vetchium deleted the Opening; a portal shows its own title
+   * (MOD-OPN-007). */
+  deleted?: boolean;
 }
 
 export interface OrgOpeningSummary {
@@ -106,6 +116,8 @@ export interface OrgOpeningSummary {
   pending_request_kind?: OpeningRequestKind;
   updated_at: string;
   expires_at?: string;
+  hidden?: boolean;
+  deleted?: boolean;
 }
 
 export interface OpeningStateCount {
@@ -121,6 +133,7 @@ export interface OpeningQuotaUsage {
 
 export interface OpeningHistoryEntry {
   action: OpeningHistoryAction;
+  actor: OpeningActorKind;
   actor_email?: EmailAddress;
   request_kind?: OpeningRequestKind;
   request_state?: OpeningRequestState;

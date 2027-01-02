@@ -96,6 +96,15 @@ func TestRelayGetManyReadsLocalOwnersWhileTheDirectoryIsDownIntegration(t *testi
 		return id
 	}
 	ownPost, authorPost := newPost(viewer), newPost(author)
+	// A suspended author is homed here still, so their post is missing and
+	// nobody looks for it elsewhere (MOD-USR-003).
+	suspended, _ := newUser()
+	suspendedPost := newPost(suspended)
+	if _, err := owner.Exec(ctx, `UPDATE vetchium.hub_users
+        SET hub_user_state = 'disabled' WHERE hub_user_did = $1`,
+		suspended); err != nil {
+		t.Fatal(err)
+	}
 
 	// Every directory call fails, as in a coordinator outage.
 	directory := httptest.NewServer(http.HandlerFunc(
@@ -119,6 +128,11 @@ func TestRelayGetManyReadsLocalOwnersWhileTheDirectoryIsDownIntegration(t *testi
 		{OwnerHubUserDID: viewerDID, PostID: postsspec.PostID(ownPost)},
 		{OwnerHubUserDID: stranger, PostID: postsspec.PostID(ownPost)},
 		{OwnerHubUserDID: authorDID, PostID: postsspec.PostID(authorPost)},
+		{
+			OwnerHubUserDID: hubspec.HubUserDID(
+				dbvalue.FormatUUID(suspended)),
+			PostID: postsspec.PostID(suspendedPost),
+		},
 	}
 	body, err := json.Marshal(postsspec.MeshGetManyPostsRequest{
 		ViewerHubUserDID: viewerDID, ViewerHandle: hubspec.HubHandle(viewerName),
@@ -143,7 +157,7 @@ func TestRelayGetManyReadsLocalOwnersWhileTheDirectoryIsDownIntegration(t *testi
 	}
 	want := []postsspec.MeshPostStatus{
 		postsspec.MeshPostFound, postsspec.MeshPostUnavailable,
-		postsspec.MeshPostFound,
+		postsspec.MeshPostFound, postsspec.MeshPostNotFound,
 	}
 	if len(answer.Results) != len(want) {
 		t.Fatalf("results = %+v", answer.Results)

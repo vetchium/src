@@ -115,6 +115,10 @@ model MyApplication {
 
   /** Empty when nothing awaits the applicant. */
   pending_actions: PendingActionKind[];
+
+  /** Vetchium deleted the Opening; a portal shows its own localized title
+   * (MOD-OPN-007). Absent is false. */
+  opening_deleted?: boolean;
 }
 
 /**
@@ -209,6 +213,10 @@ model MyApplicationDetail {
 
   /** The applicant's ideal job as shared when applying. */
   ideal_job?: Vetchium.Hub.IdealJob;
+
+  /** Vetchium hides the Opening, so the applicant can only withdraw
+   * (MOD-OPN-004). Absent is false. */
+  opening_hidden?: boolean;
 }
 
 /** Names an interview of the application, by its number. */
@@ -442,7 +450,8 @@ interface ApplicationOperations {
     | PendingApplicationResponse
     | ApplicationWriteErrors
     | Vetchium.Problem.HubApplicationNotFoundErrorResponse
-    | Vetchium.Problem.HubApplicationStateConflictErrorResponse;
+    | Vetchium.Problem.HubApplicationStateConflictErrorResponse
+    | Vetchium.Problem.HubOpeningHiddenErrorResponse;
 
   /** Declines the offer the request names, moving the application to `offer_declined`,
    * with the same outcomes as applying. Another offer, a state other than
@@ -463,7 +472,8 @@ interface ApplicationOperations {
     | PendingApplicationResponse
     | ApplicationWriteErrors
     | Vetchium.Problem.HubApplicationNotFoundErrorResponse
-    | Vetchium.Problem.HubApplicationStateConflictErrorResponse;
+    | Vetchium.Problem.HubApplicationStateConflictErrorResponse
+    | Vetchium.Problem.HubOpeningHiddenErrorResponse;
 
   /** Accepts an upcoming interview, with the same outcomes as applying. An
    * interview that is unknown or not the applicant's is
@@ -485,7 +495,8 @@ interface ApplicationOperations {
     | PendingApplicationResponse
     | ApplicationWriteErrors
     | Vetchium.Problem.HubApplicationNotFoundErrorResponse
-    | Vetchium.Problem.HubApplicationStateConflictErrorResponse;
+    | Vetchium.Problem.HubApplicationStateConflictErrorResponse
+    | Vetchium.Problem.HubOpeningHiddenErrorResponse;
 
   /** Asks the Org to reschedule an upcoming interview, with a note, and the
    * same outcomes and refusals as accepting it. */
@@ -505,7 +516,8 @@ interface ApplicationOperations {
     | PendingApplicationResponse
     | ApplicationWriteErrors
     | Vetchium.Problem.HubApplicationNotFoundErrorResponse
-    | Vetchium.Problem.HubApplicationStateConflictErrorResponse;
+    | Vetchium.Problem.HubApplicationStateConflictErrorResponse
+    | Vetchium.Problem.HubOpeningHiddenErrorResponse;
 
   /** Gives consent to the background-check request the body names, with the
    * same outcomes as applying. A request that is unknown is
@@ -527,7 +539,8 @@ interface ApplicationOperations {
     | PendingApplicationResponse
     | ApplicationWriteErrors
     | Vetchium.Problem.HubApplicationNotFoundErrorResponse
-    | Vetchium.Problem.HubApplicationStateConflictErrorResponse;
+    | Vetchium.Problem.HubApplicationStateConflictErrorResponse
+    | Vetchium.Problem.HubOpeningHiddenErrorResponse;
 
   /** Declines consent to the background-check request the body names, with
    * the same outcomes and refusals as giving it. Declining completes
@@ -548,5 +561,6 @@ interface ApplicationOperations {
     | PendingApplicationResponse
     | ApplicationWriteErrors
     | Vetchium.Problem.HubApplicationNotFoundErrorResponse
-    | Vetchium.Problem.HubApplicationStateConflictErrorResponse;
+    | Vetchium.Problem.HubApplicationStateConflictErrorResponse
+    | Vetchium.Problem.HubOpeningHiddenErrorResponse;
 }

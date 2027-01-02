@@ -125,7 +125,7 @@ WITH target AS (
     FROM vetchium.hub_reply_texts AS r
     WHERE r.reply_id = sqlc.arg(reply_id)
       AND r.author_hub_user_did = sqlc.arg(author_hub_user_did)
-      AND r.state IN ('live', 'post_removed')
+      AND r.state IN ('live', 'post_removed', 'hidden')
     FOR UPDATE
 ), removed AS (
     UPDATE vetchium.hub_reply_texts AS r
@@ -156,21 +156,22 @@ SELECT (SELECT count(*) FROM removed)::bigint AS removed_rows,
     (SELECT count(*) FROM audit)::bigint AS audit_rows,
     COALESCE((SELECT max(removed.version) FROM removed), 0)::bigint
         AS new_version,
-    EXISTS (SELECT 1 FROM target WHERE target.old_state = 'live')::boolean
-        AS was_live;
+    EXISTS (
+        SELECT 1 FROM target WHERE target.old_state IN ('live', 'hidden')
+    )::boolean AS was_live;
 
--- The receiver of hub-post-removed (PST-RPL-013). Only pending and live
--- replies change; the operation ID goes with the pending state.
+-- The receiver of hub-post-removed (PST-RPL-013). Only pending, live, and
+-- hidden replies change; the operation ID goes with the pending state.
 -- name: MarkHubRepliesPostRemoved :execrows
 UPDATE vetchium.hub_reply_texts AS r
 SET state = 'post_removed', operation_id = NULL
 WHERE r.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND r.post_owner_hub_user_did = sqlc.arg(post_owner_hub_user_did)
   AND r.post_id = sqlc.arg(post_id)
-  AND r.state IN ('pending', 'live');
+  AND r.state IN ('pending', 'live', 'hidden');
 
 -- The Replies tab (PST-TAB-001, PST-TAB-003). A post_removed row returns no
--- words.
+-- words. A hidden row is the author's alone (MOD-PST-006).
 -- name: ListHubReplyTextsByAuthor :many
 SELECT r.reply_id, r.post_id, r.parent_reply_id, r.post_owner_handle,
     r.post_owner_country_shard_id, r.state,
@@ -178,9 +179,10 @@ SELECT r.reply_id, r.post_id, r.parent_reply_id, r.post_owner_handle,
     r.revision, r.version, r.created_at, r.edited_at
 FROM vetchium.hub_reply_texts AS r
 LEFT JOIN vetchium.hub_reply_texts AS words
-    ON words.reply_id = r.reply_id AND words.state = 'live'
+    ON words.reply_id = r.reply_id AND words.state IN ('live', 'hidden')
 WHERE r.author_hub_user_did = sqlc.arg(author_hub_user_did)
-  AND r.state IN ('live', 'post_removed')
+  AND r.state IN ('live', 'post_removed', 'hidden')
+  AND (r.state <> 'hidden' OR sqlc.arg(include_hidden)::boolean)
   AND (
         sqlc.narg(before_created_at)::timestamptz IS NULL
         OR (r.created_at, r.reply_id) < (
@@ -236,8 +238,16 @@ ORDER BY deleted.reply_id;
 -- Reads the post for one reply command (PST-RPL-003, PST-RPL-007) with no
 -- lock: a reply inserts its structure row and a count delta and updates no
 -- shared row, so replies to one post never wait for each other.
+-- owner_active is false for a suspended owner, whose post takes no reply
+-- (MOD-USR-003). The author events ignore it: their copies stay for a
+-- reinstatement.
 -- name: GetHubPostForReply :one
-SELECT p.post_id, p.author_hub_user_did, p.kind, p.state, p.allow_replies
+SELECT p.post_id, p.author_hub_user_did, p.kind, p.state, p.allow_replies,
+    EXISTS (
+        SELECT 1 FROM vetchium.hub_users AS u
+        WHERE u.hub_user_did = p.author_hub_user_did
+          AND u.hub_user_state = 'active'
+    )::boolean AS owner_active
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
   AND p.kind <> 'repeat';
@@ -248,7 +258,8 @@ WHERE p.post_id = sqlc.arg(post_id)
 SELECT r.post_id, r.reply_id, r.parent_reply_id, r.reply_to_reply_id,
     r.reply_to_handle, r.author_hub_user_did,
     r.author_handle, r.author_country_shard_id, r.body, r.revision, r.state,
-    r.child_count, r.child_row_count, r.created_at, r.country_shard_id
+    r.hidden_by_moderation, r.child_count, r.child_row_count, r.created_at,
+    r.country_shard_id
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
   AND r.reply_id = sqlc.arg(reply_id)
@@ -264,11 +275,21 @@ WITH post AS (
     SELECT 1 FROM vetchium.hub_posts AS p
     WHERE p.post_id = sqlc.arg(post_id)::text
       AND p.state = 'live' AND p.kind <> 'repeat'
+      AND EXISTS (
+          SELECT 1 FROM vetchium.hub_users AS u
+          WHERE u.hub_user_did = p.author_hub_user_did
+            AND u.hub_user_state = 'active'
+      )
 ), parent AS (
     SELECT 1 FROM vetchium.hub_post_replies AS r
     WHERE r.post_id = sqlc.arg(post_id)::text
       AND r.reply_id = sqlc.narg(parent_reply_id)::text
-      AND r.state = 'live'
+      AND r.state = 'live' AND NOT r.hidden_by_moderation
+      AND NOT EXISTS (
+          SELECT 1 FROM vetchium.hub_suspended_accounts AS s
+          WHERE s.hub_user_did = r.author_hub_user_did
+            AND s.country_shard_id = r.country_shard_id AND s.suspended
+      )
 ), inserted AS (
     INSERT INTO vetchium.hub_post_replies (
         post_id, reply_id, parent_reply_id, reply_to_reply_id, reply_to_handle,
@@ -314,6 +335,8 @@ WITH target AS (
     WHERE r.post_id = sqlc.arg(post_id)
       AND r.reply_id = sqlc.arg(reply_id)
       AND r.state IN ('live', 'hidden_by_owner')
+      -- The owner cannot change a reply an administrator hid (MOD-PST-005).
+      AND NOT r.hidden_by_moderation
     FOR NO KEY UPDATE
 ),
 changed AS (
@@ -343,11 +366,22 @@ WHERE r.post_id = sqlc.arg(post_id)
   AND r.state IN ('live', 'hidden_by_owner')
   AND r.revision < sqlc.arg(revision)::integer;
 
+-- An administrator hid or restored the reply (MOD-PST-004). The copy stays.
+-- Zero rows means it already is so.
+-- name: SetHubPostReplyModeration :execrows
+UPDATE vetchium.hub_post_replies AS r
+SET hidden_by_moderation = sqlc.arg(hidden)
+WHERE r.post_id = sqlc.arg(post_id)
+  AND r.reply_id = sqlc.arg(reply_id)
+  AND r.state <> 'author_removed'
+  AND r.hidden_by_moderation <> sqlc.arg(hidden);
+
 -- The reply author removed the reply (PST-OWN-002). It returns the old state
 -- for the count rule; zero rows means the copy is already cleared or missing.
 -- name: ClearHubPostReplyCopy :one
 WITH target AS (
-    SELECT r.post_id, r.reply_id, r.state AS old_state
+    SELECT r.post_id, r.reply_id, r.state AS old_state,
+        r.hidden_by_moderation AS was_hidden
     FROM vetchium.hub_post_replies AS r
     WHERE r.post_id = sqlc.arg(post_id)
       AND r.reply_id = sqlc.arg(reply_id)
@@ -355,21 +389,27 @@ WITH target AS (
     FOR NO KEY UPDATE
 )
 UPDATE vetchium.hub_post_replies AS r
-SET state = 'author_removed', body = NULL
+SET state = 'author_removed', body = NULL, hidden_by_moderation = false
 FROM target
 WHERE r.post_id = target.post_id
   AND r.reply_id = target.reply_id
-RETURNING target.old_state, r.parent_reply_id;
+RETURNING target.old_state, target.was_hidden, r.parent_reply_id;
 
 -- One page of a thread (PST-THR-002): top-level replies when parent_reply_id
 -- is NULL, else the sub-replies of that reply. The page starts after the
 -- `after` position, or at the `from` position (PST-THR-009). The caller asks
--- for one row more than the page size.
+-- for one row more than the page size. author_suspended marks a reply that
+-- shows as PST-THR-004 says to everyone (MOD-USR-004).
 -- name: ListHubPostReplies :many
 SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
     r.author_hub_user_did, r.author_handle,
     r.author_country_shard_id, r.body, r.revision, r.state, r.child_count,
-    r.child_row_count, r.created_at
+    r.child_row_count, r.created_at, r.hidden_by_moderation,
+    EXISTS (
+        SELECT 1 FROM vetchium.hub_suspended_accounts AS s
+        WHERE s.hub_user_did = r.author_hub_user_did
+          AND s.country_shard_id = r.country_shard_id AND s.suspended
+    )::boolean AS author_suspended
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
   AND (
@@ -399,7 +439,12 @@ LIMIT sqlc.arg(page_limit);
 SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
     r.author_hub_user_did, r.author_handle,
     r.author_country_shard_id, r.body, r.revision, r.state, r.child_count,
-    r.child_row_count, r.created_at
+    r.child_row_count, r.created_at, r.hidden_by_moderation,
+    EXISTS (
+        SELECT 1 FROM vetchium.hub_suspended_accounts AS s
+        WHERE s.hub_user_did = r.author_hub_user_did
+          AND s.country_shard_id = r.country_shard_id AND s.suspended
+    )::boolean AS author_suspended
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
   AND (
@@ -424,17 +469,24 @@ LIMIT sqlc.arg(page_limit);
 -- name: ListHubPostSubReplies :many
 SELECT s.reply_id, s.parent_reply_id, s.reply_to_handle,
     s.author_hub_user_did, s.author_handle, s.author_country_shard_id, s.body,
-    s.revision, s.state, s.child_count, s.child_row_count, s.created_at
+    s.revision, s.state, s.child_count, s.child_row_count, s.created_at,
+    s.hidden_by_moderation, false::boolean AS author_suspended
 FROM unnest(sqlc.arg(parent_reply_ids)::text[]) AS p(id)
 CROSS JOIN LATERAL (
     -- One bounded read of hub_post_replies_children_idx per parent.
     SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
         r.author_hub_user_did, r.author_handle, r.author_country_shard_id,
         r.body,
-        r.revision, r.state, r.child_count, r.child_row_count, r.created_at
+        r.revision, r.state, r.child_count, r.child_row_count, r.created_at,
+        r.hidden_by_moderation
     FROM vetchium.hub_post_replies AS r
     WHERE r.post_id = sqlc.arg(post_id)
       AND r.parent_reply_id = p.id
+      -- A reply an administrator hid is its author's alone (MOD-PST-005).
+      AND (
+            NOT r.hidden_by_moderation
+            OR r.author_hub_user_did = sqlc.arg(viewer_hub_user_did)
+        )
       AND (
             r.state = 'live'
             OR (
@@ -446,6 +498,11 @@ CROSS JOIN LATERAL (
                 )
             )
         )
+      AND NOT EXISTS (
+          SELECT 1 FROM vetchium.hub_suspended_accounts AS a
+          WHERE a.hub_user_did = r.author_hub_user_did
+            AND a.country_shard_id = r.country_shard_id AND a.suspended
+      )
     ORDER BY r.created_at ASC, r.reply_id ASC
     LIMIT sqlc.arg(per_parent)::integer
 ) AS s
@@ -459,17 +516,24 @@ ORDER BY s.parent_reply_id, s.created_at ASC, s.reply_id ASC;
 -- name: ListHubPostNewestSubReplies :many
 SELECT s.reply_id, s.parent_reply_id, s.reply_to_handle,
     s.author_hub_user_did, s.author_handle, s.author_country_shard_id, s.body,
-    s.revision, s.state, s.child_count, s.child_row_count, s.created_at
+    s.revision, s.state, s.child_count, s.child_row_count, s.created_at,
+    s.hidden_by_moderation, false::boolean AS author_suspended
 FROM unnest(sqlc.arg(parent_reply_ids)::text[]) AS p(id)
 CROSS JOIN LATERAL (
     -- One bounded read of hub_post_replies_children_idx per parent.
     SELECT r.reply_id, r.parent_reply_id, r.reply_to_handle,
         r.author_hub_user_did, r.author_handle, r.author_country_shard_id,
         r.body,
-        r.revision, r.state, r.child_count, r.child_row_count, r.created_at
+        r.revision, r.state, r.child_count, r.child_row_count, r.created_at,
+        r.hidden_by_moderation
     FROM vetchium.hub_post_replies AS r
     WHERE r.post_id = sqlc.arg(post_id)
       AND r.parent_reply_id = p.id
+      -- A reply an administrator hid is its author's alone (MOD-PST-005).
+      AND (
+            NOT r.hidden_by_moderation
+            OR r.author_hub_user_did = sqlc.arg(viewer_hub_user_did)
+        )
       AND (
             r.state = 'live'
             OR (
@@ -481,6 +545,11 @@ CROSS JOIN LATERAL (
                 )
             )
         )
+      AND NOT EXISTS (
+          SELECT 1 FROM vetchium.hub_suspended_accounts AS a
+          WHERE a.hub_user_did = r.author_hub_user_did
+            AND a.country_shard_id = r.country_shard_id AND a.suspended
+      )
     ORDER BY r.created_at DESC, r.reply_id DESC
     LIMIT sqlc.arg(per_parent)::integer
 ) AS s
@@ -489,7 +558,12 @@ ORDER BY s.parent_reply_id, s.created_at DESC, s.reply_id DESC;
 -- name: GetHubPostReply :one
 SELECT r.reply_id, r.parent_reply_id, r.author_hub_user_did, r.author_handle,
     r.author_country_shard_id, r.body, r.revision, r.state, r.child_count,
-    r.child_row_count, r.created_at
+    r.child_row_count, r.created_at, r.hidden_by_moderation,
+    EXISTS (
+        SELECT 1 FROM vetchium.hub_suspended_accounts AS s
+        WHERE s.hub_user_did = r.author_hub_user_did
+          AND s.country_shard_id = r.country_shard_id AND s.suspended
+    )::boolean AS author_suspended
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
   AND r.reply_id = sqlc.arg(reply_id);

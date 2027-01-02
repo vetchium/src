@@ -14,12 +14,16 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import type { ReportTarget } from "typespec/hub/moderation/moderation";
 import { isBody, MaxBodyLength } from "typespec/hub/posts/posts";
 import type { Reply } from "typespec/hub/posts/replies";
 import type { ProfileCard } from "typespec/hub/profile/cards";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
 import { DotList } from "../../components/common/DotList";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
+import { ModerationLabel } from "../moderation/ModerationLabel";
+import { ReportDialog } from "../moderation/ReportDialog";
+import { replyReportTarget } from "../moderation/targets";
 import { nameOf } from "./names";
 import { QuietLink } from "./QuietLink";
 import {
@@ -101,20 +105,24 @@ function EditReplyForm({
   );
 }
 
-/** Edit, Hide, Unhide, and Remove, for the post page (PST-UI-005). */
+/** Edit, Hide, Unhide, and Remove for the post page (PST-UI-005), and Report
+ * on another user's reply (MOD-UI-001). */
 function ReplyMenu({
   reply,
   items,
+  reportTarget,
   onEdit,
 }: {
   reply: Reply;
   items: { key: string; label: string; danger?: boolean }[];
+  reportTarget: ReportTarget | undefined;
   onEdit: () => void;
 }) {
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
   const remove = useRemoveReplyMutation();
   const hide = useHideReplyMutation();
+  const [reporting, setReporting] = useState(false);
   return (
     <>
       <Dropdown
@@ -123,6 +131,7 @@ function ReplyMenu({
           items,
           onClick: ({ key }) => {
             if (key === "edit") onEdit();
+            if (key === "report") setReporting(true);
             if (key === "remove") {
               modal.confirm({
                 title: t("posts.thread.removeTitle"),
@@ -157,6 +166,12 @@ function ReplyMenu({
         />
       </Dropdown>
       <APIErrorAlert error={remove.error ?? hide.error} />
+      {reporting && reportTarget ? (
+        <ReportDialog
+          target={reportTarget}
+          onClose={() => setReporting(false)}
+        />
+      ) : null}
     </>
   );
 }
@@ -217,18 +232,27 @@ export function ReplyItem({
   const placeholder = reply.state === "placeholder";
   const own = ctx.viewer !== undefined && ctx.viewer === reply.author_handle;
   const name = nameOf(cards, reply.author_handle);
+  // A reply an administrator hid takes only Remove (MOD-PST-007).
+  const moderated = reply.moderation !== undefined;
   // Edit controls show only inside the 30-minute window (PST-UI-005).
   const editable =
-    manage && own && !placeholder && insideEditWindow(reply.created_at);
+    manage &&
+    own &&
+    !placeholder &&
+    !moderated &&
+    insideEditWindow(reply.created_at);
   // A block freezes the blocked user's replies on the owner's post and below
   // the blocker's replies (PST-REL-003, PST-UI-012).
   const frozen = ctx.blockedByOwner || parentBlocked;
   const canEdit = editable && !frozen;
-  const canHide = manage && ctx.isPostOwner && reply.state === "live";
-  const canUnhide = manage && ctx.isPostOwner && reply.state === "hidden";
+  const canHide =
+    manage && ctx.isPostOwner && !moderated && reply.state === "live";
+  const canUnhide =
+    manage && ctx.isPostOwner && !moderated && reply.state === "hidden";
   const replyBlocked =
     ctx.blockedByOwner || reply.blocked_by_author || parentBlocked;
-  const mayAnswer = ctx.canReply && reply.state === "live";
+  const mayAnswer = ctx.canReply && !moderated && reply.state === "live";
+  const reportTarget = replyReportTarget(reply, ctx.owner, ctx.viewer);
   // The line above the thread already says the post owner blocked the viewer;
   // a reply says it only for its own author's block, and for Edit below a
   // blocker's reply. A block by the author above hides Reply without text
@@ -242,6 +266,9 @@ export function ReplyItem({
     ...(canUnhide ? [{ key: "unhide", label: t("posts.thread.unhide") }] : []),
     ...(manage && own && !placeholder
       ? [{ key: "remove", label: t("posts.remove.button"), danger: true }]
+      : []),
+    ...(reportTarget
+      ? [{ key: "report", label: t("moderation.report.action") }]
       : []),
   ];
   const parentID = top ? reply.reply_id : reply.parent_reply_id;
@@ -314,6 +341,12 @@ export function ReplyItem({
                         })}
                   </Typography.Text>
                 ) : null}
+                {reply.moderation ? (
+                  <ModerationLabel
+                    reasonCode={reply.moderation.reason_code}
+                    authorText={reply.moderation.author_text}
+                  />
+                ) : null}
                 {editing ? (
                   <EditReplyForm
                     reply={reply}
@@ -356,6 +389,7 @@ export function ReplyItem({
                     <ReplyMenu
                       reply={reply}
                       items={menuItems}
+                      reportTarget={reportTarget}
                       onEdit={() => setEditing(true)}
                     />
                   ) : null}

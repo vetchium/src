@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useImageRenewal } from "@vetchium/portal-ui/articles";
 import { Flex, Typography, theme } from "antd";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -7,7 +8,6 @@ import type { ArticleCard } from "typespec/hub/posts/article_card";
 import { DotList } from "../../components/common/DotList";
 import { postsQueryKey } from "../posts/queries";
 import { ArticleMarkdown } from "./ArticleMarkdown";
-import { useImageRenewal } from "./imageRenewal";
 
 /**
  * The title, excerpt, and reading time of an Article inside a post card or an

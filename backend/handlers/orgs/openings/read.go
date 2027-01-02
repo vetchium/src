@@ -184,6 +184,8 @@ func ListOpenings(s *orgsruntime.Server) http.HandlerFunc {
 				State:         openings.OpeningState(row.OpeningState),
 				UpdatedAt:     row.UpdatedAt.Time.UTC(),
 				ExpiresAt:     dbvalue.TimePtr(row.ExpiresAt),
+				Hidden:        row.Hidden,
+				Deleted:       row.Deleted,
 			}
 			if row.Title.Valid {
 				item.Title = &row.Title.String

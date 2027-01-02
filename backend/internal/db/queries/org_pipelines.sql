@@ -185,6 +185,7 @@ SELECT (SELECT count(*) FROM deleted) AS deleted_rows,
 -- stage's interviews (HP-FRM-002).
 -- name: GetOrgOpeningPipeline :one
 SELECT o.opening_number, o.version, o.opening_state,
+    (o.moderation_hidden_at IS NOT NULL)::boolean AS frozen,
     COALESCE((
         SELECT jsonb_agg(jsonb_build_object(
             'id', s.org_opening_stage_id, 'name', s.name,
@@ -255,6 +256,8 @@ WITH input AS (
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.opening_number = sqlc.arg(opening_number)::integer
       AND o.version = sqlc.arg(version)::integer
+      -- Hiring on a hidden Opening is frozen (MOD-OPN-003).
+      AND o.moderation_hidden_at IS NULL
       AND o.opening_state IN ('draft', 'published', 'paused')
       AND cardinality(unknown.positions) = 0
       AND cardinality(in_use.ids) = 0

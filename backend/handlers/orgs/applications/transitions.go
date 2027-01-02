@@ -114,6 +114,15 @@ func (t transition) run(
 				return handlerauth.Failure[applications.ApplicationDetail](
 					orgsproblem.PermissionRequiredError)
 			}
+			hidden, err := q.IsOrgApplicationOpeningHidden(
+				ctx, locked.OrgApplicationID)
+			if err != nil {
+				return result{}, nil, err
+			}
+			if hidden {
+				return handlerauth.Failure[applications.ApplicationDetail](
+					orgsproblem.OpeningHiddenError)
+			}
 			if locked.Version != int32(t.version) {
 				return handlerauth.Failure[applications.ApplicationDetail](
 					orgsproblem.ApplicationVersionConflictError)

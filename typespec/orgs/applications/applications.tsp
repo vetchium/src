@@ -12,6 +12,7 @@ import "../../problem/common.tsp";
 import "../../problem/details.tsp";
 import "../../problem/orgs/applications.tsp";
 import "../../problem/orgs/authentication.tsp";
+import "../../problem/orgs/openings.tsp";
 import "../../problem/orgs/suspension.tsp";
 import "../hiring/pipelines.tsp";
 import "../hiring/vocabulary.tsp";
@@ -283,7 +284,8 @@ scalar StageStatus extends string;
     "background_check_consent_declined",
     "background_check_result_recorded",
     "routed",
-    "removed"
+    "removed",
+    "offer_deadline_moved"
   ]
 )
 scalar ApplicationHistoryAction extends string;
@@ -294,7 +296,7 @@ scalar ApplicationHistoryAction extends string;
  */
 @TypeSpec.OpenAPI.extension(
   "x-vetchium-known-values",
-  #["applicant", "org_user", "provider", "system"]
+  #["applicant", "org_user", "provider", "system", "admin"]
 )
 scalar ApplicationActorKind extends string;
 
@@ -916,7 +918,8 @@ alias ApplicationWriteErrors =
   | Vetchium.Problem.OrgPermissionRequiredErrorResponse
   | Vetchium.Problem.IdempotencyKeyConflictErrorResponse
   | Vetchium.Problem.OrgApplicationVersionConflictErrorResponse
-  | Vetchium.Problem.OrgApplicationStateConflictErrorResponse;
+  | Vetchium.Problem.OrgApplicationStateConflictErrorResponse
+  | Vetchium.Problem.OrgOpeningHiddenErrorResponse;
 
 /**
  * An interview write also refuses an unknown interview number, and an action

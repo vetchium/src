@@ -24,9 +24,10 @@ func Delete(s *hubruntime.Server) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		identity, _ := middleware.HubIdentityFromContext(ctx)
-		ok := onArticle(
+		ok := onLocked(
 			s, w, r, identity.CountryShardID, identity.UserDID,
 			request.ArticleID, "delete article",
+			lockAnyArticle,
 			func(q *sqlc.Queries, l locked) (problem.Body, error) {
 				// The references end first, so that their images are marked
 				// unused.

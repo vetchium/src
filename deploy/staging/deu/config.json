@@ -33,6 +33,7 @@
     "expireOrgEngagementsTimer": "5m",
     "expireApplicationOffersTimer": "5m",
     "retainApplicationsTimer": "1h",
+    "withdrawSuspendedApplicationsTimer": "1m",
     "retainOrgContactsTimer": "1h",
     "expireChatRequestsTimer": "1h",
     "refreshHubApplicationsTimer": "5m",
@@ -182,7 +183,8 @@
   },
   "retention": {
     "auditEvents": "8760h",
-    "federationHistory": "8760h"
+    "federationHistory": "8760h",
+    "moderationRecords": "8760h"
   },
   "marketplace": {
     "deletedPartyConversationRetention": "8760h",

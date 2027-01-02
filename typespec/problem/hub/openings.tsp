@@ -53,3 +53,14 @@ alias HubIdealJobMissingErrorResponse = Response<
   422,
   typeof HubIdealJobMissingError
 >;
+
+const HubOpeningHiddenError = #{
+  type: "vetchium-problem-details/hub-opening-hidden",
+  title: "Opening hidden",
+  status: 409,
+  detail: "Vetchium hid this Opening, so you can only withdraw",
+};
+alias HubOpeningHiddenErrorResponse = Response<
+  409,
+  typeof HubOpeningHiddenError
+>;

@@ -728,7 +728,11 @@ export function OpeningDetailPage() {
                     {t(`openings.historyActions.${entry.action}`, {
                       defaultValue: entry.action,
                     })}{" "}
-                    · {entry.actor_email ?? t("openings.systemActor")}
+                    ·{" "}
+                    {entry.actor_email ??
+                      t(`applications.history.actors.${entry.actor}`, {
+                        defaultValue: entry.actor,
+                      })}
                     {entry.request_kind
                       ? ` · ${t(`openings.requestKinds.${entry.request_kind}`, { defaultValue: entry.request_kind })}`
                       : ""}

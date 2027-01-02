@@ -249,7 +249,35 @@ SELECT operation_id, command_id, kind, target_authority, aggregate_id,
 FROM vetchium.federation_operations
 WHERE state = 'pending' AND target_authority = 'tenant'
   AND next_attempt_at <= now() AND expires_at > now()
-  AND country_shard_id = sqlc.arg(country_shard_id)
+  AND federation_operations.country_shard_id = sqlc.arg(country_shard_id)
+  -- A suspended user's pending commands wait: they run after a reinstatement
+  -- or expire (MOD-USR-001). A withdrawal is how the system ends the user's
+  -- Applications, so it still runs (MOD-USR-005).
+  AND NOT (
+      kind <> 'hub-withdraw'
+      AND EXISTS (
+          SELECT 1 FROM vetchium.hub_users AS u
+          -- CASE casts only the ids that are a Hub user's DID.
+          WHERE u.hub_user_did = CASE
+                    WHEN federation_operations.owner_principal_type = 'hub_user'
+                    THEN federation_operations.owner_principal_id::uuid
+                END
+            AND u.country_shard_id = federation_operations.country_shard_id
+            AND u.hub_user_state = 'disabled'
+      )
+  )
+  -- So do the commands of the users of an Org that Vetchium suspended
+  -- (MOD-ORG-001). A lost domain holds none.
+  AND NOT EXISTS (
+      SELECT 1 FROM vetchium.org_users AS u
+      JOIN vetchium.orgs AS o ON o.org_did = u.org_did
+      WHERE u.org_user_id = CASE
+                WHEN federation_operations.owner_principal_type = 'org_user'
+                THEN federation_operations.owner_principal_id::uuid
+            END
+        AND u.country_shard_id = federation_operations.country_shard_id
+        AND o.org_state = 'admin_suspended'
+  )
 ORDER BY next_attempt_at, created_at, operation_id
 LIMIT sqlc.arg(batch_size);
 

@@ -77,6 +77,12 @@
   }
 }
 
+/* A link in reviewed words, which cannot be followed (MOD-UI-008). */
+.inactive-link {
+  text-decoration: underline dotted;
+  cursor: help;
+}
+
 /* Read by screen readers, not shown: text that replaces a visual cue. */
 .visually-hidden {
   position: absolute;

@@ -49,6 +49,8 @@ WITH actor AS (
     WHERE o.org_did = sqlc.arg(org_did)
       AND o.opening_number = sqlc.arg(opening_number)::integer
       AND o.version = sqlc.arg(version)::integer
+      -- Hiring on a hidden Opening is frozen (MOD-OPN-003).
+      AND o.moderation_hidden_at IS NULL
       AND actor.can_manage
       AND (
           (sqlc.arg(kind)::text = 'publish' AND o.opening_state = 'draft')
@@ -274,6 +276,8 @@ WITH pending AS (
       AND o.org_did = sqlc.arg(org_did)
       AND o.opening_number = sqlc.arg(opening_number)::integer
       AND o.version = sqlc.arg(version)::integer
+      -- Hiring on a hidden Opening is frozen (MOD-OPN-003).
+      AND o.moderation_hidden_at IS NULL
       AND EXISTS (
           SELECT 1 FROM vetchium.org_effective_permissions AS ep
           WHERE ep.org_user_id = sqlc.arg(actor_id)
@@ -429,6 +433,8 @@ WITH pending AS (
       AND o.org_did = sqlc.arg(org_did)
       AND o.opening_number = sqlc.arg(opening_number)::integer
       AND o.version = sqlc.arg(version)::integer
+      -- Hiring on a hidden Opening is frozen (MOD-OPN-003).
+      AND o.moderation_hidden_at IS NULL
       AND o.opening_state IN ('draft', 'published', 'paused')
       AND (EXISTS (SELECT 1 FROM vetchium.org_opening_requests AS requester
               WHERE requester.org_opening_id = o.org_opening_id

@@ -150,7 +150,7 @@ export function LatestReplies({
           {t("posts.thread.loadMoreReplies")}{" "}
         </NewTabLink>
       ) : null}
-      {note ? (
+      {note?.text ? (
         <Typography.Text type="secondary">{note.text}</Typography.Text>
       ) : null}
       {note?.blocks ? null : (

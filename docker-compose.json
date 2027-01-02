@@ -505,6 +505,10 @@
         "target": "admin-api"
       },
       "depends_on": {
+        "seaweedfs-deu": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "db-seed-deu": {
           "condition": "service_completed_successfully",
           "required": true
@@ -542,6 +546,14 @@
         {
           "source": "admin_credential_key",
           "target": "/run/secrets/admin_credential_key"
+        },
+        {
+          "source": "seaweed_s3_deu_access_key",
+          "target": "/run/secrets/seaweed_s3_access_key"
+        },
+        {
+          "source": "seaweed_s3_deu_secret_key",
+          "target": "/run/secrets/seaweed_s3_secret_key"
         }
       ],
       "security_opt": ["no-new-privileges:true"]
@@ -553,6 +565,10 @@
         "target": "admin-api"
       },
       "depends_on": {
+        "seaweedfs-ind1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "db-seed-ind1": {
           "condition": "service_completed_successfully",
           "required": true
@@ -590,6 +606,14 @@
         {
           "source": "admin_credential_key",
           "target": "/run/secrets/admin_credential_key"
+        },
+        {
+          "source": "seaweed_s3_ind1_access_key",
+          "target": "/run/secrets/seaweed_s3_access_key"
+        },
+        {
+          "source": "seaweed_s3_ind1_secret_key",
+          "target": "/run/secrets/seaweed_s3_secret_key"
         }
       ],
       "security_opt": ["no-new-privileges:true"]
@@ -601,6 +625,10 @@
         "target": "admin-api"
       },
       "depends_on": {
+        "seaweedfs-sgp": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "db-seed-sgp": {
           "condition": "service_completed_successfully",
           "required": true
@@ -638,6 +666,14 @@
         {
           "source": "admin_credential_key",
           "target": "/run/secrets/admin_credential_key"
+        },
+        {
+          "source": "seaweed_s3_sgp_access_key",
+          "target": "/run/secrets/seaweed_s3_access_key"
+        },
+        {
+          "source": "seaweed_s3_sgp_secret_key",
+          "target": "/run/secrets/seaweed_s3_secret_key"
         }
       ],
       "security_opt": ["no-new-privileges:true"]
@@ -649,6 +685,10 @@
         "target": "admin-api"
       },
       "depends_on": {
+        "seaweedfs-usa1": {
+          "condition": "service_healthy",
+          "required": true
+        },
         "db-seed-usa1": {
           "condition": "service_completed_successfully",
           "required": true
@@ -686,6 +726,14 @@
         {
           "source": "admin_credential_key",
           "target": "/run/secrets/admin_credential_key"
+        },
+        {
+          "source": "seaweed_s3_usa1_access_key",
+          "target": "/run/secrets/seaweed_s3_access_key"
+        },
+        {
+          "source": "seaweed_s3_usa1_secret_key",
+          "target": "/run/secrets/seaweed_s3_secret_key"
         }
       ],
       "security_opt": ["no-new-privileges:true"]
@@ -696,7 +744,8 @@
         "dockerfile": "admin-ui/Dockerfile"
       },
       "environment": {
-        "VETCHIUM_DEFAULT_LANGUAGE": "${ADMIN_UI_DEU_DEFAULT_LANGUAGE:-de-DE}"
+        "VETCHIUM_DEFAULT_LANGUAGE": "${ADMIN_UI_DEU_DEFAULT_LANGUAGE:-de-DE}",
+        "VETCHIUM_MEDIA_ORIGIN": "http://media.deu.localhost"
       },
       "networks": {
         "deu_ingress": null
@@ -710,7 +759,8 @@
         "dockerfile": "admin-ui/Dockerfile"
       },
       "environment": {
-        "VETCHIUM_DEFAULT_LANGUAGE": "${ADMIN_UI_IND1_DEFAULT_LANGUAGE:-en-US}"
+        "VETCHIUM_DEFAULT_LANGUAGE": "${ADMIN_UI_IND1_DEFAULT_LANGUAGE:-en-US}",
+        "VETCHIUM_MEDIA_ORIGIN": "http://media.ind1.localhost"
       },
       "networks": {
         "ind1_ingress": null
@@ -724,7 +774,8 @@
         "dockerfile": "admin-ui/Dockerfile"
       },
       "environment": {
-        "VETCHIUM_DEFAULT_LANGUAGE": "${ADMIN_UI_SGP_DEFAULT_LANGUAGE:-en-US}"
+        "VETCHIUM_DEFAULT_LANGUAGE": "${ADMIN_UI_SGP_DEFAULT_LANGUAGE:-en-US}",
+        "VETCHIUM_MEDIA_ORIGIN": "http://media.sgp.localhost"
       },
       "networks": {
         "sgp_ingress": null
@@ -738,7 +789,8 @@
         "dockerfile": "admin-ui/Dockerfile"
       },
       "environment": {
-        "VETCHIUM_DEFAULT_LANGUAGE": "${ADMIN_UI_USA1_DEFAULT_LANGUAGE:-en-US}"
+        "VETCHIUM_DEFAULT_LANGUAGE": "${ADMIN_UI_USA1_DEFAULT_LANGUAGE:-en-US}",
+        "VETCHIUM_MEDIA_ORIGIN": "http://media.usa1.localhost"
       },
       "networks": {
         "usa1_ingress": null

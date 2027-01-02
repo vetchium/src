@@ -139,7 +139,8 @@ WITH target AS (
     WHERE p.post_id = sqlc.arg(post_id)
       AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
       AND p.kind NOT IN ('repeat', 'article')
-      AND p.state = 'live'
+      -- The author can remove a hidden post (MOD-PST-007).
+      AND p.state IN ('live', 'hidden')
     FOR NO KEY UPDATE
 ), removed AS (
     UPDATE vetchium.hub_posts AS p
@@ -205,11 +206,13 @@ SELECT p.post_id, p.kind, p.body, p.allow_replies, p.tag_oids,
     COALESCE(c.repeat_count, 0)::integer AS repeat_count, p.revision, p.version,
     p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
-    p.quote_owner_country_shard_id, p.quote_target_id
+    p.quote_owner_country_shard_id, p.quote_target_id, p.state
 FROM vetchium.hub_posts AS p
 LEFT JOIN vetchium.hub_post_counters AS c ON c.post_id = p.post_id
 WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
-  AND p.state = 'live'
+  -- include_hidden is set only for the author (MOD-PST-006).
+  AND p.state IN ('live', 'hidden')
+  AND (p.state = 'live' OR sqlc.arg(include_hidden)::boolean)
   AND (
         sqlc.narg(before_created_at)::timestamptz IS NULL
         OR (p.created_at, p.post_id) < (
@@ -229,11 +232,12 @@ SELECT p.post_id, p.kind, p.body, p.allow_replies, p.tag_oids,
     COALESCE(c.repeat_count, 0)::integer AS repeat_count, p.revision, p.version,
     p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
-    p.quote_owner_country_shard_id, p.quote_target_id
+    p.quote_owner_country_shard_id, p.quote_target_id, p.state
 FROM vetchium.hub_posts AS p
 LEFT JOIN vetchium.hub_post_counters AS c ON c.post_id = p.post_id
 WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
-  AND p.state = 'live'
+  AND p.state IN ('live', 'hidden')
+  AND (p.state = 'live' OR sqlc.arg(include_hidden)::boolean)
   AND p.kind = 'article'
   AND (
         sqlc.narg(before_created_at)::timestamptz IS NULL
@@ -252,13 +256,21 @@ SELECT p.post_id, p.kind, p.body, p.allow_replies, p.tag_oids,
     COALESCE(c.repeat_count, 0)::integer AS repeat_count, p.revision, p.version,
     p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
-    p.quote_owner_country_shard_id, p.quote_target_id
+    p.quote_owner_country_shard_id, p.quote_target_id, p.state
 FROM vetchium.hub_posts AS p
 LEFT JOIN vetchium.hub_post_counters AS c ON c.post_id = p.post_id
 WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.post_id = ANY(sqlc.arg(post_ids)::text[])
   AND p.kind <> 'repeat'
-  AND p.state = 'live';
+  AND p.state IN ('live', 'hidden')
+  AND (p.state = 'live' OR sqlc.arg(include_hidden)::boolean)
+  -- A thread read has no card read to leave a suspended owner's post out
+  -- (MOD-USR-003).
+  AND EXISTS (
+      SELECT 1 FROM vetchium.hub_users AS u
+      WHERE u.hub_user_did = p.author_hub_user_did
+        AND u.hub_user_state = 'active'
+  );
 
 -- Card fields of one active user (PST-POS-009). The picture is the active
 -- object; the caller signs its URL.
@@ -297,12 +309,25 @@ SELECT p.post_id, p.author_hub_user_did, p.kind, p.body, p.allow_replies,
     COALESCE(c.repeat_count, 0)::integer AS repeat_count, p.revision,
     p.version, p.created_at, p.edited_at, p.quote_target_type,
     p.quote_owner_principal_type, p.quote_owner_did, p.quote_owner_address,
-    p.quote_owner_country_shard_id, p.quote_target_id
+    p.quote_owner_country_shard_id, p.quote_target_id, p.state
 FROM vetchium.hub_posts AS p
 LEFT JOIN vetchium.hub_post_counters AS c ON c.post_id = p.post_id
 WHERE p.post_id = ANY(sqlc.arg(post_ids)::text[])
   AND p.kind <> 'repeat'
-  AND p.state = 'live';
+  -- A hidden post only of the viewer who wrote it (MOD-PST-006). NULL for a
+  -- read that no author gets hidden words through, such as an embed.
+  AND p.state IN ('live', 'hidden')
+  AND (p.state = 'live'
+       OR p.author_hub_user_did = sqlc.narg(viewer_hub_user_did)::uuid);
+
+-- The users this tenant homes, whether or not their account is active: a
+-- suspended author is missing here and must not be looked for elsewhere
+-- (MOD-USR-003).
+-- name: GetHomedHubUserDIDs :many
+SELECT hub_user_did
+FROM vetchium.hub_users
+WHERE hub_user_did = ANY(sqlc.arg(hub_user_dids)::uuid[])
+  AND hub_user_state <> 'provisioning';
 
 -- Card fields of the active users this tenant homes, by DID (PST-POS-009).
 -- name: GetHubCardsByDIDs :many

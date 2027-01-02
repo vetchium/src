@@ -137,10 +137,9 @@ test("Timeline to the Article, and a reply's time to its reply link (ART-UI-001)
   ).toBeVisible();
   await expect(page.getByText(end)).toBeVisible();
   await expect(page.getByText(/^Updated /)).toHaveCount(0);
-  // A reader has no owner's menu.
-  await expect(page.getByRole("button", { name: "Post actions" })).toHaveCount(
-    0,
-  );
+  // A reader has none of the owner's actions.
+  await expectMenuItem(page, "Post actions", "Edit", false);
+  await expectMenuItem(page, "Post actions", "Report", true);
 
   const words = `A reply ${randomUUID()}`;
   await page.getByLabel("Reply to Article Author").fill(words);

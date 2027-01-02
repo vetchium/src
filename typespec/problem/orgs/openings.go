@@ -92,3 +92,10 @@ func OpeningsQuotaExceededError(quota, count int32) OpeningsQuotaExceededDetails
 		Count: count,
 	}
 }
+
+var OpeningHiddenError = problem.Details{
+	Type:   "vetchium-problem-details/org-opening-hidden",
+	Title:  "Org Opening hidden",
+	Status: 409,
+	Detail: "Vetchium hid this Opening, so hiring on it is frozen",
+}

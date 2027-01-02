@@ -12,6 +12,7 @@
     "format": "biome check --write --config-path=../biome.json .",
     "format:check": "biome check --config-path=../biome.json .",
     "preview": "vite preview",
+    "test": "node --experimental-strip-types --test 'src/**/*.test.ts'",
     "typecheck": "tsc -b"
   },
   "dependencies": {
@@ -20,12 +21,22 @@
     "@vetchium/portal-ui": "file:../portal-ui",
     "antd": "6.6.0",
     "i18next": "26.3.6",
+    "iso-3166": "4.4.0",
+    "katex": "0.18.11",
+    "mermaid": "12.4.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-i18next": "17.0.11",
     "react-markdown": "10.1.0",
     "react-router": "8.5.3",
+    "rehype-highlight": "7.0.2",
+    "rehype-katex": "7.0.1",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
     "typespec": "file:../typespec"
+  },
+  "overrides": {
+    "katex": "$katex"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.8",

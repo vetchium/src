@@ -42,6 +42,8 @@ export interface ActivityStatementItem {
   fact: BillableFactKind;
   opening_number: OpeningNumber;
   opening_title: string;
+  /** Vetchium deleted the Opening (MOD-OPN-007). */
+  opening_deleted?: boolean;
   application_number: ApplicationNumber;
   applicant_display_name: string;
   corrected: boolean;

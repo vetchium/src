@@ -110,6 +110,7 @@ type Workers struct {
 	ExpireOrgEngagementsTimer          time.Duration
 	ExpireApplicationOffersTimer       time.Duration
 	RetainApplicationsTimer            time.Duration
+	WithdrawSuspendedApplicationsTimer time.Duration
 	RetainOrgContactsTimer             time.Duration
 	ExpireChatRequestsTimer            time.Duration
 	RefreshHubApplicationsTimer        time.Duration
@@ -206,6 +207,9 @@ type Retention struct {
 	// FederationHistory covers delivered outbox rows, received-event
 	// receipts and watermarks, and failed outbox rows.
 	FederationHistory time.Duration
+	// ModerationRecords is how long a closed moderation case is kept after its
+	// last activity (MOD-RET-001). Rows, not partitions, are deleted.
+	ModerationRecords time.Duration
 }
 
 type Marketplace struct {
@@ -310,6 +314,7 @@ type fileConfig struct {
 type fileRetention struct {
 	AuditEvents       string `json:"auditEvents"`
 	FederationHistory string `json:"federationHistory"`
+	ModerationRecords string `json:"moderationRecords"`
 }
 
 type fileMarketplace struct {
@@ -382,6 +387,7 @@ type fileWorkers struct {
 	ExpireOrgEngagementsTimer          string `json:"expireOrgEngagementsTimer"`
 	ExpireApplicationOffersTimer       string `json:"expireApplicationOffersTimer"`
 	RetainApplicationsTimer            string `json:"retainApplicationsTimer"`
+	WithdrawSuspendedApplicationsTimer string `json:"withdrawSuspendedApplicationsTimer"`
 	RetainOrgContactsTimer             string `json:"retainOrgContactsTimer"`
 	ExpireChatRequestsTimer            string `json:"expireChatRequestsTimer"`
 	RefreshHubApplicationsTimer        string `json:"refreshHubApplicationsTimer"`
@@ -868,6 +874,13 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
+	withdrawSuspendedTimer, err := positiveDuration(
+		"workers.withdrawSuspendedApplicationsTimer",
+		raw.Workers.WithdrawSuspendedApplicationsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
 	retainOrgContactsTimer, err := positiveDuration(
 		"workers.retainOrgContactsTimer", raw.Workers.RetainOrgContactsTimer,
 	)
@@ -1040,6 +1053,12 @@ func LoadFile(path string) (Config, error) {
 			"workers.federationEventMaxAge must not exceed half of "+
 				"retention.federationHistory"))
 	}
+	moderationRetention, err := positiveDuration(
+		"retention.moderationRecords", raw.Retention.ModerationRecords,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
 	orgWorkers, err := parseOrgWorkers(raw.Workers)
 	if err != nil {
 		return Config{}, configError(path, err)
@@ -1119,6 +1138,7 @@ func LoadFile(path string) (Config, error) {
 			ExpireOrgEngagementsTimer:          expireOrgEngagementsTimer,
 			ExpireApplicationOffersTimer:       expireApplicationOffersTimer,
 			RetainApplicationsTimer:            retainApplicationsTimer,
+			WithdrawSuspendedApplicationsTimer: withdrawSuspendedTimer,
 			RetainOrgContactsTimer:             retainOrgContactsTimer,
 			ExpireChatRequestsTimer:            expireChatRequestsTimer,
 			RefreshHubApplicationsTimer:        refreshHubApplicationsTimer,
@@ -1170,6 +1190,7 @@ func LoadFile(path string) (Config, error) {
 		Retention: Retention{
 			AuditEvents:       auditRetention,
 			FederationHistory: federationRetention,
+			ModerationRecords: moderationRetention,
 		},
 		AI:        aiConfig,
 		MCPServer: Server{},

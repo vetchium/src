@@ -110,6 +110,7 @@ model HubOfferResponseResult {
 alias HubOfferResponseRejections =
   | Vetchium.Problem.HubApplicationNotFoundErrorResponse
   | Vetchium.Problem.HubApplicationStateConflictErrorResponse
+  | Vetchium.Problem.HubOpeningHiddenErrorResponse
   | Vetchium.Problem.FederationInitiatorMismatchErrorResponse;
 
 /**
@@ -146,6 +147,7 @@ model HubInterviewResponseResult {
 alias HubInterviewResponseRejections =
   | Vetchium.Problem.HubApplicationNotFoundErrorResponse
   | Vetchium.Problem.HubApplicationStateConflictErrorResponse
+  | Vetchium.Problem.HubOpeningHiddenErrorResponse
   | Vetchium.Problem.FederationInitiatorMismatchErrorResponse;
 
 /**
@@ -176,6 +178,7 @@ model HubBackgroundCheckConsentResult {
 alias HubBackgroundCheckConsentRejections =
   | Vetchium.Problem.HubApplicationNotFoundErrorResponse
   | Vetchium.Problem.HubApplicationStateConflictErrorResponse
+  | Vetchium.Problem.HubOpeningHiddenErrorResponse
   | Vetchium.Problem.FederationInitiatorMismatchErrorResponse;
 
 /**
@@ -193,6 +196,10 @@ model HubApplicationChangedPayload {
   org_display_name: Vetchium.DisplayName;
   opening_number: Vetchium.Orgs.Openings.OpeningNumber;
   opening_title: string;
+
+  /** Vetchium deleted the Opening (MOD-OPN-007). Absent is false. */
+  opening_deleted?: boolean;
+
   application_number: Vetchium.Orgs.Applications.ApplicationNumber;
   status: Vetchium.Hub.Applications.ApplicationStatus;
   pending_actions: Vetchium.Hub.Applications.PendingActionKind[];

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 
 	adminruntime "backend/internal/admin"
 	adminauthn "backend/internal/admin/auth"
@@ -12,6 +14,7 @@ import (
 	dbsqlc "backend/internal/db/sqlc"
 	"backend/internal/metrics"
 	"backend/internal/middleware"
+	"backend/internal/objectstorage"
 	"backend/internal/routes"
 	"backend/internal/service"
 )
@@ -44,10 +47,30 @@ func run(log *slog.Logger, address string) error {
 	}
 	defer pool.Close()
 
+	accessKey, secretKey, err := cfg.ObjectStorage.Credentials()
+	if err != nil {
+		return err
+	}
+	// Only signs read links, which needs no request to object storage; the
+	// other processes create the buckets.
+	media, err := objectstorage.New(
+		cfg.ObjectStorage.PrivateBaseURL, cfg.ObjectStorage.MediaBaseURL,
+		accessKey, secretKey,
+	)
+	if err != nil {
+		return err
+	}
+	hubURL, err := url.Parse(cfg.HubAPIServer.PublicBaseURL)
+	if err != nil {
+		return fmt.Errorf("hubAPIServer.publicBaseURL: %w", err)
+	}
+
 	s := &adminruntime.Server{
 		Runtime:  apiserver.New(pool, log),
 		TenantID: cfg.TenantID,
 		Queries:  dbsqlc.New(pool),
+		Media:    media,
+		HubHost:  hubURL.Host,
 		SessionDurations: apiserver.SessionDurations{
 			Default: cfg.AdminAPIServer.SessionTTL,
 		},

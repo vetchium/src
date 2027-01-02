@@ -128,6 +128,10 @@ const (
 	RoutedAction ApplicationHistoryAction = "routed"
 
 	RemovedAction ApplicationHistoryAction = "removed"
+
+	// OfferDeadlineMovedAction is a restored Opening giving the applicant back
+	// the time the offer could not be answered (MOD-OPN-005).
+	OfferDeadlineMovedAction ApplicationHistoryAction = "offer_deadline_moved"
 )
 
 const (
@@ -404,6 +408,8 @@ const (
 	OrgUserActor   ApplicationActorKind = "org_user"
 	ProviderActor  ApplicationActorKind = "provider"
 	SystemActor    ApplicationActorKind = "system"
+	// AdminActor is a Vetchium administrator's moderation decision.
+	AdminActor ApplicationActorKind = "admin"
 )
 
 const (

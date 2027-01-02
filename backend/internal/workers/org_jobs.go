@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/vetchium/src/typespec/common"
+
 	"backend/internal/appconfig"
 	"backend/internal/db/sqlc"
 	"backend/internal/dbvalue"
@@ -55,6 +57,11 @@ type OrgEmailDelivery struct {
 	LeaseTTL    time.Duration
 	MaxAttempts int
 	Now         func() time.Time
+	// PublicBaseURL, Location, and Shards make the links of the Orgs portal
+	// that moderation notices carry.
+	PublicBaseURL string
+	Location      string
+	Shards        CountryShards
 }
 
 // OrgWork is everything the Org jobs need beyond the worker's own queries.
@@ -105,6 +112,15 @@ func (w *Worker) EnableOrgs(config appconfig.Workers, work OrgWork) {
 			run:      w.pruneOrgEphemeralData,
 		},
 	)
+	// A notice's email goes to either portal's outbox, so the job needs both
+	// portals' outbox keys.
+	if w.hubEmailDelivery != nil {
+		w.jobs = append(w.jobs, periodicJob{
+			name:     "queue-moderation-emails",
+			interval: config.DeliverHubEmailTimer,
+			run:      w.queueModerationEmails,
+		})
+	}
 }
 
 func (w *Worker) pruneOrgEphemeralData(ctx context.Context) error {
@@ -226,6 +242,13 @@ func (w *Worker) sendClaimedOrgEmail(
 			RecordName:   payload.RecordName,
 			RecordValue:  payload.RecordValue,
 			ReleaseAfter: payload.ReleaseAfter,
+			ModerationItem: common.ModerationTargetType(
+				payload.ModerationItem),
+			ModerationAction: payload.ModerationAction,
+			ReasonCode: common.ModerationReasonCode(
+				payload.ReasonCode),
+			AuthorText:    payload.AuthorText,
+			OpeningNumber: payload.OpeningNumber,
 		},
 	)
 	if err != nil {
@@ -320,6 +343,11 @@ func orgEmailKind(kind string, payload orgmail.Payload) (email.Kind, error) {
 			return "", fmt.Errorf("suspension email is incomplete")
 		}
 		return email.OrgSuspended, nil
+	case "moderation-decision":
+		if payload.ModerationItem == "" || payload.ModerationAction == "" {
+			return "", fmt.Errorf("moderation decision email is incomplete")
+		}
+		return email.OrgModerationDecision, nil
 	default:
 		return "", fmt.Errorf("unsupported Org email kind %q", kind)
 	}

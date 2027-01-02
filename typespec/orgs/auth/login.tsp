@@ -79,6 +79,7 @@ interface LoginOperations {
     | Vetchium.Problem.ValidationFailedErrorResponse
     | Vetchium.Problem.InvalidOrgCredentialsErrorResponse
     | Vetchium.Problem.OrgUserDisabledErrorResponse
+    | Vetchium.Problem.OrgAdminSuspendedErrorResponse
     | Vetchium.Problem.RateLimitExceededErrorResponse
     | Vetchium.Problem.InternalServerErrorResponse;
 

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="ta">
+  <body>
+    <p>Vetchium ஒரு மதிப்பாய்வு முடிவை எடுத்துள்ளது. உங்கள் நிறுவனத்தின் அனைத்து சூப்பர் நிர்வாகிகளுக்கும் இந்த மின்னஞ்சல் அனுப்பப்படுகிறது.</p>
+    <p>நிறுவனம்: {{.Domain}}<br>தொடர்புடையது: {{.ItemName}}{{if .OpeningNumber}}<br>வேலை வாய்ப்பு எண்: {{.OpeningNumber}}{{end}}<br>முடிவு: {{.ActionName}}{{if .ReasonCode}}<br>காரணம்: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}{{end}}</p>
+    {{- if .AuthorText}}
+    <p>Vetchium தெரிவிப்பது:</p>
+    <p style="white-space: pre-wrap">{{.AuthorText}}</p>
+    {{- end}}
+    {{- if .ActionURL}}
+    <p><a href="{{.ActionURL}}">வேலை வாய்ப்பைத் திறக்கவும்</a></p>
+    {{- end}}
+  </body>
+</html>

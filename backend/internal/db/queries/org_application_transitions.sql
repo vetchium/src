@@ -313,7 +313,10 @@ WITH subject AS (
     )
     SELECT gen_random_uuid(), subject.org_application_id,
         (sqlc.arg(action)::text)::vetchium.org_application_history_action,
-        'org_user', sqlc.arg(actor_id), subject.application_state,
+        (sqlc.arg(actor_kind)::text)::vetchium.org_application_actor_kind,
+        CASE WHEN sqlc.arg(actor_kind)::text = 'org_user'
+            THEN sqlc.arg(actor_id)::uuid END,
+        subject.application_state,
         subject.version, sqlc.narg(stage_id)::uuid,
         sqlc.narg(joined_on)::date, sqlc.narg(separated_on)::date,
         sqlc.narg(interview_number)::integer, clock_timestamp()
@@ -328,8 +331,11 @@ WITH subject AS (
         'org_application',
         subject.org_did::text || ':' || subject.opening_number::text || ':' ||
             subject.application_number::text,
-        'org_user', sqlc.arg(actor_id)::text, subject.org_did, 'orgs-api',
-        sqlc.arg(idempotency_key),
+        sqlc.arg(actor_kind)::text, sqlc.arg(actor_id)::uuid::text,
+        subject.org_did,
+        CASE WHEN sqlc.arg(actor_kind)::text = 'admin'
+            THEN 'admin-api' ELSE 'orgs-api' END,
+        sqlc.narg(idempotency_key),
         jsonb_strip_nulls(jsonb_build_object(
             'opening_number', subject.opening_number,
             'application_number', subject.application_number,

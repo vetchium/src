@@ -38,6 +38,15 @@ export function useUnpublishArticleMutation() {
   });
 }
 
+export function useDeleteArticleMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (articleID: string) =>
+      hubAPI.deleteArticle({ article_id: articleID }),
+    onSuccess: () => refreshArticleReaders(queryClient),
+  });
+}
+
 export const myArticlesQueryKey = ["hub", "my-articles"] as const;
 
 // The list changes with each save in the editor, so it is read again each time

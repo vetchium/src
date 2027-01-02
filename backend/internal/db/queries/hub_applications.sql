@@ -4,7 +4,7 @@
 INSERT INTO vetchium.hub_application_projections (
     projection_id, hub_user_did, org_did, org_domain, org_display_name,
     opening_number, opening_title, application_number, hub_status,
-    pending_actions, applied_at, last_activity_at
+    pending_actions, applied_at, last_activity_at, opening_deleted
 )
 VALUES (
     sqlc.arg(projection_id), sqlc.arg(hub_user_did), sqlc.arg(org_did),
@@ -12,7 +12,7 @@ VALUES (
     sqlc.arg(opening_number)::integer, sqlc.arg(opening_title),
     sqlc.arg(application_number)::integer, sqlc.arg(hub_status),
     sqlc.arg(pending_actions)::text[], sqlc.arg(applied_at),
-    sqlc.arg(last_activity_at)
+    sqlc.arg(last_activity_at), sqlc.arg(opening_deleted)
 )
 ON CONFLICT (hub_user_did, org_did, opening_number, application_number)
 DO UPDATE SET org_domain = EXCLUDED.org_domain,
@@ -20,12 +20,13 @@ DO UPDATE SET org_domain = EXCLUDED.org_domain,
     opening_title = EXCLUDED.opening_title, hub_status = EXCLUDED.hub_status,
     pending_actions = EXCLUDED.pending_actions,
     applied_at = EXCLUDED.applied_at,
+    opening_deleted = EXCLUDED.opening_deleted,
     last_activity_at = EXCLUDED.last_activity_at, updated_at = now();
 
 -- name: ListHubApplicationProjections :many
 SELECT projection_id, org_domain::text AS org_domain, org_display_name,
     opening_number, opening_title, application_number, hub_status,
-    pending_actions, applied_at, last_activity_at
+    pending_actions, applied_at, last_activity_at, opening_deleted
 FROM vetchium.hub_application_projections
 WHERE hub_user_did = sqlc.arg(hub_user_did)
   AND closed = sqlc.arg(closed)::boolean
@@ -53,7 +54,7 @@ WHERE hub_user_did = sqlc.arg(hub_user_did);
 -- name: FindHubApplicationProjectionForOpening :one
 SELECT org_domain::text AS org_domain, org_display_name, opening_number,
     opening_title, application_number, hub_status, pending_actions,
-    applied_at, last_activity_at
+    applied_at, last_activity_at, opening_deleted
 FROM vetchium.hub_application_projections
 WHERE hub_user_did = sqlc.arg(hub_user_did)
   AND org_domain = sqlc.arg(org_domain)::text
@@ -73,11 +74,11 @@ WHERE hub_user_did = sqlc.arg(hub_user_did)
 -- audited transaction.
 -- name: InsertHubApplicationNotice :exec
 INSERT INTO vetchium.hub_application_notices (
-    hub_user_did, notice, org_display_name, opening_title
+    hub_user_did, notice, org_display_name, opening_title, opening_deleted
 )
 VALUES (
     sqlc.arg(hub_user_did), sqlc.arg(notice), sqlc.arg(org_display_name),
-    sqlc.arg(opening_title)
+    sqlc.arg(opening_title), sqlc.arg(opening_deleted)
 );
 
 -- name: DeleteHubApplicationProjection :execrows

@@ -1,4 +1,5 @@
 import "../../common/common.tsp";
+import "../../common/moderation.tsp";
 import "../../common/openings.tsp";
 import "../../common/pagination.tsp";
 
@@ -57,7 +58,20 @@ enum OpeningHistoryAction {
   Superseded: "superseded",
   Cancelled: "cancelled",
   Expired: "expired",
+
+  /** Vetchium deleted the Opening (MOD-OPN-007). */
+  Deleted: "deleted",
 }
+
+/**
+ * Who caused a history entry. A portal older than its API shows an actor it
+ * does not recognize as the raw value.
+ */
+@TypeSpec.OpenAPI.extension(
+  "x-vetchium-known-values",
+  #["org_user", "system", "admin"]
+)
+scalar OpeningActorKind extends string;
 
 model OpeningTeamUser {
   email: Vetchium.EmailAddress;
@@ -93,6 +107,13 @@ model OrgOpening {
   expires_at?: utcDateTime;
   last_revised_at?: utcDateTime;
   ended_at?: utcDateTime;
+
+  /** Set while Vetchium hides the Opening (MOD-OPN-006). */
+  moderation?: Vetchium.ModerationLabel;
+
+  /** Vetchium deleted the Opening; a portal shows its own localized title
+   * (MOD-OPN-007). Absent is false. */
+  deleted?: boolean;
 }
 
 model OrgOpeningSummary {
@@ -107,6 +128,12 @@ model OrgOpeningSummary {
   pending_request_kind?: OpeningRequestKind;
   updated_at: utcDateTime;
   expires_at?: utcDateTime;
+
+  /** Vetchium hides the Opening (MOD-OPN-006). Absent is false. */
+  hidden?: boolean;
+
+  /** Vetchium deleted the Opening (MOD-OPN-007). Absent is false. */
+  deleted?: boolean;
 }
 
 model OpeningStateCount {
@@ -122,7 +149,11 @@ model OpeningQuotaUsage {
 
 model OpeningHistoryEntry {
   action: OpeningHistoryAction;
+  actor: OpeningActorKind;
+
+  /** Present for an Org user who is still in the Org. */
   actor_email?: Vetchium.EmailAddress;
+
   request_kind?: OpeningRequestKind;
   request_state?: OpeningRequestState;
   request_note?: string;

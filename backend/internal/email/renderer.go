@@ -47,6 +47,12 @@ const (
 	ApplicationOfferExpiring      Kind = "application-offer-expiring"
 	ApplicationOfferExpired       Kind = "application-offer-expired"
 
+	// A moderation decision names the kind of item, the action, the code, and
+	// the text for the author, and never the item's words (MOD-NTC-002). The
+	// outboxes of both portals call it moderation-decision.
+	ModerationDecision    Kind = "moderation-decision"
+	OrgModerationDecision Kind = "org-moderation-decision"
+
 	OrgSignupDNSInstructions Kind = "org-signup-dns-instructions"
 	OrgSignupLink            Kind = "org-signup-link"
 	OrgPasswordReset         Kind = "org-password-reset"
@@ -64,12 +70,12 @@ var hubKinds = []Kind{
 	ApplicationInterviewChanged, ApplicationInterviewCancelled,
 	ApplicationConsentRequested, ApplicationOfferExtended,
 	ApplicationOfferWithdrawn, ApplicationOfferExpiring,
-	ApplicationOfferExpired,
+	ApplicationOfferExpired, ModerationDecision,
 }
 
 var orgKinds = []Kind{
 	OrgSignupDNSInstructions, OrgSignupLink, OrgPasswordReset,
-	OrgDomainFailing, OrgSuspended, OrgInvitation,
+	OrgDomainFailing, OrgSuspended, OrgInvitation, OrgModerationDecision,
 }
 
 //go:embed templates/*/*
@@ -92,9 +98,11 @@ type TemplateData struct {
 	ReleaseAfter time.Time
 
 	// OrgName and OpeningTitle name the application an application notice
-	// is about. Unused by every other kind.
-	OrgName      string
-	OpeningTitle string
+	// is about. When Vetchium deleted the Opening, Render replaces the title
+	// with a translated one (MOD-OPN-007). Unused by every other kind.
+	OrgName        string
+	OpeningTitle   string
+	OpeningDeleted bool
 
 	// DataCountry and Location name the account of a signup-already-registered
 	// notice; Render gives the template their names. Unused by every other
@@ -107,6 +115,22 @@ type TemplateData struct {
 	// AgencyName names the agency of an agency message or chat request
 	// notice. Unused by every other kind.
 	AgencyName string
+
+	// A moderation decision. ModerationAction is the decision's action;
+	// ReasonCode and AuthorText are empty for a restore or a reinstatement.
+	// Render gives the template ItemName, ActionName, and ReasonName.
+	ModerationItem   common.ModerationTargetType
+	ModerationAction string
+	ReasonCode       common.ModerationReasonCode
+	AuthorText       string
+	ItemName         string
+	ActionName       string
+	ReasonName       string
+	// A moderation notice names its item by ActionURL, and by these where the
+	// item has them: the number of an Opening, and the date of publication of
+	// content that has no page any more.
+	OpeningNumber int32
+	PublishedAt   time.Time
 }
 
 type Message struct {
@@ -183,6 +207,19 @@ func (r *Renderer) Render(
 		}
 		data.CountryName, data.LocationName = country, location
 	}
+	if kind == ModerationDecision || kind == OrgModerationDecision {
+		if err := nameModeration(locale, &data); err != nil {
+			return Message{}, err
+		}
+	}
+	if data.OpeningDeleted {
+		title, ok := deletedOpeningTitles[locale]
+		if !ok {
+			return Message{}, fmt.Errorf(
+				"no %s title for a deleted Opening", locale)
+		}
+		data.OpeningTitle = title
+	}
 	var subject bytes.Buffer
 	if err := set.subject.Execute(&subject, data); err != nil {
 		return Message{}, fmt.Errorf("render %s %s subject: %w", locale, kind, err)
@@ -234,6 +271,12 @@ func parseTemplateSet(
 		return templateSet{}, fmt.Errorf("parse %s HTML: %w", directory, err)
 	}
 	return templateSet{subject: subject, text: textBody, html: htmlBody}, nil
+}
+
+var deletedOpeningTitles = map[string]string{
+	"en-US": "Removed Opening",
+	"de-DE": "Entfernte Stellenanzeige",
+	"ta":    "நீக்கப்பட்ட வேலை வாய்ப்பு",
 }
 
 // A location is the slug of a tenant in the country table.

@@ -112,7 +112,8 @@ Compose with [`hiring-pipeline.md`](hiring-pipeline.md),
   Opening that is not `published` or an agency not among them
   (`hub-agency-not-assigned`), and sends the request command. The Hub
   tenant's read is the attestation; the agency's tenant checks only that it
-  has an active `sourcing` engagement with that consumer and the refusals of
+  has an active `sourcing` engagement with that consumer, that the agency Org
+  is active (else the Hub user gets `hub-org-unavailable`), and the refusals of
   MKT-REQ-003, then creates the Contact if none exists (not counted by
   MKT-CON-005) and the request. It takes no Org lock: it creates with
   `ON CONFLICT DO NOTHING` and locks the Contact.

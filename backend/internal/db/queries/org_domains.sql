@@ -1,6 +1,9 @@
 -- Domain re-verification. Every write is guarded by the state the caller
 -- read, so a scheduled check and a superadmin's check-now cannot both apply a
 -- stale result.
+--
+-- The checks of an Org that Vetchium suspended keep running, and no statement
+-- here changes that state (MOD-ORG-004).
 
 -- name: ListDueOrgDomainShards :many
 SELECT DISTINCT d.country_shard_id
@@ -8,7 +11,7 @@ FROM vetchium.org_domains AS d
 JOIN vetchium.orgs AS o ON o.org_did = d.org_did
 WHERE d.next_check_at <= now()
   AND d.domain_state IN ('verified', 'failing', 'released')
-  AND o.org_state IN ('active', 'suspended');
+  AND o.org_state IN ('active', 'suspended', 'admin_suspended');
 
 -- name: ListDueOrgDomains :many
 SELECT
@@ -24,7 +27,7 @@ FROM vetchium.org_domains AS d
 JOIN vetchium.orgs AS o ON o.org_did = d.org_did
 WHERE d.next_check_at <= now()
   AND d.domain_state IN ('verified', 'failing', 'released')
-  AND o.org_state IN ('active', 'suspended')
+  AND o.org_state IN ('active', 'suspended', 'admin_suspended')
   AND d.country_shard_id = sqlc.arg(country_shard_id)
 ORDER BY d.next_check_at, d.org_did
 LIMIT 25;
@@ -42,7 +45,7 @@ SELECT
 FROM vetchium.org_domains AS d
 JOIN vetchium.orgs AS o ON o.org_did = d.org_did
 WHERE d.org_did = sqlc.arg(org_did)
-  AND o.org_state IN ('active', 'suspended');
+  AND o.org_state IN ('active', 'suspended', 'admin_suspended');
 
 -- name: RecordOrgDomainPresent :one
 WITH updated AS (

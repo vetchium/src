@@ -1,0 +1,20 @@
+Vetchium ஒரு மதிப்பாய்வு முடிவை எடுத்துள்ளது. உங்கள் நிறுவனத்தின் அனைத்து சூப்பர் நிர்வாகிகளுக்கும் இந்த மின்னஞ்சல் அனுப்பப்படுகிறது.
+
+நிறுவனம்: {{.Domain}}
+தொடர்புடையது: {{.ItemName}}
+{{- if .OpeningNumber}}
+வேலை வாய்ப்பு எண்: {{.OpeningNumber}}
+{{- end}}
+முடிவு: {{.ActionName}}
+{{- if .ReasonCode}}
+காரணம்: {{.ReasonCode}}{{if .ReasonName}} {{.ReasonName}}{{end}}
+{{- end}}
+{{- if .AuthorText}}
+
+Vetchium தெரிவிப்பது:
+{{.AuthorText}}
+{{- end}}
+{{- if .ActionURL}}
+
+{{.ActionURL}}
+{{- end}}

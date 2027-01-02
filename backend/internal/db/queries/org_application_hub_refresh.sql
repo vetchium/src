@@ -45,13 +45,16 @@ FROM bumped;
 
 -- Offered applications whose extended offer ends within a day and whose
 -- applicant was not told yet. An offer given only a day to answer has no
--- warning to give: it is a day away from the moment it was extended.
+-- warning to give: it is a day away from the moment it was extended. A hidden
+-- Opening's offers do not expire, so they are not warned about.
 -- name: LockOrgApplicationsWithExpiringOffers :many
 SELECT a.org_application_id
 FROM vetchium.org_application_offers AS o
 JOIN vetchium.org_applications AS a
     ON a.org_application_id = o.org_application_id
+JOIN vetchium.org_openings AS op ON op.org_opening_id = a.org_opening_id
 WHERE o.offer_status = 'extended' AND o.expiring_notified_at IS NULL
+  AND op.moderation_hidden_at IS NULL
   AND o.respond_by > now() AND o.respond_by <= now() + interval '24 hours'
   AND o.respond_by - o.extended_at > interval '24 hours'
   AND a.application_state = 'offered'
@@ -70,6 +73,11 @@ WITH marked AS (
       AND o.offer_status = 'extended' AND o.expiring_notified_at IS NULL
       AND o.respond_by > now() AND o.respond_by <= now() + interval '24 hours'
       AND a.application_state = 'offered'
+      AND NOT EXISTS (
+          SELECT 1 FROM vetchium.org_openings AS op
+          WHERE op.org_opening_id = a.org_opening_id
+            AND op.moderation_hidden_at IS NOT NULL
+      )
     RETURNING o.org_application_id, o.offer_number
 ), bumped AS (
     UPDATE vetchium.org_applications AS a

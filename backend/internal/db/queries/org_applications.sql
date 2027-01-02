@@ -3,12 +3,23 @@
 -- committed application.
 -- name: LockOrgOpeningForApplication :one
 SELECT o.org_opening_id, o.opening_state, org.org_state,
-    o.next_application_number
+    o.next_application_number,
+    (o.moderation_hidden_at IS NOT NULL)::boolean AS hidden
 FROM vetchium.org_openings AS o
 JOIN vetchium.orgs AS org ON org.org_did = o.org_did
 WHERE o.org_did = sqlc.arg(org_did)
   AND o.opening_number = sqlc.arg(opening_number)::integer
 FOR UPDATE OF o;
+
+-- Read after a lock on an application, in its own statement: that lock does not
+-- lock the Opening, so the locking statement can hold an older value. A
+-- decision locks the applications of the Opening it hides, so one of the two
+-- waits for the other (MOD-OPN-003).
+-- name: IsOrgApplicationOpeningHidden :one
+SELECT (o.moderation_hidden_at IS NOT NULL)::boolean AS hidden
+FROM vetchium.org_applications AS a
+JOIN vetchium.org_openings AS o ON o.org_opening_id = a.org_opening_id
+WHERE a.org_application_id = sqlc.arg(org_application_id);
 
 -- Read after LockOrgOpeningForApplication, in its own statement, so a revise
 -- approval that committed while hub-apply waited for the lock is seen.
@@ -484,6 +495,7 @@ LIMIT sqlc.arg(page_limit);
 SELECT applicant.hub_user_did, o.org_did, d.domain::text AS org_domain,
     org.display_name AS org_display_name, o.opening_number,
     COALESCE(c.title, '')::text AS opening_title, a.application_number,
+    (o.moderation_deleted_at IS NOT NULL)::boolean AS opening_deleted,
     a.application_state, stage.stage_kind, a.version, a.created_at,
     a.updated_at,
     EXISTS (
@@ -597,6 +609,9 @@ SELECT (SELECT count(*) FROM withdrawn) AS withdrawn_rows,
 -- name: GetOrgApplicationForApplicant :one
 SELECT d.domain::text AS org_domain, org.display_name AS org_display_name,
     o.opening_number, COALESCE(c.title, '')::text AS opening_title,
+    (o.moderation_hidden_at IS NOT NULL
+        AND o.moderation_deleted_at IS NULL)::boolean AS opening_hidden,
+    (o.moderation_deleted_at IS NOT NULL)::boolean AS opening_deleted,
     a.application_number, a.application_state, stage.stage_kind,
     -- The applicant's own answers as asked; their currency is the Org's.
     a.answers,
