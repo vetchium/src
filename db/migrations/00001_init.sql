@@ -1645,7 +1645,11 @@ VALUES
     ('admin:manage_users'),
     ('admin:view_hub_signup_domains'),
     ('admin:manage_hub_signup_domains'),
-    ('admin:view_ai_usage');
+    ('admin:view_ai_usage'),
+    ('admin:view_moderation'),
+    ('admin:moderate_content'),
+    ('admin:delete_content'),
+    ('admin:suspend_accounts');
 
 -- A grant of permission also confers implied_permission. Implications are
 -- resolved on read by vetchium.admin_effective_permissions and are never
@@ -1666,7 +1670,10 @@ INSERT INTO vetchium.admin_permission_implications (
 )
 VALUES
     ('admin:manage_users', 'admin:view_users'),
-    ('admin:manage_hub_signup_domains', 'admin:view_hub_signup_domains');
+    ('admin:manage_hub_signup_domains', 'admin:view_hub_signup_domains'),
+    ('admin:moderate_content', 'admin:view_moderation'),
+    ('admin:delete_content', 'admin:view_moderation'),
+    ('admin:suspend_accounts', 'admin:view_moderation');
 
 CREATE TABLE vetchium.admin_permissions (
     admin_user_id uuid NOT NULL REFERENCES vetchium.admin_users (admin_user_id)
@@ -1883,10 +1890,13 @@ VALUES
 
 CREATE TYPE vetchium.org_billing_interval AS ENUM ('month', 'year');
 
+-- `suspended` is a lost domain; `admin_suspended` is an administrator's
+-- suspension (MOD-ORG-001).
 CREATE TYPE vetchium.org_state AS ENUM (
     'provisioning',
     'active',
-    'suspended'
+    'suspended',
+    'admin_suspended'
 );
 
 CREATE TABLE vetchium.orgs (
@@ -1913,8 +1923,11 @@ CREATE TABLE vetchium.orgs (
         display_name = btrim(display_name) AND
         char_length(display_name) BETWEEN 1 AND 200
     ),
+    -- An administrator's suspension keeps the time of an earlier domain
+    -- suspension, so reinstatement can return to it (MOD-ORG-004).
     CONSTRAINT orgs_suspension_check CHECK (
-        (org_state = 'suspended') = (suspended_at IS NOT NULL)
+        org_state = 'admin_suspended'
+        OR (org_state = 'suspended') = (suspended_at IS NOT NULL)
     ),
     CONSTRAINT orgs_timestamps_ordered CHECK (updated_at >= created_at),
     CONSTRAINT orgs_plan_interval CHECK (
@@ -2733,6 +2746,17 @@ CREATE TABLE vetchium.org_openings (
     expires_at timestamptz,
     last_revised_at timestamptz,
     ended_at timestamptz,
+    -- An administrator's hide and delete, which change no Opening state
+    -- (MOD-OPN-001, MOD-OPN-007).
+    moderation_hidden_at timestamptz,
+    moderation_deleted_at timestamptz,
+    CONSTRAINT org_openings_moderation_deleted_check CHECK (
+        moderation_deleted_at IS NULL OR moderation_hidden_at IS NOT NULL
+    ),
+    CONSTRAINT org_openings_moderation_published_check CHECK (
+        moderation_hidden_at IS NULL
+        OR opening_state NOT IN ('draft', 'discarded')
+    ),
     CONSTRAINT org_openings_org_number_key UNIQUE (org_did, opening_number),
     CONSTRAINT org_openings_notes_check CHECK (
         internal_notes IS NULL OR (
@@ -4360,6 +4384,9 @@ CREATE TABLE vetchium.hub_application_projections (
     org_display_name text NOT NULL CHECK (length(btrim(org_display_name)) > 0),
     opening_number integer NOT NULL CHECK (opening_number >= 1),
     opening_title text NOT NULL CHECK (length(btrim(opening_title)) > 0),
+    -- Vetchium deleted the Opening; the portal shows its own title
+    -- (MOD-OPN-007).
+    opening_deleted boolean NOT NULL DEFAULT false,
     application_number integer NOT NULL CHECK (application_number >= 1),
     hub_status text NOT NULL CHECK (hub_status IN (
         'applied', 'in_review', 'interviewing', 'offered', 'offer_accepted',
@@ -5248,9 +5275,11 @@ CREATE INDEX hub_user_mutes_list_idx ON vetchium.hub_user_mutes
 -- Hub timeline posts (agent-guides/posts.md, Posts). The author's home tenant
 -- holds the words; removal clears them and keeps the row.
 CREATE TYPE vetchium.hub_post_kind AS ENUM ('post', 'quote', 'repeat', 'article');
--- Only an Article post is ever `unpublished` (ART-PUB-005).
+-- Only an Article post is ever `unpublished` (ART-PUB-005). `hidden` is an
+-- administrator's takedown that can be restored: only the author reads it
+-- (MOD-PST-001).
 CREATE TYPE vetchium.hub_post_state AS ENUM (
-    'live', 'removed', 'taken_down', 'unpublished'
+    'live', 'removed', 'taken_down', 'unpublished', 'hidden'
 );
 CREATE TYPE vetchium.hub_quote_target_type AS ENUM ('timeline_post', 'opening');
 
@@ -5322,15 +5351,16 @@ CREATE TABLE vetchium.hub_posts (
             AND array_to_string(tag_oids, ',')
                 ~ '^[a-z0-9]+(-[a-z0-9]+)*(,[a-z0-9]+(-[a-z0-9]+)*)*$')
     ),
-    -- A live body holds 1 to 512 code points with no surrounding whitespace
-    -- (PST-GEN-003); a removed body is NULL (PST-POS-007). The words of an
-    -- Article are in its own tables.
+    -- A live or hidden body holds 1 to 512 code points with no surrounding
+    -- whitespace (PST-GEN-003, MOD-PST-001); a removed body is NULL
+    -- (PST-POS-007). The words of an Article are in its own tables.
     CHECK (
-        CASE state
-            WHEN 'live' THEN kind IN ('repeat', 'article') OR (body IS NOT NULL
-                AND char_length(body) BETWEEN 1 AND 512
-                AND body !~ '^\s|\s$')
-            WHEN 'removed' THEN body IS NULL
+        CASE
+            WHEN state IN ('live', 'hidden') THEN
+                kind IN ('repeat', 'article') OR (body IS NOT NULL
+                    AND char_length(body) BETWEEN 1 AND 512
+                    AND body !~ '^\s|\s$')
+            WHEN state = 'removed' THEN body IS NULL
             ELSE true
         END
     ),
@@ -5346,9 +5376,10 @@ CREATE TABLE vetchium.hub_posts (
 CREATE TRIGGER hub_posts_check_tag_oids
 BEFORE INSERT OR UPDATE OF tag_oids ON vetchium.hub_posts
 FOR EACH ROW EXECUTE FUNCTION vetchium.check_opening_tag_oids();
+-- The author's own lists also read hidden posts (MOD-PST-006).
 CREATE INDEX hub_posts_author_live_idx ON vetchium.hub_posts
     (author_hub_user_did, created_at DESC, post_id DESC)
-    WHERE state = 'live';
+    WHERE state IN ('live', 'hidden');
 CREATE INDEX hub_posts_author_created_idx ON vetchium.hub_posts
     (author_hub_user_did, created_at);
 -- The retention scan (PST-RET-001).
@@ -5359,7 +5390,7 @@ CREATE INDEX hub_posts_cleanup_idx ON vetchium.hub_posts (removed_at, post_id)
 -- An author's published Articles (ART-RD-006).
 CREATE INDEX hub_posts_author_article_idx ON vetchium.hub_posts
     (author_hub_user_did, created_at DESC, post_id DESC)
-    WHERE state = 'live' AND kind = 'article';
+    WHERE state IN ('live', 'hidden') AND kind = 'article';
 -- One live Repeat of a post for each author (PST-RPT-004).
 CREATE UNIQUE INDEX hub_posts_live_repeat_idx ON vetchium.hub_posts
     (author_hub_user_did, quote_target_id)
@@ -5511,8 +5542,9 @@ CREATE TABLE vetchium.hub_post_repeats (
 
 -- Hub post replies (agent-guides/posts.md, Replies). The reply author's tenant
 -- holds the words; the post owner's tenant holds the structure and a copy.
+-- `hidden` keeps the words for the author (MOD-PST-001).
 CREATE TYPE vetchium.hub_reply_text_state AS ENUM (
-    'pending', 'live', 'removed', 'taken_down', 'post_removed'
+    'pending', 'live', 'removed', 'taken_down', 'post_removed', 'hidden'
 );
 CREATE TYPE vetchium.hub_post_reply_state AS ENUM (
     'live', 'hidden_by_owner', 'author_removed'
@@ -5573,7 +5605,7 @@ CREATE TABLE vetchium.hub_reply_texts (
 );
 CREATE INDEX hub_reply_texts_author_tab_idx ON vetchium.hub_reply_texts
     (author_hub_user_did, created_at DESC, reply_id DESC)
-    WHERE state IN ('live', 'post_removed');
+    WHERE state IN ('live', 'post_removed', 'hidden');
 CREATE INDEX hub_reply_texts_author_cap_idx ON vetchium.hub_reply_texts
     (author_hub_user_did, created_at);
 CREATE INDEX hub_reply_texts_post_idx ON vetchium.hub_reply_texts
@@ -5618,6 +5650,9 @@ CREATE TABLE vetchium.hub_post_replies (
     body text,
     revision integer NOT NULL DEFAULT 1,
     state vetchium.hub_post_reply_state NOT NULL DEFAULT 'live',
+    -- The reply author's tenant reported an administrator's hide; the copy
+    -- stays for a restore (MOD-PST-004).
+    hidden_by_moderation boolean NOT NULL DEFAULT false,
     child_count integer NOT NULL DEFAULT 0 CHECK (child_count >= 0),
     -- Never goes down, so a placeholder stays while a sub-reply row exists
     -- (PST-RPL-014, PST-THR-004).
@@ -5868,6 +5903,200 @@ CREATE INDEX org_activity_facts_statement_idx
 CREATE INDEX org_activity_facts_application_idx
     ON vetchium.org_activity_facts (org_application_id);
 
+-- Moderation (agent-guides/moderation.md). The tenant that holds a target's
+-- account owns its case, reports, and decisions (MOD-GEN-001). Rows carry the
+-- owner's number. A case outlives a removed target, so nothing here references
+-- the content or the account. `target_key` is the post or reply ID,
+-- `<org did>:<opening number>`, or the account's DID.
+CREATE TABLE vetchium.moderation_cases (
+    case_id uuid NOT NULL,
+    target_type text NOT NULL CHECK (target_type IN (
+        'post', 'reply', 'article', 'opening', 'hub_user', 'org'
+    )),
+    target_key text NOT NULL CHECK (target_key <> ''),
+    -- The Hub user or Org that owns the target.
+    owner_did uuid NOT NULL,
+    -- What decisions made of the target, kept here to filter the case list.
+    status text NOT NULL DEFAULT 'visible'
+        CHECK (status IN ('visible', 'hidden', 'deleted', 'suspended')),
+    state text NOT NULL DEFAULT 'closed' CHECK (state IN ('open', 'closed')),
+    -- Every decision sends back the version it read (MOD-GEN-005).
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    open_reports integer NOT NULL DEFAULT 0 CHECK (open_reports >= 0),
+    total_reports integer NOT NULL DEFAULT 0,
+    -- The decision that set a status other than `visible`.
+    current_decision_id uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_activity_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT moderation_cases_id_uuidv7_check CHECK (
+        substring(case_id::text FROM 15 FOR 1) = '7'
+    ),
+    CONSTRAINT moderation_cases_open_check CHECK (
+        (state = 'open') = (open_reports > 0)
+    ),
+    CONSTRAINT moderation_cases_reports_check CHECK (
+        total_reports >= open_reports
+    ),
+    CONSTRAINT moderation_cases_target_status_check CHECK (
+        CASE
+            WHEN target_type IN ('hub_user', 'org')
+                THEN status IN ('visible', 'suspended')
+            ELSE status IN ('visible', 'hidden', 'deleted')
+        END
+    ),
+    CONSTRAINT moderation_cases_decision_check CHECK (
+        status = 'visible' OR current_decision_id IS NOT NULL
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (case_id, country_shard_id),
+    UNIQUE (case_id),
+    CONSTRAINT moderation_cases_target_key
+        UNIQUE (target_type, target_key)
+);
+-- The case list (MOD-CAS-001).
+CREATE INDEX moderation_cases_list_idx ON vetchium.moderation_cases
+    (last_activity_at DESC, case_id DESC);
+-- The open counts and the open list (MOD-CAS-003).
+CREATE INDEX moderation_cases_open_idx ON vetchium.moderation_cases
+    (target_type, last_activity_at DESC, case_id DESC)
+    WHERE state = 'open';
+-- The retention scan (MOD-RET-001).
+CREATE INDEX moderation_cases_retention_idx ON vetchium.moderation_cases
+    (last_activity_at, case_id)
+    WHERE state = 'closed' AND status IN ('visible', 'deleted');
+
+CREATE TABLE vetchium.moderation_reports (
+    report_id uuid NOT NULL,
+    case_id uuid NOT NULL,
+    reporter_hub_user_did uuid NOT NULL,
+    reporter_handle text NOT NULL CHECK (reporter_handle <> ''),
+    reporter_country_shard_id integer NOT NULL
+        CHECK (reporter_country_shard_id > 0),
+    -- Only the form: the catalog grows (MOD-RSN-004).
+    reason_code text NOT NULL CHECK (reason_code ~ '^V[0-9]{3}$'),
+    note text CHECK (
+        note = btrim(note) AND char_length(note) BETWEEN 1 AND 1000
+    ),
+    state text NOT NULL DEFAULT 'open'
+        CHECK (state IN ('open', 'dismissed', 'actioned')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (report_id, country_shard_id),
+    UNIQUE (report_id),
+    FOREIGN KEY (case_id, country_shard_id)
+        REFERENCES vetchium.moderation_cases (case_id, country_shard_id)
+        ON DELETE CASCADE
+);
+-- One open report of a target by one reporter (MOD-REP-008).
+CREATE UNIQUE INDEX moderation_reports_open_idx ON vetchium.moderation_reports
+    (case_id, reporter_hub_user_did) WHERE state = 'open';
+CREATE INDEX moderation_reports_list_idx ON vetchium.moderation_reports
+    (case_id, created_at DESC, report_id DESC);
+
+-- The administrator's email is copied so a decision names them without a
+-- foreign key to this tenant's admins.
+CREATE TABLE vetchium.moderation_decisions (
+    decision_id uuid NOT NULL,
+    case_id uuid NOT NULL,
+    action text NOT NULL CHECK (action IN (
+        'dismiss_reports', 'hide', 'restore', 'delete', 'suspend', 'reinstate'
+    )),
+    reason_code text CHECK (reason_code ~ '^V[0-9]{3}$'),
+    author_text text CHECK (
+        author_text = btrim(author_text)
+        AND char_length(author_text) BETWEEN 1 AND 1000
+    ),
+    internal_note text CHECK (
+        internal_note = btrim(internal_note)
+        AND char_length(internal_note) BETWEEN 1 AND 2000
+    ),
+    notify boolean NOT NULL DEFAULT false,
+    decided_by_admin_user_id uuid NOT NULL,
+    decided_by_email text NOT NULL CHECK (decided_by_email <> ''),
+    decided_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT moderation_decisions_id_uuidv7_check CHECK (
+        substring(decision_id::text FROM 15 FOR 1) = '7'
+    ),
+    CONSTRAINT moderation_decisions_reason_check CHECK (
+        (reason_code IS NOT NULL) = (action IN ('hide', 'delete', 'suspend'))
+    ),
+    CONSTRAINT moderation_decisions_text_action_check CHECK (
+        author_text IS NULL OR action IN ('hide', 'delete', 'suspend')
+    ),
+    CONSTRAINT moderation_decisions_notify_check CHECK (
+        NOT notify OR action <> 'dismiss_reports'
+    ),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (decision_id, country_shard_id),
+    UNIQUE (decision_id),
+    FOREIGN KEY (case_id, country_shard_id)
+        REFERENCES vetchium.moderation_cases (case_id, country_shard_id)
+        ON DELETE CASCADE
+);
+CREATE INDEX moderation_decisions_case_idx ON vetchium.moderation_decisions
+    (case_id, decided_at DESC, decision_id DESC);
+
+-- One email that a decision with `notify` owes its author, turned into an
+-- outbox row by the workers, which hold the outbox key (MOD-NTC-001).
+CREATE TABLE vetchium.moderation_notices (
+    notice_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    decision_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (notice_id, country_shard_id),
+    CONSTRAINT moderation_notices_decision_key UNIQUE (decision_id),
+    FOREIGN KEY (decision_id, country_shard_id)
+        REFERENCES vetchium.moderation_decisions
+            (decision_id, country_shard_id)
+        ON DELETE CASCADE
+);
+CREATE INDEX moderation_notices_queue_idx ON vetchium.moderation_notices
+    (created_at, notice_id);
+
+-- The reporter's tenant counts these for the daily cap (MOD-REP-005) and
+-- deletes them after 24 hours (MOD-RET-001).
+CREATE TABLE vetchium.hub_sent_reports (
+    sent_report_id uuid NOT NULL,
+    hub_user_did uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (sent_report_id, country_shard_id),
+    FOREIGN KEY (hub_user_did, country_shard_id)
+        REFERENCES vetchium.hub_users (hub_user_did, country_shard_id)
+        ON DELETE CASCADE
+);
+CREATE INDEX hub_sent_reports_cap_idx ON vetchium.hub_sent_reports
+    (hub_user_did, created_at);
+CREATE INDEX hub_sent_reports_created_idx ON vetchium.hub_sent_reports
+    (created_at);
+
+-- What a `country_shard` knows of suspended Hub users, its own and remote
+-- (MOD-USR-004). `country_shard_id` is the receiving number; a reinstated
+-- account keeps its row, so an older event cannot suspend it again.
+CREATE TABLE vetchium.hub_suspended_accounts (
+    hub_user_did uuid NOT NULL,
+    handle text NOT NULL CHECK (handle <> ''),
+    account_country_shard_id integer NOT NULL
+        CHECK (account_country_shard_id > 0),
+    suspended boolean NOT NULL,
+    version bigint NOT NULL CHECK (version >= 1),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    country_shard_id integer NOT NULL
+        DEFAULT vetchium.current_country_shard_id()
+        CHECK (country_shard_id > 0),
+    PRIMARY KEY (hub_user_did, country_shard_id)
+);
+
 CREATE TABLE vetchium.idempotency_ledger (
     operation text NOT NULL,
     binding_id text NOT NULL,
@@ -6065,6 +6294,12 @@ $$;
 -- +goose StatementEnd
 
 -- +goose Down
+DROP TABLE IF EXISTS vetchium.hub_suspended_accounts;
+DROP TABLE IF EXISTS vetchium.hub_sent_reports;
+DROP TABLE IF EXISTS vetchium.moderation_notices;
+DROP TABLE IF EXISTS vetchium.moderation_decisions;
+DROP TABLE IF EXISTS vetchium.moderation_reports;
+DROP TABLE IF EXISTS vetchium.moderation_cases;
 DROP TABLE IF EXISTS vetchium.country_shard_keys;
 DROP TABLE IF EXISTS vetchium.account_country_shards;
 DROP TABLE IF EXISTS vetchium.country_shards;

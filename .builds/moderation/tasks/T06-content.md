@@ -60,3 +60,10 @@ From T01: `moderation` (`common.ModerationLabel`) is on `posts.Post`, `Reply`,
 `AuthorReply`, `articles.MyArticle`, and `MyArticleSummary`; `articles/get`
 carries it in `post`. The problem is `hubproblem.ContentHiddenError`.
 `federation.HubReplyModeratedPayload` refuses a body without `hidden`.
+
+From T02: `hidden` is in `hub_post_state` and `hub_reply_text_state`;
+`hub_post_replies.hidden_by_moderation` exists and only
+`GetHubPostReplyForUpdate` selects it. The author-list indexes include `hidden`.
+A decision sets `moderation_cases.status` and `current_decision_id` (required
+while the status is not `visible`), and moves `version`. Check what cleanup of a
+removed post does with a `hidden` reply text.

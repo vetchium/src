@@ -61,3 +61,7 @@ From T01: `hubproblem.HubUserDisabledDetails` adds `reason_code` and
 `author_text` to `hub-user-disabled`; the plain `HubUserDisabledError` is still
 what `login.go` returns. The event is `federation.HubAccountModeratedPayload`
 with aggregate `hub_account_moderation`.
+
+From T02: `hub_suspended_accounts` is keyed by (`hub_user_did`, receiving
+`country_shard_id`), with `handle`, `account_country_shard_id`, `suspended`, and
+`version`. It has no foreign key; decide what `hub-account-deleted` does to it.

@@ -52,3 +52,11 @@ that this DID is homed at the sending tenant, as `hub-apply` does, else
 (`ReportTarget` is a flat struct with pointers; call `Normalize`). Problems are
 `hubproblem.ReportTargetNotFoundError`, `ReportOwnTargetError`,
 `ReportLimitReachedError`, `ReportUnavailableError`.
+
+From T02: `moderation.sql` has `InsertHubSentReport` (reporter's number; zero
+rows is the cap; `sent_report_id` can be the operation ID; no delete query yet),
+then in the owner's number `EnsureModerationCase`, `LockModerationCase` (returns
+`status`), and `AddModerationReport` (the caller names the audit actor, source,
+and idempotency key). `target_key` is the post or reply ID,
+`<org did>:<opening number>`, or the DID. The queries do not check that the
+target is visible.

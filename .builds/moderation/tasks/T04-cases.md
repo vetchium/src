@@ -59,3 +59,9 @@ From T01: wire types are in `typespec/admin/moderation`. `open-moderation-case`
 is declared with the new extension `x-vetchium-required-any-permission`.
 `GetModerationCaseResponse` arrays are never null, and `CaseContent.images` is
 `[]` for content without images.
+
+From T02: `ListModerationCases`, `CountOpenModerationCases`,
+`GetModerationCase`, `ListModerationReports`, and `ListModerationDecisions`
+exist. Case rows have `owner_did` and `target_key` but no handle, domain, title,
+or excerpt. `EnsureModerationCase` writes a closed case without reports and no
+audit event, so `open-moderation-case` must audit in the same transaction.

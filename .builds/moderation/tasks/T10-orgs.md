@@ -48,3 +48,7 @@ search, and Listings; withdraw.
 
 From T01: Orgs `login` declares `org-admin-suspended`
 (`orgsproblem.AdminSuspendedError`, `AdminSuspendedDetails`).
+
+From T02: `admin_suspended` is in `org_state`. Its row may keep the
+`suspended_at` of an earlier domain suspension. No query was changed for the new
+value.

@@ -248,7 +248,8 @@ WHERE p.post_id = sqlc.arg(post_id)
 SELECT r.post_id, r.reply_id, r.parent_reply_id, r.reply_to_reply_id,
     r.reply_to_handle, r.author_hub_user_did,
     r.author_handle, r.author_country_shard_id, r.body, r.revision, r.state,
-    r.child_count, r.child_row_count, r.created_at, r.country_shard_id
+    r.hidden_by_moderation, r.child_count, r.child_row_count, r.created_at,
+    r.country_shard_id
 FROM vetchium.hub_post_replies AS r
 WHERE r.post_id = sqlc.arg(post_id)
   AND r.reply_id = sqlc.arg(reply_id)

@@ -42,3 +42,9 @@ suspended account, an old closed case, old `hub_sent_reports`.
 - No email holds words of the item, a reporter, or an internal note.
 
 ## Carried over
+
+From T02: `moderation_notices` holds only `decision_id`; join the decision and
+its case for the email. The purge has `moderation_cases_retention_idx` (closed,
+status `visible` or `deleted`) and `hub_sent_reports_created_idx`; reports,
+decisions, and notices cascade from the case. A hidden post that retention
+purges leaves its case `hidden`, which the purge then keeps forever.

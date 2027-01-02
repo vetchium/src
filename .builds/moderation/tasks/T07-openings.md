@@ -59,3 +59,8 @@ From T01: Opening objects carry `deleted` (`OrgOpening`, `OrgOpeningSummary`,
 `OrgOpeningSummary` has `hidden`. Problems: `orgsproblem.OpeningHiddenError`
 and `hubproblem.OpeningHiddenError`. The Org problem is in `WorkRejections`,
 and the Hub one in the offer, interview, and consent command rejections.
+
+From T02: `org_openings.moderation_hidden_at` and `moderation_deleted_at`
+(deleted needs hidden; a draft or discarded Opening cannot be hidden).
+`hub_application_projections.opening_deleted` exists; no query writes or reads
+it yet.
