@@ -78,10 +78,11 @@ func (w *Worker) cleanHubPostPage(
 	if err != nil {
 		return false, err
 	}
-	// An unpublished Article post keeps everything that hangs on it
-	// (ART-PUB-006).
+	// An unpublished Article post and a hidden post keep everything that hangs
+	// on them (ART-PUB-006, MOD-PST-001).
 	if post.State == sqlc.VetchiumHubPostStateLive ||
 		post.State == sqlc.VetchiumHubPostStateUnpublished ||
+		post.State == sqlc.VetchiumHubPostStateHidden ||
 		post.CleanupDoneAt.Valid {
 		return true, nil
 	}

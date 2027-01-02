@@ -61,16 +61,16 @@ SELECT (SELECT count(*) FROM inserted)::bigint AS inserted_rows,
     ((SELECT recent.posts FROM recent) >= sqlc.arg(cap_limit)::bigint)::boolean
         AS cap_reached;
 
--- Locks a live post of the author and returns its quote target, so removal
--- can tell the target owner (PST-QTE-006). No row means the post is not the
--- author's or not live.
+-- Locks a live or hidden post of the author and returns its quote target, so
+-- removal can tell the target owner (PST-QTE-006). No row means the post is not
+-- the author's, or is neither.
 -- name: GetHubPostQuoteRefForRemoval :one
 SELECT p.kind, p.quote_target_type, p.quote_owner_did, p.quote_target_id
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
   AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.kind NOT IN ('repeat', 'article')
-  AND p.state = 'live'
+  AND p.state IN ('live', 'hidden')
 FOR NO KEY UPDATE;
 
 -- ---------------------------------------------------------------------------

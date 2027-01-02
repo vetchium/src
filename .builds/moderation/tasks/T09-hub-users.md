@@ -68,3 +68,7 @@ From T02: `hub_suspended_accounts` is keyed by (`hub_user_did`, receiving
 
 Decided: `hub-account-deleted` does not change `hub_suspended_accounts` in this
 build. Account deletion is not built; T17 records this in `docs/todo.md`.
+
+From T06: add suspend and reinstate to the `transitions` map in
+`internal/moderation/decide.go`; accounts have no entry in `effects`, which
+`decide` uses for every action but dismiss, so add their effect too.

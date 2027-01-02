@@ -1,0 +1,149 @@
+-- Decisions of administrators and their effects (agent-guides/moderation.md,
+-- Decisions and Posts, replies, and Articles). A decision locks its case, then
+-- the content, and commits once.
+
+-- name: LockModerationCaseByID :one
+SELECT case_id, target_type, target_key, owner_did, status, version,
+    open_reports, country_shard_id
+FROM vetchium.moderation_cases
+WHERE case_id = sqlc.arg(case_id)
+FOR NO KEY UPDATE;
+
+-- The decision, the end of every open report (MOD-CAS-002), the case's new
+-- status and version, the notice when notify is set, and the audit event, which
+-- holds no words (MOD-GEN-004). Run only while the caller holds the case.
+-- name: RecordModerationDecision :one
+WITH ended AS (
+    UPDATE vetchium.moderation_reports AS r
+    SET state = sqlc.arg(report_state)
+    WHERE r.case_id = sqlc.arg(case_id)
+      AND r.state = 'open'
+    RETURNING r.report_id
+), decision AS (
+    INSERT INTO vetchium.moderation_decisions (
+        decision_id, case_id, action, reason_code, author_text, internal_note,
+        notify, decided_by_admin_user_id, decided_by_email
+    )
+    SELECT sqlc.arg(decision_id), sqlc.arg(case_id), sqlc.arg(action),
+        sqlc.narg(reason_code), sqlc.narg(author_text),
+        sqlc.narg(internal_note), sqlc.arg(notify), a.admin_user_id,
+        a.email_address
+    FROM vetchium.admin_users AS a
+    WHERE a.admin_user_id = sqlc.arg(actor_admin_user_id)
+    RETURNING decision_id, case_id
+), updated AS (
+    UPDATE vetchium.moderation_cases AS c
+    SET status = sqlc.arg(status),
+        current_decision_id = CASE
+            WHEN sqlc.arg(status)::text = 'visible' THEN NULL
+            WHEN sqlc.arg(action)::text = 'dismiss_reports'
+                THEN c.current_decision_id
+            ELSE decision.decision_id
+        END,
+        state = 'closed', open_reports = 0, version = c.version + 1,
+        last_activity_at = now()
+    FROM decision
+    WHERE c.case_id = decision.case_id
+    RETURNING c.case_id, c.target_type
+), notice AS (
+    INSERT INTO vetchium.moderation_notices (decision_id)
+    SELECT decision.decision_id
+    FROM decision
+    WHERE sqlc.arg(notify)::boolean
+    RETURNING notice_id
+), audit AS (
+    INSERT INTO vetchium.audit_events (
+        tenant_id, action, entity_type, entity_id, actor_type, actor_id,
+        source, payload
+    )
+    SELECT sqlc.arg(tenant_id), 'admin.moderation-case.decided',
+        'moderation_case', updated.case_id::text, 'admin',
+        sqlc.arg(actor_admin_user_id)::uuid::text, 'admin-api',
+        jsonb_strip_nulls(jsonb_build_object(
+            'target_type', updated.target_type,
+            'action', sqlc.arg(action)::text,
+            'reason_code', sqlc.narg(reason_code)::text))
+    FROM updated
+    RETURNING audit_event_id
+)
+SELECT (SELECT count(*) FROM updated)::bigint AS updated_rows,
+    (SELECT count(*) FROM audit)::bigint AS audit_rows,
+    (SELECT count(*) FROM ended)::bigint AS ended_reports,
+    (SELECT count(*) FROM notice)::bigint AS notices;
+
+-- name: LockModerationPost :one
+SELECT p.post_id, p.kind, p.state, p.version, p.quote_target_type,
+    p.quote_owner_did, p.quote_target_id
+FROM vetchium.hub_posts AS p
+WHERE p.post_id = sqlc.arg(post_id)
+  AND p.author_hub_user_did = sqlc.arg(owner_did)
+FOR NO KEY UPDATE;
+
+-- Hides or restores a locked post. Its replies, quotes, Repeats, and counts
+-- stay, and no fan-out row or Timeline entry is made (MOD-PST-001, MOD-PST-002).
+-- name: SetModerationPostState :execrows
+UPDATE vetchium.hub_posts
+SET state = sqlc.arg(state)
+WHERE post_id = sqlc.arg(post_id);
+
+-- Takes a locked post down, so post cleanup runs (MOD-PST-003).
+-- name: TakeDownModerationPost :one
+WITH updated AS (
+    UPDATE vetchium.hub_posts AS p
+    SET state = 'taken_down', body = NULL, removed_at = now(),
+        version = p.version + 1
+    WHERE p.post_id = sqlc.arg(post_id)
+    RETURNING p.post_id, p.version
+), cleared AS (
+    DELETE FROM vetchium.hub_post_revisions AS r
+    USING updated
+    WHERE r.post_id = updated.post_id
+)
+SELECT updated.version FROM updated;
+
+-- The Article behind a taken down Article post (MOD-PST-003). The caller ends
+-- its image references first.
+-- name: DeleteModerationArticle :execrows
+DELETE FROM vetchium.hub_articles
+WHERE article_id = sqlc.arg(article_id)
+  AND author_hub_user_did = sqlc.arg(owner_did);
+
+-- name: LockModerationReply :one
+SELECT r.reply_id, r.post_id, r.post_owner_hub_user_did, r.state, r.version
+FROM vetchium.hub_reply_texts AS r
+WHERE r.reply_id = sqlc.arg(reply_id)
+  AND r.author_hub_user_did = sqlc.arg(owner_did)
+FOR NO KEY UPDATE;
+
+-- Hides or restores a locked reply (MOD-PST-004).
+-- name: SetModerationReplyState :one
+UPDATE vetchium.hub_reply_texts AS r
+SET state = sqlc.arg(state), version = r.version + 1
+WHERE r.reply_id = sqlc.arg(reply_id)
+RETURNING r.version;
+
+-- name: TakeDownModerationReply :one
+WITH updated AS (
+    UPDATE vetchium.hub_reply_texts AS r
+    SET state = 'taken_down', body = NULL, removed_at = now(),
+        version = r.version + 1
+    WHERE r.reply_id = sqlc.arg(reply_id)
+    RETURNING r.reply_id, r.version
+), cleared AS (
+    DELETE FROM vetchium.hub_reply_revisions AS v
+    USING updated
+    WHERE v.reply_id = updated.reply_id
+)
+SELECT updated.version FROM updated;
+
+-- The label of each hidden item of one author (MOD-PST-006). Read it only for
+-- the author.
+-- name: GetModerationLabels :many
+SELECT c.target_type, c.target_key, d.reason_code, d.author_text, d.decided_at
+FROM vetchium.moderation_cases AS c
+JOIN vetchium.moderation_decisions AS d
+    ON d.decision_id = c.current_decision_id
+WHERE c.target_type = ANY(sqlc.arg(target_types)::text[])
+  AND c.target_key = ANY(sqlc.arg(target_keys)::text[])
+  AND c.owner_did = sqlc.arg(owner_did)
+  AND c.status = 'hidden';

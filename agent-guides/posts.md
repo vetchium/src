@@ -45,8 +45,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
   images.
 - **PST-GEN-007** [`articles.md`](articles.md) wins for a post of kind
   `article`. Its state `unpublished` is not live: every read, reply, quote, and
-  Repeat treats it as missing. Cleanup and retention select the states
-  `removed` and `taken_down`, never "not live".
+  Repeat treats it as missing. Cleanup selects the states `removed` and
+  `taken_down`, never "not live". A `hidden` post or reply is also not live,
+  except to its author's own reads (MOD-PST-006).
 
 ## IDs
 
@@ -222,10 +223,11 @@ mesh reads, commands, events, workers, and Hub portal screens.
     `hub_reply_texts.reply_to_author_hub_user_did`. The edit check of
     PST-RPL-016 includes that author.
   - A later removal or hide of the target changes nothing on the new reply.
-- **PST-RPL-011** The reply author removes a `live` or `post_removed` reply.
-  The author's tenant sets `removed`, clears the body, and deletes its
-  revisions. It enqueues `hub-reply-removed` only for a `live` reply, because
-  post cleanup deleted the structure of a removed post. The receiver sets the
+- **PST-RPL-011** The reply author removes a `live`, `hidden`, or
+  `post_removed` reply. The author's tenant sets `removed`, clears the body,
+  and deletes its revisions. It enqueues `hub-reply-removed` only for a `live`
+  or `hidden` reply, because post cleanup deleted the structure of a removed
+  post. The receiver sets the
   structure row to `author_removed` and clears the reply copy.
 - **PST-RPL-012** The post owner hides and unhides a reply (`hidden_by_owner`,
   `live`). The words stay in the reply author's tenant.
@@ -242,11 +244,12 @@ mesh reads, commands, events, workers, and Hub portal screens.
   last one; delete at most 1,000 structure rows that have no child row; delete
   at most 1,000 quote rows; delete at most 1,000 repeat index rows; mark the
   post done (`cleanup_done_at`). The
-  receiver sets that author's `pending` and `live` replies on the post to
-  `post_removed` and clears the operation ID.
-- **PST-RPL-014** Count rule: the reply count and the parent's child count go
-  down only when a structure row leaves `live`, and up when it returns. The
-  child row count never goes down.
+  receiver sets that author's `pending`, `live`, and `hidden` replies on the
+  post to `post_removed` and clears the operation ID.
+- **PST-RPL-014** Count rule: a structure row counts while it is `live` and
+  not `hidden_by_moderation`. The reply count and the parent's child count go
+  down only when a row stops counting, and up when it counts again. The child
+  row count never goes down.
   - Each change inserts one `hub_post_count_deltas` row in its own
     transaction: a reply registered, hidden, unhidden, or removed by its
     author, a quote or Repeat received or ended (PST-QTE-005, PST-RPT-007).
@@ -268,9 +271,10 @@ mesh reads, commands, events, workers, and Hub portal screens.
     which only this job updates. A count lags the change by up to 1 minute.
     hub-ui shows reply, quote, and Repeat counts exact below 1,000, then
     compact in the active locale (`1.2K`, `3.4M`).
-- **PST-RPL-015** `hub-reply-edited` and `hub-reply-removed` use aggregate
-  type `hub_reply`, the reply ID, and the reply's `version`. They share a
-  watermark (`Registry.ShareWatermark`). Their origin is the reply author,
+- **PST-RPL-015** `hub-reply-edited`, `hub-reply-removed`, and
+  `hub-reply-moderated` (MOD-PST-004) use aggregate type `hub_reply`, the
+  reply ID, and the reply's `version`. They share a watermark
+  (`Registry.ShareWatermark`). Their origin is the reply author,
   named in the payload field `author_hub_user_did`.
   `hub-post-removed` uses aggregate type `hub_post`, the post ID, and the
   post's `version`. Its origin is the post owner, named in the payload field
@@ -288,7 +292,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-THR-003** A `live` row shows its words. A `hidden_by_owner` row shows
   its words only to its author, with the label "Hidden by the post author",
   and to the post owner, with the label "Hidden" and Unhide. Others see it
-  as PST-THR-004 says.
+  as PST-THR-004 says. A `hidden_by_moderation` row shows its words only to
+  its author, and the post owner cannot change it (MOD-PST-005).
 - **PST-THR-004** Any other row shows as a placeholder only when its child row
   count is more than 0. Otherwise the page leaves it out.
 - **PST-THR-005** The viewer's tenant filters out replies by users the viewer
@@ -333,8 +338,9 @@ mesh reads, commands, events, workers, and Hub portal screens.
 ## Replies tab
 
 - **PST-TAB-001** A profile's Replies tab reads `hub_reply_texts` in the
-  author's tenant: states `live` and `post_removed`, newest first by
-  `(created_at, reply_id)`, default limit 20, maximum 50.
+  author's tenant: states `live` and `post_removed`, and for the author also
+  `hidden` (MOD-PST-006), newest first by `(created_at, reply_id)`, default
+  limit 20, maximum 50.
 - **PST-TAB-002** A `live` item links to
   `/u/<post owner address>/posts/<post-id>/replies/<reply-id>`. A
   `post_removed` item shows "The post was removed" and no link.
@@ -814,7 +820,7 @@ mesh reads, commands, events, workers, and Hub portal screens.
 
 - **PST-RET-001** The daily `purge-hub-posts` job works on rows whose
   `created_at` is more than 5 years old, by the database clock. In order: it
-  deletes post revisions; it retires live posts as a removal does
+  deletes post revisions; it retires live and hidden posts as a removal does
   (PST-POS-007) and enqueues `hub-post-unquoted` for each timeline quote and
   `hub-post-unrepeated` for each Repeat; it
   deletes posts whose cleanup is done (PST-RPL-013); it deletes reply

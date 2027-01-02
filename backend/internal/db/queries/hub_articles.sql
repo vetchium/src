@@ -69,12 +69,17 @@ WHERE a.article_id = sqlc.arg(article_id)
   AND a.author_hub_user_did = sqlc.arg(author_hub_user_did)
 FOR NO KEY UPDATE;
 
--- The working text, the newest version's text (empty before the first), and
--- whether the author's plan may write. Run after LockHubArticle.
+-- The working text, the newest version's text (empty before the first),
+-- whether the author's plan may write, and whether an administrator hides the
+-- Article (MOD-PST-007). Run after LockHubArticle, which a hide also takes.
 -- name: GetHubArticleContent :one
 SELECT t.body, COALESCE(v.body, '')::text AS latest_body,
     (u.hub_plan_oid = ANY(sqlc.arg(entitled_plan_oids)::text[]))::boolean
-        AS plan_entitled
+        AS plan_entitled,
+    EXISTS (
+        SELECT 1 FROM vetchium.hub_posts AS p
+        WHERE p.post_id = a.article_id AND p.state = 'hidden'
+    )::boolean AS post_hidden
 FROM vetchium.hub_articles AS a
 JOIN vetchium.hub_article_texts AS t ON t.article_id = a.article_id
 JOIN vetchium.hub_users AS u ON u.hub_user_did = a.author_hub_user_did
@@ -387,7 +392,7 @@ SET state = 'removed', removed_at = now(), version = p.version + 1
 WHERE p.post_id = sqlc.arg(post_id)
   AND p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.kind = 'article'
-  AND p.state IN ('live', 'unpublished');
+  AND p.state IN ('live', 'unpublished', 'hidden');
 
 -- ---------------------------------------------------------------------------
 -- Image references (ART-IMG-002, ART-IMG-003)

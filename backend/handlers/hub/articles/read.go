@@ -23,6 +23,7 @@ import (
 	"backend/internal/dbvalue"
 	hubruntime "backend/internal/hub"
 	"backend/internal/middleware"
+	"backend/internal/postread"
 )
 
 const listMinePurpose = "hub:articles:list-mine"
@@ -114,6 +115,16 @@ func ListMine(s *hubruntime.Server) http.HandlerFunc {
 			}
 			response.NextPaginationKey = &key
 		}
+		ids := make([]string, len(rows))
+		for index, row := range rows {
+			ids[index] = row.ArticleID
+		}
+		labels, err := postread.Labels(ctx, s.Queries, identity.UserDID, ids,
+			common.ModerationTargetArticle)
+		if err != nil {
+			s.InternalError(ctx, w, "label hidden articles", err)
+			return
+		}
 		for _, row := range rows {
 			response.Articles = append(response.Articles,
 				articlesspec.MyArticleSummary{
@@ -122,7 +133,8 @@ func ListMine(s *hubruntime.Server) http.HandlerFunc {
 						row.SavedRevision, row.LatestVersion, row.UpdatedAt,
 						row.FirstPublishedAt,
 					}.status(),
-					Title: row.Title,
+					Title:      row.Title,
+					Moderation: labels[row.ArticleID],
 				})
 		}
 		writeJSON(s, w, r, response)
@@ -162,6 +174,11 @@ func myArticle(
 	if err != nil {
 		return articlesspec.MyArticle{}, err
 	}
+	labels, err := postread.Labels(ctx, q, author, []string{row.ArticleID},
+		common.ModerationTargetArticle)
+	if err != nil {
+		return articlesspec.MyArticle{}, err
+	}
 	return articlesspec.MyArticle{
 		ArticleStatus: statusRow{
 			row.ArticleID, row.State, row.Slug, row.Revision,
@@ -169,7 +186,8 @@ func myArticle(
 			row.FirstPublishedAt,
 		}.status(),
 		Title: row.Title, Body: row.Body, Tags: tagsOf(row.TagOids),
-		Images: images,
+		Images:     images,
+		Moderation: labels[row.ArticleID],
 	}, nil
 }
 

@@ -230,8 +230,12 @@ var listAuthorReplies = postRead[
 		if err != nil {
 			return nil, problem.ValidationFailedError, nil
 		}
+		viewer, err := parse(request.ViewerHubUserDID)
+		if err != nil {
+			return nil, problem.ValidationFailedError, nil
+		}
 		replies, next, err := postReader(s).AuthorReplies(
-			ctx, author, request.PaginationKey, request.EffectiveLimit())
+			ctx, viewer, author, request.PaginationKey, request.EffectiveLimit())
 		switch {
 		case errors.Is(err, postread.ErrInvalidKey):
 			return nil, problem.InvalidPaginationKeyError, nil

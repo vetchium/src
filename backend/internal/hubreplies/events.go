@@ -17,7 +17,7 @@ import (
 	"backend/internal/federation/events"
 )
 
-// RegisterEvents adds the three reply event receivers to registry.
+// RegisterEvents adds the reply and post removal event receivers to registry.
 func RegisterEvents(registry *events.Registry) {
 	// The origin of an event is the Hub user it reports on: only that user's
 	// home tenant may send it (PST-RPL-015).
@@ -31,8 +31,16 @@ func RegisterEvents(registry *events.Registry) {
 			func(p *federationspec.HubReplyRemovedPayload) string {
 				return string(p.AuthorHubUserDID)
 			}))
-	// An edit delayed past a removal must not bring the copy back.
+	registry.Register(federationspec.HubReplyModeratedKind, applyModerated,
+		events.PayloadOrigin(directoryspec.PrincipalHubUser,
+			func(p *federationspec.HubReplyModeratedPayload) string {
+				return string(p.AuthorHubUserDID)
+			}))
+	// An edit delayed past a removal must not bring the copy back, and an
+	// event delayed past a later decision must not undo it (MOD-PST-004).
 	registry.ShareWatermark(federationspec.HubReplyRemovedKind,
+		federationspec.HubReplyEditedKind)
+	registry.ShareWatermark(federationspec.HubReplyModeratedKind,
 		federationspec.HubReplyEditedKind)
 	registry.Register(federationspec.HubPostRemovedKind, applyPostRemoved,
 		events.PayloadOrigin(directoryspec.PrincipalHubUser,
@@ -124,8 +132,66 @@ func applyEdited(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	return nil
 }
 
+// applyModerated hides or restores the reply copy and keeps its words
+// (MOD-PST-004). The count rule applies only to a reply that is otherwise live.
+func applyModerated(ctx context.Context, tx pgx.Tx, event events.Event) error {
+	var payload federationspec.HubReplyModeratedPayload
+	if err := DecodeEvent(event, &payload); err != nil {
+		return err
+	}
+	if err := CheckEvent(event, federationspec.AggregateHubReply,
+		string(payload.ReplyID), payload.Validate()); err != nil {
+		return err
+	}
+	author, err := dbvalue.ParseUUID(string(payload.AuthorHubUserDID))
+	if err != nil {
+		return err
+	}
+	q := sqlc.New(tx)
+	reply, ok, err := lockReply(ctx, q, event.Destination.DID, author,
+		string(payload.PostID), string(payload.ReplyID))
+	if err != nil || !ok {
+		return err
+	}
+	changed, err := q.SetHubPostReplyModeration(ctx,
+		sqlc.SetHubPostReplyModerationParams{
+			Hidden: payload.Hidden, PostID: string(payload.PostID),
+			ReplyID: string(payload.ReplyID),
+		})
+	if err != nil {
+		return fmt.Errorf("moderate reply copy: %w", err)
+	}
+	if changed == 0 || reply.State != sqlc.VetchiumHubPostReplyStateLive {
+		return nil
+	}
+	delta := int32(1)
+	if payload.Hidden {
+		delta = -1
+	}
+	return recordCount(ctx, q, string(payload.PostID), reply.ParentReplyID, delta)
+}
+
+// recordCount records that one reply began or stopped being counted.
+func recordCount(
+	ctx context.Context, q *sqlc.Queries, postID string, parent pgtype.Text,
+	delta int32,
+) error {
+	var childDelta int32
+	if parent.Valid {
+		childDelta = delta
+	}
+	if err := q.InsertHubPostReplyDelta(ctx, sqlc.InsertHubPostReplyDeltaParams{
+		ReplyDelta: delta, PostID: postID,
+		ChildDelta: childDelta, ParentReplyID: parent,
+	}); err != nil {
+		return fmt.Errorf("record reply count: %w", err)
+	}
+	return nil
+}
+
 // applyRemoved clears the reply copy and applies the count rule
-// (PST-OWN-002, PST-RPL-014): only a reply that leaves live lowers a count.
+// (PST-OWN-002, PST-RPL-014): only a reply that leaves live lowers a count, and
+// a reply an administrator hid is not counted.
 func applyRemoved(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	var payload federationspec.HubReplyRemovedPayload
 	if err := DecodeEvent(event, &payload); err != nil {
@@ -154,20 +220,12 @@ func applyRemoved(ctx context.Context, tx pgx.Tx, event events.Event) error {
 	if err != nil {
 		return fmt.Errorf("clear reply copy: %w", err)
 	}
-	if cleared.OldState != sqlc.VetchiumHubPostReplyStateLive {
+	if cleared.OldState != sqlc.VetchiumHubPostReplyStateLive ||
+		cleared.WasHidden {
 		return nil
 	}
-	var childDelta int32
-	if cleared.ParentReplyID.Valid {
-		childDelta = -1
-	}
-	if err := q.InsertHubPostReplyDelta(ctx, sqlc.InsertHubPostReplyDeltaParams{
-		ReplyDelta: -1, PostID: string(payload.PostID),
-		ChildDelta: childDelta, ParentReplyID: cleared.ParentReplyID,
-	}); err != nil {
-		return fmt.Errorf("record reply count: %w", err)
-	}
-	return nil
+	return recordCount(
+		ctx, q, string(payload.PostID), cleared.ParentReplyID, -1)
 }
 
 // applyPostRemoved marks the destination author's pending and live replies on
@@ -221,6 +279,40 @@ func EnqueueEdited(ctx context.Context, q sqlc.Querier, edit Edited) error {
 			PostID: hubposts.PostID(edit.PostID), ReplyID: hubposts.PostID(edit.ReplyID),
 			Body: edit.Body, Revision: edit.Revision,
 			AuthorHubUserDID: hub.HubUserDID(dbvalue.FormatUUID(edit.AuthorDID)),
+		},
+	})
+	return err
+}
+
+// Moderated is a hide or restore of a reply that the post owner's tenant must
+// apply. Version is the reply text's version after the decision.
+type Moderated struct {
+	PostID, ReplyID string
+	PostOwnerDID    pgtype.UUID
+	AuthorDID       pgtype.UUID
+	Hidden          bool
+	Version         int64
+}
+
+// EnqueueModerated enqueues hub-reply-moderated to the post owner. Call it
+// through the transaction that commits the decision (MOD-PST-004).
+func EnqueueModerated(
+	ctx context.Context, q sqlc.Querier, moderated Moderated,
+) error {
+	_, err := events.Enqueue(ctx, q, events.Outgoing{
+		Kind: federationspec.HubReplyModeratedKind,
+		Destination: events.Principal{
+			Type: directoryspec.PrincipalHubUser, DID: moderated.PostOwnerDID,
+		},
+		AggregateType:    federationspec.AggregateHubReply,
+		AggregateID:      moderated.ReplyID,
+		AggregateVersion: moderated.Version,
+		Payload: federationspec.HubReplyModeratedPayload{
+			PostID:  hubposts.PostID(moderated.PostID),
+			ReplyID: hubposts.PostID(moderated.ReplyID),
+			Hidden:  moderated.Hidden,
+			AuthorHubUserDID: hub.HubUserDID(
+				dbvalue.FormatUUID(moderated.AuthorDID)),
 		},
 	})
 	return err

@@ -184,11 +184,28 @@ func quoteTarget(row sqlc.GetHubPostsByIDsRow) *postsspec.QuoteTarget {
 	return nil
 }
 
-// Get reads the live posts of one author this tenant homes. It returns
-// pgx.ErrNoRows when the tenant does not home the author. Posts that are not
-// live are missing from the result.
+// labelPosts sets the label of each post of page that hidden names. Only the
+// author's own read finds a hidden post.
+func (r Reader) labelPosts(
+	ctx context.Context, author pgtype.UUID, hidden []string, page []authored,
+) error {
+	labels, err := Labels(ctx, r.Queries, author, hidden,
+		common.ModerationTargetPost, common.ModerationTargetArticle)
+	if err != nil {
+		return err
+	}
+	for _, item := range page {
+		item.post.Moderation = labels[string(item.post.PostID)]
+	}
+	return nil
+}
+
+// Get reads the live posts of one author this tenant homes, and for the author
+// as viewer also the hidden ones, with their label (MOD-PST-006). It returns
+// pgx.ErrNoRows when the tenant does not home the author. Other posts are
+// missing from the result.
 func (r Reader) Get(
-	ctx context.Context, did pgtype.UUID, ids []postsspec.PostID,
+	ctx context.Context, viewer, did pgtype.UUID, ids []postsspec.PostID,
 ) ([]postsspec.Post, error) {
 	card, err := r.Card(ctx, did)
 	if err != nil {
@@ -199,16 +216,23 @@ func (r Reader) Get(
 		names[index] = string(id)
 	}
 	rows, err := r.Queries.GetHubPostsByIDs(ctx, sqlc.GetHubPostsByIDsParams{
-		AuthorHubUserDid: did, PostIds: names,
+		AuthorHubUserDid: did, PostIds: names, IncludeHidden: viewer == did,
 	})
 	if err != nil {
 		return nil, err
 	}
 	posts := make([]postsspec.Post, len(rows))
 	page := make([]authored, len(rows))
+	hidden := []string{}
 	for index, row := range rows {
 		posts[index] = post(card, row)
 		page[index] = authored{author: did, post: &posts[index]}
+		if row.State == sqlc.VetchiumHubPostStateHidden {
+			hidden = append(hidden, row.PostID)
+		}
+	}
+	if err := r.labelPosts(ctx, did, hidden, page); err != nil {
+		return nil, err
 	}
 	missing, err := r.attachArticles(ctx, page)
 	if err != nil {
@@ -232,10 +256,18 @@ type Batch struct {
 	Homed map[pgtype.UUID]bool
 }
 
-// Posts reads the live posts of many owners in one pass: one read for the
-// posts and one for the owner cards (PST-QTE-009). A post of another owner
-// with the same ID is not a match.
+// Posts is PostsFor for a read that no author gets hidden words through.
 func (r Reader) Posts(ctx context.Context, refs []PostRef) (Batch, error) {
+	return r.PostsFor(ctx, pgtype.UUID{}, refs)
+}
+
+// PostsFor reads the live posts of many owners in one pass, and the hidden ones
+// of viewer with their label (MOD-PST-006): one read for the posts and one for
+// the owner cards (PST-QTE-009). A post of another owner with the same ID is
+// not a match.
+func (r Reader) PostsFor(
+	ctx context.Context, viewer pgtype.UUID, refs []PostRef,
+) (Batch, error) {
 	batch := Batch{
 		Found: map[PostRef]postsspec.Post{}, Homed: map[pgtype.UUID]bool{},
 	}
@@ -269,15 +301,20 @@ func (r Reader) Posts(ctx context.Context, refs []PostRef) (Batch, error) {
 		cards[row.HubUserDid] = card
 		batch.Homed[row.HubUserDid] = true
 	}
-	rows, err := r.Queries.GetHubLivePostsByIDs(ctx, ids)
+	rows, err := r.Queries.GetHubLivePostsByIDs(ctx,
+		sqlc.GetHubLivePostsByIDsParams{PostIds: ids, ViewerHubUserDid: viewer})
 	if err != nil {
 		return Batch{}, err
 	}
+	hidden := []string{}
 	for _, row := range rows {
 		ref := PostRef{Owner: row.AuthorHubUserDid, PostID: postsspec.PostID(row.PostID)}
 		card, homed := cards[row.AuthorHubUserDid]
 		if !wanted[ref] || !homed {
 			continue
+		}
+		if row.State == sqlc.VetchiumHubPostStateHidden {
+			hidden = append(hidden, row.PostID)
 		}
 		batch.Found[ref] = post(card, sqlc.GetHubPostsByIDsRow{
 			PostID: row.PostID, Kind: row.Kind, Body: row.Body,
@@ -303,6 +340,10 @@ func (r Reader) Posts(ctx context.Context, refs []PostRef) (Batch, error) {
 	page := make([]authored, len(keys))
 	for index, ref := range keys {
 		page[index] = authored{author: ref.Owner, post: &values[index]}
+	}
+	// Only viewer's own posts can be hidden here.
+	if err := r.labelPosts(ctx, viewer, hidden, page); err != nil {
+		return Batch{}, err
 	}
 	missing, err := r.attachArticles(ctx, page)
 	if err != nil {
@@ -367,16 +408,18 @@ func (r Reader) listRows(
 
 // List reads one page of the live posts, quotes, and Repeats of an author
 // this tenant homes, newest first (PST-POS-011, PST-RPT-014), or only the
-// Articles when kind is set. A Repeat is a `repeat` item that names its
-// original, which the viewer's hub-api reads from the original's tenant. It
-// returns pgx.ErrNoRows when the tenant does not home the author and
-// ErrInvalidKey for a key it did not issue.
+// Articles when kind is set. The author as viewer also gets the hidden ones
+// (MOD-PST-006). A Repeat is a `repeat` item that names its original, which
+// the viewer's hub-api reads from the original's tenant. It returns
+// pgx.ErrNoRows when the tenant does not home the author and ErrInvalidKey for
+// a key it did not issue.
 func (r Reader) List(
-	ctx context.Context, did pgtype.UUID, kind *postsspec.PostKind,
+	ctx context.Context, viewer, did pgtype.UUID, kind *postsspec.PostKind,
 	key *common.PaginationKey, limit int32,
 ) ([]postsspec.MeshPostListItem, *common.PaginationKey, error) {
 	params := sqlc.ListHubPostsByAuthorParams{
 		AuthorHubUserDid: did, PageLimit: limit + 1,
+		IncludeHidden: viewer == did,
 	}
 	if key != nil {
 		c, err := decodeKey(*key)
@@ -397,6 +440,7 @@ func (r Reader) List(
 	ownerDID := hubspec.HubUserDID(dbvalue.FormatUUID(did))
 	items := []postsspec.MeshPostListItem{}
 	var next *common.PaginationKey
+	hidden := []string{}
 	for index, row := range rows {
 		if index == int(limit) {
 			last := rows[index-1]
@@ -413,6 +457,9 @@ func (r Reader) List(
 			items = append(items, repeatItem(row))
 			continue
 		}
+		if row.State == sqlc.VetchiumHubPostStateHidden {
+			hidden = append(hidden, row.PostID)
+		}
 		items = append(items, postsspec.MeshPostListItem{
 			Type: postsspec.MeshPostListItemPost,
 			Post: &postsspec.MeshPost{
@@ -426,6 +473,9 @@ func (r Reader) List(
 		if item.Post != nil {
 			page = append(page, authored{author: did, post: &item.Post.Post})
 		}
+	}
+	if err := r.labelPosts(ctx, did, hidden, page); err != nil {
+		return nil, nil, err
 	}
 	missing, err := r.attachArticles(ctx, page)
 	if err != nil {

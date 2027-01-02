@@ -159,7 +159,7 @@ func ownPost(
 	ctx context.Context, s *hubruntime.Server, did pgtype.UUID,
 	id postsspec.PostID,
 ) (postsspec.Post, error) {
-	found, err := reader(s).Get(ctx, did, []postsspec.PostID{id})
+	found, err := reader(s).Get(ctx, did, did, []postsspec.PostID{id})
 	if err != nil {
 		return postsspec.Post{}, err
 	}
@@ -199,7 +199,7 @@ func createdPost(
 	did pgtype.UUID, id string,
 ) (postsspec.Post, error) {
 	found, err := postread.Reader{Queries: q, Pictures: s.PictureURLs}.Get(
-		ctx, did, []postsspec.PostID{postsspec.PostID(id)})
+		ctx, did, did, []postsspec.PostID{postsspec.PostID(id)})
 	if err != nil {
 		return postsspec.Post{}, err
 	}
@@ -292,6 +292,8 @@ func editProblem(
 	state sqlc.GetHubPostEditStateRow, revision int32,
 ) problem.Body {
 	switch {
+	case state.State == sqlc.VetchiumHubPostStateHidden:
+		return hubproblem.ContentHiddenError
 	case state.State != sqlc.VetchiumHubPostStateLive:
 		return hubproblem.HubPostNotFoundError
 	case !state.WindowOpen:
@@ -441,11 +443,36 @@ func SetReplies(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		if row.UpdatedRows == 0 {
-			s.Problem(ctx, w, hubproblem.HubPostNotFoundError)
+			refused, err := repliesRefusal(
+				ctx, s, identity.UserDID, request.PostID)
+			if err != nil {
+				s.InternalError(ctx, w, "read refused post", err)
+				return
+			}
+			s.Problem(ctx, w, refused)
 			return
 		}
 		writePost(s, w, r, http.StatusOK, identity.UserDID, request.PostID)
 	}
+}
+
+// repliesRefusal tells why set-replies changed nothing: the caller's post or
+// Article is hidden (MOD-PST-007), or is not theirs to change.
+func repliesRefusal(
+	ctx context.Context, s *hubruntime.Server, did pgtype.UUID,
+	id postsspec.PostID,
+) (problem.Body, error) {
+	rows, err := s.Queries.GetHubPostsByIDs(ctx, sqlc.GetHubPostsByIDsParams{
+		AuthorHubUserDid: did, PostIds: []string{string(id)},
+		IncludeHidden: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 1 && rows[0].State == sqlc.VetchiumHubPostStateHidden {
+		return hubproblem.ContentHiddenError, nil
+	}
+	return hubproblem.HubPostNotFoundError, nil
 }
 
 // owner is the user an address names and where this tenant reads from.
@@ -576,7 +603,7 @@ func fill(
 	}
 	if target.local {
 		page, next, err := reader(s).List(
-			ctx, target.did, request.Kind, request.PaginationKey,
+			ctx, viewer, target.did, request.Kind, request.PaginationKey,
 			request.EffectiveLimit(),
 		)
 		switch {
@@ -698,7 +725,8 @@ func getOne(
 	target owner, id postsspec.PostID,
 ) (postsspec.Post, problem.Body, error) {
 	if target.local {
-		found, err := reader(s).Get(ctx, target.did, []postsspec.PostID{id})
+		found, err := reader(s).Get(
+			ctx, viewer, target.did, []postsspec.PostID{id})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && len(found) == 0) {
 			return postsspec.Post{}, hubproblem.HubPostNotFoundError, nil
 		}

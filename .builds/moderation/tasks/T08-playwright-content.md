@@ -42,3 +42,10 @@ administrators per tenant, every operation, `openCase`, `getCase`),
 `cleanupCastCases` and `cleanupModerationCases`, which delete cases before the
 owners go. Create no administrator in `deu`. Once decisions exist, check that
 the case cleanup still removes them.
+
+From T06: the author also gets a hidden post through get-many, so the author's
+own Timeline shows it with its `moderation` label. Embeds, quote targets,
+Repeats, and other users' Timelines do not. A hidden reply on a removed post
+becomes `post_removed`. A decision on a case without the needed state answers
+`moderation-state-conflict` (409), a stale version
+`moderation-case-version-conflict`.

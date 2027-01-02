@@ -24,8 +24,8 @@ USING doomed
 WHERE v.post_id = doomed.post_id
   AND v.revision = doomed.revision;
 
--- Removes live posts past the cutoff as the author's removal does
--- (PST-POS-007). An Article has no age limit (ART-RET-001). The caller
+-- Removes live and hidden posts past the cutoff as the author's removal does
+-- (PST-POS-007, MOD-PST-001). An Article has no age limit (ART-RET-001). The caller
 -- enqueues hub-post-unquoted for each quote of a timeline post and
 -- hub-post-unrepeated for each Repeat.
 -- name: RetireHubPosts :many
@@ -33,7 +33,7 @@ WITH doomed AS (
     SELECT p.post_id
     FROM vetchium.hub_posts AS p
     WHERE p.created_at < sqlc.arg(cutoff)::timestamptz
-      AND p.state = 'live'
+      AND p.state IN ('live', 'hidden')
       AND p.kind <> 'article'
       AND p.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY p.created_at, p.post_id
@@ -74,7 +74,7 @@ WITH doomed AS (
     FROM vetchium.hub_reply_revisions AS v
     JOIN vetchium.hub_reply_texts AS t ON t.reply_id = v.reply_id
     WHERE t.created_at < sqlc.arg(cutoff)::timestamptz
-    AND NOT (t.on_article AND t.state = 'live')
+    AND NOT (t.on_article AND t.state IN ('live', 'hidden'))
     AND v.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY v.reply_id, v.revision
     LIMIT sqlc.arg(batch)::int
@@ -93,7 +93,7 @@ WITH doomed AS (
     SELECT t.reply_id
     FROM vetchium.hub_reply_texts AS t
     WHERE t.created_at < sqlc.arg(cutoff)::timestamptz
-    AND NOT (t.on_article AND t.state = 'live')
+    AND NOT (t.on_article AND t.state IN ('live', 'hidden'))
     AND t.country_shard_id = sqlc.arg(country_shard_id)
     ORDER BY t.created_at, t.reply_id
     LIMIT sqlc.arg(batch)::int
@@ -113,7 +113,7 @@ WHERE p.created_at < sqlc.arg(cutoff)::timestamptz;
 SELECT DISTINCT country_shard_id
 FROM vetchium.hub_posts
 WHERE created_at < sqlc.arg(cutoff)::timestamptz
-  AND state = 'live'
+  AND state IN ('live', 'hidden')
   AND kind <> 'article';
 
 -- name: ListPurgeableHubPostShards :many
@@ -127,10 +127,10 @@ SELECT DISTINCT v.country_shard_id
 FROM vetchium.hub_reply_revisions AS v
 JOIN vetchium.hub_reply_texts AS t ON t.reply_id = v.reply_id
 WHERE t.created_at < sqlc.arg(cutoff)::timestamptz
-  AND NOT (t.on_article AND t.state = 'live');
+  AND NOT (t.on_article AND t.state IN ('live', 'hidden'));
 
 -- name: ListPurgeableHubReplyTextShards :many
 SELECT DISTINCT country_shard_id
 FROM vetchium.hub_reply_texts
 WHERE created_at < sqlc.arg(cutoff)::timestamptz
-  AND NOT (on_article AND state = 'live');
+  AND NOT (on_article AND state IN ('live', 'hidden'));

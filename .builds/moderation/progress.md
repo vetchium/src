@@ -1,7 +1,7 @@
 # Moderation build progress
 
 branch: moderation
-current: T06
+current: T07
 phase: implement
 
 ## Tasks
@@ -19,7 +19,7 @@ T05 done Playwright: Cover reports and moderation cases
 
 ### M3 Content decisions
 
-T06 todo Admin API: Hide, restore, and delete posts, replies, and Articles
+T06 done Admin API: Hide, restore, and delete posts, replies, and Articles
 T07 todo Admin API: Hide, restore, and delete Openings
 T08 todo Playwright: Cover decisions on content
 

@@ -113,8 +113,13 @@ func serveList(
 		s.ValidationFailed(r.Context(), w, []string{"owner_hub_user_did"})
 		return
 	}
+	viewer, err := dbvalue.ParseUUID(string(request.ViewerHubUserDID))
+	if err != nil {
+		s.ValidationFailed(r.Context(), w, []string{"viewer_hub_user_did"})
+		return
+	}
 	items, next, err := postReader(s).List(
-		r.Context(), owner, request.Kind, request.PaginationKey,
+		r.Context(), viewer, owner, request.Kind, request.PaginationKey,
 		request.EffectiveLimit(),
 	)
 	switch {
@@ -205,11 +210,16 @@ func PeerListPosts(s *meshapi.Server) http.HandlerFunc {
 
 // serveGetMany answers the references whose owners this tenant homes. It
 // answers `not-homed` for an owner it does not home and `not-found` for a
-// post that is not live. Results keep the order of references.
+// post that is not live, unless it is a hidden post of the viewer
+// (MOD-PST-006). Results keep the order of references.
 func serveGetMany(
-	ctx context.Context, s *meshapi.Server,
+	ctx context.Context, s *meshapi.Server, viewerDID hubspec.HubUserDID,
 	references []postsspec.MeshPostReference,
 ) ([]postsspec.MeshPostResult, error) {
+	viewer, err := dbvalue.ParseUUID(string(viewerDID))
+	if err != nil {
+		return nil, err
+	}
 	refs := make([]postread.PostRef, len(references))
 	for index, reference := range references {
 		owner, err := dbvalue.ParseUUID(string(reference.OwnerHubUserDID))
@@ -218,7 +228,7 @@ func serveGetMany(
 		}
 		refs[index] = postread.PostRef{Owner: owner, PostID: reference.PostID}
 	}
-	batch, err := postReader(s).Posts(ctx, refs)
+	batch, err := postReader(s).PostsFor(ctx, viewer, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +333,8 @@ func RelayGetManyPosts(s *meshapi.Server) http.HandlerFunc {
 		// directory outage leaves their posts readable (federation.md, local
 		// authoritative reads). Only the owners it does not home need the
 		// directory.
-		results, err := serveGetMany(ctx, s, request.Posts)
+		results, err := serveGetMany(
+			ctx, s, request.ViewerHubUserDID, request.Posts)
 		if err != nil {
 			s.InternalError(ctx, w, "get posts", err)
 			return
@@ -423,7 +434,8 @@ func PeerGetManyPosts(s *meshapi.Server) http.HandlerFunc {
 		if !peerViewer(s, w, r, request.ViewerHubUserDID) {
 			return
 		}
-		results, err := serveGetMany(r.Context(), s, request.Posts)
+		results, err := serveGetMany(
+			r.Context(), s, request.ViewerHubUserDID, request.Posts)
 		if err != nil {
 			s.InternalError(r.Context(), w, "get posts", err)
 			return

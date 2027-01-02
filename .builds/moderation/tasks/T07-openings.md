@@ -60,6 +60,14 @@ From T01: Opening objects carry `deleted` (`OrgOpening`, `OrgOpeningSummary`,
 and `hubproblem.OpeningHiddenError`. The Org problem is in `WorkRejections`,
 and the Hub one in the offer, interview, and consent command rejections.
 
+From T06: `internal/moderation/decide.go` holds the locked check, the
+`transitions` map, and the one write (`RecordModerationDecision`, which ends the
+reports, writes the notice and audit, and clears `current_decision_id` when the
+status becomes `visible`). Add the Opening effect to `effects` there; a type
+without one answers `moderation-state-conflict`. Routes and handlers exist in
+`handlers/admin/moderation/decisions.go`. `postread.Labels` builds the
+`moderation` label. Lock the case first, then the content.
+
 From T02: `org_openings.moderation_hidden_at` and `moderation_deleted_at`
 (deleted needs hidden; a draft or discarded Opening cannot be hidden).
 `hub_application_projections.opening_deleted` exists; no query writes or reads

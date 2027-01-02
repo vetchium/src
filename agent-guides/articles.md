@@ -111,6 +111,10 @@ quotes, Repeats, the Timeline, blocks, and mutes follow
 | `published` | `live` | The newest version |
 | `unpublished` | `unpublished` | `hub-post-not-found` |
 
+While an administrator hides an Article, its post is `hidden` in either of the
+last two states: only the author reads it, and every write but `delete` is
+`hub-content-hidden` (MOD-PST-006, MOD-PST-007).
+
 - **ART-PUB-001** `publish` carries `revision` and `allow_replies`. It needs a
   slug, a title, and a text that is not blank in the working copy. Else it
   returns `hub-article-incomplete` (`422`) with every missing field in
@@ -215,7 +219,7 @@ quotes, Repeats, the Timeline, blocks, and mutes follow
 - **ART-RET-002** A live reply to an Article stays as long as the Article. The
   result of `hub-post-reply-register` carries `on_article`. Settle stores it in
   `hub_reply_texts.on_article`. `purge-hub-posts` keeps those rows and their
-  revisions while the reply is `live`.
+  revisions while the reply is `live` or `hidden`.
 
 ## Markdown
 

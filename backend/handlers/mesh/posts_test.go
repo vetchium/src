@@ -109,7 +109,7 @@ func (viewerQueries) GetHubCardsByDIDs(
 }
 
 func (viewerQueries) GetHubLivePostsByIDs(
-	context.Context, []string,
+	context.Context, sqlc.GetHubLivePostsByIDsParams,
 ) ([]sqlc.GetHubLivePostsByIDsRow, error) {
 	return nil, nil
 }

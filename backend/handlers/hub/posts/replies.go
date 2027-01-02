@@ -505,6 +505,8 @@ func editReplyProblem(
 	state sqlc.GetHubReplyTextRow, revision int32,
 ) problem.Body {
 	switch {
+	case state.State == sqlc.VetchiumHubReplyTextStateHidden:
+		return hubproblem.ContentHiddenError
 	case state.State != sqlc.VetchiumHubReplyTextStateLive:
 		return hubproblem.HubReplyNotFoundError
 	case !state.WindowOpen:
@@ -611,6 +613,15 @@ func EditReply(s *hubruntime.Server) http.HandlerFunc {
 			return
 		}
 		if edited.UpdatedRows == 0 {
+			// A statement of its own sees a hide that committed after the
+			// first read.
+			current, err = q.GetHubReplyText(ctx, sqlc.GetHubReplyTextParams{
+				ReplyID: string(request.ReplyID), AuthorHubUserDid: identity.UserDID,
+			})
+			if err != nil {
+				s.InternalError(ctx, w, "read refused reply edit", err)
+				return
+			}
 			s.Problem(ctx, w, editReplyProblem(current, request.Revision))
 			return
 		}
@@ -835,6 +846,40 @@ func dropMuted(
 	return kept
 }
 
+// labelOwnReplies labels the replies of a thread page that the viewer wrote and
+// an administrator hid (MOD-PST-006). The viewer's tenant holds their cases,
+// whoever owns the post, and reads only theirs.
+func labelOwnReplies(
+	ctx context.Context, s *hubruntime.Server, viewer pgtype.UUID,
+	replies []postsspec.Reply,
+) error {
+	ids := []string{}
+	var collect func([]postsspec.Reply)
+	collect = func(page []postsspec.Reply) {
+		for _, reply := range page {
+			if reply.Body != nil {
+				ids = append(ids, string(reply.ReplyID))
+			}
+			collect(reply.SubReplies)
+		}
+	}
+	collect(replies)
+	labels, err := postread.Labels(
+		ctx, s.Queries, viewer, ids, common.ModerationTargetReply)
+	if err != nil {
+		return err
+	}
+	var set func([]postsspec.Reply)
+	set = func(page []postsspec.Reply) {
+		for index := range page {
+			page[index].Moderation = labels[string(page[index].ReplyID)]
+			set(page[index].SubReplies)
+		}
+	}
+	set(replies)
+	return nil
+}
+
 // withSubReplies lists a page and the sub-replies it carries, so one read
 // answers the mute and block questions for both levels.
 func withSubReplies(replies []postsspec.MeshReply) []postsspec.MeshReply {
@@ -1000,6 +1045,11 @@ func ListReplies(s *hubruntime.Server) http.HandlerFunc {
 		response := postsspec.ListRepliesResponse{
 			Replies: dropMuted(page, muted, blockedBy),
 		}
+		if err := labelOwnReplies(
+			ctx, s, identity.UserDID, response.Replies); err != nil {
+			s.InternalError(ctx, w, "label hidden replies", err)
+			return
+		}
 		if next != nil {
 			signed, err := signKey(s, repliesPurpose, scope, *next)
 			if err != nil {
@@ -1142,7 +1192,7 @@ func fillAuthorReplies(
 	var next *common.PaginationKey
 	if target.local {
 		page, more, err := reader(s).AuthorReplies(
-			ctx, target.did, key, request.EffectiveLimit())
+			ctx, viewer, target.did, key, request.EffectiveLimit())
 		switch {
 		case errors.Is(err, postread.ErrInvalidKey):
 			return problem.InvalidPaginationKeyError, nil

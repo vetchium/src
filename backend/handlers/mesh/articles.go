@@ -25,7 +25,13 @@ func serveArticle(
 		s.ValidationFailed(r.Context(), w, []string{"owner_hub_user_did"})
 		return
 	}
-	article, err := postReader(s).Article(r.Context(), owner, request.Slug)
+	viewer, err := dbvalue.ParseUUID(string(request.ViewerHubUserDID))
+	if err != nil {
+		s.ValidationFailed(r.Context(), w, []string{"viewer_hub_user_did"})
+		return
+	}
+	article, err := postReader(s).Article(
+		r.Context(), viewer, owner, request.Slug)
 	if errors.Is(err, postread.ErrPostNotFound) {
 		s.Problem(r.Context(), w, hubproblem.HubPostNotFoundError)
 		return

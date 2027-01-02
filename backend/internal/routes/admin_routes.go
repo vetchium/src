@@ -68,6 +68,24 @@ func RegisterAdminRoutes(mux *http.ServeMux, s *adminruntime.Server) {
 	mux.Handle("POST /api/admin/open-moderation-case",
 		adminAuth(openModerationCase(adminmoderation.OpenCase(s))),
 	)
+	moderateContent := middleware.RequireAdminPermission(
+		s, string(authorization.ModerateContent),
+	)
+	deleteContent := middleware.RequireAdminPermission(
+		s, string(authorization.DeleteContent),
+	)
+	mux.Handle("POST /api/admin/dismiss-moderation-reports",
+		adminAuth(moderateContent(adminmoderation.DismissReports(s))),
+	)
+	mux.Handle("POST /api/admin/hide-content",
+		adminAuth(moderateContent(adminmoderation.HideContent(s))),
+	)
+	mux.Handle("POST /api/admin/restore-content",
+		adminAuth(moderateContent(adminmoderation.RestoreContent(s))),
+	)
+	mux.Handle("POST /api/admin/delete-content",
+		adminAuth(deleteContent(adminmoderation.DeleteContent(s))),
+	)
 	mux.HandleFunc("POST /api/admin/login", adminauth.Login(s))
 	mux.Handle(
 		"POST /api/admin/reauthenticate",

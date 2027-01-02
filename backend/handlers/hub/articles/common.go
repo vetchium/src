@@ -31,10 +31,23 @@ type locked struct {
 	content sqlc.GetHubArticleContentRow
 }
 
-// lockArticle locks the author's Article before anything else reads it, so
+// lockArticle is lockAnyArticle for a write, which an Article an administrator
+// hid refuses (MOD-PST-007). Only its removal goes on.
+func lockArticle(
+	ctx context.Context, q *sqlc.Queries, author pgtype.UUID,
+	id articlesspec.ArticleID,
+) (locked, problem.Body, error) {
+	l, refusal, err := lockAnyArticle(ctx, q, author, id)
+	if err == nil && refusal == nil && l.content.PostHidden {
+		return l, hubproblem.ContentHiddenError, nil
+	}
+	return l, refusal, err
+}
+
+// lockAnyArticle locks the author's Article before anything else reads it, so
 // that a write which waited sees what the other one committed (ART-VER-006).
 // Another user's Article is refused as a missing one.
-func lockArticle(
+func lockAnyArticle(
 	ctx context.Context, q *sqlc.Queries, author pgtype.UUID,
 	id articlesspec.ArticleID,
 ) (locked, problem.Body, error) {
@@ -57,13 +70,27 @@ func lockArticle(
 	return locked{article: article, content: content}, nil, nil
 }
 
-// onArticle runs work on the locked Article in one transaction and commits
-// unless work refuses. It writes the problem itself and reports whether the
-// caller should answer success.
+// onArticle is onLocked for a write that a hidden Article refuses.
 func onArticle(
 	s *hubruntime.Server, w http.ResponseWriter, r *http.Request,
 	countryShardID int32, author pgtype.UUID, id articlesspec.ArticleID,
 	operation string,
+	work func(*sqlc.Queries, locked) (problem.Body, error),
+) bool {
+	return onLocked(s, w, r, countryShardID, author, id, operation,
+		lockArticle, work)
+}
+
+// onLocked runs work on the Article that lock locks in one transaction, which
+// commits unless work refuses. It writes the problem itself and reports whether
+// the caller should answer success.
+func onLocked(
+	s *hubruntime.Server, w http.ResponseWriter, r *http.Request,
+	countryShardID int32, author pgtype.UUID, id articlesspec.ArticleID,
+	operation string,
+	lock func(
+		context.Context, *sqlc.Queries, pgtype.UUID, articlesspec.ArticleID,
+	) (locked, problem.Body, error),
 	work func(*sqlc.Queries, locked) (problem.Body, error),
 ) bool {
 	ctx := r.Context()
@@ -74,7 +101,7 @@ func onArticle(
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 		q := sqlc.New(tx)
-		article, refusal, err := lockArticle(ctx, q, author, id)
+		article, refusal, err := lock(ctx, q, author, id)
 		if refusal != nil || err != nil {
 			return refusal, err
 		}

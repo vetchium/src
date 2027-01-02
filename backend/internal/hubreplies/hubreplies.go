@@ -322,7 +322,8 @@ func handleRegister(
 		if err != nil {
 			return commands.Result{}, fmt.Errorf("read parent reply: %w", err)
 		}
-		if parentRow.State != sqlc.VetchiumHubPostReplyStateLive {
+		if parentRow.State != sqlc.VetchiumHubPostReplyStateLive ||
+			parentRow.HiddenByModeration {
 			return commands.Rejected(hubproblem.HubReplyNotFoundError), nil
 		}
 		// A parent that is a sub-reply is refused (PST-RPL-002).
@@ -346,6 +347,7 @@ func handleRegister(
 			return commands.Result{}, fmt.Errorf("read reply target: %w", err)
 		}
 		if targetRow.State != sqlc.VetchiumHubPostReplyStateLive ||
+			targetRow.HiddenByModeration ||
 			targetRow.ParentReplyID != parent {
 			return commands.Rejected(hubproblem.HubReplyNotFoundError), nil
 		}

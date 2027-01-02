@@ -107,10 +107,10 @@ type Article struct {
 	Images []articlesspec.ArticleImage
 }
 
-// Article reads the published Article of an author this tenant homes at slug.
-// It returns ErrPostNotFound for any other.
+// Article reads the published Article of an author this tenant homes at slug,
+// a hidden one only for its author. It returns ErrPostNotFound for any other.
 func (r Reader) Article(
-	ctx context.Context, author pgtype.UUID, slug string,
+	ctx context.Context, viewer, author pgtype.UUID, slug string,
 ) (Article, error) {
 	row, err := r.Queries.GetHubPublishedArticleBySlug(
 		ctx, sqlc.GetHubPublishedArticleBySlugParams{
@@ -122,7 +122,9 @@ func (r Reader) Article(
 	if err != nil {
 		return Article{}, fmt.Errorf("read article: %w", err)
 	}
-	posts, err := r.Get(ctx, author,
+	// Get leaves out a hidden post unless viewer is the author, and the text
+	// goes out only with its post.
+	posts, err := r.Get(ctx, viewer, author,
 		[]postsspec.PostID{postsspec.PostID(row.ArticleID)})
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && len(posts) == 0) {
 		return Article{}, ErrPostNotFound
