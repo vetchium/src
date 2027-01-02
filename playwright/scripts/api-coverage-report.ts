@@ -21,6 +21,8 @@ const PLAYWRIGHT_UNTESTABLE_VARIANTS = new Set([
   // The handler retries a stale or conflicting attempt, so the answer needs a
   // concurrent change of the follower's copy on every attempt.
   "POST /api/hub/follows/follow 409 vetchium-problem-details/hub-follow-conflict",
+  // The request has no member, so no body that decodes can be invalid.
+  "POST /api/admin/count-moderation-cases 400 vetchium-problem-details/validation-failed",
 ]);
 
 type JSONObject = Record<string, unknown>;

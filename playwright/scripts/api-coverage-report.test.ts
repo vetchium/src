@@ -51,6 +51,26 @@ const openAPI = {
         },
       },
     },
+    "/api/admin/count-moderation-cases": {
+      post: {
+        operationId: "AdminModeration_countCases",
+        responses: {
+          "400": {
+            description: "Bad request",
+            content: {
+              "application/problem+json": {
+                schema: {
+                  anyOf: [
+                    { $ref: "#/components/schemas/InvalidJSON" },
+                    { $ref: "#/components/schemas/ValidationFailed" },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
     "/api/hub/follows/follow": {
       post: {
         operationId: "HubFollows_follow",
@@ -148,6 +168,24 @@ const openAPI = {
           },
         },
       },
+      InvalidJSON: {
+        type: "object",
+        properties: {
+          type: {
+            type: "string",
+            enum: ["vetchium-problem-details/invalid-json"],
+          },
+        },
+      },
+      ValidationFailed: {
+        type: "object",
+        properties: {
+          type: {
+            type: "string",
+            enum: ["vetchium-problem-details/validation-failed"],
+          },
+        },
+      },
       LastAdminManager: {
         type: "object",
         properties: {
@@ -208,12 +246,18 @@ test("reports testable coverage and exact Playwright exemptions", async () => {
       status: 409,
       problemType: "vetchium-problem-details/hub-follow-refused",
     },
+    {
+      method: "POST",
+      path: "/api/admin/count-moderation-cases",
+      status: 400,
+      problemType: "vetchium-problem-details/invalid-json",
+    },
   ]);
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Operations\s+100\.0% \(3\/3\)/);
-  assert.match(result.stdout, /All testable statuses\s+100\.0% \(4\/4\)/);
-  assert.match(result.stdout, /Testable response variants\s+100\.0% \(4\/4\)/);
+  assert.match(result.stdout, /Operations\s+100\.0% \(4\/4\)/);
+  assert.match(result.stdout, /All testable statuses\s+100\.0% \(5\/5\)/);
+  assert.match(result.stdout, /Testable response variants\s+100\.0% \(5\/5\)/);
   assert.match(
     result.stdout,
     /Untestable status declarations\s+2 \(429, 500\)/,
@@ -221,7 +265,7 @@ test("reports testable coverage and exact Playwright exemptions", async () => {
   assert.doesNotMatch(result.stdout, /Missing declared statuses/);
   assert.match(
     result.stdout,
-    /Playwright-untestable response variants:\s+POST \/api\/admin\/disable-user 409 vetchium-problem-details\/last-admin-manager\s+POST \/api\/hub\/follows\/follow 409 vetchium-problem-details\/hub-follow-conflict/,
+    /Playwright-untestable response variants:\s+POST \/api\/admin\/count-moderation-cases 400 vetchium-problem-details\/validation-failed\s+POST \/api\/admin\/disable-user 409 vetchium-problem-details\/last-admin-manager\s+POST \/api\/hub\/follows\/follow 409 vetchium-problem-details\/hub-follow-conflict/,
   );
   assert.doesNotMatch(result.stdout, /Missing response variants/);
   assert.match(result.stdout, /Contract mismatches: none/);

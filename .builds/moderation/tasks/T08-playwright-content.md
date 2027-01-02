@@ -35,3 +35,10 @@ four exemplar spec files. Milestone checks: `make sql-check`,
   with only `admin:delete_content` cannot hide.
 
 ## Carried over
+
+From T05: `playwright/lib/moderation.ts` has `AdminModerationAPI` (seeded
+administrators per tenant, every operation, `openCase`, `getCase`),
+`seedAuthor` for a paid author in `usa1`, which offers no paid plan, and
+`cleanupCastCases` and `cleanupModerationCases`, which delete cases before the
+owners go. Create no administrator in `deu`. Once decisions exist, check that
+the case cleanup still removes them.

@@ -35,3 +35,6 @@ four exemplar spec files. Milestone checks: `make sql-check`,
   `PLAYWRIGHT_UNTESTABLE_VARIANTS`.
 
 ## Carried over
+
+From T05: use `playwright/lib/moderation.ts` (`AdminModerationAPI`,
+`HubReportsAPI`, `seedAuthor`, the case cleanups).

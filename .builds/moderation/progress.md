@@ -1,7 +1,7 @@
 # Moderation build progress
 
 branch: moderation
-current: T05
+current: T06
 phase: implement
 
 ## Tasks
@@ -15,7 +15,7 @@ T02 done Database: Store moderation cases, decisions, and hidden states
 
 T03 done Hub API: Report content and accounts across regions
 T04 done Admin API: List, read, and open moderation cases
-T05 todo Playwright: Cover reports and moderation cases
+T05 done Playwright: Cover reports and moderation cases
 
 ### M3 Content decisions
 
