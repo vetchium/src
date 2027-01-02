@@ -1,0 +1,37 @@
+# T12 Playwright: Cover suspended accounts and notices
+
+## Requirements
+
+MOD-USR-001 to MOD-USR-007, MOD-ORG-001 to MOD-ORG-004, MOD-NTC-001 to
+MOD-NTC-003.
+
+## Guides
+
+`playwright.md`, `moderation.md`.
+
+## Exemplars
+
+- `playwright/api/hub-auth.spec.ts`, `orgs-auth.spec.ts`, `orgs-domain.spec.ts`,
+  `hub-applications.spec.ts`, and the mail helpers that they use.
+
+## Steps
+
+1. `playwright/api/admin-moderation-hub-users.spec.ts`: sessions, sign-in, reads
+   from both regions, replies under another region's post, withdrawn
+   applications, reinstatement.
+2. `playwright/api/admin-moderation-orgs.spec.ts`: sessions, sign-in, Hub reads,
+   reinstatement.
+3. Notices with and without `notify`, and each remaining problem.
+
+## Checks
+
+`make playwright-check`, `make test-environment`, the two spec files, and the
+four exemplar spec files. Milestone checks: `make sql-check`,
+`make -k -j4 test-static-ready`.
+
+## Acceptance
+
+- Each operation of `BRIEF.md` has each of its problems covered, or a reason in
+  `PLAYWRIGHT_UNTESTABLE_VARIANTS`.
+
+## Carried over

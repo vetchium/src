@@ -1,0 +1,37 @@
+# T08 Playwright: Cover decisions on content
+
+## Requirements
+
+MOD-DEC-001 to MOD-DEC-004, MOD-PST-001 to MOD-PST-008, MOD-OPN-001 to
+MOD-OPN-007.
+
+## Guides
+
+`playwright.md`, `moderation.md`.
+
+## Exemplars
+
+- `playwright/api/hub-post-replies.spec.ts`, `hub-articles.spec.ts`,
+  `orgs-application-transitions.spec.ts`, `hub-org-openings.spec.ts`.
+
+## Steps
+
+1. `playwright/api/admin-moderation-posts.spec.ts`: hide, restore, delete of a
+   post, quote, reply, and Article, seen by the author, another user of the
+   region, and a user of another region; each permission alone.
+2. `playwright/api/admin-moderation-openings.spec.ts`: the Hub reads, the frozen
+   writes, withdraw, restore, delete.
+3. Each problem of the four operations.
+
+## Checks
+
+`make playwright-check`, `make test-environment`, the two spec files, and the
+four exemplar spec files. Milestone checks: `make sql-check`,
+`make -k -j4 test-static-ready`.
+
+## Acceptance
+
+- An administrator with only `admin:moderate_content` cannot delete, and one
+  with only `admin:delete_content` cannot hide.
+
+## Carried over

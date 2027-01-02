@@ -132,8 +132,8 @@ mesh reads, commands, events, workers, and Hub portal screens.
 - **PST-POS-010** A removed or taken-down post returns `hub-post-not-found`.
 - **PST-POS-011** Profile posts list newest first by `(created_at, post_id)`,
   default limit 20, maximum 50. Only live posts.
-- **PST-POS-012** The state `taken_down` exists in the schema. No operation
-  sets it in this build.
+- **PST-POS-012** An administrator hides or deletes a post ([`moderation.md`](moderation.md),
+  MOD-PST). `moderation.md` wins where a rule here names the states of a post.
 
 ## Tags
 

@@ -1,0 +1,44 @@
+# Moderation build progress
+
+branch: moderation
+current: T01
+phase: implement
+
+## Tasks
+
+### M1 Contract and storage
+
+T01 todo Contracts: Declare reports, moderation cases, and decisions
+T02 todo Database: Store moderation cases, decisions, and hidden states
+
+### M2 Reports and cases
+
+T03 todo Hub API: Report content and accounts across regions
+T04 todo Admin API: List, read, and open moderation cases
+T05 todo Playwright: Cover reports and moderation cases
+
+### M3 Content decisions
+
+T06 todo Admin API: Hide, restore, and delete posts, replies, and Articles
+T07 todo Admin API: Hide, restore, and delete Openings
+T08 todo Playwright: Cover decisions on content
+
+### M4 Account decisions
+
+T09 todo Admin API: Suspend and reinstate Hub users
+T10 todo Admin API: Suspend and reinstate Orgs
+T11 todo Workers: Email moderation notices and purge old cases
+T12 todo Playwright: Cover suspended accounts and notices
+
+### M5 Portals
+
+T13 todo Admin portal: Work through moderation cases
+T14 todo Hub portal: Report items and show moderation labels
+T15 todo Orgs portal: Show hidden Openings and the suspension
+T16 todo Playwright: Cover the moderation screens
+
+### M6 Finish
+
+T17 todo Dev seed and documents: Add moderation
+
+## Notes

@@ -73,6 +73,7 @@ Read every guide that applies before changing files.
 | [`openings.md`](agent-guides/openings.md) | Openings: creation, approval, lifecycle, Org and Hub display |
 | [`hiring-pipeline.md`](agent-guides/hiring-pipeline.md) | Applications, pipelines, candidacies, interviews, offers, Hub Applications pages |
 | [`marketplace.md`](agent-guides/marketplace.md) | Capabilities, Listings, engagements, provider work, submissions, activity statements |
+| [`moderation.md`](agent-guides/moderation.md) | reports, moderation cases, hidden and deleted content, suspended Hub users and Orgs |
 | [`ai.md`](agent-guides/ai.md) | AI operations, model catalog, AI credits, metering, kept prompts |
 | [`profiling.md`](agent-guides/profiling.md) | the profiling environment, its seeder, k6 scenarios, and monitoring |
 | [`video-demos.md`](agent-guides/video-demos.md) | the scripted product demo video |

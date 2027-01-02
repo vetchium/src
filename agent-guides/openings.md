@@ -77,7 +77,7 @@ source-specific fields to it.
   text.
 - **OPN-CNT-005** Vetchium does not verify Opening content. It may remove an
   Opening it finds unlawful, discriminatory, misleading, or abusive, as the Org
-  terms disclose (moderation is in `docs/todo.md`).
+  terms disclose ([`moderation.md`](moderation.md), MOD-OPN).
 
 ## Tags
 
