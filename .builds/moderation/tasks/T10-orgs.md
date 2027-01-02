@@ -45,3 +45,6 @@ search, and Listings; withdraw.
 - No worker moves an Org out of `admin_suspended`.
 
 ## Carried over
+
+From T01: Orgs `login` declares `org-admin-suspended`
+(`orgsproblem.AdminSuspendedError`, `AdminSuspendedDetails`).

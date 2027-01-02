@@ -1,6 +1,9 @@
 package orgs
 
-import "github.com/vetchium/src/typespec/problem"
+import (
+	"github.com/vetchium/src/typespec/common"
+	"github.com/vetchium/src/typespec/problem"
+)
 
 var DomainUnknownError = problem.Details{
 	Type:   "vetchium-problem-details/org-domain-unknown",
@@ -70,4 +73,18 @@ var RecentAuthenticationRequiredError = problem.Details{
 	Title:  "Recent authentication required",
 	Status: 401,
 	Detail: "Full authentication must have completed within the preceding five minutes",
+}
+
+var AdminSuspendedError = problem.Details{
+	Type:   "vetchium-problem-details/org-admin-suspended",
+	Title:  "Org suspended by Vetchium",
+	Status: 403,
+	Detail: "Vetchium suspended the Org",
+}
+
+// AdminSuspendedDetails is AdminSuspendedError with why (MOD-ORG-002).
+type AdminSuspendedDetails struct {
+	problem.Details
+	ReasonCode *common.ModerationReasonCode `json:"reason_code,omitempty"`
+	AuthorText *common.ModerationAuthorText `json:"author_text,omitempty"`
 }

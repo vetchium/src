@@ -43,6 +43,7 @@ type ActivityStatementItem struct {
 	Fact                 BillableFactKind           `json:"fact"`
 	OpeningNumber        openingsspec.OpeningNumber `json:"opening_number"`
 	OpeningTitle         string                     `json:"opening_title"`
+	OpeningDeleted       bool                       `json:"opening_deleted,omitempty"`
 	ApplicationNumber    int32                      `json:"application_number"`
 	ApplicantDisplayName string                     `json:"applicant_display_name"`
 	Corrected            bool                       `json:"corrected"`

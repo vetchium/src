@@ -170,6 +170,9 @@ type MyApplication struct {
 	ApplicationNumber orgapplications.ApplicationNumber `json:"application_number"`
 	Status            ApplicationStatus                 `json:"status"`
 	PendingActions    []PendingActionKind               `json:"pending_actions"`
+	// OpeningDeleted says Vetchium deleted the Opening; a portal shows its own
+	// title (MOD-OPN-007).
+	OpeningDeleted bool `json:"opening_deleted,omitempty"`
 }
 
 // Valid reports whether every field holds a value this contract defines, so
@@ -309,6 +312,9 @@ type MyApplicationDetail struct {
 	Answers []orgapplications.AnsweredQuestion `json:"answers"`
 	// IdealJob is the applicant's ideal job as shared when applying.
 	IdealJob *hub.IdealJob `json:"ideal_job,omitempty"`
+	// OpeningHidden says Vetchium hides the Opening, so the applicant can only
+	// withdraw (MOD-OPN-004).
+	OpeningHidden bool `json:"opening_hidden,omitempty"`
 }
 
 // Valid checks a peer's answer before it reaches the browser.

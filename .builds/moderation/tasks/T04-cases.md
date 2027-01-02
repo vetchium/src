@@ -54,3 +54,8 @@ filters, each permission, removed and edited content, another tenant's handle.
   `admin-permission-required` from each read.
 
 ## Carried over
+
+From T01: wire types are in `typespec/admin/moderation`. `open-moderation-case`
+is declared with the new extension `x-vetchium-required-any-permission`.
+`GetModerationCaseResponse` arrays are never null, and `CaseContent.images` is
+`[]` for content without images.

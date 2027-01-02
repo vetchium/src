@@ -135,11 +135,15 @@ type MyArticle struct {
 	Body   string                 `json:"body"`
 	Tags   []common.OpeningTagOID `json:"tags,omitempty"`
 	Images []ArticleImage         `json:"images"`
+	// Moderation is set while an administrator hides the Article
+	// (MOD-PST-006).
+	Moderation *common.ModerationLabel `json:"moderation,omitempty"`
 }
 
 type MyArticleSummary struct {
 	ArticleStatus
-	Title string `json:"title"`
+	Title      string                  `json:"title"`
+	Moderation *common.ModerationLabel `json:"moderation,omitempty"`
 }
 
 type ArticleVersionSummary struct {

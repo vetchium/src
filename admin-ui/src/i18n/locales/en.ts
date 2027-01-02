@@ -174,6 +174,23 @@ export const en = {
       description:
         "Review organizations' AI usage, including the prompts and outputs kept for support and abuse review. Every text you open is recorded in the audit log.",
     },
+    "admin:view_moderation": {
+      name: "VIEW_MODERATION",
+      description:
+        "Read moderation cases with their reports and decisions, including who reported.",
+    },
+    "admin:moderate_content": {
+      name: "MODERATE_CONTENT",
+      description: "Dismiss reports, and hide and restore content.",
+    },
+    "admin:delete_content": {
+      name: "DELETE_CONTENT",
+      description: "Delete hidden content for good.",
+    },
+    "admin:suspend_accounts": {
+      name: "SUSPEND_ACCOUNTS",
+      description: "Suspend and reinstate Hub users and Orgs.",
+    },
     unknown: {
       description:
         "This permission was added after this portal was built. It is kept as it is unless you turn it off.",

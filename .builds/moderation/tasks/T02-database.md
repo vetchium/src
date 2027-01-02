@@ -59,3 +59,10 @@ refused write with another number, and each new check constraint.
 - No existing test changes its expectation.
 
 ## Carried over
+
+From T01: permissions are `admin:view_moderation`, `admin:moderate_content`,
+`admin:delete_content`, `admin:suspend_accounts` (the last three imply view).
+Action values: `dismiss_reports`, `hide`, `restore`, `delete`, `suspend`,
+`reinstate`. Report states: `open`, `dismissed`, `actioned`. Decisions return
+`decided_by_email`. `opening_deleted` exists on `HubApplicationChangedPayload`
+and `MyApplication`, so the Hub application projection needs a column for it.

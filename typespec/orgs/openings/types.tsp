@@ -1,4 +1,5 @@
 import "../../common/common.tsp";
+import "../../common/moderation.tsp";
 import "../../common/openings.tsp";
 import "../../common/pagination.tsp";
 
@@ -93,6 +94,13 @@ model OrgOpening {
   expires_at?: utcDateTime;
   last_revised_at?: utcDateTime;
   ended_at?: utcDateTime;
+
+  /** Set while Vetchium hides the Opening (MOD-OPN-006). */
+  moderation?: Vetchium.ModerationLabel;
+
+  /** Vetchium deleted the Opening; a portal shows its own localized title
+   * (MOD-OPN-007). Absent is false. */
+  deleted?: boolean;
 }
 
 model OrgOpeningSummary {
@@ -107,6 +115,12 @@ model OrgOpeningSummary {
   pending_request_kind?: OpeningRequestKind;
   updated_at: utcDateTime;
   expires_at?: utcDateTime;
+
+  /** Vetchium hides the Opening (MOD-OPN-006). Absent is false. */
+  hidden?: boolean;
+
+  /** Vetchium deleted the Opening (MOD-OPN-007). Absent is false. */
+  deleted?: boolean;
 }
 
 model OpeningStateCount {

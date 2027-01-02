@@ -13,6 +13,7 @@ import "../../../problem/details.tsp";
 import "../../../problem/orgs/applications.tsp";
 import "../../../problem/orgs/authentication.tsp";
 import "../../../problem/orgs/marketplace.tsp";
+import "../../../problem/orgs/openings.tsp";
 import "../../../problem/orgs/suspension.tsp";
 import "../../applications/applications.tsp";
 import "../../hiring/vocabulary.tsp";
@@ -48,6 +49,9 @@ model WorkOpening {
   number: Vetchium.Orgs.Openings.OpeningNumber;
   title: string;
   employing_country?: Vetchium.CountryCode;
+
+  /** Vetchium deleted the Opening (MOD-OPN-007). Absent is false. */
+  deleted?: boolean;
 }
 
 /** One routed candidacy in a list. */
@@ -357,7 +361,8 @@ alias WorkWriteErrors =
   | WorkReadErrors
   | Vetchium.Problem.IdempotencyKeyConflictErrorResponse
   | Vetchium.Problem.OrgEngagementWorkNotFoundErrorResponse
-  | Vetchium.Problem.OrgTenantUnavailableErrorResponse;
+  | Vetchium.Problem.OrgTenantUnavailableErrorResponse
+  | Vetchium.Problem.OrgOpeningHiddenErrorResponse;
 
 @route("/api/orgs")
 @tag("Org provider work")
@@ -468,7 +473,8 @@ interface WorkOperations {
     | Vetchium.Problem.OrgEngagementWorkNotFoundErrorResponse
     | Vetchium.Problem.OrgJobOwnerInvalidErrorResponse
     | Vetchium.Problem.OrgJobOwnerLimitReachedErrorResponse
-    | Vetchium.Problem.OrgJobOwnerVersionConflictErrorResponse;
+    | Vetchium.Problem.OrgJobOwnerVersionConflictErrorResponse
+    | Vetchium.Problem.OrgOpeningHiddenErrorResponse;
 
   /** Suggests the agency users who may own a Job, for an autocomplete. */
   @route("/suggest-job-owners")

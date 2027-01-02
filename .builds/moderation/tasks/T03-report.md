@@ -44,3 +44,11 @@ report; a replay; an authority that does not answer; no note in a log or audit.
 - The author's tenant stores the reporter; no response to the author names one.
 
 ## Carried over
+
+From T01: `federation.HubReportSubmitPayload` also has `reporter_hub_user_did`,
+because the command envelope names no initiator DID. The handler must check
+that this DID is homed at the sending tenant, as `hub-apply` does, else
+`initiator-mismatch`. Request types are in `typespec/hub/moderation`
+(`ReportTarget` is a flat struct with pointers; call `Normalize`). Problems are
+`hubproblem.ReportTargetNotFoundError`, `ReportOwnTargetError`,
+`ReportLimitReachedError`, `ReportUnavailableError`.

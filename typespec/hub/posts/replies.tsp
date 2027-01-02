@@ -3,10 +3,12 @@ import "@typespec/openapi";
 
 import "../../common/authentication.tsp";
 import "../../common/idempotency.tsp";
+import "../../common/moderation.tsp";
 import "../../common/pagination.tsp";
 import "../../problem/common.tsp";
 import "../../problem/details.tsp";
 import "../../problem/hub/authentication.tsp";
+import "../../problem/hub/moderation.tsp";
 import "../../problem/hub/posts.tsp";
 import "../../problem/hub/profile.tsp";
 import "../operations/operations.tsp";
@@ -63,6 +65,10 @@ model Reply {
    * in the order of the list: the oldest, or with `newest_first` the newest,
    * newest first (PST-THR-013). Omitted when none. */
   sub_replies?: Reply[];
+
+  /** Set only when the viewer wrote the reply and an administrator hid it
+   * (MOD-PST-005). */
+  moderation?: Vetchium.ModerationLabel;
 }
 
 /**
@@ -155,6 +161,9 @@ model AuthorReply {
   state: AuthorReplyState;
   edited: boolean;
   created_at: utcDateTime;
+
+  /** Set only on the author's own tab, for a hidden reply (MOD-PST-006). */
+  moderation?: Vetchium.ModerationLabel;
 }
 
 /** Names one reply of one post, for a reply link (PST-THR-009). */
@@ -247,6 +256,7 @@ interface ReplyOperations {
     | ReplyResult
     | PostErrors
     | Vetchium.Problem.HubReplyNotFoundErrorResponse
+    | Vetchium.Problem.HubContentHiddenErrorResponse
     | Vetchium.Problem.HubPostEditClosedErrorResponse
     | Vetchium.Problem.HubPostConflictErrorResponse
     | Vetchium.Problem.HubPostReplyRefusedErrorResponse;

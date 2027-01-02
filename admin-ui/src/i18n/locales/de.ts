@@ -179,6 +179,25 @@ export const de = {
       description:
         "Die KI-Nutzung von Organisationen prüfen, einschließlich der für Support und Missbrauchsprüfung aufbewahrten Eingaben und Ausgaben. Jeder geöffnete Text wird im Audit-Protokoll festgehalten.",
     },
+    "admin:view_moderation": {
+      name: "MODERATION_EINSEHEN",
+      description:
+        "Moderationsfälle mit ihren Meldungen und Entscheidungen lesen, einschließlich der meldenden Person.",
+    },
+    "admin:moderate_content": {
+      name: "INHALTE_MODERIEREN",
+      description:
+        "Meldungen abweisen sowie Inhalte ausblenden und wiederherstellen.",
+    },
+    "admin:delete_content": {
+      name: "INHALTE_LÖSCHEN",
+      description: "Ausgeblendete Inhalte endgültig löschen.",
+    },
+    "admin:suspend_accounts": {
+      name: "KONTEN_SPERREN",
+      description:
+        "Hub-Nutzer und Organisationen sperren und wieder freigeben.",
+    },
     unknown: {
       description:
         "Diese Berechtigung kam nach diesem Portal hinzu. Sie bleibt erhalten, solange Sie sie nicht abschalten.",

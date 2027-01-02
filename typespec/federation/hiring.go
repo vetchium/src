@@ -293,6 +293,7 @@ type HubApplicationChangedPayload struct {
 	OrgDisplayName    common.DisplayName                  `json:"org_display_name"`
 	OpeningNumber     openings.OpeningNumber              `json:"opening_number"`
 	OpeningTitle      string                              `json:"opening_title"`
+	OpeningDeleted    bool                                `json:"opening_deleted,omitempty"`
 	ApplicationNumber applications.ApplicationNumber      `json:"application_number"`
 	Status            hubapplications.ApplicationStatus   `json:"status"`
 	PendingActions    []hubapplications.PendingActionKind `json:"pending_actions"`

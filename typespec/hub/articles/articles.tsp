@@ -2,12 +2,14 @@ import "@typespec/http";
 
 import "../../common/authentication.tsp";
 import "../../common/idempotency.tsp";
+import "../../common/moderation.tsp";
 import "../../common/opening_tags.tsp";
 import "../../common/pagination.tsp";
 import "../../problem/common.tsp";
 import "../../problem/details.tsp";
 import "../../problem/hub/articles.tsp";
 import "../../problem/hub/authentication.tsp";
+import "../../problem/hub/moderation.tsp";
 import "../../problem/hub/posts.tsp";
 import "../../problem/hub/subscriptions.tsp";
 import "../posts/article_card.tsp";
@@ -74,11 +76,17 @@ model MyArticle {
 
   @maxItems(25)
   images: ArticleImage[];
+
+  /** Set while an administrator hides the Article (MOD-PST-006). */
+  moderation?: Vetchium.ModerationLabel;
 }
 
 model MyArticleSummary {
   ...ArticleStatus;
   title: ArticleTitle;
+
+  /** Set while an administrator hides the Article (MOD-PST-006). */
+  moderation?: Vetchium.ModerationLabel;
 }
 
 model ArticleVersionSummary {
@@ -273,7 +281,8 @@ interface ArticleOperations {
     | OwnArticleErrors
     | Vetchium.Problem.HubArticleConflictErrorResponse
     | Vetchium.Problem.HubPlanRequiredErrorResponse
-    | Vetchium.Problem.HubPostTagUnknownErrorResponse;
+    | Vetchium.Problem.HubPostTagUnknownErrorResponse
+    | Vetchium.Problem.HubContentHiddenErrorResponse;
 
   /** Copies the working copy into a new version. Readers of a published
    * Article see it at once. */
@@ -298,7 +307,8 @@ interface ArticleOperations {
     | Vetchium.Problem.HubArticleConflictErrorResponse
     | Vetchium.Problem.HubArticleIncompleteErrorResponse
     | Vetchium.Problem.HubPlanRequiredErrorResponse
-    | Vetchium.Problem.IdempotencyKeyConflictErrorResponse;
+    | Vetchium.Problem.IdempotencyKeyConflictErrorResponse
+    | Vetchium.Problem.HubContentHiddenErrorResponse;
 
   @route("/set-slug")
   @post
@@ -306,7 +316,8 @@ interface ArticleOperations {
     | OK<ArticleStatus>
     | OwnArticleErrors
     | Vetchium.Problem.HubArticleSlugTakenErrorResponse
-    | Vetchium.Problem.HubPlanRequiredErrorResponse;
+    | Vetchium.Problem.HubPlanRequiredErrorResponse
+    | Vetchium.Problem.HubContentHiddenErrorResponse;
 
   @route("/publish")
   @post
@@ -316,14 +327,16 @@ interface ArticleOperations {
     | Vetchium.Problem.HubArticleConflictErrorResponse
     | Vetchium.Problem.HubArticleIncompleteErrorResponse
     | Vetchium.Problem.HubPlanRequiredErrorResponse
-    | Vetchium.Problem.HubPostLimitReachedErrorResponse;
+    | Vetchium.Problem.HubPostLimitReachedErrorResponse
+    | Vetchium.Problem.HubContentHiddenErrorResponse;
 
   /** Hides the Article and keeps its replies, quotes, and counts. */
   @route("/unpublish")
   @post
   unpublish(@body request: UnpublishArticleRequest):
     | NoContent
-    | OwnArticleErrors;
+    | OwnArticleErrors
+    | Vetchium.Problem.HubContentHiddenErrorResponse;
 
   /** Removes the Article for good. */
   @route("/delete")

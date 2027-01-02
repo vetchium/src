@@ -1,3 +1,4 @@
+import type { ModerationLabel } from "../../common/moderation.ts";
 import type { PaginationKey } from "../../common/pagination.ts";
 import { isProfileAddress, type ProfileAddress } from "../profile/public.ts";
 import type { HubHandle } from "../types.ts";
@@ -36,6 +37,9 @@ export interface Reply {
   /** The first sub-replies of a top-level reply in the order of the list: the
    * oldest, or with `newest_first` the newest (PST-THR-013). */
   sub_replies?: Reply[];
+  /** Set only when the viewer wrote the reply and an administrator hid it
+   * (MOD-PST-005). */
+  moderation?: ModerationLabel;
 }
 
 /** The `Idempotency-Key` header travels beside this body. */

@@ -107,6 +107,8 @@ export interface WorkOpening {
   number: OpeningNumber;
   title: string;
   employing_country?: string;
+  /** Vetchium deleted the Opening (MOD-OPN-007). */
+  deleted?: boolean;
 }
 
 /** One routed candidacy in a list. */

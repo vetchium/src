@@ -4,7 +4,11 @@ export type AdminPermission =
   | "admin:manage_users"
   | "admin:view_hub_signup_domains"
   | "admin:manage_hub_signup_domains"
-  | "admin:view_ai_usage";
+  | "admin:view_ai_usage"
+  | "admin:view_moderation"
+  | "admin:moderate_content"
+  | "admin:delete_content"
+  | "admin:suspend_accounts";
 export type AdminPermissionID = string;
 
 export const ViewAuditLogs: AdminPermission = "admin:view_audit_logs";
@@ -15,6 +19,10 @@ export const ViewHubSignupDomains: AdminPermission =
 export const ManageHubSignupDomains: AdminPermission =
   "admin:manage_hub_signup_domains";
 export const ViewAIUsage: AdminPermission = "admin:view_ai_usage";
+export const ViewModeration: AdminPermission = "admin:view_moderation";
+export const ModerateContent: AdminPermission = "admin:moderate_content";
+export const DeleteContent: AdminPermission = "admin:delete_content";
+export const SuspendAccounts: AdminPermission = "admin:suspend_accounts";
 
 /**
  * Ordered the way portals present permissions rather than lexically, so a
@@ -27,6 +35,10 @@ export const AdminPermissions: readonly AdminPermission[] = [
   ViewHubSignupDomains,
   ManageHubSignupDomains,
   ViewAIUsage,
+  ViewModeration,
+  ModerateContent,
+  DeleteContent,
+  SuspendAccounts,
 ];
 
 const permissionImplications: Readonly<
@@ -38,6 +50,10 @@ const permissionImplications: Readonly<
   "admin:view_hub_signup_domains": [],
   "admin:manage_hub_signup_domains": [ViewHubSignupDomains],
   "admin:view_ai_usage": [],
+  "admin:view_moderation": [],
+  "admin:moderate_content": [ViewModeration],
+  "admin:delete_content": [ViewModeration],
+  "admin:suspend_accounts": [ViewModeration],
 };
 
 export interface AdminAuthorization {

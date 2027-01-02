@@ -1,4 +1,5 @@
 import type { DisplayName } from "../../common/localization.ts";
+import type { ModerationLabel } from "../../common/moderation.ts";
 import {
   isOpeningTagOID,
   type OpeningTagOID,
@@ -115,6 +116,8 @@ export interface Post extends EmbeddedPost {
   repeated_by?: RepeatedBy;
   /** The quote target as read at response time (PST-QTE-009). */
   embed?: PostEmbed;
+  /** Set only on the author's own read of a hidden post (MOD-PST-006). */
+  moderation?: ModerationLabel;
 }
 
 export interface CreatePostRequest {

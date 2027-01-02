@@ -36,3 +36,10 @@ var IdealJobMissingError = problem.Details{
 	Status: 422,
 	Detail: "Save your ideal job in Preferences to sort by match",
 }
+
+var OpeningHiddenError = problem.Details{
+	Type:   "vetchium-problem-details/hub-opening-hidden",
+	Title:  "Opening hidden",
+	Status: 409,
+	Detail: "Vetchium hid this Opening, so you can only withdraw",
+}

@@ -1,14 +1,14 @@
 # Moderation build progress
 
 branch: moderation
-current: T01
+current: T02
 phase: implement
 
 ## Tasks
 
 ### M1 Contract and storage
 
-T01 todo Contracts: Declare reports, moderation cases, and decisions
+T01 done Contracts: Declare reports, moderation cases, and decisions
 T02 todo Database: Store moderation cases, decisions, and hidden states
 
 ### M2 Reports and cases

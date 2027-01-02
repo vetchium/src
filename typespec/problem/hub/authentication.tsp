@@ -1,3 +1,4 @@
+import "../../common/moderation.tsp";
 import "../details.tsp";
 
 namespace Vetchium.Problem;
@@ -24,13 +25,18 @@ alias IncorrectHubPasswordErrorResponse = Response<
   typeof IncorrectHubPasswordError
 >;
 
-const HubUserDisabledError = #{
-  type: "vetchium-problem-details/hub-user-disabled",
-  title: "Hub user disabled",
-  status: 403,
-  detail: "The Hub user is disabled",
-};
-alias HubUserDisabledErrorResponse = Response<403, typeof HubUserDisabledError>;
+/** The two members say why an administrator suspended the user
+ * (MOD-USR-002). */
+model HubUserDisabledDetails {
+  type: "vetchium-problem-details/hub-user-disabled";
+  title: "Hub user disabled";
+  status: 403;
+  detail: "The Hub user is disabled";
+  reason_code?: Vetchium.ModerationReasonCode;
+  author_text?: Vetchium.ModerationAuthorText;
+  instance?: string;
+}
+alias HubUserDisabledErrorResponse = Response<403, HubUserDisabledDetails>;
 
 const HubAuthenticationRequiredError = #{
   type: "vetchium-problem-details/hub-authentication-required",

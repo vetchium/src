@@ -34,3 +34,10 @@ export const IdealJobMissingError: Readonly<Details> = {
   status: 422,
   detail: "Save your ideal job in Preferences to sort by match",
 };
+
+export const OpeningHiddenError: Readonly<Details> = {
+  type: "vetchium-problem-details/hub-opening-hidden",
+  title: "Opening hidden",
+  status: 409,
+  detail: "Vetchium hid this Opening, so you can only withdraw",
+};

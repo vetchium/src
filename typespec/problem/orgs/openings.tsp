@@ -108,3 +108,14 @@ alias OrgOpeningsQuotaExceededErrorResponse = Response<
   409,
   OrgOpeningsQuotaExceededDetails
 >;
+
+const OrgOpeningHiddenError = #{
+  type: "vetchium-problem-details/org-opening-hidden",
+  title: "Org Opening hidden",
+  status: 409,
+  detail: "Vetchium hid this Opening, so hiring on it is frozen",
+};
+alias OrgOpeningHiddenErrorResponse = Response<
+  409,
+  typeof OrgOpeningHiddenError
+>;

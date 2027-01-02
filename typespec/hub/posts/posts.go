@@ -117,6 +117,9 @@ type Post struct {
 
 	QuoteTarget *QuoteTarget `json:"quote_target,omitempty"`
 	Embed       *PostEmbed   `json:"embed,omitempty"`
+	// Moderation is set only on the author's own read of a hidden post
+	// (MOD-PST-006).
+	Moderation *common.ModerationLabel `json:"moderation,omitempty"`
 }
 
 type CreatePostRequest struct {

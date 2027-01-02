@@ -1,5 +1,6 @@
 import type { EmailAddress } from "../../common/common.ts";
 import type { CountryCode } from "../../common/localization.ts";
+import type { ModerationLabel } from "../../common/moderation.ts";
 import type {
   OpeningContent,
   OpeningEmploymentType,
@@ -92,6 +93,11 @@ export interface OrgOpening {
   expires_at?: string;
   last_revised_at?: string;
   ended_at?: string;
+  /** Set while Vetchium hides the Opening (MOD-OPN-006). */
+  moderation?: ModerationLabel;
+  /** Vetchium deleted the Opening; a portal shows its own title
+   * (MOD-OPN-007). */
+  deleted?: boolean;
 }
 
 export interface OrgOpeningSummary {
@@ -106,6 +112,8 @@ export interface OrgOpeningSummary {
   pending_request_kind?: OpeningRequestKind;
   updated_at: string;
   expires_at?: string;
+  hidden?: boolean;
+  deleted?: boolean;
 }
 
 export interface OpeningStateCount {

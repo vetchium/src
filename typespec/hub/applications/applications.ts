@@ -120,6 +120,9 @@ export interface MyApplication {
   application_number: ApplicationNumber;
   status: ApplicationStatus;
   pending_actions: PendingActionKind[];
+  /** Vetchium deleted the Opening; a portal shows its own title
+   * (MOD-OPN-007). */
+  opening_deleted?: boolean;
 }
 
 /** The latest offer unless the Org withdrew it. */
@@ -176,6 +179,9 @@ export interface MyApplicationDetail extends MyApplication {
   answers: AnsweredQuestion[];
   /** The applicant's ideal job as shared when applying. */
   ideal_job?: IdealJob;
+  /** Vetchium hides the Opening, so the applicant can only withdraw
+   * (MOD-OPN-004). */
+  opening_hidden?: boolean;
 }
 
 export interface InterviewReference extends ApplicationReference {

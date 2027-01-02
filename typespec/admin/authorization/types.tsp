@@ -10,6 +10,10 @@ enum AdminPermission {
   ViewHubSignupDomains: "admin:view_hub_signup_domains",
   ManageHubSignupDomains: "admin:manage_hub_signup_domains",
   ViewAIUsage: "admin:view_ai_usage",
+  ViewModeration: "admin:view_moderation",
+  ModerateContent: "admin:moderate_content",
+  DeleteContent: "admin:delete_content",
+  SuspendAccounts: "admin:suspend_accounts",
 }
 
 /**
@@ -31,7 +35,11 @@ enum AdminPermission {
     "admin:manage_users",
     "admin:view_hub_signup_domains",
     "admin:manage_hub_signup_domains",
-    "admin:view_ai_usage"
+    "admin:view_ai_usage",
+    "admin:view_moderation",
+    "admin:moderate_content",
+    "admin:delete_content",
+    "admin:suspend_accounts"
   ]
 )
 @TypeSpec.OpenAPI.extension(
@@ -39,6 +47,9 @@ enum AdminPermission {
   #{
     `admin:manage_users`: #["admin:view_users"],
     `admin:manage_hub_signup_domains`: #["admin:view_hub_signup_domains"],
+    `admin:moderate_content`: #["admin:view_moderation"],
+    `admin:delete_content`: #["admin:view_moderation"],
+    `admin:suspend_accounts`: #["admin:view_moderation"],
   }
 )
 scalar AdminPermissionID extends string;

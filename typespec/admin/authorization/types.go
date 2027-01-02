@@ -13,6 +13,10 @@ const (
 	ViewHubSignupDomains   AdminPermission = "admin:view_hub_signup_domains"
 	ManageHubSignupDomains AdminPermission = "admin:manage_hub_signup_domains"
 	ViewAIUsage            AdminPermission = "admin:view_ai_usage"
+	ViewModeration         AdminPermission = "admin:view_moderation"
+	ModerateContent        AdminPermission = "admin:moderate_content"
+	DeleteContent          AdminPermission = "admin:delete_content"
+	SuspendAccounts        AdminPermission = "admin:suspend_accounts"
 )
 
 // adminPermissions is ordered the way portals present permissions rather than
@@ -24,11 +28,18 @@ var adminPermissions = []AdminPermission{
 	ViewHubSignupDomains,
 	ManageHubSignupDomains,
 	ViewAIUsage,
+	ViewModeration,
+	ModerateContent,
+	DeleteContent,
+	SuspendAccounts,
 }
 
 var permissionImplications = map[AdminPermission][]AdminPermission{
 	ManageUsers:            {ViewUsers},
 	ManageHubSignupDomains: {ViewHubSignupDomains},
+	ModerateContent:        {ViewModeration},
+	DeleteContent:          {ViewModeration},
+	SuspendAccounts:        {ViewModeration},
 }
 
 // AdminPermissions returns every permission this contract version defines.

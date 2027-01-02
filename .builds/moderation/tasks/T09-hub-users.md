@@ -56,3 +56,8 @@ user reinstated before the run; a dropped notice does not stop its queue.
 - A suspended user's token fails on its next request.
 
 ## Carried over
+
+From T01: `hubproblem.HubUserDisabledDetails` adds `reason_code` and
+`author_text` to `hub-user-disabled`; the plain `HubUserDisabledError` is still
+what `login.go` returns. The event is `federation.HubAccountModeratedPayload`
+with aggregate `hub_account_moderation`.

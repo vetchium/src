@@ -1,7 +1,10 @@
 // Package hub contains RFC 9457 problems owned by the Hub API.
 package hub
 
-import "github.com/vetchium/src/typespec/problem"
+import (
+	"github.com/vetchium/src/typespec/common"
+	"github.com/vetchium/src/typespec/problem"
+)
 
 var InvalidCredentialsError = problem.Details{
 	Type:   "vetchium-problem-details/hub-invalid-credentials",
@@ -59,4 +62,12 @@ var InvalidPasswordResetTokenError = problem.Details{
 	Status: 401,
 	Detail: "Password reset token is invalid, expired, consumed, or no " +
 		"longer eligible",
+}
+
+// HubUserDisabledDetails is HubUserDisabledError with why an administrator
+// suspended the user (MOD-USR-002).
+type HubUserDisabledDetails struct {
+	problem.Details
+	ReasonCode *common.ModerationReasonCode `json:"reason_code,omitempty"`
+	AuthorText *common.ModerationAuthorText `json:"author_text,omitempty"`
 }

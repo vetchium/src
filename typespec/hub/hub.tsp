@@ -20,6 +20,7 @@ import "./operations/operations.tsp";
 import "./subscriptions/plans.tsp";
 import "./subscriptions/subscriptions.tsp";
 import "./messages/messages.tsp";
+import "./moderation/moderation.tsp";
 import "./blocks/blocks.tsp";
 import "./follows/follows.tsp";
 import "./follows/search.tsp";

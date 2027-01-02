@@ -12,15 +12,19 @@ import {
 import { validateSetPermissionsRequest } from "./authorization/management.ts";
 import {
   AdminPermissions,
+  DeleteContent,
   directPermissions,
   effectivePermissions,
   impliedPermissions,
   isAdminPermission,
   ManageHubSignupDomains,
   ManageUsers,
+  ModerateContent,
+  SuspendAccounts,
   ViewAIUsage,
   ViewAuditLogs,
   ViewHubSignupDomains,
+  ViewModeration,
   ViewUsers,
 } from "./authorization/types.ts";
 import {
@@ -200,8 +204,24 @@ test("permission implications resolve the same way in every consumer", () => {
       ViewHubSignupDomains,
       ManageHubSignupDomains,
       ViewAIUsage,
+      ViewModeration,
+      ModerateContent,
+      DeleteContent,
+      SuspendAccounts,
     ],
   );
+  for (const permission of [ModerateContent, DeleteContent, SuspendAccounts]) {
+    assert.deepEqual([...impliedPermissions(permission)], [ViewModeration]);
+  }
+  assert.deepEqual([...impliedPermissions(ViewModeration)], []);
+  assert.deepEqual(effectivePermissions([DeleteContent, SuspendAccounts]), [
+    DeleteContent,
+    SuspendAccounts,
+    ViewModeration,
+  ]);
+  assert.deepEqual(directPermissions([ViewModeration, ModerateContent]), [
+    ModerateContent,
+  ]);
   assert.ok(isAdminPermission(ManageUsers));
   assert.ok(!isAdminPermission("admin:manage_domains"));
   assert.deepEqual([...impliedPermissions(ManageUsers)], [ViewUsers]);

@@ -30,6 +30,10 @@ model ActivityStatementItem {
   fact: BillableFactKind;
   opening_number: Vetchium.Orgs.Openings.OpeningNumber;
   opening_title: string;
+
+  /** Vetchium deleted the Opening (MOD-OPN-007). Absent is false. */
+  opening_deleted?: boolean;
+
   application_number: Vetchium.Orgs.Applications.ApplicationNumber;
   applicant_display_name: string;
   corrected: boolean;
@@ -39,6 +43,7 @@ model GetActivityStatementRequest {
   engagement_id: EngagementID;
   month: StatementMonth;
   pagination_key?: Vetchium.PaginationKey;
+
   @minValue(1)
   @maxValue(100)
   limit?: int32 = 50;

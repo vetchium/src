@@ -107,6 +107,11 @@ type OrgOpening struct {
 	ExpiresAt        *time.Time             `json:"expires_at,omitempty"`
 	LastRevisedAt    *time.Time             `json:"last_revised_at,omitempty"`
 	EndedAt          *time.Time             `json:"ended_at,omitempty"`
+	// Moderation is set while Vetchium hides the Opening (MOD-OPN-006).
+	Moderation *common.ModerationLabel `json:"moderation,omitempty"`
+	// Deleted says Vetchium deleted it; a portal shows its own title
+	// (MOD-OPN-007).
+	Deleted bool `json:"deleted,omitempty"`
 }
 
 type OrgOpeningSummary struct {
@@ -121,6 +126,8 @@ type OrgOpeningSummary struct {
 	PendingRequestKind *OpeningRequestKind            `json:"pending_request_kind,omitempty"`
 	UpdatedAt          time.Time                      `json:"updated_at"`
 	ExpiresAt          *time.Time                     `json:"expires_at,omitempty"`
+	Hidden             bool                           `json:"hidden,omitempty"`
+	Deleted            bool                           `json:"deleted,omitempty"`
 }
 
 type OpeningStateCount struct {

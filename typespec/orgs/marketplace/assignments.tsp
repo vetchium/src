@@ -141,7 +141,8 @@ interface OpeningProviderOperations {
     | Vetchium.Problem.OrgEngagementStateConflictErrorResponse
     | Vetchium.Problem.OrgEngagementCapabilityMismatchErrorResponse
     | Vetchium.Problem.OrgAssignmentExistsErrorResponse
-    | Vetchium.Problem.OrgAssignmentLimitReachedErrorResponse;
+    | Vetchium.Problem.OrgAssignmentLimitReachedErrorResponse
+    | Vetchium.Problem.OrgOpeningHiddenErrorResponse;
 
   /**
    * Removes an assignment. Every route to the engagement at that stage ends
@@ -175,5 +176,6 @@ interface OpeningProviderOperations {
       }
     | AssignmentWriteErrors
     | Vetchium.Problem.OrgOpeningNotFoundErrorResponse
-    | Vetchium.Problem.OrgAssignmentNotFoundErrorResponse;
+    | Vetchium.Problem.OrgAssignmentNotFoundErrorResponse
+    | Vetchium.Problem.OrgOpeningHiddenErrorResponse;
 }

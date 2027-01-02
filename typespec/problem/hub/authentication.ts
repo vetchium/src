@@ -1,3 +1,7 @@
+import type {
+  ModerationAuthorText,
+  ModerationReasonCode,
+} from "../../common/moderation.ts";
 import type { Details } from "../details.ts";
 
 export const InvalidCredentialsError: Readonly<Details> = {
@@ -57,3 +61,9 @@ export const InvalidPasswordResetTokenError: Readonly<Details> = {
   detail:
     "Password reset token is invalid, expired, consumed, or no longer eligible",
 };
+
+/** Why an administrator suspended the Hub user (MOD-USR-002). */
+export interface HubUserDisabledDetails extends Details {
+  reason_code?: ModerationReasonCode;
+  author_text?: ModerationAuthorText;
+}

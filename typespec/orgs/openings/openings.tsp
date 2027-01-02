@@ -338,6 +338,7 @@ interface OpeningOperations {
     | OpeningWriteErrors
     | Vetchium.Problem.OrgOpeningNotFoundErrorResponse
     | Vetchium.Problem.OrgOpeningVersionConflictErrorResponse
+    | Vetchium.Problem.OrgOpeningHiddenErrorResponse
     | Vetchium.Problem.OrgOpeningRequestPendingErrorResponse
     | Vetchium.Problem.OrgOpeningStateConflictErrorResponse
     | Vetchium.Problem.OrgOpeningTagUnknownErrorResponse;
@@ -371,6 +372,7 @@ interface OpeningOperations {
     | OpeningWriteErrors
     | Vetchium.Problem.OrgOpeningNotFoundErrorResponse
     | Vetchium.Problem.OrgOpeningVersionConflictErrorResponse
+    | Vetchium.Problem.OrgOpeningHiddenErrorResponse
     | Vetchium.Problem.OrgOpeningRequestPendingErrorResponse
     | Vetchium.Problem.OrgOpeningStateConflictErrorResponse;
 
@@ -403,6 +405,7 @@ interface OpeningOperations {
     | OpeningWriteErrors
     | Vetchium.Problem.OrgOpeningNotFoundErrorResponse
     | Vetchium.Problem.OrgOpeningVersionConflictErrorResponse
+    | Vetchium.Problem.OrgOpeningHiddenErrorResponse
     | Vetchium.Problem.OrgOpeningStateConflictErrorResponse
     | Vetchium.Problem.OrgOpeningHiringTeamInvalidErrorResponse;
 
@@ -435,6 +438,7 @@ interface OpeningOperations {
     | OpeningWriteErrors
     | Vetchium.Problem.OrgOpeningNotFoundErrorResponse
     | Vetchium.Problem.OrgOpeningVersionConflictErrorResponse
+    | Vetchium.Problem.OrgOpeningHiddenErrorResponse
     | Vetchium.Problem.OrgOpeningRequestPendingErrorResponse
     | Vetchium.Problem.OrgOpeningStateConflictErrorResponse;
 
@@ -467,6 +471,7 @@ interface OpeningOperations {
     | OpeningWriteErrors
     | Vetchium.Problem.OrgOpeningNotFoundErrorResponse
     | Vetchium.Problem.OrgOpeningVersionConflictErrorResponse
+    | Vetchium.Problem.OrgOpeningHiddenErrorResponse
     | Vetchium.Problem.OrgOpeningRequestPendingErrorResponse
     | Vetchium.Problem.OrgOpeningStateConflictErrorResponse
     | Vetchium.Problem.OrgOpeningIncompleteErrorResponse
@@ -501,6 +506,7 @@ interface OpeningOperations {
     | OpeningWriteErrors
     | Vetchium.Problem.OrgOpeningNotFoundErrorResponse
     | Vetchium.Problem.OrgOpeningVersionConflictErrorResponse
+    | Vetchium.Problem.OrgOpeningHiddenErrorResponse
     | Vetchium.Problem.OrgOpeningStateConflictErrorResponse
     | Vetchium.Problem.OrgOpeningIncompleteErrorResponse
     | Vetchium.Problem.OrgOpeningHiringTeamInvalidErrorResponse;
@@ -530,6 +536,7 @@ interface OpeningOperations {
     | OpeningWriteErrors
     | Vetchium.Problem.OrgOpeningNotFoundErrorResponse
     | Vetchium.Problem.OrgOpeningVersionConflictErrorResponse
+    | Vetchium.Problem.OrgOpeningHiddenErrorResponse
     | Vetchium.Problem.OrgOpeningStateConflictErrorResponse;
 
   @route("/list-opening-history")

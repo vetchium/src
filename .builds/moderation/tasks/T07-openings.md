@@ -52,3 +52,10 @@ applications in each state, a pending request at delete, search and quote reads.
 - No Org or provider write succeeds on a hidden Opening but a duplicate.
 
 ## Carried over
+
+From T01: Opening objects carry `deleted` (`OrgOpening`, `OrgOpeningSummary`,
+`WorkOpening`); flat rows with `opening_title` carry `opening_deleted`
+(`MyApplication`, `ActivityStatementItem`, `HubApplicationChangedPayload`).
+`OrgOpeningSummary` has `hidden`. Problems: `orgsproblem.OpeningHiddenError`
+and `hubproblem.OpeningHiddenError`. The Org problem is in `WorkRejections`,
+and the Hub one in the offer, interview, and consent command rejections.

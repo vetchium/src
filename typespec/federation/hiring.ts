@@ -302,6 +302,8 @@ export interface HubApplicationChangedPayload {
   org_display_name: DisplayName;
   opening_number: OpeningNumber;
   opening_title: string;
+  /** Vetchium deleted the Opening (MOD-OPN-007). */
+  opening_deleted?: boolean;
   application_number: ApplicationNumber;
   status: ApplicationStatus;
   pending_actions: PendingActionKind[];

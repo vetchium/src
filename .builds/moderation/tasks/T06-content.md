@@ -55,3 +55,8 @@ hidden content, the label for the author only, the cleanup after delete.
   read.
 
 ## Carried over
+
+From T01: `moderation` (`common.ModerationLabel`) is on `posts.Post`, `Reply`,
+`AuthorReply`, `articles.MyArticle`, and `MyArticleSummary`; `articles/get`
+carries it in `post`. The problem is `hubproblem.ContentHiddenError`.
+`federation.HubReplyModeratedPayload` refuses a body without `hidden`.
