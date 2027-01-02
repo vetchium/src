@@ -37,3 +37,9 @@ MOD-UI-001 to MOD-UI-009.
 - Each click path of the "Portals" table has a journey test.
 
 ## Carried over
+
+From T12: every read of a suspended user's profile or post list answers
+`hub-profile-not-found`, and of one post `hub-post-not-found`, from either
+region. Every Hub read of an `admin_suspended` Org answers `hub-org-not-found`.
+`playwright/api/admin-moderation-hub-users.spec.ts` and
+`admin-moderation-orgs.spec.ts` seed both kinds of suspension.

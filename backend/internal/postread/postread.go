@@ -250,7 +250,7 @@ type PostRef struct {
 }
 
 // Batch is what Posts read: the live posts found, and the owners this tenant
-// homes as active users.
+// homes, in any account state.
 type Batch struct {
 	Found map[PostRef]postsspec.Post
 	Homed map[pgtype.UUID]bool
@@ -300,6 +300,17 @@ func (r Reader) PostsFor(
 		}
 		cards[row.HubUserDid] = card
 		batch.Homed[row.HubUserDid] = true
+	}
+	// An owner without a card can still be homed here, with an account that
+	// no read shows.
+	if len(cards) < len(owners) {
+		homed, err := r.Queries.GetHomedHubUserDIDs(ctx, owners)
+		if err != nil {
+			return Batch{}, err
+		}
+		for _, did := range homed {
+			batch.Homed[did] = true
+		}
 	}
 	rows, err := r.Queries.GetHubLivePostsByIDs(ctx,
 		sqlc.GetHubLivePostsByIDsParams{PostIds: ids, ViewerHubUserDid: viewer})

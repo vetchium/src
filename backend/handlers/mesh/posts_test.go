@@ -102,6 +102,12 @@ const (
 type viewerQueries struct{ sqlc.Querier }
 
 // This tenant homes none of the owners the test names.
+func (viewerQueries) GetHomedHubUserDIDs(
+	context.Context, []pgtype.UUID,
+) ([]pgtype.UUID, error) {
+	return nil, nil
+}
+
 func (viewerQueries) GetHubCardsByDIDs(
 	context.Context, []pgtype.UUID,
 ) ([]sqlc.GetHubCardsByDIDsRow, error) {

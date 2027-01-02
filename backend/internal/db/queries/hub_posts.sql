@@ -320,6 +320,15 @@ WHERE p.post_id = ANY(sqlc.arg(post_ids)::text[])
   AND (p.state = 'live'
        OR p.author_hub_user_did = sqlc.narg(viewer_hub_user_did)::uuid);
 
+-- The users this tenant homes, whether or not their account is active: a
+-- suspended author is missing here and must not be looked for elsewhere
+-- (MOD-USR-003).
+-- name: GetHomedHubUserDIDs :many
+SELECT hub_user_did
+FROM vetchium.hub_users
+WHERE hub_user_did = ANY(sqlc.arg(hub_user_dids)::uuid[])
+  AND hub_user_state <> 'provisioning';
+
 -- Card fields of the active users this tenant homes, by DID (PST-POS-009).
 -- name: GetHubCardsByDIDs :many
 SELECT u.hub_user_did, u.handle, u.profile_alias, u.display_name,

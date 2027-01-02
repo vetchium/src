@@ -1,7 +1,7 @@
 # Moderation build progress
 
 branch: moderation
-current: T12
+current: T13
 phase: implement
 
 ## Tasks
@@ -29,7 +29,7 @@ T18 done Moderation: Close the gaps in hidden and deleted content
 T09 done Admin API: Suspend and reinstate Hub users
 T10 done Admin API: Suspend and reinstate Orgs
 T11 done Workers: Email moderation notices and purge old cases
-T12 todo Playwright: Cover suspended accounts and notices
+T12 done Playwright: Cover suspended accounts and notices
 
 ### M5 Portals
 
