@@ -9,7 +9,7 @@ import {
   OpeningTagList,
   openingTagName,
 } from "@vetchium/portal-ui/opening-tags";
-import { Avatar, Card, Flex, Tag, Typography } from "antd";
+import { Avatar, Card, Flex, Tag, Typography, theme } from "antd";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type {
@@ -17,6 +17,7 @@ import type {
   PublicOrg,
 } from "typespec/hub/openings/public";
 import type { FrontendLocale } from "typespec/hub/types";
+import { NewTabLink } from "../../components/common/NewTabLink";
 import { countryName } from "../../i18n/countries";
 import { formatSalary } from "./presentation";
 import { useOpeningTags } from "./queries";
@@ -24,20 +25,26 @@ import { useOpeningTags } from "./queries";
 /**
  * One Opening in a list. `org` adds the Org's logo and name, for lists that
  * mix Orgs; the Org page omits it because its header already names the Org.
+ * `newTab` opens the Opening in a new tab, with an icon beside the title.
  */
 export function OpeningCard({
   opening,
   domain,
   org,
+  newTab = false,
 }: {
   opening: PublicOpeningSummary;
   domain: string;
   org?: PublicOrg;
+  newTab?: boolean;
 }) {
   const { t, i18n } = useTranslation();
+  const { token } = theme.useToken();
   const { date } = useDateTimeFormat();
   const tags = useOpeningTags();
   const orgPath = `/org/${encodeURIComponent(domain)}`;
+  const openingPath = `${orgPath}/openings/${opening.opening_number}`;
+  const title = <Typography.Title level={4}>{opening.title}</Typography.Title>;
   return (
     <Card size="small">
       <Flex vertical gap="small">
@@ -49,9 +56,22 @@ export function OpeningCard({
             <Link to={orgPath}>{org.display_name}</Link>
           </Flex>
         )}
-        <Link to={`${orgPath}/openings/${opening.opening_number}`}>
-          <Typography.Title level={4}>{opening.title}</Typography.Title>
-        </Link>
+        {newTab ? (
+          <NewTabLink
+            href={openingPath}
+            label={t("openingSearch.openInNewTab", { title: opening.title })}
+            style={{
+              display: "inline-flex",
+              alignItems: "baseline",
+              alignSelf: "flex-start",
+              gap: token.marginXS,
+            }}
+          >
+            {title}
+          </NewTabLink>
+        ) : (
+          <Link to={openingPath}>{title}</Link>
+        )}
         <Flex gap="small" wrap align="center">
           <Tag icon={<EnvironmentOutlined aria-hidden />} variant="filled">
             {countryName(

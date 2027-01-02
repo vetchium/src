@@ -491,10 +491,12 @@ transition takes or returns one.
   for my ideal job" (URL `sort=match`; absent means newest). Without a saved
   ideal job the match option is disabled with a link to
   `/settings/preferences`, and a `sort=match` URL is dropped. A
-  `hub-ideal-job-missing` answer shows that link in an alert. With a saved
-  ideal job, text beside the control says that the ideal-job text goes to every
-  location, without the name or the account. Hub Home asks with `scope: home`,
-  so it sends the text nowhere (PROF-JOB-006).
+  `hub-ideal-job-missing` answer shows that link in an alert. Show no
+  notice that the ideal-job text goes to other locations. Hub Home asks with
+  `scope: home`, so it sends the text nowhere (PROF-JOB-006).
+- **OPN-SRCH-019** On `/openings`, a result's title and the new-tab icon beside
+  it are one link (`NewTabLink`) that opens the Opening in a new tab. Other
+  Opening cards open it in the same tab.
 
 ## Problem types
 

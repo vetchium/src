@@ -47,11 +47,11 @@ test("with one tenant stopped, the search names its location, and Try again find
   ).toBeVisible();
 
   const nearby = page.getByRole("link", {
-    name: `${word} Nearby`,
+    name: `${word} Nearby (opens in a new tab)`,
     exact: true,
   });
   const faraway = page.getByRole("link", {
-    name: `${word} Faraway`,
+    name: `${word} Faraway (opens in a new tab)`,
     exact: true,
   });
   await page.goto(`${HUB_PORTAL}/openings?q=${word}`);

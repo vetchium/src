@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { OpeningContent } from "typespec/common/openings";
 import type { SearchOpeningsRequest } from "typespec/hub/openings/search";
 import type { OrgOpening } from "typespec/orgs/openings/types";
@@ -84,7 +84,17 @@ function recordSearches(page: Page): SearchOpeningsRequest[] {
 }
 
 function opening(page: Page, title: string) {
-  return page.getByRole("link", { name: title, exact: true });
+  return page.getByRole("link", {
+    name: `${title} (opens in a new tab)`,
+    exact: true,
+  });
+}
+
+/** Clicks `target` and returns the new tab it opens. */
+async function newTab(page: Page, target: Locator): Promise<Page> {
+  const popup = page.waitForEvent("popup");
+  await target.click();
+  return popup;
 }
 
 test.describe.configure({ timeout: 90_000 });
@@ -115,7 +125,7 @@ test("keyword, tag, country, arrangement, and salary filters narrow results and 
 }) => {
   const local = await org("sgp");
   const word = token();
-  const [, remote] = await publish(new OrgsAPI(request, "sgp"), local, [
+  await publish(new OrgsAPI(request, "sgp"), local, [
     content(`${word} Go developer`, {
       tags: ["golang"],
       salary: { currency: "SGD", min: 5000, max: 8000, period: "month" },
@@ -193,10 +203,8 @@ test("keyword, tag, country, arrangement, and salary filters narrow results and 
   await page.reload();
   await expect(opening(page, writer)).toBeVisible();
   await expect(opening(page, go)).toHaveCount(0);
-  await opening(page, writer).click();
-  await expect(page).toHaveURL(
-    `${HUB_PORTAL}/org/${local.domain}/openings/${remote?.opening_number}`,
-  );
+  await page.getByRole("link", { name: "Playwright Org" }).click();
+  await expect(page).toHaveURL(`${HUB_PORTAL}/org/${local.domain}`);
   await page.goBack();
   await expect(page).toHaveURL(
     `${HUB_PORTAL}/openings?q=${word}&country=SG&arrangement=remote`,
@@ -294,20 +302,29 @@ test("the search finds the Openings of every country, and the Org typeahead sugg
   await expect(opening(page, `${word} Remote`)).toBeVisible();
   await expect(opening(page, `${word} Alpha`)).toHaveCount(0);
 
-  // The card links to the Org page and the Opening page.
+  // The card links to the Org page, and to the Opening page in a new tab.
   await page.getByRole("link", { name: "Playwright Org" }).click();
   await expect(page).toHaveURL(`${HUB_PORTAL}/org/${remote.domain}`);
   await page.goBack();
   await expect(page).toHaveURL(
     `${HUB_PORTAL}/openings?q=${word}&org=${remote.domain}`,
   );
-  await opening(page, `${word} Remote`).click();
-  await expect(page).toHaveURL(
-    `${HUB_PORTAL}/org/${remote.domain}/openings/${remoteOpening?.opening_number}`,
-  );
-  await expect(
-    page.getByRole("heading", { name: `${word} Remote` }),
-  ).toBeVisible();
+  const link = opening(page, `${word} Remote`);
+  for (const target of [link.getByRole("heading"), link.locator("svg")]) {
+    const opened = await newTab(page, target);
+    await expect(opened).toHaveURL(
+      `${HUB_PORTAL}/org/${remote.domain}/openings/${remoteOpening?.opening_number}`,
+    );
+    // The test signed in without "Remember me": the new tab stays signed in
+    // only because the link copies session storage into it.
+    await expect(
+      opened.getByRole("heading", { name: `${word} Remote` }),
+    ).toBeVisible();
+    await opened.close();
+    await expect(page).toHaveURL(
+      `${HUB_PORTAL}/openings?q=${word}&org=${remote.domain}`,
+    );
+  }
 });
 
 test("results page forward and back, and a filter change restarts at the first page", async ({
@@ -534,23 +551,6 @@ test("the error's Try again keeps the focus in the page when a location is missi
   ).toBeFocused();
 });
 
-test("the match sort says where the ideal job goes, only to a user who saved one", async ({
-  hubUser,
-  page,
-}) => {
-  await signIn(page, await hubUser("sgp"));
-  const shared =
-    "Best match sends your ideal job text to every Vetchium location, without your name or account.";
-  await page.goto(`${HUB_PORTAL}/openings`);
-  await expect(
-    page.getByText("To sort by match, save your ideal job."),
-  ).toBeVisible();
-  await expect(page.getByText(shared)).toHaveCount(0);
-  await saveIdealJob(page, "Platform engineer");
-  await page.goto(`${HUB_PORTAL}/openings`);
-  await expect(page.getByText(shared)).toBeVisible();
-});
-
 test("result cards show tags in the portal language", async ({
   hubUser,
   org,
@@ -716,8 +716,8 @@ test("the match sort ranks every country's Openings by the ideal job and survive
   await page.reload();
   await expect(titles(page, word)).toHaveText(matching);
   await expectSort(page, matchOption);
-  await opening(page, titled).click();
-  await expect(page).toHaveURL(new RegExp(`/org/${local.domain}/openings/`));
+  await page.getByRole("link", { name: "Playwright Org" }).first().click();
+  await expect(page).toHaveURL(/\/org\//);
   await page.goBack();
   await expect(page).toHaveURL(`${HUB_PORTAL}/openings?q=${word}&sort=match`);
   await expect(titles(page, word)).toHaveText(matching);

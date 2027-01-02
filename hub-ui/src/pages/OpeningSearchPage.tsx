@@ -416,9 +416,6 @@ export function OpeningSearchPage() {
           </label>
           <Select<OpeningSearchSort>
             id="opening-search-sort"
-            aria-describedby={
-              idealJobSaved ? "opening-search-match-shared" : undefined
-            }
             value={filters.sort ?? SortNewest}
             onChange={(value) =>
               change({
@@ -438,15 +435,6 @@ export function OpeningSearchPage() {
           />
         </Flex>
       </Flex>
-      {idealJobSaved && (
-        <Typography.Paragraph
-          id="opening-search-match-shared"
-          type="secondary"
-          style={{ textAlign: "end", marginBottom: 0 }}
-        >
-          {t("openingSearch.matchShared")}
-        </Typography.Paragraph>
-      )}
       {idealJobMissing ? (
         <Alert
           type="info"
@@ -542,6 +530,7 @@ export function OpeningSearchPage() {
                   opening={opening}
                   domain={org.domain}
                   org={org}
+                  newTab
                 />
               ))}
             </Flex>

@@ -394,18 +394,20 @@ test("a user quotes an Opening found from the sidebar Openings and sees the quot
     .getByRole("searchbox", { name: "Keyword" })
     .fill(title.split(" ")[0] ?? title);
   await page.getByRole("button", { name: "Search", exact: true }).click();
+  const popup = page.waitForEvent("popup");
   await page.getByRole("link", { name: title }).click();
-  await expect(page).toHaveURL(
+  const opened = await popup;
+  await expect(opened).toHaveURL(
     `${HUB_PORTAL}/org/${local.domain}/openings/${draft.opening_number}`,
   );
 
-  await page.getByRole("button", { name: "Quote", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Quote this Opening" });
+  await opened.getByRole("button", { name: "Quote", exact: true }).click();
+  const dialog = opened.getByRole("dialog", { name: "Quote this Opening" });
   const words = `Worth a look ${randomUUID()}`;
   await dialog.getByLabel("Add your words").fill(words);
   await dialog.getByRole("button", { name: "Post quote" }).click();
-  await expect(page.getByText("Your quote was posted.")).toBeVisible();
+  await expect(opened.getByText("Your quote was posted.")).toBeVisible();
 
-  await openTimeline(page);
-  await expect(page.getByText(words)).toBeVisible();
+  await openTimeline(opened);
+  await expect(opened.getByText(words)).toBeVisible();
 });

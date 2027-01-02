@@ -1149,8 +1149,7 @@ export const de = {
       "Einige Stellen werden nicht angezeigt. Auch Stellen in anderen Ländern können fehlen.",
     orgsMissing:
       "Keine Antwort von {{locations}}. Einige Organisationen werden möglicherweise nicht vorgeschlagen.",
-    matchShared:
-      "Für die beste Übereinstimmung wird der Text Ihres idealen Jobs ohne Ihren Namen und Ihr Konto an alle Vetchium-Standorte gesendet.",
+    openInNewTab: "{{title}} (öffnet in einem neuen Tab)",
     sortBy: "Sortieren nach",
     sortNewest: "Neueste",
     sortMatch: "Beste Übereinstimmung mit meinem idealen Job",

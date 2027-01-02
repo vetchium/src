@@ -556,9 +556,8 @@ size of the cache.
 ### Best match for the user's ideal job
 
 This search sends the ideal-job text to every tenant, without the user's name or
-account. The page
-must say this next to the control. The receiving tenant does not store or log
-the text (OPN-SRCH-014).
+account. The page shows no notice about this. The receiving tenant does not store
+or log the text (OPN-SRCH-014).
 
 Hub Home shows three best matches without a choice by the user (PROF-JOB-006).
 Home continues to search only the home tenant, so it sends no text to others.
@@ -693,7 +692,7 @@ The build follows these answers.
 
 | # | Question | Answer |
 | --- | --- | --- |
-| 1 | Can "best match" send the ideal-job text to every tenant? | Yes, with a notice next to the control. The alternative is to search only the home tenant. |
+| 1 | Can "best match" send the ideal-job text to every tenant? | Yes, without a notice on the page. The alternative is to search only the home tenant. |
 | 2 | Is it acceptable that the sign-in lookup can help a person guess who has a Hub account? | Yes. The alternative sends the password through the first tenant to the home tenant, and then shows nothing. |
 
 ## 15. Tested and not tested
