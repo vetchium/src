@@ -25,6 +25,8 @@
     "src/features/follows/pollInterval.ts",
     "src/features/posts/count.ts",
     "src/features/posts/repeatCount.ts",
+    "src/api/actionKeys.ts",
+    "src/features/moderation/targets.ts",
     "src/features/articles/paths.ts",
     "src/features/articles/autosave.ts",
     "src/features/articles/markdownEdit.ts"

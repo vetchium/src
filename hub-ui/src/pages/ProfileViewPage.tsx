@@ -21,7 +21,7 @@ import {
   Timeline,
   Typography,
 } from "antd";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams, useSearchParams } from "react-router";
 import type { RelationshipState } from "typespec/hub/blocks/blocks";
@@ -52,6 +52,7 @@ import {
   useFollowingCountQuery,
   useRelationshipStateQuery,
 } from "../features/follows/queries";
+import { ReportDialog } from "../features/moderation/ReportDialog";
 import { PostsTab } from "../features/posts/PostsTab";
 import { RepliesTab } from "../features/posts/RepliesTab";
 import { canonicalProfileURL } from "../features/profile/canonical";
@@ -190,6 +191,7 @@ function BlockMenu({
   const unmute = useBlockActionMutation("unmute");
   const mutations = [block, unblock, mute, unmute];
   const pending = mutations.some((mutation) => mutation.isPending);
+  const [reporting, setReporting] = useState(false);
   const run = (
     mutation: typeof block,
     done: "blocked" | "unblocked" | "muted" | "unmuted",
@@ -254,6 +256,11 @@ function BlockMenu({
                           onOk: () => run(mute, "muted"),
                         }),
                 },
+            {
+              key: "report",
+              label: t("moderation.report.action"),
+              onClick: () => setReporting(true),
+            },
           ],
         }}
       >
@@ -265,6 +272,12 @@ function BlockMenu({
         />
       </Dropdown>
       <APIErrorAlert error={mutations.find((m) => m.error)?.error} />
+      {reporting ? (
+        <ReportDialog
+          target={{ type: "hub_user", address: profile.handle }}
+          onClose={() => setReporting(false)}
+        />
+      ) : null}
     </>
   );
 }

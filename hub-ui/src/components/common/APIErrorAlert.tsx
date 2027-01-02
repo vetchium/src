@@ -25,6 +25,7 @@ import {
   HubArticleSlugTakenError,
 } from "typespec/problem/hub/articles";
 import {
+  type HubUserDisabledDetails,
   HubUserDisabledError,
   IncorrectPasswordError,
   IncorrectTOTPCodeError,
@@ -59,6 +60,14 @@ import {
   isHubFollowLimitReachedProblem,
 } from "typespec/problem/hub/follows";
 import {
+  ContentHiddenError,
+  ReportLimitReachedError,
+  ReportOwnTargetError,
+  ReportTargetNotFoundError,
+  ReportUnavailableError,
+} from "typespec/problem/hub/moderation";
+import {
+  OpeningHiddenError,
   OpeningNotFoundError,
   OrgNotFoundError,
   OrgUnavailableError,
@@ -98,6 +107,7 @@ import {
   TOTPAlreadyEnabledError,
   TOTPNotEnabledError,
 } from "typespec/problem/hub/totp";
+import { ModerationLabel } from "../../features/moderation/ModerationLabel";
 
 // Keyed by the contract constants rather than by the literal type strings, so
 // renaming a problem type in TypeSpec fails the build here instead of silently
@@ -141,6 +151,12 @@ export const problemKeys: Record<string, string> = {
   [OrgUnavailableError.type]: "errors.orgUnavailable",
   [OrgNotFoundError.type]: "errors.orgNotFound",
   [OpeningNotFoundError.type]: "errors.openingNotFound",
+  [OpeningHiddenError.type]: "errors.openingHidden",
+  [ContentHiddenError.type]: "errors.contentHidden",
+  [ReportTargetNotFoundError.type]: "errors.reportTargetNotFound",
+  [ReportOwnTargetError.type]: "errors.reportOwnTarget",
+  [ReportLimitReachedError.type]: "errors.reportLimitReached",
+  [ReportUnavailableError.type]: "errors.reportUnavailable",
   [HubConversationNotFoundError.type]: "errors.conversationNotFound",
   [HubConversationPartyDeletedError.type]: "errors.conversationPartyDeleted",
   [HubChatRequestLimitReachedError.type]: "errors.chatRequestLimitReached",
@@ -177,6 +193,20 @@ export const problemKeys: Record<string, string> = {
 export function APIErrorAlert({ error }: { error: unknown }) {
   const { t } = useTranslation();
   const problem = error instanceof APIError ? error.problem : undefined;
+  // A suspension says why, in place of the generic refusal (MOD-UI-007).
+  if (problem?.type === HubUserDisabledError.type) {
+    const { reason_code, author_text } =
+      problem as unknown as HubUserDisabledDetails;
+    if (reason_code !== undefined) {
+      return (
+        <ModerationLabel
+          title={t("moderation.suspended")}
+          reasonCode={reason_code}
+          authorText={author_text}
+        />
+      );
+    }
+  }
   // The follow limit names which limit the user reached, so the message gives
   // the figure (PST-FOL-004).
   if (isHubFollowLimitReachedProblem(problem)) {

@@ -217,6 +217,8 @@ export interface AuthorReply {
   state: AuthorReplyState;
   edited: boolean;
   created_at: string;
+  /** Set only on the author's own tab, for a hidden reply (MOD-PST-006). */
+  moderation?: ModerationLabel;
 }
 
 /** Names one reply of one post, for a reply link (PST-THR-009). */

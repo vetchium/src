@@ -44,11 +44,12 @@ import {
 } from "typespec/hub/articles/articles";
 import type { ArticleImage } from "typespec/hub/posts/article_card";
 import { HubArticleConflictError } from "typespec/problem/hub/articles";
+import { useActionKey } from "../../api/actionKey";
 import { hubAPI } from "../../api/hub";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
+import { ModerationLabel } from "../moderation/ModerationLabel";
 import { PostTagsField } from "../posts/PostTagsField";
 import { ArticleMarkdown } from "./ArticleMarkdown";
-import { useActionKey } from "./actionKey";
 import {
   Autosaver,
   type AutosaveSnapshot,
@@ -112,6 +113,9 @@ export function ArticleEditor({
   const queryClient = useQueryClient();
   const withKey = useActionKey();
   const id = article.article_id;
+  // A hidden Article takes no write but its removal (MOD-PST-007).
+  const hidden = article.moderation !== undefined;
+  const writable = entitled && !hidden;
 
   const [status, setStatus] = useState<ArticleStatus>(article);
   const [title, setTitle] = useState(article.title);
@@ -491,11 +495,17 @@ export function ArticleEditor({
     <Flex vertical gap="middle">
       <Typography.Title level={1} style={{ margin: 0 }}>
         {t(
-          entitled
+          writable
             ? "articles.editor.heading"
             : "articles.editor.headingReadOnly",
         )}
       </Typography.Title>
+      {article.moderation ? (
+        <ModerationLabel
+          reasonCode={article.moderation.reason_code}
+          authorText={article.moderation.author_text}
+        />
+      ) : null}
       {entitled ? null : (
         <Alert
           type="info"
@@ -515,7 +525,7 @@ export function ArticleEditor({
           showIcon
           title={t("articles.editor.readersSeeSaved")}
           action={
-            entitled ? (
+            writable ? (
               <Button size="small" onClick={discard}>
                 {t("articles.editor.discard")}
               </Button>
@@ -531,7 +541,7 @@ export function ArticleEditor({
             <Input
               id="article-title"
               size="large"
-              readOnly={!entitled}
+              readOnly={!writable}
               value={title}
               status={titleLength > MaxTitleLength ? "error" : undefined}
               onChange={(event) => {
@@ -554,7 +564,7 @@ export function ArticleEditor({
                 ]}
               />
             )}
-            {entitled && writing ? (
+            {writable && writing ? (
               <MarkdownToolbar onAction={edit} onImages={addImages} />
             ) : null}
             <Row gutter={[12, 12]}>
@@ -564,7 +574,7 @@ export function ArticleEditor({
                   ref={area}
                   id="article-text"
                   className="article-source"
-                  readOnly={!entitled}
+                  readOnly={!writable}
                   defaultValue={autosaver.current.body}
                   style={{
                     height: areaHeight,
@@ -581,7 +591,7 @@ export function ArticleEditor({
                   }}
                   onPaste={(event) => {
                     const files = [...event.clipboardData.files];
-                    if (!entitled || files.length === 0) return;
+                    if (!writable || files.length === 0) return;
                     event.preventDefault();
                     addImages(files);
                   }}
@@ -594,7 +604,7 @@ export function ArticleEditor({
                     const files = [...event.dataTransfer.files];
                     if (files.length === 0) return;
                     event.preventDefault();
-                    if (entitled) addImages(files);
+                    if (writable) addImages(files);
                   }}
                 />
               </Col>
@@ -650,7 +660,7 @@ export function ArticleEditor({
                     {t("articles.editor.waitForUpload")}
                   </Typography.Text>
                 ) : null}
-                {entitled ? (
+                {writable ? (
                   <Flex vertical gap="small">
                     {published ? null : (
                       <Button
@@ -682,9 +692,11 @@ export function ArticleEditor({
                         {t("articles.editor.view")}
                       </Link>
                     ) : null}
-                    <Button onClick={unpublish}>
-                      {t("articles.unpublish")}
-                    </Button>
+                    {hidden ? null : (
+                      <Button onClick={unpublish}>
+                        {t("articles.unpublish")}
+                      </Button>
+                    )}
                   </Flex>
                 ) : null}
                 <div>
@@ -697,7 +709,7 @@ export function ArticleEditor({
                   >
                     {status.slug ?? t("articles.editor.noAddress")}
                   </Typography.Paragraph>
-                  {entitled ? (
+                  {writable ? (
                     <Button size="small" onClick={() => setDialog("slug")}>
                       {t(
                         status.slug
@@ -711,7 +723,7 @@ export function ArticleEditor({
                   <PostTagsField
                     id="article-tags"
                     value={tags}
-                    disabled={!entitled}
+                    disabled={!writable}
                     onChange={(next) => {
                       setTags(next);
                       autosaver.edit({ tags: next });
@@ -749,7 +761,7 @@ export function ArticleEditor({
         <VersionsDrawer
           articleID={id}
           latestVersion={status.latest_version}
-          onRestore={entitled ? restore : undefined}
+          onRestore={writable ? restore : undefined}
           onClose={() => setDialog(undefined)}
         />
       ) : null}

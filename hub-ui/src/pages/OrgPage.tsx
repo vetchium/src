@@ -28,8 +28,10 @@ import {
   OrgUnavailableError,
 } from "typespec/problem/hub/openings";
 import { isProblem } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
 import { APIErrorAlert } from "../components/common/APIErrorAlert";
 import { NoIndex } from "../components/common/NoIndex";
+import { ReportButton } from "../features/moderation/ReportButton";
 import { OpeningCard } from "../features/openings/OpeningCard";
 import {
   useOpeningTags,
@@ -104,6 +106,7 @@ export function OrgPage() {
 function OrgPageContent({ domain }: { domain: string }) {
   const { t, i18n } = useTranslation();
   const validDomain = isOrgDomain(domain);
+  const auth = useAuth();
   const [search, setSearch] = useSearchParams();
   const filters = filtersFromSearch(domain, search);
   const [title, setTitle] = useState(filters.title_query ?? "");
@@ -150,7 +153,12 @@ function OrgPageContent({ domain }: { domain: string }) {
         )
       ) : (
         <Space orientation="vertical" size="large" style={{ width: "100%" }}>
-          <OrgHeader org={result.data.org} />
+          <Flex wrap justify="space-between" align="center" gap="middle">
+            <OrgHeader org={result.data.org} />
+            {auth.authenticated ? (
+              <ReportButton target={{ type: "org", domain }} />
+            ) : null}
+          </Flex>
           <Typography.Title level={2}>{t("orgPage.openings")}</Typography.Title>
           <Space wrap>
             <Select

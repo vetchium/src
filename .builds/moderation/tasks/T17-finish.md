@@ -47,6 +47,12 @@ the moderation queries (`moderation_openings.sql`, `moderation_decisions.sql`,
 `IsOrgApplicationOpeningHidden`). The emails of a deleted Opening's applicants
 name it `Removed Opening` in every language.
 
+From T19: `moderation_notices.sql` gained `GetModerationNoticePost`,
+`GetModerationNoticeReply`, and `GetModerationNoticeOpening`.
+
+From T14: the seeded hidden post shows its author the "Hidden by Vetchium" label
+on the post page, Timeline, and profile.
+
 From T18: those emails now use a translated title; nothing is left to do there.
 `playwright/ui/orgs-openings.spec.ts` "rejection requires a note" can fail: its
 text `Please add detail` is in two history rows once the history reloads. It

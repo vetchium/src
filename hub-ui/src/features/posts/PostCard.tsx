@@ -7,6 +7,9 @@ import type { Post } from "typespec/hub/posts/posts";
 import { DotList } from "../../components/common/DotList";
 import { ProfileAvatar } from "../../components/common/ProfileAvatar";
 import { ArticleCardBody } from "../articles/ArticleCardBody";
+import { ModerationLabel } from "../moderation/ModerationLabel";
+import { ReportMenu } from "../moderation/ReportMenu";
+import { postReportTarget } from "../moderation/targets";
 import { useMyInfoQuery } from "../profile/queries";
 import { formatCount } from "./count";
 import { LatestReplies } from "./LatestReplies";
@@ -122,6 +125,7 @@ export function PostCard({
   const [focusToken, setFocusToken] = useState(0);
   const repeater = useDisplayName(post.repeated_by?.handle ?? "");
   const { date } = useDateTimeFormat();
+  const reportTarget = postReportTarget(post, me?.handle);
   return (
     <Card size="small">
       <Flex gap="middle" align="start">
@@ -174,8 +178,16 @@ export function PostCard({
                 onEdit={onEdit}
                 onRemoved={onRemoved}
               />
+            ) : reportTarget ? (
+              <ReportMenu target={reportTarget} label={t("posts.menu.label")} />
             ) : null}
           </Flex>
+          {post.moderation ? (
+            <ModerationLabel
+              reasonCode={post.moderation.reason_code}
+              authorText={post.moderation.author_text}
+            />
+          ) : null}
           {fullArticle ??
             (post.article ? (
               <ArticleCardBody
@@ -198,36 +210,39 @@ export function PostCard({
           {showEmbed && post.kind === "quote" ? (
             <PostEmbed embed={post.embed} />
           ) : null}
-          <Flex gap="large" align="center" wrap style={{ rowGap: 4 }}>
-            <ActionSlot
-              count={post.reply_count}
-              label={t("posts.replyCount", { count: post.reply_count })}
-            >
-              <ReplyButton
-                disabledReason={replyReason}
-                onReply={() =>
-                  link
-                    ? setFocusToken((token) => token + 1)
-                    : document.getElementById(postReplyFieldID)?.focus()
-                }
-              />
-            </ActionSlot>
-            <ActionSlot
-              count={reshareCount}
-              label={t("posts.reshareCount", { count: reshareCount })}
-            >
-              <ReshareMenu
-                post={post}
-                quoteReason={quoteReason}
-                blockedReason={blockedReason}
-                onRepeatCounted={(change) =>
-                  setPendingRepeat((pending) =>
-                    countRepeat(post.repeat_count, pending, change),
-                  )
-                }
-              />
-            </ActionSlot>
-          </Flex>
+          {/* A hidden post takes no reply and no re-share (MOD-PST-007). */}
+          {post.moderation ? null : (
+            <Flex gap="large" align="center" wrap style={{ rowGap: 4 }}>
+              <ActionSlot
+                count={post.reply_count}
+                label={t("posts.replyCount", { count: post.reply_count })}
+              >
+                <ReplyButton
+                  disabledReason={replyReason}
+                  onReply={() =>
+                    link
+                      ? setFocusToken((token) => token + 1)
+                      : document.getElementById(postReplyFieldID)?.focus()
+                  }
+                />
+              </ActionSlot>
+              <ActionSlot
+                count={reshareCount}
+                label={t("posts.reshareCount", { count: reshareCount })}
+              >
+                <ReshareMenu
+                  post={post}
+                  quoteReason={quoteReason}
+                  blockedReason={blockedReason}
+                  onRepeatCounted={(change) =>
+                    setPendingRepeat((pending) =>
+                      countRepeat(post.repeat_count, pending, change),
+                    )
+                  }
+                />
+              </ActionSlot>
+            </Flex>
+          )}
           {link ? <LatestReplies post={post} focusToken={focusToken} /> : null}
           {children}
         </Flex>

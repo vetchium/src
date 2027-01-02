@@ -5,6 +5,10 @@ import type { AuthorReply } from "typespec/hub/posts/replies";
 import type { HubHandle } from "typespec/hub/types";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
 import { DotList } from "../../components/common/DotList";
+import { ModerationLabel } from "../moderation/ModerationLabel";
+import { ReportMenu } from "../moderation/ReportMenu";
+import { authorReplyReportTarget } from "../moderation/targets";
+import { useMyInfoQuery } from "../profile/queries";
 import { useAuthorRepliesQuery, useRemoveReplyMutation } from "./queries";
 import { relativeTime } from "./time";
 
@@ -15,9 +19,13 @@ import { relativeTime } from "./time";
  */
 function AuthorReplyCard({
   reply,
+  author,
+  viewer,
   isOwner,
 }: {
   reply: AuthorReply;
+  author: HubHandle;
+  viewer: HubHandle | undefined;
   isOwner: boolean;
 }) {
   const { t, i18n } = useTranslation();
@@ -28,23 +36,35 @@ function AuthorReplyCard({
   const context = t("posts.thread.tabContext", {
     handle: reply.post_owner_handle,
   });
+  const reportTarget = authorReplyReportTarget(reply, author, viewer);
   return (
     <Card size="small">
       <Flex vertical gap="small">
-        <DotList>
-          {removed ? (
-            <Typography.Text type="secondary">{context}</Typography.Text>
-          ) : (
-            <Link
-              to={`/u/${reply.post_owner_handle}/posts/${reply.post_id}/replies/${reply.reply_id}`}
-            >
-              {context}
-            </Link>
-          )}
-          <time dateTime={reply.created_at}>{when}</time>
-          {reply.edited ? <Tag>{t("posts.edited")}</Tag> : null}
-          {removed ? <Tag>{t("posts.thread.postRemoved")}</Tag> : null}
-        </DotList>
+        <Flex justify="space-between" align="start" gap="small">
+          <DotList>
+            {removed ? (
+              <Typography.Text type="secondary">{context}</Typography.Text>
+            ) : (
+              <Link
+                to={`/u/${reply.post_owner_handle}/posts/${reply.post_id}/replies/${reply.reply_id}`}
+              >
+                {context}
+              </Link>
+            )}
+            <time dateTime={reply.created_at}>{when}</time>
+            {reply.edited ? <Tag>{t("posts.edited")}</Tag> : null}
+            {removed ? <Tag>{t("posts.thread.postRemoved")}</Tag> : null}
+          </DotList>
+          {reportTarget ? (
+            <ReportMenu target={reportTarget} label={t("posts.thread.menu")} />
+          ) : null}
+        </Flex>
+        {reply.moderation ? (
+          <ModerationLabel
+            reasonCode={reply.moderation.reason_code}
+            authorText={reply.moderation.author_text}
+          />
+        ) : null}
         {reply.body === undefined ? null : (
           <Typography.Paragraph
             style={{
@@ -97,6 +117,7 @@ export function RepliesTab({
   isOwner: boolean;
 }) {
   const { t } = useTranslation();
+  const { data: me } = useMyInfoQuery();
   const replies = useAuthorRepliesQuery(handle);
   const list = replies.data?.pages.flatMap((page) => page.replies) ?? [];
   const muted = replies.data?.pages[0]?.muted === true;
@@ -117,6 +138,8 @@ export function RepliesTab({
           <AuthorReplyCard
             key={reply.reply_id}
             reply={reply}
+            author={handle}
+            viewer={me?.handle}
             isOwner={isOwner}
           />
         ))

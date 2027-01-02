@@ -31,10 +31,12 @@ function InterviewItem({
   reference,
   orgName,
   interview,
+  frozen,
 }: {
   reference: ApplicationReference;
   orgName: string;
   interview: MyApplicationInterview;
+  frozen: boolean;
 }) {
   const { t } = useTranslation();
   const { dateTime } = useDateTimeFormat();
@@ -134,13 +136,13 @@ function InterviewItem({
             <Button
               type="primary"
               loading={accept.isPending}
-              disabled={reschedule.isPending}
+              disabled={frozen || reschedule.isPending}
               onClick={() => accept.mutate(interview.interview_number)}
             >
               {t("applications.interviews.accept")}
             </Button>
             <Button
-              disabled={accept.isPending}
+              disabled={frozen || accept.isPending}
               onClick={() => setRescheduling(true)}
             >
               {t("applications.interviews.requestAnotherTime")}
@@ -172,10 +174,13 @@ export function InterviewsCard({
   reference,
   orgName,
   interviews,
+  frozen,
 }: {
   reference: ApplicationReference;
   orgName: string;
   interviews: MyApplicationInterview[];
+  /** Vetchium hides the Opening, so no answer is taken (MOD-OPN-004). */
+  frozen: boolean;
 }) {
   const { t } = useTranslation();
   if (interviews.length === 0) return null;
@@ -201,6 +206,7 @@ export function InterviewsCard({
             reference={reference}
             orgName={orgName}
             interview={interview}
+            frozen={frozen}
           />
         ))}
       </Space>

@@ -185,6 +185,7 @@ export const de = {
     backToSignin: "Zurück zur Anmeldung",
     continueToSignin: "Weiter zur Anmeldung",
     cancel: "Abbrechen",
+    close: "Schließen",
     confirm: "Bestätigen",
     disabled: "Deaktiviert",
     enabled: "Aktiviert",
@@ -211,6 +212,16 @@ export const de = {
     recoveryCode: "Geben Sie einen gültigen Wiederherstellungscode ein.",
   },
   errors: {
+    contentHidden:
+      "Vetchium hat diesen Inhalt ausgeblendet. Sie können ihn nicht ändern.",
+    openingHidden:
+      "Vetchium hat diese Stellenanzeige ausgeblendet. Sie können Ihre Bewerbung nur zurückziehen.",
+    reportTargetNotFound:
+      "Dieser Eintrag kann nicht mehr gemeldet werden, er ist nicht verfügbar.",
+    reportOwnTarget: "Eigene Einträge können Sie nicht melden.",
+    reportLimitReached: "Sie haben Ihr Tageslimit für Meldungen erreicht.",
+    reportUnavailable:
+      "Die Region dieses Eintrags hat nicht geantwortet. Versuchen Sie es später erneut.",
     applicationExists:
       "Sie haben sich auf diese Stelle bereits beworben. Pro Stelle ist nur eine Bewerbung möglich, auch nach einem Rückzug.",
     openingNotAccepting: "Diese Stelle nimmt keine Bewerbungen an.",
@@ -1785,6 +1796,48 @@ export const de = {
       slug: "Adresse",
       title: "Titel",
       body: "Text",
+    },
+  },
+  moderation: {
+    hidden: "Von Vetchium ausgeblendet",
+    suspended: "Ihr Konto ist gesperrt",
+    openingHidden:
+      "Vetchium hat diese Stellenanzeige ausgeblendet. Sie können Ihre Bewerbung nur zurückziehen.",
+    removedOpening: "Entfernte Stellenanzeige",
+    report: {
+      action: "Melden",
+      title: "Melden",
+      reason: "Grund",
+      note: "Anmerkung",
+      noteTooLong: "Verwenden Sie höchstens {{max}} Zeichen.",
+      send: "Senden",
+      sent: "Meldung gesendet",
+      noReply: "Vetchium antwortet nicht auf Meldungen.",
+    },
+    reasons: {
+      V101: "Spam",
+      V102: "Betrug oder Täuschung",
+      V103: "Falsche Informationen",
+      V104: "Identitätsmissbrauch",
+      V201: "Belästigung oder Hass",
+      V202: "Gewalt oder Drohungen",
+      V203: "Sexuelle Inhalte",
+      V204: "Diskriminierung",
+      V205: "Private Daten einer anderen Person",
+      V301: "Politische Inhalte",
+      V302: "Passt nicht in ein berufliches Netzwerk",
+      V303: "Wiederholte Verstöße",
+      V401: "Rechtswidrige Inhalte",
+      V402: "Anordnung eines Gerichts oder einer Behörde",
+      V403: "Urheber- oder Markenrecht",
+      V901: "Sonstiges",
+    },
+    reasonGroups: {
+      spam_and_deception: "Spam und Täuschung",
+      harm_to_people: "Schaden für Menschen",
+      platform_rules: "Regeln der Plattform",
+      legal: "Rechtliches",
+      other: "Sonstiges",
     },
   },
 } as const satisfies LocaleResource;

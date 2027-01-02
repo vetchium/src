@@ -445,7 +445,7 @@ test("a thread shows the line in place of a sub-reply composer and Edit below a 
   const topWords = `Top ${randomUUID()}`;
   const top = await replyTo(author, post, topWords);
   const subWords = `Sub ${randomUUID()}`;
-  await replyTo(me, post, subWords, top.reply_id);
+  const mine = await replyTo(me, post, subWords, top.reply_id);
   const third = await session(request, await hubUser("sgp"));
   const thirdWords = `Third ${randomUUID()}`;
   const thirdSub = await replyTo(third, post, thirdWords, top.reply_id);
@@ -465,10 +465,11 @@ test("a thread shows the line in place of a sub-reply composer and Edit below a 
   await expect(card.getByText(blockedLine).first()).toBeVisible();
   await expect(card.getByRole("button", { name: /^Reply to / })).toHaveCount(0);
   await expect(card.getByText(subWords)).toBeVisible();
-  await expectMenuItem(card, "Reply actions", "Edit", false);
+  const myReply = page.locator(`#reply-${mine.reply_id}`);
+  await expectMenuItem(myReply, "Reply actions", "Edit", false);
   await expect(card.getByText(blockedLine)).toHaveCount(2);
   // The viewer may still remove the reply.
-  await expectMenuItem(card, "Reply actions", "Remove", true);
+  await expectMenuItem(myReply, "Reply actions", "Remove", true);
   // A third user's sub-reply under the blocker's reply has no Reply, and the
   // line stays out because its own author did not block the viewer.
   const thirdCard = page.locator(`#reply-${thirdSub.reply_id}`);

@@ -38,6 +38,11 @@ and in both themes.
 
 ## Carried over
 
+From T14: hub-ui shows a suspension in `APIErrorAlert`, by problem type, with
+`features/moderation/ModerationLabel` titled by a locale key. The reason names
+are `moderation.reasons.<code>` in the hub-ui and admin-ui locales; `portal-ui/moderation`
+has `reasonText` and `ReasonNames`.
+
 From T07: the history labels for `offer_deadline_moved` and actor `admin` are
 already in the three orgs-ui locales. A deleted Opening arrives with the title
 `Removed Opening` and `deleted: true`; show a localized title. Its Opening

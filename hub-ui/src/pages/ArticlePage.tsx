@@ -140,7 +140,13 @@ function ArticleView() {
           fullArticle={
             <FullArticle article={article.data} onImageError={onImageError} />
           }
-          onRemoved={() => void navigate(articleEditPath(post.post_id))}
+          // A hidden Article offers Delete in place of Unpublish, which leaves
+          // no editor to open.
+          onRemoved={() =>
+            void navigate(
+              post.moderation ? "/articles" : articleEditPath(post.post_id),
+            )
+          }
         >
           <PostReplyComposer
             ctx={replyContextOf(post, me?.handle)}

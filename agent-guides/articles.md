@@ -260,6 +260,11 @@ last two states: only the author reads it, and every write but `delete` is
 | `/u/:address?tab=articles` | A profile, then the "Articles" tab | The user's published Articles as cards |
 | `/timeline`, `/u/:address?tab=posts` | As in `posts.md` | Article cards between the posts |
 
+The menu of another user's Article holds Report
+([`moderation.md`](moderation.md), MOD-UI-001). The author's own hidden Article
+shows the "Hidden by Vetchium" label in `/articles`, on its page, and in its
+read-only editor, and offers Delete in place of every other write (MOD-UI-002).
+
 - **ART-UI-001** An Article card shows the post header, an "Article" tag, the
   title as a link to the Article, the rendered excerpt, "Read more" when
   `excerpt_truncated`, the reading time, the tags, and the controls of a post

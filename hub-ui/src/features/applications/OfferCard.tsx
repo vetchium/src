@@ -26,6 +26,7 @@ export function OfferCard({
   orgName,
   offer,
   answerable,
+  frozen,
   readLetterURL,
 }: {
   reference: ApplicationReference;
@@ -33,6 +34,8 @@ export function OfferCard({
   offer: MyApplicationOffer;
   /** The application is still `offered`; the API refuses anything else. */
   answerable: boolean;
+  /** Vetchium hides the Opening, so no answer is taken (MOD-OPN-004). */
+  frozen: boolean;
   /** Reads the application again for a fresh letter link. */
   readLetterURL: () => Promise<string | undefined>;
 }) {
@@ -104,10 +107,14 @@ export function OfferCard({
         </Button>
         {canRespond ? (
           <Space wrap>
-            <Button type="primary" onClick={() => setConfirming("accept")}>
+            <Button
+              type="primary"
+              disabled={frozen}
+              onClick={() => setConfirming("accept")}
+            >
               {t("applications.offer.accept")}
             </Button>
-            <Button onClick={() => setConfirming("decline")}>
+            <Button disabled={frozen} onClick={() => setConfirming("decline")}>
               {t("applications.offer.decline")}
             </Button>
           </Space>

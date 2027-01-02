@@ -74,7 +74,9 @@ function ApplicationRow({
       <List.Item.Meta
         title={
           <Link to={applicationPath(application)}>
-            {application.opening_title}
+            {application.opening_deleted
+              ? t("moderation.removedOpening")
+              : application.opening_title}
           </Link>
         }
         description={

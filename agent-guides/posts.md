@@ -840,6 +840,11 @@ mesh reads, commands, events, workers, and Hub portal screens.
 | `/settings/blocks` | Sidebar "Posts", then "Blocks and mutes" | Blocked and muted users with Unblock and Unmute |
 | `/org/:domain/openings/:number` | Home ideal-job match or sidebar "Openings", then an Opening | A Quote button that opens the quote composer |
 
+The menu of another user's post or reply holds Report, and a profile's user
+menu adds it ([`moderation.md`](moderation.md), MOD-UI-001). The author's own
+hidden post or reply shows the "Hidden by Vetchium" label, offers Remove, and
+takes no Edit, reply, or re-share (MOD-UI-002).
+
 - **PST-UI-001** An alias in a post URL redirects to the handle URL.
 - **PST-UI-002** Show "edited" when `edited` is true.
 - **PST-UI-003** A partial page shows "Some items are not available now. Try

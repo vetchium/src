@@ -6,7 +6,10 @@ import type { Post } from "typespec/hub/posts/posts";
 import { planIncludes, SilverTier } from "typespec/hub/subscriptions/plans";
 import { APIErrorAlert } from "../../components/common/APIErrorAlert";
 import { articleEditPath } from "../articles/paths";
-import { useUnpublishArticleMutation } from "../articles/queries";
+import {
+  useDeleteArticleMutation,
+  useUnpublishArticleMutation,
+} from "../articles/queries";
 import { useMySubscriptionQuery } from "../subscriptions/queries";
 import { useRemovePostMutation, useSetPostRepliesMutation } from "./queries";
 import { insideEditWindow } from "./time";
@@ -33,7 +36,10 @@ export function PostOwnerMenu({
   const remove = useRemovePostMutation();
   const unpublish = useUnpublishArticleMutation();
   const subscription = useMySubscriptionQuery();
+  const deleteArticle = useDeleteArticleMutation();
   const article = post.kind === "article";
+  // A hidden item takes only its removal (MOD-UI-002).
+  const hidden = post.moderation !== undefined;
   // A top-level post stays frozen while its author is below Silver; a quote
   // does not (PST-POS-008). The editor of an Article opens on every plan.
   const entitled =
@@ -41,10 +47,32 @@ export function PostOwnerMenu({
     (subscription.isSuccess &&
       planIncludes(subscription.data.plan_oid, SilverTier));
   const canEdit =
-    article ||
-    (onEdit !== undefined && entitled && insideEditWindow(post.created_at));
-  const error = setReplies.error ?? remove.error ?? unpublish.error;
+    !hidden &&
+    (article ||
+      (onEdit !== undefined && entitled && insideEditWindow(post.created_at)));
+  const error =
+    setReplies.error ?? remove.error ?? unpublish.error ?? deleteArticle.error;
   const allow = !post.allow_replies;
+  // Unpublish is a write that a hidden Article refuses, so it offers Delete.
+  const removal = !article
+    ? {
+        key: "remove",
+        label: t("posts.remove.button"),
+        danger: true,
+        disabled: remove.isPending,
+      }
+    : hidden
+      ? {
+          key: "delete",
+          label: t("articles.editor.delete"),
+          danger: true,
+          disabled: deleteArticle.isPending,
+        }
+      : {
+          key: "unpublish",
+          label: t("articles.unpublish"),
+          disabled: unpublish.isPending,
+        };
   return (
     <>
       <Dropdown
@@ -54,27 +82,20 @@ export function PostOwnerMenu({
             ...(canEdit
               ? [{ key: "edit", label: t("posts.edit.button") }]
               : []),
-            {
-              key: "replies",
-              label: t(
-                allow
-                  ? "posts.allowReplies.turnOn"
-                  : "posts.allowReplies.turnOff",
-              ),
-              disabled: setReplies.isPending,
-            },
-            article
-              ? {
-                  key: "unpublish",
-                  label: t("articles.unpublish"),
-                  disabled: unpublish.isPending,
-                }
-              : {
-                  key: "remove",
-                  label: t("posts.remove.button"),
-                  danger: true,
-                  disabled: remove.isPending,
-                },
+            ...(hidden
+              ? []
+              : [
+                  {
+                    key: "replies",
+                    label: t(
+                      allow
+                        ? "posts.allowReplies.turnOn"
+                        : "posts.allowReplies.turnOff",
+                    ),
+                    disabled: setReplies.isPending,
+                  },
+                ]),
+            removal,
           ],
           onClick: ({ key }) => {
             if (key === "edit") {
@@ -105,6 +126,20 @@ export function PostOwnerMenu({
                 onOk: () =>
                   unpublish.mutateAsync(post.post_id).then(() => {
                     void message.success(t("articles.unpublishDone"));
+                    onRemoved?.();
+                  }),
+              });
+            }
+            if (key === "delete") {
+              modal.confirm({
+                title: t("articles.editor.deleteTitle"),
+                content: t("articles.editor.deleteContent"),
+                okText: t("articles.editor.delete"),
+                cancelText: t("common.cancel"),
+                okButtonProps: { danger: true },
+                onOk: () =>
+                  deleteArticle.mutateAsync(post.post_id).then(() => {
+                    void message.success(t("articles.editor.deleted"));
                     onRemoved?.();
                   }),
               });
@@ -141,6 +176,7 @@ export function PostOwnerMenu({
           setReplies.reset();
           remove.reset();
           unpublish.reset();
+          deleteArticle.reset();
         }}
       >
         <APIErrorAlert error={error} />
