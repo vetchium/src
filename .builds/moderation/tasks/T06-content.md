@@ -67,3 +67,10 @@ From T02: `hidden` is in `hub_post_state` and `hub_reply_text_state`;
 A decision sets `moderation_cases.status` and `current_decision_id` (required
 while the status is not `visible`), and moves `version`. Check what cleanup of a
 removed post does with a `hidden` reply text.
+
+From T04: `backend/handlers/admin/moderation/view.go` has `readCaseRow` (in
+cases.go), `readContent`, and `allowedActions`. `allowed_actions` offers `hide`
+only for a stored state of `live` (or `unpublished` for an Article) and
+`restore`/`delete` only for `hidden`, so a `post_removed` reply gets neither;
+the decision writes must refuse the same states. An Opening counts as gone once
+`moderation_deleted_at` is set.

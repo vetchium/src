@@ -241,7 +241,12 @@
         "PGDATABASE": "${POSTGRES_DB:?set POSTGRES_DB}",
         "PGSSLMODE": "${PGSSLMODE:-disable}"
       },
-      "secrets": ["app_postgres_password", "admin_credential_key"],
+      "secrets": [
+        "app_postgres_password",
+        "admin_credential_key",
+        "seaweed_s3_access_key",
+        "seaweed_s3_secret_key"
+      ],
       "image": "${REGISTRY:-ghcr.io/vetchium}/admin-api:${TAG:?set TAG}",
       "networks": ["admin_api_access", "backend"]
     },
@@ -535,7 +540,8 @@
       },
       "image": "${REGISTRY:-ghcr.io/vetchium}/admin-ui:${TAG:?set TAG}",
       "environment": {
-        "VETCHIUM_DEFAULT_LANGUAGE": "${ADMIN_UI_DEFAULT_LANGUAGE:-en-US}"
+        "VETCHIUM_DEFAULT_LANGUAGE": "${ADMIN_UI_DEFAULT_LANGUAGE:-en-US}",
+        "VETCHIUM_MEDIA_ORIGIN": "https://media.sgp.vetchium.com"
       },
       "read_only": true,
       "tmpfs": ["/tmp"],

@@ -273,6 +273,39 @@ func (c *Client) SignArticleImageGet(ctx context.Context, id pgtype.UUID) (strin
 	return signed.String(), nil
 }
 
+// An administrator's links to a reported Org logo and Article image live as
+// short as a profile picture's (MOD-CAS-007): no answer that holds them is
+// cached, and a case is not an Article that someone reads for an hour.
+
+// SignLogoReviewGet signs an Org logo for the Admin portal.
+func (c *Client) SignLogoReviewGet(
+	ctx context.Context, id pgtype.UUID,
+) (string, error) {
+	return c.signReviewGet(ctx, logoBucketName, id)
+}
+
+// SignArticleImageReviewGet signs an Article image for the Admin portal.
+func (c *Client) SignArticleImageReviewGet(
+	ctx context.Context, id pgtype.UUID,
+) (string, error) {
+	return c.signReviewGet(ctx, articleImageBucketName, id)
+}
+
+func (c *Client) signReviewGet(
+	ctx context.Context, bucket string, id pgtype.UUID,
+) (string, error) {
+	if !id.Valid {
+		return "", fmt.Errorf("invalid %s object id", bucket)
+	}
+	signed, err := c.media.PresignedGetObject(
+		ctx, bucket, dbvalue.FormatUUID(id), readURLTTL, nil,
+	)
+	if err != nil {
+		return "", fmt.Errorf("sign %s read URL: %w", bucket, err)
+	}
+	return signed.String(), nil
+}
+
 func parseOrigin(raw string) (string, bool, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||

@@ -60,7 +60,7 @@ func TestTenantObjectStorageTopology(t *testing.T) {
 				if len(service.Secrets) != 1 || service.Secrets[0].Source != "seaweed_s3_"+tenant+"_config" {
 					t.Errorf("%s lacks tenant S3 identity secret", name)
 				}
-				for _, role := range []string{"hub-api", "mesh-api", "orgs-api", "workers"} {
+				for _, role := range []string{"admin-api", "hub-api", "mesh-api", "orgs-api", "workers"} {
 					name := role + "-" + tenant
 					var service struct {
 						Secrets []struct {
@@ -196,6 +196,42 @@ func TestTenantMediaOrigin(t *testing.T) {
 			"media."+tenant+".vetchium.com", "http://seaweedfs:8333")
 		checkMediaRoute(t, filepath.Join(root, "deploy", "staging", tenant, "traefik.json"),
 			tenant+"-media.vetchium.com", "http://seaweedfs:8333")
+	}
+}
+
+// The Admin portal's CSP admits only the media origin that its container
+// names, which must be the one admin-api signs for (MOD-CAS-007).
+func TestAdminPortalNamesItsMediaOrigin(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	check := func(topology, service, config string) {
+		var stack struct {
+			Services map[string]json.RawMessage `json:"services"`
+		}
+		readStorageTopology(t, filepath.Join(root, topology), &stack)
+		var portal struct {
+			Environment map[string]string `json:"environment"`
+		}
+		if err := json.Unmarshal(stack.Services[service], &portal); err != nil {
+			t.Fatalf("%s %s: %v", topology, service, err)
+		}
+		var tenant struct {
+			ObjectStorage struct {
+				MediaBaseURL string `json:"mediaBaseURL"`
+			} `json:"objectStorage"`
+		}
+		readStorageTopology(t, filepath.Join(root, config), &tenant)
+		if got, want := portal.Environment["VETCHIUM_MEDIA_ORIGIN"],
+			tenant.ObjectStorage.MediaBaseURL; got != want {
+			t.Errorf("%s %s media origin = %q, want %q", topology, service, got, want)
+		}
+	}
+	for _, tenant := range []string{"sgp", "usa1", "deu", "ind1"} {
+		check("docker-compose.json", "admin-ui-"+tenant,
+			filepath.Join("config", tenant+".json"))
+		check("docker-compose-ci.json", "admin-ui-"+tenant,
+			filepath.Join("config", "ci", tenant+".json"))
+		check(filepath.Join("deploy", "production", tenant, "stack.json"), "admin-ui",
+			filepath.Join("deploy", "production", tenant, "config.json"))
 	}
 }
 

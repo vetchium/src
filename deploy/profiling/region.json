@@ -162,7 +162,12 @@
         "PGSSLMODE": "disable",
         "METRICS_LISTEN_ADDRESS": ":9464"
       },
-      "secrets": ["app_postgres_password", "admin_credential_key"],
+      "secrets": [
+        "app_postgres_password",
+        "admin_credential_key",
+        "seaweed_s3_access_key",
+        "seaweed_s3_secret_key"
+      ],
       "ports": ["9466:9464"],
       "read_only": true,
       "restart": "unless-stopped",
@@ -181,6 +186,9 @@
       },
       "depends_on": {
         "db": {
+          "condition": "service_healthy"
+        },
+        "seaweedfs": {
           "condition": "service_healthy"
         }
       }
@@ -393,7 +401,8 @@
     "admin-ui": {
       "image": "${REGISTRY:-ghcr.io/vetchium}/admin-ui:${TAG:-latest}",
       "environment": {
-        "VETCHIUM_DEFAULT_LANGUAGE": "en-US"
+        "VETCHIUM_DEFAULT_LANGUAGE": "en-US",
+        "VETCHIUM_MEDIA_ORIGIN": "http://${TENANT_IP:?run via make}:8082"
       },
       "read_only": true,
       "tmpfs": ["/tmp"],

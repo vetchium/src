@@ -29,6 +29,11 @@ lifecycle, and profile-picture and Org logo storage.
 - The S3 write/list/delete endpoint is reachable only on the tenant backend
   network. Never publish administrative, filer, master, volume, metrics,
   profiling, or IAM endpoints.
+- `admin-api`, `hub-api`, `mesh-api`, `orgs-api`, and `workers` mount the S3
+  access and secret keys. `admin-api` only signs reads of a profile picture, an
+  Org logo, and an Article image, each for ten minutes (MOD-CAS-007). The
+  Admin portal's CSP admits its region's media origin by
+  `VETCHIUM_MEDIA_ORIGIN` of `admin-ui`, equal to `objectStorage.mediaBaseURL`.
 
 ## Ownership and references
 
@@ -139,8 +144,8 @@ lifecycle, and profile-picture and Org logo storage.
 ## Article images
 
 - An Article image is in the separate `hub-article-images` bucket of the
-  author's tenant gateway. hub-api, mesh-api, and workers hold the S3
-  credentials.
+  author's tenant gateway. admin-api, hub-api, mesh-api, and workers hold the
+  S3 credentials.
 - The rules are in [`articles.md`](articles.md) (ART-IMG-001 to
   ART-IMG-007). Only these differ from a picture: one user has many active
   images, an unused one waits one hour, and a signed URL lives one hour.

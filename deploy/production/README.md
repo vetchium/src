@@ -157,8 +157,9 @@ TLS; there is no VPN. The deploy targets do not check the items below.
 
 - **SeaweedFS S3.** The gateway identity config and its access and secret keys
   are created together; a partial set stops deployment. Rotate all three
-  together and roll `seaweedfs` and its clients (`hub-api`, `mesh-api`,
-  `workers`) at once. The identity grants the `hub-profile-pictures`,
+  together and roll `seaweedfs` and its clients (`admin-api`, `hub-api`,
+  `mesh-api`, `orgs-api`, `workers`) at once. The identity grants the
+  `hub-profile-pictures`,
   `org-logos`, `org-offer-letters`, and `hub-article-images` buckets; a region
   deployed before the last existed keeps its old grants, so rotate its S3
   secrets once before rolling an image that stores Article images. The
@@ -178,6 +179,8 @@ TLS; there is no VPN. The deploy targets do not check the items below.
   `country-table.json`, and `orgsAPIServer.signup.enabled` with
   `orgSignupEnabled`. The APIs refuse to start on a mismatch. Change both, and
   republish the portals, whose region table carries the same flags.
+- `objectStorage.mediaBaseURL` with `VETCHIUM_MEDIA_ORIGIN` of `admin-ui` in
+  the region's `stack.json`, which the Admin portal's CSP admits for images.
 - `hubAPIServer.offeredPlans` and `objectStorage.mediaBaseURL` with the
   region's entry in `hub-ui/src/app/regions/production.json`; the country
   table with

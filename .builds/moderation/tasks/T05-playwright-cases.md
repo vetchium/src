@@ -39,3 +39,10 @@ From T03: a report that ends in a problem, or that no tenant took, does not
 count toward the 20 (`hubreports` deletes its `hub_sent_reports` row). A second
 open report and each new idempotency key do count. A replay of one key answers
 the stored outcome, also when the target is gone.
+
+From T04: `open-moderation-case` answers `moderation-target-not-found` also for
+a reference that does not parse. A URL needs the host of the region's
+`hubAPIServer.publicBaseURL`; a reply URL (post or Article) resolves by its
+reply ID in the reply author's region. Signed URLs of a case live 600 seconds.
+The admin-ui CSP `img-src` comes from `VETCHIUM_MEDIA_ORIGIN`; the stack must be
+rebuilt for it and for admin-api's S3 secrets.

@@ -10,6 +10,7 @@ import (
 	adminauth "backend/handlers/admin/auth"
 	adminauthorization "backend/handlers/admin/authorization"
 	adminsignupdomains "backend/handlers/admin/hubsignupdomains"
+	adminmoderation "backend/handlers/admin/moderation"
 	adminusers "backend/handlers/admin/users"
 	adminruntime "backend/internal/admin"
 	"backend/internal/apiserver"
@@ -47,6 +48,25 @@ func RegisterAdminRoutes(mux *http.ServeMux, s *adminruntime.Server) {
 	)
 	mux.Handle("POST /api/admin/list-audit-events",
 		adminAuth(middleware.RequireAdminPermission(s, string(authorization.ViewAuditLogs))(auditlogs.ListAuditEvents(s))),
+	)
+	viewModeration := middleware.RequireAdminPermission(
+		s, string(authorization.ViewModeration),
+	)
+	openModerationCase := middleware.RequireAnyAdminPermission(
+		s, string(authorization.ModerateContent),
+		string(authorization.SuspendAccounts),
+	)
+	mux.Handle("POST /api/admin/list-moderation-cases",
+		adminAuth(viewModeration(adminmoderation.ListCases(s))),
+	)
+	mux.Handle("POST /api/admin/count-moderation-cases",
+		adminAuth(viewModeration(adminmoderation.CountCases(s))),
+	)
+	mux.Handle("POST /api/admin/get-moderation-case",
+		adminAuth(viewModeration(adminmoderation.GetCase(s))),
+	)
+	mux.Handle("POST /api/admin/open-moderation-case",
+		adminAuth(openModerationCase(adminmoderation.OpenCase(s))),
 	)
 	mux.HandleFunc("POST /api/admin/login", adminauth.Login(s))
 	mux.Handle(
