@@ -86,6 +86,15 @@ func RegisterAdminRoutes(mux *http.ServeMux, s *adminruntime.Server) {
 	mux.Handle("POST /api/admin/delete-content",
 		adminAuth(deleteContent(adminmoderation.DeleteContent(s))),
 	)
+	suspendAccounts := middleware.RequireAdminPermission(
+		s, string(authorization.SuspendAccounts),
+	)
+	mux.Handle("POST /api/admin/suspend-account",
+		adminAuth(suspendAccounts(adminmoderation.SuspendAccount(s))),
+	)
+	mux.Handle("POST /api/admin/reinstate-account",
+		adminAuth(suspendAccounts(adminmoderation.ReinstateAccount(s))),
+	)
 	mux.HandleFunc("POST /api/admin/login", adminauth.Login(s))
 	mux.Handle(
 		"POST /api/admin/reauthenticate",

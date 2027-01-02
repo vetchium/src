@@ -167,13 +167,20 @@ WHERE e.reader_hub_user_did = sqlc.arg(reader_hub_user_did)
     );
 
 -- The reader's entries, newest first (PST-TL-001). The caller passes one more
--- than the page size to learn whether another page exists.
+-- than the page size to learn whether another page exists. The entry of a
+-- suspended user's Repeat is left out (MOD-USR-003); a suspended author's post
+-- is left out by its read.
 -- name: ListHubTimelineEntries :many
 SELECT e.author_hub_user_did, e.author_handle, e.author_country_shard_id,
     e.post_id, e.entry_at, e.repeater_hub_user_did, e.repeater_handle,
     e.repeater_country_shard_id
 FROM vetchium.hub_timeline_entries AS e
 WHERE e.reader_hub_user_did = sqlc.arg(reader_hub_user_did)
+  AND NOT EXISTS (
+      SELECT 1 FROM vetchium.hub_suspended_accounts AS s
+      WHERE s.hub_user_did = e.repeater_hub_user_did
+        AND s.country_shard_id = e.country_shard_id AND s.suspended
+  )
   AND (
         sqlc.narg(before_created_at)::timestamptz IS NULL
         OR (e.entry_at, e.post_id) < (

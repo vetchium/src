@@ -661,6 +661,19 @@ func TestLowerOrEqualSequenceIsANoOpAndABlockedFollowerIsRefusedIntegration(t *t
 	}
 }
 
+// A suspended user takes no follower (MOD-USR-003).
+func TestFollowOfASuspendedUserIsRefusedIntegration(t *testing.T) {
+	f := newFixture(t)
+	follower, followee := f.newUser(), f.newUser()
+	f.exec(`UPDATE vetchium.hub_users SET hub_user_state = 'disabled'
+        WHERE hub_user_did = $1`, followee.DID)
+	outcome, err := f.send(follower, followee, 1, time.Now())
+	if err != nil || outcome.State != commands.StateFailed ||
+		problemType(t, outcome.Response.Body) != "hub-follow-refused" {
+		t.Fatalf("follow = %+v %s, %v", outcome, outcome.Response.Body, err)
+	}
+}
+
 func TestSettleRefusalSetsRejectedAndOnlyTheEventSetsBlockedByRemoteIntegration(t *testing.T) {
 	f := newFixture(t)
 	follower, followee := f.newUser(), f.newUser()

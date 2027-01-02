@@ -52,3 +52,13 @@ From T01: Orgs `login` declares `org-admin-suspended`
 From T02: `admin_suspended` is in `org_state`. Its row may keep the
 `suspended_at` of an earlier domain suspension. No query was changed for the new
 value.
+
+From T09: add the Org effect to `accountEffects` in
+`internal/moderation/decide.go` (`hub_users.go` is the model: lock the account,
+change it in a second statement, version from the database clock, one event per
+stored `country_shard`). `SuspendAccount` and `ReinstateAccount` handlers and
+routes exist. `ListRecoverableFederationCommands` skips a disabled Hub user's
+pending commands except `hub-withdraw`; add the `org_user` clause for a
+suspended Org there. A test that reads the outbox must be in a package that
+names `TENANT_DATABASE_URL`, so `make test-go` runs it alone. The stored country
+table is empty in test databases unless a test inserts a row.

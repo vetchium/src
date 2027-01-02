@@ -18,10 +18,12 @@ import (
 
 	hubauth "github.com/vetchium/src/typespec/hub/auth"
 	"github.com/vetchium/src/typespec/problem"
+	hubproblem "github.com/vetchium/src/typespec/problem/hub"
 
 	"backend/internal/apiserver"
 	"backend/internal/credentials"
 	"backend/internal/db/sqlc"
+	"backend/internal/dbvalue"
 	hubruntime "backend/internal/hub"
 	hubauthn "backend/internal/hub/auth"
 )
@@ -33,6 +35,15 @@ type hubDBStub struct {
 	createSession func(context.Context, sqlc.CreateHubSessionParams) (
 		sqlc.CreateHubSessionRow, error,
 	)
+	getSuspension func(context.Context, string) (
+		sqlc.GetHubUserSuspensionRow, error,
+	)
+}
+
+func (s *hubDBStub) GetHubUserSuspension(
+	ctx context.Context, key string,
+) (sqlc.GetHubUserSuspensionRow, error) {
+	return s.getSuspension(ctx, key)
 }
 
 func (s *hubDBStub) GetHubUserForLogin(
@@ -110,6 +121,58 @@ func TestLoginSessionDurations(t *testing.T) {
 				t.Fatalf("response = %+v", payload)
 			}
 		})
+	}
+}
+
+// A suspension and its reason show only after the correct password
+// (MOD-USR-002).
+func TestLoginOfSuspendedUser(t *testing.T) {
+	passwordHash, err := credentials.HashPassword("long and unique password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	did := hubTestUUID(1)
+	var reads int
+	db := &hubDBStub{
+		getUser: func(context.Context, string) (sqlc.GetHubUserForLoginRow, error) {
+			return sqlc.GetHubUserForLoginRow{
+				HubUserDid: did, PasswordHash: passwordHash,
+				HubUserState: sqlc.VetchiumHubUserStateDisabled,
+			}, nil
+		},
+		getSuspension: func(
+			_ context.Context, key string,
+		) (sqlc.GetHubUserSuspensionRow, error) {
+			reads++
+			if key != dbvalue.FormatUUID(did) {
+				t.Fatalf("target key = %q", key)
+			}
+			return sqlc.GetHubUserSuspensionRow{
+				ReasonCode: dbvalue.Text("V101"),
+				AuthorText: dbvalue.Text("Why"),
+			}, nil
+		},
+	}
+	login := func(password string) *httptest.ResponseRecorder {
+		return hubJSONRequest(t, Login(hubTestServer(db, time.Now())),
+			`{"email_address":"person@example.com","password":"`+password+`"}`)
+	}
+	wrong := login("another long password")
+	if wrong.Code != http.StatusUnauthorized || reads != 0 ||
+		strings.Contains(wrong.Body.String(), "disabled") ||
+		strings.Contains(wrong.Body.String(), "V101") {
+		t.Fatalf("wrong password: %d %s, %d reads",
+			wrong.Code, wrong.Body.String(), reads)
+	}
+	right := login("long and unique password")
+	var details hubproblem.HubUserDisabledDetails
+	if err := json.NewDecoder(right.Body).Decode(&details); err != nil {
+		t.Fatal(err)
+	}
+	if details.Type != hubproblem.HubUserDisabledError.Type ||
+		details.ReasonCode == nil || *details.ReasonCode != "V101" ||
+		details.AuthorText == nil || *details.AuthorText != "Why" {
+		t.Fatalf("right password: %d %+v", right.Code, details)
 	}
 }
 

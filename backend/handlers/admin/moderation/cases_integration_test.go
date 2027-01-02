@@ -49,6 +49,9 @@ type harness struct {
 	handler http.Handler
 }
 
+// newHarness uses the database of TENANT_DATABASE_URL. Naming it here also
+// makes make test-go run this package alone, so that no other package's
+// deliverer takes the outbox rows that these tests read.
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	owner, app := commandtest.Pools(t)

@@ -10,12 +10,15 @@ SELECT country_shard_id
 FROM vetchium.hub_password_reset_tokens
 WHERE token_hash = $1;
 
+-- The lock makes a suspension that commits first stop the insert, so no token
+-- survives the deletion of a suspension (MOD-USR-001).
 -- name: CreateHubPasswordReset :one
 WITH eligible_user AS (
     SELECT hub_user_did, email_address, preferred_language
     FROM vetchium.hub_users
     WHERE email_address = sqlc.arg(email_address)
       AND hub_user_state = 'active'
+    FOR NO KEY UPDATE
 ), reset AS (
     INSERT INTO vetchium.hub_password_reset_tokens (
         hub_user_did,

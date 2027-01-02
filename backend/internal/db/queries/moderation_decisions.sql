@@ -147,3 +147,101 @@ WHERE c.target_type = ANY(sqlc.arg(target_types)::text[])
   AND c.target_key = ANY(sqlc.arg(target_keys)::text[])
   AND c.owner_did = sqlc.arg(owner_did)
   AND c.status = 'hidden';
+
+-- The lock of sign-in, the second factor, and a password reset
+-- (LockHubUserCredentialMutation).
+-- name: LockModerationHubUser :one
+SELECT handle, hub_user_state, country_shard_id
+FROM vetchium.hub_users
+WHERE hub_user_did = sqlc.arg(hub_user_did)
+FOR NO KEY UPDATE;
+
+-- Ends the account's access (MOD-USR-001). A statement of its own after the
+-- lock, so it sees a session that a sign-in committed while the lock waited.
+-- version orders the events of the user's decisions: a case's version restarts
+-- when retention deletes the case. It runs beside the decision's audit event.
+-- name: SuspendModerationHubUser :one
+WITH updated AS (
+    UPDATE vetchium.hub_users AS u
+    SET hub_user_state = 'disabled', updated_at = now()
+    WHERE u.hub_user_did = sqlc.arg(hub_user_did)
+    RETURNING u.hub_user_did
+), sessions AS (
+    DELETE FROM vetchium.hub_sessions AS s
+    USING updated
+    WHERE s.hub_user_did = updated.hub_user_did
+), challenges AS (
+    DELETE FROM vetchium.hub_login_challenges AS c
+    USING updated
+    WHERE c.hub_user_did = updated.hub_user_did
+), resets AS (
+    DELETE FROM vetchium.hub_password_reset_tokens AS t
+    USING updated
+    WHERE t.hub_user_did = updated.hub_user_did
+)
+SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint AS version
+FROM updated;
+
+-- It restores no session (MOD-USR-007).
+-- name: ReinstateModerationHubUser :one
+UPDATE vetchium.hub_users
+SET hub_user_state = 'active', updated_at = now()
+WHERE hub_user_did = sqlc.arg(hub_user_did)
+RETURNING (extract(epoch FROM clock_timestamp()) * 1000000)::bigint AS version;
+
+-- Why a suspended Hub user cannot sign in (MOD-USR-002). Read it only after
+-- the correct password.
+-- name: GetHubUserSuspension :one
+SELECT d.reason_code, d.author_text
+FROM vetchium.moderation_cases AS c
+JOIN vetchium.moderation_decisions AS d
+    ON d.decision_id = c.current_decision_id
+WHERE c.target_type = 'hub_user'
+  AND c.target_key = sqlc.arg(target_key)
+  AND c.status = 'suspended';
+
+-- One page of the open Applications of suspended Hub users in one
+-- `country_shard`, for the job that withdraws them (MOD-USR-005).
+-- name: ListSuspendedHubApplications :many
+SELECT a.projection_id, a.hub_user_did, a.org_did, a.opening_number,
+    a.application_number, c.current_decision_id AS decision_id
+FROM vetchium.hub_application_projections AS a
+JOIN vetchium.hub_users AS u
+    ON u.hub_user_did = a.hub_user_did
+    AND u.country_shard_id = a.country_shard_id
+JOIN vetchium.moderation_cases AS c
+    ON c.target_type = 'hub_user'
+    AND c.owner_did = u.hub_user_did
+    AND c.status = 'suspended'
+WHERE a.country_shard_id = sqlc.arg(country_shard_id)
+  AND u.hub_user_state = 'disabled'
+  AND NOT a.closed
+  AND a.projection_id > sqlc.arg(after_projection_id)
+ORDER BY a.projection_id
+LIMIT sqlc.arg(page_limit);
+
+-- Held while a withdrawal's operation is stored, so a reinstatement waits for
+-- it and a user reinstated before it is not withdrawn.
+-- name: LockHubUserForWithdrawal :one
+SELECT hub_user_state
+FROM vetchium.hub_users
+WHERE hub_user_did = sqlc.arg(hub_user_did)
+FOR SHARE;
+
+-- What a `country_shard` knows of a suspended Hub user (MOD-USR-004). A
+-- reinstated account keeps its row. The receipt's audit event covers it.
+-- name: SetHubSuspendedAccount :exec
+INSERT INTO vetchium.hub_suspended_accounts (
+    hub_user_did, handle, account_country_shard_id, suspended, version
+)
+VALUES (
+    sqlc.arg(hub_user_did), sqlc.arg(handle),
+    sqlc.arg(account_country_shard_id), sqlc.arg(suspended),
+    sqlc.arg(version)
+)
+ON CONFLICT (hub_user_did, country_shard_id) DO UPDATE
+SET handle = EXCLUDED.handle,
+    account_country_shard_id = EXCLUDED.account_country_shard_id,
+    suspended = EXCLUDED.suspended, version = EXCLUDED.version,
+    updated_at = now()
+WHERE hub_suspended_accounts.version < EXCLUDED.version;

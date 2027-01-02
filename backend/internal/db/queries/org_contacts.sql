@@ -943,6 +943,19 @@ SELECT claimed.notice_id, claimed.hub_user_did, claimed.kind,
 FROM claimed
 JOIN vetchium.hub_users AS u ON u.hub_user_did = claimed.hub_user_did;
 
+-- A dropped notice is still audited.
+-- name: AuditDroppedHubMessageNotice :exec
+INSERT INTO vetchium.audit_events (
+    tenant_id, action, entity_type, entity_id, actor_type, actor_id, source,
+    payload
+)
+VALUES (
+    sqlc.arg(tenant_id), 'hub.message.notice-dropped',
+    'hub_user', sqlc.arg(hub_user_did)::text, 'worker',
+    'message-notice', 'workers',
+    jsonb_build_object('reason', 'recipient-not-active')
+);
+
 -- name: QueueHubMessageEmail :one
 WITH outbox AS (
     INSERT INTO vetchium.hub_email_outbox (

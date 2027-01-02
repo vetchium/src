@@ -434,6 +434,7 @@ func TestLoadFileRequiresPositiveDurations(t *testing.T) {
     "expireOrgEngagementsTimer": "1m",
     "expireApplicationOffersTimer": "1m",
     "retainApplicationsTimer": "1m",
+    "withdrawSuspendedApplicationsTimer": "1m",
     "retainOrgContactsTimer": "1m",
     "expireChatRequestsTimer": "1m",
     "refreshHubApplicationsTimer": "1m",
@@ -680,6 +681,7 @@ func TestLoadFileRequiresPositiveExpireOrgEngagementsTimer(t *testing.T) {
 func TestLoadFileRequiresPositiveApplicationTimers(t *testing.T) {
 	for _, key := range []string{
 		"retainApplicationsTimer", "retainOrgContactsTimer", "expireChatRequestsTimer",
+		"withdrawSuspendedApplicationsTimer",
 		"refreshHubApplicationsTimer", "reapHubPendingRepliesTimer",
 		"reapHubPendingFollowsTimer",
 		"cleanRemovedHubPostsTimer", "purgeHubPostsTimer",
@@ -1122,6 +1124,7 @@ func writeConfig(t *testing.T, passwordFile, extraWorkerField string) string {
     "expireOrgEngagementsTimer": "1m",
     "expireApplicationOffersTimer": "1m",
     "retainApplicationsTimer": "1m",
+    "withdrawSuspendedApplicationsTimer": "1m",
     "retainOrgContactsTimer": "1m",
     "expireChatRequestsTimer": "1m",
     "refreshHubApplicationsTimer": "1m",

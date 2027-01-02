@@ -263,7 +263,14 @@ WHERE p.author_hub_user_did = sqlc.arg(author_hub_user_did)
   AND p.post_id = ANY(sqlc.arg(post_ids)::text[])
   AND p.kind <> 'repeat'
   AND p.state IN ('live', 'hidden')
-  AND (p.state = 'live' OR sqlc.arg(include_hidden)::boolean);
+  AND (p.state = 'live' OR sqlc.arg(include_hidden)::boolean)
+  -- A thread read has no card read to leave a suspended owner's post out
+  -- (MOD-USR-003).
+  AND EXISTS (
+      SELECT 1 FROM vetchium.hub_users AS u
+      WHERE u.hub_user_did = p.author_hub_user_did
+        AND u.hub_user_state = 'active'
+  );
 
 -- Card fields of one active user (PST-POS-009). The picture is the active
 -- object; the caller signs its URL.

@@ -90,6 +90,7 @@ func TestNoKindTakesItsOriginFromAnotherReadingIntegration(t *testing.T) {
 		federationspec.EngagementChangedKind:        {"org_did", `{"consumer":{%s}}`, directoryspec.PrincipalOrg},
 		federationspec.AgencyPointerChangedKind:     {"agency_org_did", `{%s}`, directoryspec.PrincipalOrg},
 		federationspec.HubAccountDeletedKind:        {"hub_user_did", `{%s}`, directoryspec.PrincipalHubUser},
+		federationspec.HubAccountModeratedKind:      {"hub_user_did", `{"suspended":true,%s}`, directoryspec.PrincipalHubUser},
 		federationspec.HubAgencyRequestsChangedKind: {"hub_user_did", `{%s}`, directoryspec.PrincipalHubUser},
 		federationspec.AgencyMessageDeletedKind:     {"agency_org_did", `{%s}`, directoryspec.PrincipalOrg},
 		federationspec.HubReplyEditedKind:           {"author_hub_user_did", `{%s}`, directoryspec.PrincipalHubUser},

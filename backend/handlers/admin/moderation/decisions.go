@@ -40,17 +40,33 @@ func DeleteContent(s *adminruntime.Server) http.HandlerFunc {
 	return reasoned(s, moderationspec.ActionDelete)
 }
 
+// SuspendAccount serves suspend-account.
+func SuspendAccount(s *adminruntime.Server) http.HandlerFunc {
+	return reasoned(s, moderationspec.ActionSuspend)
+}
+
 // RestoreContent serves restore-content.
 func RestoreContent(s *adminruntime.Server) http.HandlerFunc {
+	return reversal(s, moderationspec.ActionRestore)
+}
+
+// ReinstateAccount serves reinstate-account.
+func ReinstateAccount(s *adminruntime.Server) http.HandlerFunc {
+	return reversal(s, moderationspec.ActionReinstate)
+}
+
+// reversal serves an action that names no reason (MOD-DEC-002).
+func reversal(
+	s *adminruntime.Server, action moderationspec.Action,
+) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request moderationspec.ModerationReversalRequest
 		if !apiserver.Decode(s, w, r, &request) {
 			return
 		}
 		decide(s, w, r, request.CaseID, moderation.Decision{
-			Action:  moderationspec.ActionRestore,
-			Version: request.Version, InternalNote: request.InternalNote,
-			Notify: request.Notify,
+			Action: action, Version: request.Version,
+			InternalNote: request.InternalNote, Notify: request.Notify,
 		})
 	}
 }

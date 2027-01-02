@@ -79,8 +79,15 @@ FOR NO KEY UPDATE;
 
 -- The state and the author of a target post (PST-QTE-003). A plain read:
 -- counts move through hub_post_count_deltas, so no receiver locks the post.
+-- owner_active gates the reads (MOD-USR-003); the events of quotes and
+-- Repeats ignore it, so counts do not change with a suspension.
 -- name: GetHubPostForQuote :one
-SELECT p.post_id, p.author_hub_user_did, p.state
+SELECT p.post_id, p.author_hub_user_did, p.state,
+    EXISTS (
+        SELECT 1 FROM vetchium.hub_users AS u
+        WHERE u.hub_user_did = p.author_hub_user_did
+          AND u.hub_user_state = 'active'
+    )::boolean AS owner_active
 FROM vetchium.hub_posts AS p
 WHERE p.post_id = sqlc.arg(post_id)
   AND p.kind <> 'repeat';

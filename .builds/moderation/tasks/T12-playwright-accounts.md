@@ -41,3 +41,8 @@ From T05: use `playwright/lib/moderation.ts` (`AdminModerationAPI`,
 
 From T08: `expectDecided` and `AdminModerationAPI.version`, `hideCase`,
 `restoreCase`, and `deleteCase` are in the same file.
+
+From T09: the withdraw job runs every 1s in CI. A suspended user's thread and
+quote reads answer as a missing post; replies to it are `hub-post-not-found`;
+a follow is `hub-follow-refused`. Replies and Repeats of the user in another
+tenant disappear once `hub-account-moderated` arrives, so poll.

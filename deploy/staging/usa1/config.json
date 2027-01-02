@@ -33,6 +33,7 @@
     "expireOrgEngagementsTimer": "5m",
     "expireApplicationOffersTimer": "5m",
     "retainApplicationsTimer": "1h",
+    "withdrawSuspendedApplicationsTimer": "1m",
     "retainOrgContactsTimer": "1h",
     "expireChatRequestsTimer": "1h",
     "refreshHubApplicationsTimer": "5m",

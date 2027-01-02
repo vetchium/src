@@ -53,6 +53,8 @@ type Worker struct {
 	reconcileHubEmailChangeTimer      time.Duration
 	federationCommandTimer            time.Duration
 	federationCommands                FederationCommandRecovery
+	withdrawals                       CommandSender
+	withdrawSuspendedTimer            time.Duration
 	federationEventTimer              time.Duration
 	federationEventConcurrency        int
 	federationEvents                  FederationEventDelivery
@@ -132,6 +134,7 @@ func New(
 		hubEmailChangeRecovery:            hubEmailChangeRecovery,
 		reconcileHubEmailChangeTimer:      config.ReconcileHubEmailChangeTimer,
 		federationCommandTimer:            config.DriveFederationCommandsTimer,
+		withdrawSuspendedTimer:            config.WithdrawSuspendedApplicationsTimer,
 		federationEventTimer:              config.DeliverFederationEventsTimer,
 		federationEventConcurrency:        config.DeliverFederationEventsConcurrency,
 		ensurePartitionsTimer:             config.EnsurePartitionsTimer,
@@ -334,6 +337,17 @@ func (w *Worker) EnableFederationCommands(recovery FederationCommandRecovery) {
 	w.jobs = append(w.jobs, periodicJob{
 		name: "drive-federation-commands", interval: w.federationCommandTimer,
 		run: w.driveFederationCommands,
+	})
+}
+
+// EnableSuspendedWithdrawals runs the job that withdraws the Applications of
+// suspended Hub users.
+func (w *Worker) EnableSuspendedWithdrawals(sender CommandSender) {
+	w.withdrawals = sender
+	w.jobs = append(w.jobs, periodicJob{
+		name:     "withdraw-suspended-applications",
+		interval: w.withdrawSuspendedTimer,
+		run:      w.withdrawSuspendedApplications,
 	})
 }
 

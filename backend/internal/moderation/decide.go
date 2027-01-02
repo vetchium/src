@@ -72,6 +72,16 @@ var transitions = map[moderationspec.Action]transition{
 		from:       moderationspec.StatusHidden, to: moderationspec.StatusDeleted,
 		reportState: moderationspec.ReportActioned,
 	},
+	moderationspec.ActionSuspend: {
+		permission: adminauthz.SuspendAccounts,
+		from:       moderationspec.StatusVisible, to: moderationspec.StatusSuspended,
+		reportState: moderationspec.ReportActioned,
+	},
+	moderationspec.ActionReinstate: {
+		permission: adminauthz.SuspendAccounts,
+		from:       moderationspec.StatusSuspended, to: moderationspec.StatusVisible,
+		reportState: moderationspec.ReportDismissed,
+	},
 }
 
 // effect applies an action to the target of a locked case through q. It returns
@@ -83,12 +93,28 @@ type effect func(
 ) error
 
 // effects names the effect of each target type that hide, restore, and delete
-// apply to. An account has none of the three.
-var effects = map[common.ModerationTargetType]effect{
-	common.ModerationTargetPost:    postEffect,
-	common.ModerationTargetArticle: postEffect,
-	common.ModerationTargetReply:   replyEffect,
-	common.ModerationTargetOpening: openingEffect,
+// apply to, and accountEffects that of suspend and reinstate. An action that
+// has no effect for the case's type is a state conflict.
+var (
+	effects = map[common.ModerationTargetType]effect{
+		common.ModerationTargetPost:    postEffect,
+		common.ModerationTargetArticle: postEffect,
+		common.ModerationTargetReply:   replyEffect,
+		common.ModerationTargetOpening: openingEffect,
+	}
+	accountEffects = map[common.ModerationTargetType]effect{
+		common.ModerationTargetHubUser: hubUserEffect,
+	}
+)
+
+func effectsOf(
+	action moderationspec.Action,
+) map[common.ModerationTargetType]effect {
+	if action == moderationspec.ActionSuspend ||
+		action == moderationspec.ActionReinstate {
+		return accountEffects
+	}
+	return effects
 }
 
 // Decide makes one decision and commits its row, effect, events, notice, ended
@@ -147,7 +173,8 @@ func decide(
 		}
 		to = status
 	} else {
-		apply, ok := effects[common.ModerationTargetType(locked.TargetType)]
+		apply, ok := effectsOf(d.Action)[common.ModerationTargetType(
+			locked.TargetType)]
 		if !ok {
 			return ErrStateConflict
 		}

@@ -179,7 +179,7 @@ func run(log *slog.Logger) error {
 	worker.EnableOfferLetterDeletion(pictures)
 	worker.EnableArticleImageDeletion(pictures)
 	worker.EnableAliasOperations(directory)
-	worker.EnableFederationCommands(commands.NewSender(commands.SenderConfig{
+	commandSender := commands.NewSender(commands.SenderConfig{
 		Pool: pool, TenantID: cfg.TenantID, Source: "workers",
 		Executor: commands.NewExecutor(commands.ExecutorConfig{
 			Pool: pool, TenantID: cfg.TenantID,
@@ -194,7 +194,9 @@ func run(log *slog.Logger) error {
 			commands.OwnerOrgUser: orgKeys,
 		},
 		Log: log,
-	}))
+	})
+	worker.EnableFederationCommands(commandSender)
+	worker.EnableSuspendedWithdrawals(commandSender)
 	worker.EnableFederationEvents(events.NewDeliverer(events.DelivererConfig{
 		Pool: pool, TenantID: cfg.TenantID,
 		Receiver: events.NewReceiver(events.ReceiverConfig{

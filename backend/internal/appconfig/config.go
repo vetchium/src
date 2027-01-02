@@ -110,6 +110,7 @@ type Workers struct {
 	ExpireOrgEngagementsTimer          time.Duration
 	ExpireApplicationOffersTimer       time.Duration
 	RetainApplicationsTimer            time.Duration
+	WithdrawSuspendedApplicationsTimer time.Duration
 	RetainOrgContactsTimer             time.Duration
 	ExpireChatRequestsTimer            time.Duration
 	RefreshHubApplicationsTimer        time.Duration
@@ -382,6 +383,7 @@ type fileWorkers struct {
 	ExpireOrgEngagementsTimer          string `json:"expireOrgEngagementsTimer"`
 	ExpireApplicationOffersTimer       string `json:"expireApplicationOffersTimer"`
 	RetainApplicationsTimer            string `json:"retainApplicationsTimer"`
+	WithdrawSuspendedApplicationsTimer string `json:"withdrawSuspendedApplicationsTimer"`
 	RetainOrgContactsTimer             string `json:"retainOrgContactsTimer"`
 	ExpireChatRequestsTimer            string `json:"expireChatRequestsTimer"`
 	RefreshHubApplicationsTimer        string `json:"refreshHubApplicationsTimer"`
@@ -868,6 +870,13 @@ func LoadFile(path string) (Config, error) {
 	if err != nil {
 		return Config{}, configError(path, err)
 	}
+	withdrawSuspendedTimer, err := positiveDuration(
+		"workers.withdrawSuspendedApplicationsTimer",
+		raw.Workers.WithdrawSuspendedApplicationsTimer,
+	)
+	if err != nil {
+		return Config{}, configError(path, err)
+	}
 	retainOrgContactsTimer, err := positiveDuration(
 		"workers.retainOrgContactsTimer", raw.Workers.RetainOrgContactsTimer,
 	)
@@ -1119,6 +1128,7 @@ func LoadFile(path string) (Config, error) {
 			ExpireOrgEngagementsTimer:          expireOrgEngagementsTimer,
 			ExpireApplicationOffersTimer:       expireApplicationOffersTimer,
 			RetainApplicationsTimer:            retainApplicationsTimer,
+			WithdrawSuspendedApplicationsTimer: withdrawSuspendedTimer,
 			RetainOrgContactsTimer:             retainOrgContactsTimer,
 			ExpireChatRequestsTimer:            expireChatRequestsTimer,
 			RefreshHubApplicationsTimer:        refreshHubApplicationsTimer,

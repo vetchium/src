@@ -27,7 +27,8 @@ var (
 // ShapeReply shapes one structure row for one viewer (PST-THR-003,
 // PST-THR-004). ok is false when the page leaves the row out. A row the owner
 // hid keeps its words for its author and for the post owner; a row an
-// administrator hid keeps them only for its author (MOD-PST-005).
+// administrator hid keeps them only for its author (MOD-PST-005), and a row of
+// a suspended author for nobody (MOD-USR-004).
 func ShapeReply(
 	postID string, owner, viewer pgtype.UUID, row sqlc.ListHubPostRepliesRow,
 ) (postsspec.MeshReply, bool) {
@@ -48,7 +49,7 @@ func ShapeReply(
 		handle := hubspec.HubHandle(row.ReplyToHandle.String)
 		reply.ReplyToHandle = &handle
 	}
-	shown := row.Body.Valid &&
+	shown := row.Body.Valid && !row.AuthorSuspended &&
 		(!row.HiddenByModeration || row.AuthorHubUserDid == viewer)
 	switch {
 	case row.State == sqlc.VetchiumHubPostReplyStateLive && shown:
@@ -294,8 +295,9 @@ func (r Reader) Reply(
 		AuthorHandle: hubspec.HubHandle(row.AuthorHandle),
 		State:        threadState(row.State),
 	}
-	// A reply an administrator hid takes no answer and no report.
-	if row.HiddenByModeration {
+	// A reply an administrator hid, or of a suspended author, takes no answer
+	// and no report.
+	if row.HiddenByModeration || row.AuthorSuspended {
 		response.State = postsspec.ThreadReplyPlaceholder
 	}
 	if row.ParentReplyID.Valid {

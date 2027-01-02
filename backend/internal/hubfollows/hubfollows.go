@@ -349,6 +349,14 @@ func handleSet(
 		return validationFailed("aggregate_id"), nil
 	}
 	q := sqlc.New(tx)
+	// A suspended user takes no follower (MOD-USR-003).
+	active, err := q.HubUserIsActive(ctx, followee)
+	if err != nil {
+		return commands.Result{}, fmt.Errorf("check followee: %w", err)
+	}
+	if !active {
+		return commands.Rejected(hubproblem.HubFollowRefusedError), nil
+	}
 	row, err := q.LockHubRelationship(ctx, sqlc.LockHubRelationshipParams{
 		LocalHubUserDid: followee, RemoteHubUserDid: follower,
 	})

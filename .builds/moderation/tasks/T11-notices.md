@@ -62,3 +62,8 @@ From T18: an email names a deleted Opening by `deletedOpeningTitles` in
 for a notice that names an Opening. `mailbox` in
 `internal/workers/queue_hub_application_emails_integration_test.go` keeps sent
 emails by recipient.
+
+From T09: `internal/workers/suspended_accounts_integration_test.go` has
+`suspendedUser`, which seeds a disabled user with its case and decision. The
+config key `workers.withdrawSuspendedApplicationsTimer` is in every tenant
+`config.json` and in both documents of `appconfig/config_test.go`.
